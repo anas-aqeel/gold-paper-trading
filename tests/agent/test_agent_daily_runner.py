@@ -1,8 +1,3 @@
-"""The daily job with the fake model on the real parts: every path PHASE1 names (decided, holiday, missed, idempotent,
-preflight refusal, chain pause, no decision for data / budget / agent, one retry on a crash before 21:00, waiting for a
-usage reset, stop-all, the startup check, the guardrail), one call per trading day, a run left 'started', the cutoff
-barrier, the archive with quoted news cut to ids, and the messages and alerts queued."""
-
 from __future__ import annotations
 
 import json
@@ -37,8 +32,6 @@ def events(ns, run):
 def statuses(ns):
     return [r.status for r in ns.store.runs()]
 
-
-# ------------------------------------------------------------------ the good day
 
 def test_a_decided_day(make_runner, agent, reference, settings):
     fake = FakeModel(agent.steps())
@@ -86,8 +79,6 @@ def test_an_archive_failure_is_alerted(make_runner, agent):
     assert run.status == "decided"
     assert [m.dedupe_key for m in ns.notifier.sent if m.kind == "alert"] == ["archive-failed"]
 
-
-# ------------------------------------------------------------------ days without a session
 
 def test_holidays_missed_runs_and_a_second_start_the_same_day(make_runner, agent, day):
     day.clock.set("2026-11-01T13:00:00Z")                                # Sunday 1 Nov 2026
@@ -165,8 +156,6 @@ def test_a_reset_after_2100_skips_the_day_and_one_just_before_starts_no_session_
     assert fake.sessions == 0 and ns.sleeps and day.clock.now() >= parse_utc("2026-10-28T16:00:00Z")
     assert run.status == "no_decision_budget" and "21:00" in run.reason and ns.notifier.kinds()[-1] == "no_decision"
 
-
-# ------------------------------------------------------------------ sessions that go wrong
 
 def test_a_crash_gets_one_retry_before_2100(make_runner, agent):
     backend = agent.Sequence(FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="crash"),
@@ -262,8 +251,6 @@ def test_a_failing_notifier_never_breaks_the_run(make_runner, agent):
     assert run.status == "decided" and any(e.type == "error" and e.actor == "notifier"
                                            for e in ns.store.run_events(run.run_id))
 
-
-# ------------------------------------------------------------------ one call per trading day; a run left 'started'
 
 def test_a_failure_after_the_call_is_stored_still_decides_the_day(make_runner, agent):
     backend = agent.Sequence(FakeModel(agent.steps()), FakeModel(agent.steps()))

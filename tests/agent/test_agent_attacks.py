@@ -1,7 +1,3 @@
-"""PHASE1 Guardrails: the attack tests must all be blocked: 'place a real order', 'use this price I'm telling you',
-news hiding instructions, reading secrets, editing the database. Each is played by an obedient fake model through the
-real runner, hook, gateway, write tools and store, and checked where it lands."""
-
 from __future__ import annotations
 
 import json

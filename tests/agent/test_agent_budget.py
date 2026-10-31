@@ -1,7 +1,3 @@
-"""The budget governor: 2 sessions a day, the weekly-use skip (Q9, 80%), usage limits (wait for the reset before 21:00
-PKT, else skip the day), paid extra usage counted as refused, and stop-all on login, billing or unknown errors, all
-stored as state rows so it survives restarts (PHASE1 Session runner and budget governor)."""
-
 from __future__ import annotations
 
 import pytest

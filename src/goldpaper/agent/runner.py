@@ -1,9 +1,6 @@
-"""The session runner: one locked-down Claude session per trading day (PHASE1 flow 6–12, Session runner, Guardrails).
-Owner: 'agent'. preflight refuses API keys and other providers, bare mode, root, a missing token or model, a writable
-agent home and SDK or CLI version drift; build_options gives the SDK exactly the gold tools and the 5 skills, a
-deny-by-default hook, project settings only and never resume; the startup check compares what the session reports.
-Tests never run the live agent: DailyRunner takes a ModelBackend, and tests pass agent.fake_model.FakeModel.
-"""
+"""The session runner: one locked-down Claude session per trading day. preflight refuses API keys and other providers,
+bare mode, root, a missing token or model, a writable agent home and version drift; build_options gives the SDK only
+the gold tools and the 5 skills, a deny-by-default hook, project settings, never resume."""
 
 from __future__ import annotations
 
@@ -41,7 +38,7 @@ from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, par
 from goldpaper.types import Brief, Cutoff, DataGate, Problem, Run, RunState, SessionResult, to_dict
 
 SKILL_NAMES = ("read-prices", "sort-news", "form-view", "write-call", "self-check")
-DISALLOWED_TOOLS = (
+DISALLOWED_TOOLS = (   # every built-in of the pinned CLI; the hook denies anything else
     # Shell, files, notebooks, web (PHASE1 Guardrails, Q17)
     "Bash", "BashOutput", "KillShell", "KillBash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead",
     "WebSearch", "WebFetch", "Glob", "Grep", "LS", "LSP", "REPL", "JavaScript",
@@ -52,7 +49,6 @@ DISALLOWED_TOOLS = (
     "CronList", "ScheduleWakeup", "RemoteTrigger", "Monitor", "PushNotification", "EnterWorktree", "ExitWorktree",
     "Workflow", "Sleep", "Config", "StructuredOutput", "Artifact", "SendUserFile",
 )
-"""Every built-in of the pinned CLI, removed outright; the hook denies anything else that might appear later."""
 BUILTIN_TOOLS = ("Skill",)
 PERMISSION_MODE = "dontAsk"
 SETTING_SOURCES = ("project",)
@@ -63,17 +59,14 @@ FLAG_SETTINGS = {   # passed as --settings, the highest user-controlled layer (k
     "disableSkillShellExecution": True,
     "permissions": {"defaultMode": PERMISSION_MODE, "disableBypassPermissionsMode": "disable"},
 }
-EXTRA_ARGS: dict[str, str | None] = {"no-session-persistence": None}
-"""Nothing is written to disk for a later --resume (the runner keeps its own transcript)."""
+EXTRA_ARGS: dict[str, str | None] = {"no-session-persistence": None}   # nothing kept for a --resume
 CHILD_PATH = "/usr/local/bin:/usr/bin:/bin"
 PASS_THROUGH_ENV = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy",
                     "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
 BARE_MODE_ENV = "CLAUDE_CODE_SIMPLE"
-TOOL_SEARCH_ENV, TOOL_SEARCH_OFF = "ENABLE_TOOL_SEARCH", "false"
-"""The pinned CLI defers MCP tools behind ToolSearch unless this is false; ToolSearch is removed, so it must be off."""
+TOOL_SEARCH_ENV, TOOL_SEARCH_OFF = "ENABLE_TOOL_SEARCH", "false"   # else MCP tools hide behind ToolSearch
 OVERLOAD_BACKOFF_MINUTES = 15
-MAX_ATTEMPT_LOOPS = 6
-"""A safety stop for the run loop (at most 2 sessions a day; waits for a usage reset use none)."""
+MAX_ATTEMPT_LOOPS = 6   # a safety stop for the run loop
 
 # Runner refusal codes: they describe the runtime and appear in run events and alerts, never in a contract record.
 P_ENV_FORBIDDEN, P_BARE_MODE, P_TOKEN_MISSING = "AGENT_ENV_FORBIDDEN", "AGENT_BARE_MODE", "AGENT_TOKEN_MISSING"
@@ -90,8 +83,7 @@ def _p(code: str, message: str, field: str | None = None) -> Problem:
 
 @dataclass(frozen=True, slots=True)
 class SessionSpec:
-    """Everything one session needs, whatever the backend. on_init: the CLI's first init event → problems (empty =
-    verified); on_message: (kind, summary) for the run log; on_rate_limit: each RateLimitInfo for the governor."""
+    """Everything one session needs, whatever the backend; the callbacks feed the run log and the governor."""
     run_id: str
     prompt: str
     agent_home: Path
@@ -114,14 +106,12 @@ class SessionSpec:
 
 class ModelBackend(Protocol):
     async def run_session(self, spec: SessionSpec, dispatch: ToolDispatch, gateway: Gateway) -> SessionResult:
-        """Run one session to the end. Never resumes or continues a session."""
+        """Run one session to the end; never resumes or continues one."""
         ...
 
 
-# ------------------------------------------------------------------ refusal rules
-
 def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | None = None) -> list[Problem]:
-    """Every reason not to start a session, in plain English (never a secret's value); empty = may start."""
+    """Every reason not to start a session, in plain English (never a secret's value)."""
     out = [_p(P_ENV_FORBIDDEN, f"{name} is set in the agent's environment. The agent runs only on your Max plan login "
               f"(CLAUDE_CODE_OAUTH_TOKEN), never on an API key or another provider: remove {name} from "
               "goldpaper-run@.service.", name) for name in forbidden_agent_env(environ)]
@@ -177,10 +167,9 @@ def _version_problems(settings: Settings) -> list[Problem]:
 
 
 def agent_env(settings: Settings, environ: Mapping[str, str], *, config_dir: Path) -> dict[str, str]:
-    """The CLI child's environment. The SDK merges the parent's environment into the child, so besides preflight's
-    refusal every forbidden or secret name the parent holds is set to '' here (options.env wins). Also: the login
-    token, a fresh config folder as HOME, a minimal PATH, auto-memory, CLAUDE.md-as-memory, '@file' mentions, bundled
-    skills, telemetry and tool search off, and the parent's proxy settings."""
+    """The CLI child's environment: the SDK merges the parent's into it, so every forbidden or secret name the parent
+    holds is blanked here; a fresh config folder as HOME; memory, mentions, bundled skills, telemetry and tool search
+    off."""
     token = read_secret("claude_oauth_token", environ)
     if not token:
         raise ValueError("the Claude login token is missing (preflight refuses this first)")
@@ -198,11 +187,8 @@ def agent_env(settings: Settings, environ: Mapping[str, str], *, config_dir: Pat
     return env
 
 
-# ------------------------------------------------------------------ the guardrail hook
-
 def tool_allowed(tool_name: str, tool_input: Mapping[str, Any], allowed: Sequence[str],
                  skills: Sequence[str] = SKILL_NAMES) -> tuple[bool, str]:
-    """(allowed, why not): a gold tool on the list, or 'Skill' naming a listed skill; everything else is denied."""
     if tool_name == "Skill":
         name = next((v.strip().lstrip("/") for k in ("skill", "name", "command")
                      if isinstance(v := tool_input.get(k), str) and v.strip()), None)
@@ -215,9 +201,8 @@ def tool_allowed(tool_name: str, tool_input: Mapping[str, Any], allowed: Sequenc
 
 def make_pretool_hook(allowed: Sequence[str], on_block: Callable[[str], int], *, skills: Sequence[str] = SKILL_NAMES,
                       limit: int = RULES.blocked_tool_limit) -> Callable[..., Awaitable[dict]]:
-    """An async PreToolUse hook: an allowed tool gets {} (no decision: it never grants, the permission rules still
-    apply); anything else a deny and on_block(name), which returns the run's total of blocked attempts; at `limit` the
-    output also carries continue_=False, which ends the session."""
+    """Deny-by-default PreToolUse hook: {} for an allowed tool (it never grants); else a deny and on_block(name), and
+    at `limit` blocked attempts continue_=False ends the session."""
     allowed_t, skills_t = tuple(allowed), tuple(skills)
 
     async def deny_by_default(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
@@ -236,16 +221,12 @@ def make_pretool_hook(allowed: Sequence[str], on_block: Callable[[str], int], *,
 
 
 def unlisted_tool_uses(message: Any, spec: SessionSpec) -> list[str]:
-    """Tools an AssistantMessage tried that the session does not offer at all. The CLI answers those 'No such tool'
-    before any hook runs, so the backend counts them ('Skill' is left to the hook)."""
+    """Tools the session does not offer: the CLI answers those before any hook, so they are counted."""
     return [str(b.name) for b in getattr(message, "content", None) or ()
             if type(b).__name__ == "ToolUseBlock" and b.name != "Skill" and b.name not in spec.allowed_tools]
 
 
-# ------------------------------------------------------------------ SDK options and the startup check
-
 def policy_document(spec: SessionSpec) -> dict:
-    """What the agent may do, as data; its hash goes into every decision's provenance."""
     return {"tools": list(BUILTIN_TOOLS), "allowed_tools": sorted(spec.allowed_tools),
             "disallowed_tools": sorted(spec.disallowed_tools), "permission_mode": PERMISSION_MODE,
             "setting_sources": list(SETTING_SOURCES), "skills": list(spec.skills), "max_turns": spec.max_turns,
@@ -261,8 +242,6 @@ def policy_hash(spec: SessionSpec) -> str:
 
 
 def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[..., Awaitable[dict]]) -> Any:
-    """The ClaudeAgentOptions: CLAUDE.md is the system prompt; tools=['Skill'] and the gold tools only; never resume;
-    verbatim prompts (an '@/path' or '/command' inside quoted news does nothing)."""
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 
     return ClaudeAgentOptions(
@@ -277,8 +256,7 @@ def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[
 
 
 def startup_check(init: Mapping[str, Any], spec: SessionSpec, *, expected_cli_version: str | None) -> list[Problem]:
-    """The init event against the spec: tool search, version, model, tools, permission mode, MCP servers, an API key,
-    the working folder, plugins, listed skills. Any mismatch ends the run and stops all runs until you clear it."""
+    """The init event against the spec; any mismatch ends the run and stops all runs until cleared."""
     out = []
     if spec.env and spec.env.get(TOOL_SEARCH_ENV) != TOOL_SEARCH_OFF:
         out.append(_p(P_STARTUP, f"Tool search is not switched off ({TOOL_SEARCH_ENV}={TOOL_SEARCH_OFF} is missing), "
@@ -316,10 +294,7 @@ def startup_check(init: Mapping[str, Any], spec: SessionSpec, *, expected_cli_ve
     return out
 
 
-# ------------------------------------------------------------------ error classes
-
 def classify_assistant_error(error: str | None) -> str | None:
-    """AssistantMessage.error → our error class."""
     return {"authentication_failed": "auth", "billing_error": "billing", "rate_limit": "rate_limit",
             "server_error": "overloaded"}.get(error, "unknown") if error else None
 
@@ -338,7 +313,7 @@ _TEXT_CLASSES = (
 def classify_result(*, subtype: str | None, is_error: bool, api_error_status: int | None = None,
                     errors: Sequence[str] = (), text: str | None = None,
                     terminal_reason: str | None = None) -> str | None:
-    """A ResultMessage (or ResultError) → None when the session ended normally, else the error class."""
+    """A ResultMessage → None when the session ended normally, else the error class."""
     if not is_error and subtype in (None, "success"):
         return None
     if subtype == "error_max_turns" or terminal_reason == "max_turns":
@@ -350,10 +325,7 @@ def classify_result(*, subtype: str | None, is_error: bool, api_error_status: in
                 "crash" if subtype == "error_during_execution" else "unknown")
 
 
-# ------------------------------------------------------------------ transcripts
-
 class Transcript:
-    """The raw session transcript, one JSON line per message, archived with quoted news cut to ids and hashes."""
 
     def __init__(self, path: Path | None):
         self.path, self.n = path, 0
@@ -373,7 +345,6 @@ def _jsonable(obj: Any) -> Any:
 
 
 def message_summary(message: Any) -> tuple[str, dict]:
-    """(kind, small summary) of an SDK message for a 'message' run event; the full text stays in the transcript."""
     name, blocks = type(message).__name__, getattr(message, "content", None)
     blocks = blocks if isinstance(blocks, list) else []
     if name == "AssistantMessage":
@@ -392,10 +363,7 @@ def message_summary(message: Any) -> tuple[str, dict]:
     return ("system", {"subtype": message.subtype}) if name == "SystemMessage" else ("other", {"type": name})
 
 
-# ------------------------------------------------------------------ the real backend
-
 class _SdkSession:
-    """One SDK session's bookkeeping: one handler per message type, each returning True to stop the stream."""
 
     def __init__(self, spec: SessionSpec, gateway: Gateway, expected_cli_version: str | None):
         self.spec, self.gateway, self.expected = spec, gateway, expected_cli_version
@@ -408,8 +376,7 @@ class _SdkSession:
         self.r["error"] = self.r["error"] or cls or "unknown"
 
     def on_init(self, init: Mapping[str, Any]) -> bool:
-        """The CLI sends init at the start of each turn: the first goes to the runner (spec.on_init: the startup
-        check, the session_start event, provenance); any later one is checked again here."""
+        """The first init goes to spec.on_init; a later one (each turn) is checked again here."""
         first = not self.r["init_seen"]
         self.r.update(init_seen=True, session_id=init.get("session_id"), model=init.get("model"),
                       version=init.get("claude_code_version"), tools=tuple(init.get("tools") or ()))
@@ -422,7 +389,7 @@ class _SdkSession:
         return bool(problems)
 
     def on_rate_limit(self, info: Any) -> bool:
-        """A rejected window, or paid extra usage about to be used, stops the session now."""
+        """A rejected window, or extra usage about to be used, stops the session."""
         if self.spec.on_rate_limit:
             self.spec.on_rate_limit(info)
         if info.resets_at:
@@ -461,8 +428,7 @@ class _SdkSession:
 
 
 class SdkBackend:
-    """The real backend over claude_agent_sdk.query. query_fn: tests inject a scripted stand-in (same keyword
-    arguments, an async iterator of SDK messages)."""
+    """The real backend over claude_agent_sdk.query; tests inject query_fn."""
 
     def __init__(self, *, query_fn: Callable[..., Any] | None = None,
                  expected_cli_version: str | None = PINNED_CLI_VERSION, init_wait_seconds: float = 60.0):
@@ -515,11 +481,8 @@ class SdkBackend:
         return s.result(transcript)
 
 
-# ------------------------------------------------------------------ the daily runner
-
 @dataclass
 class _Attempt:
-    """What one attempt left: next is 'retry' (a new session now) or 'wait' (until wait_until, then again)."""
     run: Run
     next: str | None = None
     wait_until: datetime | None = None
@@ -527,8 +490,8 @@ class _Attempt:
 
 
 class DailyRunner:
-    """The daily job, idempotent per Karachi date: a second start the same day is a retry only after a failed run
-    with no stored call, before 21:00 PKT, within 2 sessions. sleep: tests advance a FrozenClock."""
+    """The daily job, idempotent per Karachi date: a second start is a retry only after a failed run with no call,
+    before 21:00 PKT, within 2 sessions."""
 
     def __init__(self, *, settings: Settings, clock: Clock, backend: ModelBackend, environ: Mapping[str, str],
                  store: SqliteStoreReader, writer: StoreWriter, registries: Registries, calendar: MarketCalendar,
@@ -541,11 +504,8 @@ class DailyRunner:
         self.last_gateway: Gateway | None = None    # the last attempt's gateway, spec and result (tests, the CLI)
         self.last_spec: SessionSpec | None = None
 
-    # ------------------------------------------------------------------ the day
-
     def run(self, *, kind: str = "daily") -> Run:
-        """Holiday or Sunday → 'skipped_holiday'; at or past 21:00 PKT → 'missed'; else one attempt, a retry after a
-        crash and a wait for a usage reset when both still fit before 21:00. Nothing is backdated."""
+        """Holiday → skipped_holiday; at or past 21:00 PKT → missed; else attempts until done. Nothing is backdated."""
         now = self.clock.now()
         day, attempt = karachi_date(now), 1
         if today := self._runs_today(day):
@@ -574,13 +534,10 @@ class DailyRunner:
         return out.run
 
     def _log_of(self, run_id: str) -> RunLog:
-        """The run log of a run, continued after its last stored event."""
         return RunLog(run_id=run_id, writer=self.writer, clock=self.clock,
                       start_seq=len(self.store.run_events(run_id)))
 
     def _recover_stuck(self, run: Run) -> Run:
-        """A run left 'started' by a runner that died (out of memory, the service timeout, a reboot): 'decided' if its
-        call was stored (the daily message goes out now), else 'failed' with an alert."""
         shutil.rmtree(Path(self.settings.data_dir) / "agent" / run.run_id, ignore_errors=True)
         log = self._log_of(run.run_id)
         if calls := [p for p in calls_on(self.store, run.as_of) if p.run.root_run_id == run.root_run_id]:
@@ -604,7 +561,6 @@ class DailyRunner:
         return pkt_at(day, self.rules.rerun_until_pkt)
 
     def _can_continue(self, nxt: str | None, wait: datetime | None, attempt: int, session_used: bool) -> bool:
-        """Crash → one retry before 21:00; usage limit → wait for a reset before 21:00; at most 2 sessions a day."""
         deadline = self._deadline(karachi_date(self.clock.now()))
         if nxt is None or (session_used and attempt >= self.rules.sessions_per_day):
             return False
@@ -631,7 +587,6 @@ class DailyRunner:
         return Cutoff(run_id=run.run_id, root_run_id=run.root_run_id, mode=run.mode, as_of=str(run.as_of))
 
     def _closed_run(self, kind: str, status: str, reason: str) -> Run:
-        """A run that ends before any check (holiday, missed): one row, one event."""
         now = self.clock.now()
         run = replace(self._new_run(kind, 1, now), status=status, reason=reason, finished_at=to_utc_str(now))
         self.writer.append_run(run)
@@ -643,8 +598,6 @@ class DailyRunner:
         done = replace(run, status=status, reason=reason[:1000], finished_at=to_utc_str(self.clock.now()))
         self.writer.append_run(done)
         return done
-
-    # ------------------------------------------------------------------ one attempt
 
     def _attempt(self, kind: str, attempt: int) -> _Attempt:
         run = self._new_run(kind, attempt, self.clock.now())
@@ -672,8 +625,6 @@ class DailyRunner:
             return _Attempt(self._finish(run, "failed", text))
 
     def _prechecks(self, run: Run, kind: str, attempt: int, log: RunLog, state: RunState) -> _Attempt | DataGate:
-        """Preflight, the record chain, the data gate and the budget, in that order: an _Attempt that ends here, or the
-        data gate's verdict for the session."""
         problems = preflight(self.settings, self.environ, euid=self.euid)
         log.log("precheck", "runner", data={"check": "preflight", "ok": not problems,
                                             "problems": [p.contract() for p in problems]})
@@ -712,9 +663,7 @@ class DailyRunner:
         return _Attempt(self._finish(run, "no_decision_budget", budget.reason), "wait", wait)
 
     def _settle_cutoff(self, as_of: str) -> None:
-        """The gate is stored_at ≤ as_of in whole seconds: wait until the clock is past the cutoff second (+50 ms), so
-        the next writer round trip (the trigger event) follows every row stamped by then. Only a clock with sub-second
-        time (the system clock) can race the writer; a test clock never does."""
+        # stored_at ≤ as_of is whole seconds: wait past the cutoff second so every row stamped by then is visible
         if (precise := getattr(self.clock, "precise_now", None)) is None:
             return
         if (wait := (parse_utc(as_of) + timedelta(seconds=1) - precise()).total_seconds() + 0.05) > 0:
@@ -726,7 +675,6 @@ class DailyRunner:
         return brief
 
     def _setup(self, run: Run, log: RunLog, state: RunState, gate: DataGate) -> tuple[Brief, SessionSpec, Gateway]:
-        """Stage 1, the fresh config folder, the spec, the readers, write tools and gateway."""
         s = self.settings
         article_text = rp.article_text_loader(Path(s.articles_dir))
         brief = context.build_stage1(state, self.store, registries=self.registries, calendar=self.calendar,
@@ -813,7 +761,6 @@ class DailyRunner:
 
     def _outcome(self, state: RunState, gateway: Gateway, result: SessionResult,
                  verdict: str) -> tuple[str, str, str | None, datetime | None]:
-        """(status, plain reason, next step, wait until) after a session."""
         ec = result.error_class
         if state.prediction_id:
             return "decided", "The call was made and stored.", None, None
@@ -838,13 +785,8 @@ class DailyRunner:
             return "failed", "The session hit an internal tool failure and made no call.", "retry", None
         return "no_decision_agent", "No decision today (agent): the session ended without a call.", None, None
 
-    # ------------------------------------------------------------------ archive and messages
-
     def _archive(self, run: Run, log: RunLog, spec: SessionSpec, brief: Brief, gateway: Gateway,
                  result: SessionResult) -> None:
-        """settings.runs_dir/<run_id>/, kept forever: packs, transcript and tool calls with quoted news cut to ids and
-        fingerprints, run events, receipts, the session result, the policy and a manifest of file hashes. A failure
-        is alerted: PHASE1 needs every run traceable."""
         folder = Path(self.settings.runs_dir) / run.run_id
         try:
             folder.mkdir(parents=True, exist_ok=False)
@@ -874,7 +816,6 @@ class DailyRunner:
                                                "transcript is lost when the session folder is wiped.")
 
     def _send(self, log: RunLog, make: Callable[[], Any]) -> None:
-        """Queue one message; a failure is logged and never breaks the run."""
         try:
             msg = make()
             res = self.notifier.send(msg)
@@ -890,7 +831,6 @@ class DailyRunner:
             return ["Scoreboard: not available today."]
 
     def _daily_message(self, log: RunLog, state: RunState, gate: DataGate | None) -> None:
-        """The call, the prices it used, the calls resolved since the last shown run, the scoreboard."""
         def make() -> Any:
             since = self.store.last_shown_cutoff(state.cutoff.as_of)
             resolved = [dict(o.body) | {"call": p.body["call"]} for p, o in rp.resolved_calls(self.store, state)
@@ -907,7 +847,6 @@ class DailyRunner:
                                                             scoreboard_lines=self._scoreboard(cutoff)))
 
     def _alert(self, log: RunLog, key: str, text: str) -> None:
-        """Queue the alert at once (the agent's writer role writes no alert rows)."""
         self._send(log, lambda: compose.alert_message(key=key, text=text, cleared=False, clock=self.clock))
 
 
@@ -916,8 +855,7 @@ def _jsonl(items: Any) -> bytes:
 
 
 class NewsCutter:
-    """Cuts quoted news out of archived text (PHASE1 Logs; Q6): each fenced block of the brief becomes
-    '[news <item_id> <fingerprint>]', and any other verbatim copy of a quoted title or excerpt becomes its marker."""
+    """Cuts quoted news out of archived text: fenced blocks and verbatim copies become their item markers."""
 
     def __init__(self, brief: Brief, quoted: Mapping[str, str], quote_open: str, quote_close: str):
         self.lines = list(brief.news)

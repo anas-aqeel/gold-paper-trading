@@ -1,10 +1,6 @@
-"""The budget governor: keep Claude usage inside your Max plan (PHASE1 Session runner and budget governor). Owner:
-'agent'. At most 2 sessions a day; a run is skipped when the weekly use seen is above the Q9 limit (80%); a usage limit
-is waited out if it resets before 21:00 PKT, else the day is skipped; paid extra usage counts as a limit; a login,
-billing, unknown or startup-check error stops all runs until you clear it. The CLI sends a RateLimitEvent only when a
-window's state changes, so the governor keeps the latest per window as state rows (kind 'budget': sessions, usage,
-limit, stop_all) and treats a window whose reset has passed as unknown.
-"""
+"""The budget governor keeps Claude usage inside your Max plan: at most 2 sessions a day; skip above 80% weekly use
+(Q9); wait out a usage limit that resets before 21:00 PKT; a login, billing or unknown error stops all runs until you
+clear it."""
 
 from __future__ import annotations
 
@@ -65,13 +61,11 @@ class BudgetGovernor:
         return int(s.get("count", 0)) if s.get("date") == karachi_date(self._now()).isoformat() else 0
 
     def stop_all_in_force(self) -> dict | None:
-        """The stored stop-all (a login, billing, unknown or startup-check error) until you clear it, else None."""
         s = self._state("stop_all")
         return s if s.get("active") else None
 
     def weekly_utilization_pct(self) -> float | None:
-        """The highest weekly-window use seen (seven_day and the per-model seven_day_* windows), in percent; None when
-        no weekly window is known for the current week (no event yet, or its reset time has passed)."""
+        """The highest weekly-window use seen this week, in percent, else None."""
         now = self._now()
         best = None
         for wtype, w in (self._state("usage").get("windows") or {}).items():
@@ -85,8 +79,7 @@ class BudgetGovernor:
         return best
 
     def usage_limit_until(self) -> str | None:
-        """The latest reset time of a usage limit still in force (a rejected window, or extra usage in use), or
-        'unknown' when one is in force without a reset time; None when none is in force."""
+        """The latest reset of a usage limit in force ('unknown' without one), else None."""
         now = self._now()
         until: list[str] = []
         unknown = False
@@ -105,9 +98,7 @@ class BudgetGovernor:
         return "unknown" if unknown else None
 
     def allow(self) -> BudgetDecision:
-        """Refused when: a stop-all is in force (terminal error not yet cleared by you); sessions today (Karachi date)
-        ≥ rules.sessions_per_day; the last seen seven-day utilization > rules.weekly_usage_skip_pct; a usage limit is in
-        force (wait_until = its reset, or skip when the reset is after 21:00 PKT)."""
+        """Refused for a stop-all, the daily session cap, weekly use over the limit or a usage limit."""
         n, pct, stop = self.sessions_today(), self.weekly_utilization_pct(), self.stop_all_in_force()
 
         def no(reason: str, wait: str | None = None) -> BudgetDecision:
@@ -142,7 +133,6 @@ class BudgetGovernor:
         self.writer.append_state(KIND, "sessions", {"date": today, "count": len(runs) + 1, "run_ids": runs + [run_id]})
 
     def record_rate_limit(self, info: Any) -> None:
-        """Store a claude_agent_sdk RateLimitInfo (status, resets_at, rate_limit_type, utilization)."""
         now = to_utc_str(self._now())
         status = _field(info, "status")
         wtype = str(_field(info, "rate_limit_type") or "unknown")
@@ -162,8 +152,7 @@ class BudgetGovernor:
             self.writer.append_state(KIND, "limit", {"active": True, "until": until, "reason": reason, "set_at": now})
 
     def record_result(self, result: SessionResult) -> Literal["ok", "retry", "wait_reset", "stop_all"]:
-        """ok (also a guardrail stop, and a crash after 21:00 PKT); crash, timeout or max_turns → retry; rate_limit or
-        overloaded → wait_reset; anything else → stop_all (stored; the runner alerts you)."""
+        """ok; crash, timeout or max_turns → retry; rate_limit or overloaded → wait_reset; anything else → stop_all."""
         ec = result.error_class
         now = to_utc_str(self._now())
         if result.ok or ec is None or ec == "guardrail":
@@ -181,6 +170,5 @@ class BudgetGovernor:
         return "stop_all"
 
     def clear_stop_all(self, note: str = "cleared by the admin") -> None:
-        """You clear a stop after fixing its cause (the admin CLI)."""
         self.writer.append_state(KIND, "stop_all", {"active": False, "cleared_at": to_utc_str(self._now()),
                                                     "note": note[:200]})

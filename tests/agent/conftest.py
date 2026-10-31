@@ -1,6 +1,3 @@
-"""Fixtures for the agent tests: DailyRunner, gateway and backends on the real store, readers, write tools, context
-builder and composer (tests/kfixtures.py), with FakeModel sessions. No network, no credential."""
-
 from __future__ import annotations
 
 import os

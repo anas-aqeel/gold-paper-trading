@@ -1,11 +1,5 @@
-"""A scripted stand-in for the model, for tests: no credential, no network, no CLI (DEV rule 6). Owner: 'agent'.
-
-FakeModel is a ModelBackend that plays steps through the same gateway a real session uses. Like the CLI: the init event
-goes to spec.on_init (the startup check); a tool the session does not offer is answered 'No such tool' and counted by
-the backend; everything else passes the deny-by-default hook; 'Skill' reads the SKILL.md from the agent home; a gold
-tool goes to dispatch. The hook's continue_=False ends the session ('guardrail'); more steps than max_turns end it with
-'max_turns'. error_class ends it that way after the steps; 'crash' raises and 'hang' never returns.
-"""
+"""A scripted stand-in for the model (DEV rule 6): plays steps through the same gateway a real session uses, with the
+CLI's init event and 'No such tool' handling."""
 
 from __future__ import annotations
 
@@ -23,8 +17,7 @@ from goldpaper.types import SessionResult
 
 @dataclass(frozen=True, slots=True)
 class FakeStep:
-    """One scripted move: a bare gold tool name or any other tool name (to test the guardrail), what the 'model'
-    typed, an optional check on the answer (raises AssertionError), or an input built from earlier answers."""
+    """A gold tool or any other name (to test the guardrail), its input, an optional check of the answer."""
     tool: str
     tool_input: Mapping[str, Any] = field(default_factory=dict)
     expect: Callable[[dict], None] | None = None
@@ -32,7 +25,6 @@ class FakeStep:
 
 
 def default_init(spec: SessionSpec, session_id: str) -> dict:
-    """The init event a correctly configured session reports (claude_agent_sdk.SystemInitData)."""
     return {"type": "system", "subtype": "init", "uuid": f"init-{session_id}", "session_id": session_id,
             "apiKeySource": "none", "claude_code_version": PINNED_CLI_VERSION, "cwd": str(spec.agent_home),
             "tools": list(spec.allowed_tools),
@@ -42,8 +34,6 @@ def default_init(spec: SessionSpec, session_id: str) -> dict:
 
 
 class FakeModel:
-    """init: fields overriding the default init event; rate_limits: RateLimitInfo objects or dicts sent first;
-    resets_at: for a 'rate_limit' ending."""
 
     def __init__(self, steps: Sequence[FakeStep], *, error_class: str | None = None, resets_at: str | None = None,
                  init: Mapping[str, Any] | None = None, rate_limits: Sequence[Any] = ()):
@@ -93,7 +83,6 @@ class FakeModel:
 
     async def _step(self, n: int, step: FakeStep, spec: SessionSpec, dispatch: ToolDispatch, gateway: Gateway,
                     hook: Any, transcript: Transcript) -> tuple[dict, bool]:
-        """(the answer, whether the session ends)."""
         tool_input = dict(step.input_from(self.answers) if step.input_from else step.tool_input)
         wire, use_id = tool_id(step.tool) if step.tool in PREDICTOR_TOOLS else step.tool, f"toolu_fake_{n:03d}"
         transcript.add("AssistantMessage", {"content": [{"type": "tool_use", "id": use_id, "name": wire,

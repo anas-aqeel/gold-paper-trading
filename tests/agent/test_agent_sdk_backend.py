@@ -1,7 +1,3 @@
-"""The real backend (SdkBackend) driven by a scripted stand-in for claude_agent_sdk.query: the init event and the
-startup check, the hook and the in-process MCP server called the way the CLI calls them, rate-limit events, error
-classes, the guardrail stop and the transcript. No CLI process is started and no credential exists here."""
-
 from __future__ import annotations
 
 import asyncio

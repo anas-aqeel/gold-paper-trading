@@ -1,7 +1,3 @@
-"""The locked-down session: SDK options exactly as specified, the CLI flags they become, the child environment,
-every refusal rule, the deny-by-default hook, the startup check, agent_home and the pinned SDK (PHASE1 Session runner,
-Guardrails: Max plan via CLAUDE_CODE_OAUTH_TOKEN only, never an API key, never --bare, never resume)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,8 +30,6 @@ def spec(settings, tmp_path, agent):
 async def _noop_hook(i, t, c):
     return {}
 
-
-# ------------------------------------------------------------------ build_options
 
 def test_build_options_exactly_as_specified(spec, settings):
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
@@ -105,8 +99,6 @@ def test_policy_hash_is_stable_and_holds_no_secret(spec, agent):
     assert rn.policy_hash(spec) != rn.policy_hash(replace(spec, max_turns=31))
 
 
-# ------------------------------------------------------------------ the child environment
-
 def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, agent):
     parent = {"CLAUDE_CODE_OAUTH_TOKEN": agent.FAKE_TOKEN, SECRET_ENV["gmail_app_password"]: "gmail-secret",
               "GOLDPAPER_HEALTHCHECKS_URL": "hc-secret", "GOLDPAPER_MODEL": EXAMPLE_MODEL_ID,
@@ -139,8 +131,6 @@ def test_agent_env_reads_the_token_from_the_systemd_credential(settings, tmp_pat
     env = rn.agent_env(settings, {"CREDENTIALS_DIRECTORY": str(creds)}, config_dir=tmp_path / "cfg")
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == agent.FAKE_TOKEN and env["CREDENTIALS_DIRECTORY"] == ""
 
-
-# ------------------------------------------------------------------ refusal rules
 
 OK_ENV = {"CLAUDE_CODE_OAUTH_TOKEN": "oat-test-" + "y" * 20}
 
@@ -205,8 +195,6 @@ def test_preflight_refuses_another_sdk_or_cli_version(settings, monkeypatch):
     assert codes(problems) == [rn.P_VERSION, rn.P_VERSION]
 
 
-# ------------------------------------------------------------------ the deny-by-default hook
-
 def run_hook(hook, name, tool_input=None):
     return asyncio.run(hook({"hook_event_name": "PreToolUse", "tool_name": name, "tool_input": tool_input or {},
                              "tool_use_id": "t", "session_id": "s", "transcript_path": "", "cwd": "/"}, "t",
@@ -245,8 +233,6 @@ def test_hook_denies_everything_else(name, tool_input):
     assert "continue_" not in out
 
 
-# ------------------------------------------------------------------ the startup check
-
 def test_startup_check_accepts_the_expected_session(spec):
     assert rn.startup_check(default_init(spec, "s1"), spec, expected_cli_version=rn.PINNED_CLI_VERSION) == []
 
@@ -276,8 +262,6 @@ def test_startup_check_ignores_extra_skills_but_records_them(spec):
     assert rn.startup_check(init, spec, expected_cli_version=rn.PINNED_CLI_VERSION) == []
 
 
-# ------------------------------------------------------------------ error classes
-
 @pytest.mark.parametrize("kw,cls", [
     ({"subtype": "success", "is_error": False}, None),
     ({"subtype": "error_max_turns", "is_error": True}, "max_turns"),
@@ -303,8 +287,6 @@ def test_classify_assistant_error():
     assert rn.classify_assistant_error("invalid_request") == "unknown"
     assert rn.classify_assistant_error(None) is None
 
-
-# ------------------------------------------------------------------ provider switches, tool search
 
 def _pinned_cli_env_names() -> set[str]:
     """Provider, key and base-URL variable names found in the bundled (pinned) Claude Code binary."""
@@ -346,8 +328,6 @@ def test_tool_search_is_off_and_checked(spec):
     problems = rn.startup_check(default_init(bad, "s1"), bad, expected_cli_version=rn.PINNED_CLI_VERSION)
     assert [p.field for p in problems] == [rn.TOOL_SEARCH_ENV]
 
-
-# ------------------------------------------------------------------ agent_home and the pinned SDK
 
 def test_agent_sdk_names_exist_in_pinned_package():
     """The names the runner and gateway rely on, checked in the installed claude-agent-sdk (0.2.176)."""

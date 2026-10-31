@@ -1,10 +1,3 @@
-"""The whole Phase 1 cycle on the real parts, from recorded fixtures to the outbox (PHASE1 'The flow' 1–14). Owner:
-integrator. Only the network (tests/fixtures through fake_transport), your tools' network calls (their 27 Oct 2026
-samples, re-timed) and the model (FakeModel) are replaced. Also a no-decision (data) day and a day with every news feed
-down. Re-timing moves every UTC timestamp in a copy of a sample by the same amount, so the reading taken at 22:50 PKT
-arrives at 17:55 PKT or on another day; feeds are served as they stood at the fetch time.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -67,8 +60,6 @@ INJECTED_TITLE = "(Illustrative) Analysts weigh gold outlook"          # the fix
 _ISO = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$")
 
 
-# ------------------------------------------------------------------ re-timing recorded outputs
-
 def retime(obj: Any, delta: timedelta) -> Any:
     """A copy of a recorded JSON output with every UTC 'Z' timestamp moved by delta (fractions kept)."""
     if isinstance(obj, dict):
@@ -114,8 +105,6 @@ def live_rate_output(sample: dict, read_at: str, *, tt_sell: str | None = None, 
         raw["errors"] = [{"source": "local_pkr", "code": "HTTP_ERROR", "message": "Service Unavailable"}]
     return raw
 
-
-# ------------------------------------------------------------------ feeds as they stood at a moment
 
 def _rss_at(body: bytes, at: datetime) -> bytes:
     text = body.decode("utf-8")
@@ -256,8 +245,6 @@ def cycle(settings, registries, calendar, fake_transport, fixtures_dir, sample_l
     c.conn.close()
 
 
-# ------------------------------------------------------------------ what the fake model writes
-
 def must(pred: Callable[[dict], bool]) -> Callable[[dict], None]:
     def check(answer: dict) -> None:
         assert pred(answer), json.dumps(answer, default=str)[:2000]
@@ -308,8 +295,6 @@ def day_one_inputs(c: Cycle) -> None:
     c.prices(D1_PRICES)
     c.gold_api(D1_GOLD_API)
 
-
-# ------------------------------------------------------------------ 1. the full cycle
 
 def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     c = cycle
@@ -453,8 +438,6 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     assert "BUY came true 1 of 1" in wed and "too few to judge" in wed and "Paper test, not advice." in wed
 
 
-# ------------------------------------------------------------------ 2. a no-decision (data) day
-
 def test_no_decision_data_day(cycle):
     c = cycle
     # Mon 26 Oct: a good reading at 17:55 PKT.
@@ -483,8 +466,6 @@ def test_no_decision_data_day(cycle):
     # a run that never showed its brief doesn't use up news: the next run still starts from the last 24 h
     assert c.store.last_shown_cutoff("2026-10-28T13:00:00Z") is None
 
-
-# ------------------------------------------------------------------ 3. a day with every news feed down
 
 def test_all_news_feeds_down_day_then_partial_news(cycle):
     c = cycle

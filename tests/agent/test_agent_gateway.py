@@ -1,6 +1,3 @@
-"""The gateway on the real readers and write tools: exactly the predictor's tools, one input check, the run log of every
-call, the blind-then-reveal step, refusals and failures as plain answers, and the in-process SDK server."""
-
 from __future__ import annotations
 
 import asyncio

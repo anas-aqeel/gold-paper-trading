@@ -1,15 +1,5 @@
-"""The gateway: the in-process MCP server 'gold' serving the predictor's tools (PHASE1 Readers, Guardrails). Owner:
-'agent'.
-
-Both backends call Gateway.dispatch, so tests of the fake model run exactly the code a real session runs. dispatch
-checks the tool is on the list and its input against the tool's schema (the one validation), counts refused writes
-(two resends, then 'no decision (agent)'), calls the reader or write tool, logs a 'tool_call' event, and after an
-accepted blind view returns the stage-2 reveal in the same answer, so the session never has to be resumed. Refusals
-and internal failures are plain answers, never exceptions, so no internal detail reaches the model.
-SDK facts (0.2.176): ``tool(name, description, input_schema, annotations)`` decorates an async handler returning
-{'content': [...], 'is_error'}; ``create_sdk_mcp_server`` gives the config for mcp_servers={'gold': ...}; the model sees
-'mcp__gold__<name>'; ``ToolAnnotations(maxResultSizeChars=N)`` keeps answers up to N characters inline.
-"""
+"""The in-process MCP server 'gold': both backends call Gateway.dispatch (tool on the list, input checked against its
+schema once, refusals counted, reads gated); a fake-model test runs exactly the code a session runs."""
 
 from __future__ import annotations
 
@@ -28,8 +18,7 @@ from goldpaper.records.write_tools import WriteTools
 from goldpaper.types import Brief, Problem, Receipt, RunState
 
 SERVER_NAME = "gold"
-MAX_RESULT_CHARS = 100_000
-"""Every answer stays inline: the predictor has no Read tool to open a saved one."""
+MAX_RESULT_CHARS = 100_000   # every answer stays inline: the predictor has no Read tool
 UNKNOWN_TOOL, INVALID_INPUT, INTERNAL_FAILURE = "UNKNOWN_VALUE", "LLM_OUTPUT_INVALID", "SOURCE_FAILED"
 _ID_OR_HASH = re.compile(r"^(?:[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}|sha256:[0-9a-f]{64}|\d{4}-\d{2}-\d{2}T[\d:]+Z?)$")
 _QUOTED_FIELDS = ("title", "statement", "excerpt", "text", "wording")
@@ -43,7 +32,6 @@ def tool_id(name: str) -> str:
 
 
 def allowed_tool_ids() -> tuple[str, ...]:
-    """Every tool id the predictor may call: the gold tools plus 'Skill' (its SKILL.md files)."""
     return tuple(tool_id(n) for n in PREDICTOR_TOOLS) + ("Skill",)
 
 
@@ -52,12 +40,10 @@ def bare_name(name: str) -> str:
 
 
 def is_refusal(answer: Mapping[str, Any]) -> bool:
-    """Problems only; a Digest may carry warnings in 'problems' next to its content, which is an answer."""
     return bool(answer.get("problems")) and set(answer) <= {"problems"}
 
 
 def answer_code(answer: Mapping[str, Any]) -> str:
-    """'ok', the code of a refusal, or the first error code of a rejected Receipt (for the run log)."""
     receipt = answer.get("receipt") or answer
     if receipt.get("contract") == "receipt":
         return "ok" if receipt["status"] == "accepted" else str(receipt["errors"][0]["code"])
@@ -65,7 +51,7 @@ def answer_code(answer: Mapping[str, Any]) -> str:
 
 
 def tool_result(answer: Mapping[str, Any]) -> dict:
-    """The SDK tool result: the answer as JSON text; a stage-2 reveal as a second, plain-text block."""
+    """The answer as JSON text; a stage-2 reveal as a second, plain-text block."""
     head = {k: v for k, v in answer.items() if k != "stage2"}
     content = [{"type": "text", "text": json.dumps(head, ensure_ascii=False, default=str)}]
     if isinstance(answer.get("stage2"), str):
@@ -79,7 +65,6 @@ def _problem(code: str, message: str, field: str | None = None) -> dict:
 
 
 class Gateway:
-    """One per run. reveal: the runner's stage-2 builder, called once after the accepted blind view."""
 
     def __init__(self, *, state: RunState, readers: Readers, write_tools: WriteTools, runlog: RunLog,
                  tool_specs: Sequence[ToolSpec], reveal: Callable[[RunState], Brief], rules: Rules = RULES):
@@ -103,7 +88,7 @@ class Gateway:
         return max(0, self.rules.write_resends + 1 - max(self.state.rejected_writes.get(tool, 0), 1))
 
     def dispatch(self, name: str, tool_input: Mapping[str, Any]) -> dict:
-        """Run one tool call by bare name. A lock keeps one run's state on one call at a time."""
+        """Run one tool call by bare name; a lock keeps one run's state on one call at a time."""
         with self._lock:
             return self._dispatch(name, tool_input)
 
@@ -167,7 +152,6 @@ class Gateway:
         return answer
 
     def _done(self, name: str, tool_input: Any, answer: dict, *, log: bool = True) -> dict:
-        """Record the call and log one 'tool_call' event (records.runlog conventions)."""
         code = answer_code(answer)
         self.calls.append({"tool": name, "input": tool_input, "answer_code": code, "answer": answer})
         if not log:
@@ -188,7 +172,6 @@ class Gateway:
         return answer
 
     def _after_blind(self, receipt: dict) -> dict:
-        """The blind view is stored: log blind_view (once per run), then build, log and return the stage-2 reveal."""
         self._log("blind_view", data={"receipt_id": receipt["receipt_id"], "report_id": receipt["record_id"]},
                   refs=[receipt["receipt_id"], receipt["record_id"]])
         try:
@@ -206,7 +189,7 @@ class Gateway:
         return {"receipt": receipt, "stage2": brief.text}
 
     def record_block(self, tool_name: str, reason: str | None = None) -> int:
-        """Count one blocked tool attempt (3 in one run end the session), log a 'refusal'; returns the run's total."""
+        """Count one blocked tool attempt and log a refusal; returns the run's total."""
         self.state.blocked_tools += 1
         self._log("refusal", actor="guardrail", data={"tool": str(tool_name)[:120], "blocked_total":
                                                       self.state.blocked_tools,
@@ -220,7 +203,6 @@ class Gateway:
             self.failures += 1
 
     def _collect_quoted(self, answer: Any, marker: str | None = None) -> None:
-        """Remember each quoted news string with an id marker, so the archive keeps quoted news only as ids (Q6)."""
         if isinstance(answer, Mapping):
             ident = next((answer[k] for k in _ID_FIELDS if isinstance(answer.get(k), str)), None)
             if ident:
@@ -239,8 +221,7 @@ class Gateway:
         return dict(self._quoted)
 
     def sdk_server(self) -> Any:
-        """The SDK server config: one @tool per predictor tool, its handler calling dispatch() inline on the event
-        loop's thread (each call is milliseconds of local SQLite)."""
+        """One @tool per predictor tool, each calling dispatch() inline."""
         from claude_agent_sdk import ToolAnnotations, create_sdk_mcp_server, tool
 
         def handler(name: str) -> Callable[[dict], Any]:
