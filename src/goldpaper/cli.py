@@ -104,7 +104,7 @@ def _calendar(settings: Settings):
 
 
 def _store(settings: Settings):
-    """A read-only StoreReader over the live store (or the replay store when settings.mode is not 'live')."""
+    """A read-only SqliteStoreReader over the live store (or the replay store when settings.mode is not 'live')."""
     from goldpaper.data.db import SqliteStoreReader, connect_ro
     path = settings.db_path if settings.mode == "live" else settings.replay_db_path
     return SqliteStoreReader(connect_ro(path))
@@ -146,10 +146,9 @@ def _collect_context(settings: Settings, clock, store, writer):
     from goldpaper.data.collectors.base import CollectContext
     from goldpaper.data.http import HostThrottle
     from goldpaper.data.robots import RobotsGuard
-    from goldpaper.data.writer import ReadWriteStore
     reg, transport = _registries(settings), _transport()
-    robots = RobotsGuard(settings=settings, registries=reg, transport=transport, clock=clock,
-                         store=ReadWriteStore(store, writer))
+    robots = RobotsGuard(settings=settings, registries=reg, transport=transport, clock=clock, store=store,
+                         writer=writer)
     return CollectContext(settings=settings, registries=reg, calendar=_calendar(settings), clock=clock,
                           transport=transport, robots=robots, store=store,
                           # state_dir: the per-host spacing (GDELT 5 s) holds across the separately started collectors

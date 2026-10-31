@@ -28,7 +28,7 @@ import math
 from decimal import Decimal
 
 from goldpaper.config import Rules
-from goldpaper.data.db import StoreReader
+from goldpaper.data.db import SqliteStoreReader
 from goldpaper.knowledge.gate import observation_gate, readable
 from goldpaper.timeutil import MarketCalendar, karachi_date
 from goldpaper.types import Cutoff, Observation
@@ -38,7 +38,7 @@ TT_SERIES = "gold.pk.rwp.tt_bar.tola_24k"
 MAX_TERMS = 10_000
 
 
-def _readable_rows(store: StoreReader, cutoff: Cutoff, side: str) -> list[Observation]:
+def _readable_rows(store: SqliteStoreReader, cutoff: Cutoff, side: str) -> list[Observation]:
     """TT-bar rows of one side observed by the cutoff that pass the time gate (a backfill study may read rows stored
     later whose available_at is by the cutoff, so stored_by is left open for it and the gate decides)."""
     run = cutoff.gate_run()
@@ -47,7 +47,7 @@ def _readable_rows(store: StoreReader, cutoff: Cutoff, side: str) -> list[Observ
     return [o for o in rows if readable(observation_gate(o), run)]
 
 
-def daily_closes(store: StoreReader, cutoff: Cutoff, calendar: MarketCalendar, side: str) -> list[tuple[str, Decimal]]:
+def daily_closes(store: SqliteStoreReader, cutoff: Cutoff, calendar: MarketCalendar, side: str) -> list[tuple[str, Decimal]]:
     """One TT-bar value per session (the last reading in counter hours), sessions up to the cutoff, readable at it.
     Suspect rows are left out (they are flagged wrong numbers). Oldest first, as (YYYY-MM-DD, value)."""
     last: dict[str, Observation] = {}
@@ -95,7 +95,7 @@ def barrier_probability(start: Decimal, target: Decimal, stop: Decimal, sigma: f
     return min(1.0, max(0.0, p))
 
 
-def buy_baseline(entry: Decimal, target: Decimal, stop: Decimal, *, store: StoreReader, cutoff: Cutoff,
+def buy_baseline(entry: Decimal, target: Decimal, stop: Decimal, *, store: SqliteStoreReader, cutoff: Cutoff,
                  calendar: MarketCalendar, rules: Rules) -> float | None:
     """P(target before stop within rules.call_horizon_sessions) for a driftless random walk in log price with the
     stored per-session volatility (closed form for the two-barrier problem, truncated at the horizon by a fixed
@@ -112,7 +112,7 @@ def buy_baseline(entry: Decimal, target: Decimal, stop: Decimal, *, store: Store
     return round(barrier_probability(start, Decimal(target), Decimal(stop), sigma, rules.call_horizon_sessions), 4)
 
 
-def avoid_baseline(*, store: StoreReader, cutoff: Cutoff, calendar: MarketCalendar, rules: Rules) -> float | None:
+def avoid_baseline(*, store: SqliteStoreReader, cutoff: Cutoff, calendar: MarketCalendar, rules: Rules) -> float | None:
     """The share of stored 12-session round trips (buy at TT-bar sell + packing, sell at TT-bar buy 12 sessions later)
     that netted ≤ 0. None when fewer than rules.baseline_min_sessions sessions are stored, or no round trip is
     complete yet."""

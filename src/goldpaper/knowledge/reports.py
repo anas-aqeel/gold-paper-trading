@@ -1,8 +1,8 @@
 """The Phase 1 tool producers: prices, news and memory, each returning a stored Report (report@1.1). Owner: 'knowledge'.
 
-SCHEMA §1: phase 1's news and prices are tools reading the store; their Reports have no view, no judgement, the
-source's own words quoted, and honest statuses ('failed' is never 'nothing found'). ARCHITECTURE §5: adapters turn your
-tools' raw output into Reports; raw_ref points to the stored original; your tools' warning codes pass through.
+Phase 1's news and prices are tools reading the store; their Reports have no view, no judgement, the source's own
+words quoted, and honest statuses ('failed' is never 'nothing found'). Adapters turn your tools' raw output into
+Reports; raw_ref points to the stored original; your tools' warning codes pass through.
 Examples to match: contracts/examples/p1-prices.report.json, p1-news.report.json, p1-news-failed.report.json,
 p1-memory.report.json. Every Report is validated (goldpaper.contracts.validate) and stored through the writer before
 its Digest is returned; its stored_at is set by the writer.
@@ -36,7 +36,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from goldpaper.config import RULES, Rules
 from goldpaper.contracts import Registries, assert_valid, content_hash, dec_str, problem
-from goldpaper.data.db import StoreReader, read_article
+from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.ids import new_id
 from goldpaper.knowledge.gate import news_gate, observation_gate, readable, record_gate
 from goldpaper.knowledge.registries import covers
@@ -137,7 +137,7 @@ def price_series(registries: Registries) -> list[tuple[str, str]]:
     return out
 
 
-def readable_latest(store: StoreReader, state: RunState, name: str, side: str) -> Observation | None:
+def readable_latest(store: SqliteStoreReader, state: RunState, name: str, side: str) -> Observation | None:
     """The latest row of (name, side) readable at the run's cutoff (stored by it, and through the gate). A backfill
     study may read rows stored later whose available_at is by the cutoff, so it looks at every row observed by then."""
     c = state.cutoff
@@ -177,7 +177,7 @@ def price_quote(obs: Observation, *, at: str, calendar: MarketCalendar, rules: R
     return replace(q, status=status, flags=tuple(flags))
 
 
-def readable_quotes(state: RunState, store: StoreReader, *, registries: Registries, calendar: MarketCalendar,
+def readable_quotes(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
                     rules: Rules) -> list[tuple[str, str, Observation | None, PriceQuote | None]]:
     """(name, side, row, quote) for every price series, in price_series order; row and quote None when nothing is
     readable at the cutoff."""
@@ -305,7 +305,7 @@ def _p(code: str, message: str, *, field: str | None = None, source: str | None 
 
 # ------------------------------------------------------------------ prices
 
-def prices_report(state: RunState, store: StoreReader, *, registries: Registries, calendar: MarketCalendar,
+def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
                   clock: Clock, request: Mapping[str, Any], rules: Rules = RULES) -> PendingRecord:
     """The prices tool's Report at the run's cutoff (every metric on the prices card, latest per side, readable at the
     cutoff), as a PendingRecord ready for the writer. Missing series → partial with the gap named; nothing at all →
@@ -362,7 +362,7 @@ def prices_report(state: RunState, store: StoreReader, *, registries: Registries
 
 # ------------------------------------------------------------------ news
 
-def news_coverage(store: StoreReader, registries: Registries, as_of: str
+def news_coverage(store: SqliteStoreReader, registries: Registries, as_of: str
                   ) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
     """Which news sources worked at their last fetch stored by the cutoff: (sources_ok, sources_failed [{source,
     error}], partly_failed [(source_id, message)]). A source fails when every one of its active news feeds' last fetch
@@ -392,7 +392,7 @@ def news_coverage(store: StoreReader, registries: Registries, as_of: str
     return ok, failed, partly
 
 
-def default_news_since(store: StoreReader, as_of: str, rules: Rules) -> str:
+def default_news_since(store: SqliteStoreReader, as_of: str, rules: Rules) -> str:
     """'New' means first stored after the cutoff of the last run whose brief was shown; the first run gets the last
     24 h (PHASE1 News collector). A failed or skipped run doesn't use up news."""
     last = store.last_shown_cutoff(as_of)
@@ -401,7 +401,7 @@ def default_news_since(store: StoreReader, as_of: str, rules: Rules) -> str:
     return to_utc_str(parse_utc(as_of) - timedelta(hours=rules.first_run_news_hours))
 
 
-def readable_news(store: StoreReader, state: RunState, *, since: str | None, categories: Sequence[str] | None,
+def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | None, categories: Sequence[str] | None,
                   query: str | None = None, limit: int = 200) -> list[NewsItem]:
     """News items readable at the cutoff, tagged (untagged items are stored but left out): by default the latest
     version of every item first stored after `since`; with a query, older stored items matching it."""
@@ -439,7 +439,7 @@ def _category(registries: Registries, codes: Sequence[str]) -> tuple[str, list[s
     return (valid[0] if valid else "other"), valid[1:6]
 
 
-def news_report(state: RunState, store: StoreReader, *, registries: Registries, clock: Clock,
+def news_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
                 request: Mapping[str, Any], rules: Rules = RULES,
                 article_text: ArticleText | None = None) -> PendingRecord:
     """The news tool's Report: findings of type event with the source's own words (assigned_by 'rules'), categories
@@ -522,7 +522,7 @@ def news_report(state: RunState, store: StoreReader, *, registries: Registries, 
 
 # ------------------------------------------------------------------ memory
 
-def resolved_calls(store: StoreReader, state: RunState) -> list[tuple[StoredRecord, StoredRecord]]:
+def resolved_calls(store: SqliteStoreReader, state: RunState) -> list[tuple[StoredRecord, StoredRecord]]:
     """(prediction, its latest call outcome) for every past call with a call outcome readable at the cutoff, newest
     outcome first. Calls of this run's own cycle are left out."""
     c = state.cutoff
@@ -594,7 +594,7 @@ def fixed_deadline(body: Mapping[str, Any], calendar: MarketCalendar) -> str:
     return calendar.session_deadline(body["as_of"], n)
 
 
-def memory_report(state: RunState, store: StoreReader, *, registries: Registries, clock: Clock,
+def memory_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
                   request: Mapping[str, Any], rules: Rules = RULES) -> PendingRecord:
     """The memory tool's Report (version 1.1.0): resolved past calls with their outcomes readable at the cutoff, up to
     10, as findings of type record; status empty until the first outcome exists. Past calls are labelled

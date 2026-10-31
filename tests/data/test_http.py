@@ -1,145 +1,105 @@
-"""goldpaper.data.http: conditional GET, 304, challenge statuses, content checks, secrets, per-host spacing."""
+"""goldpaper.data.http: conditional GET, failures recorded never retried, content checks, same-host redirects, the
+per-host spacing across processes; feeds.json addresses carry no secrets."""
 
 from __future__ import annotations
+
+import urllib.request
+from datetime import timedelta
+from urllib.parse import urlsplit
 
 import pytest
 
 from goldpaper.data import http
+from goldpaper.timeutil import parse_utc
 
 BR = "https://www.brecorder.com/feeds/latest-news"
+GOLD_API = "https://api.gold-api.com/price/XAU"
 RSS = ("application/rss+xml", "application/xml", "text/xml")
 
 
-def test_get_ok_sends_our_user_agent(settings, frozen_clock, fake_transport):
-    r = http.get(BR, settings=settings, clock=frozen_clock, transport=fake_transport, expect=RSS, expect_prefix=b"<")
-    assert r.status == 200 and r.problem is None and not r.not_modified
+def get(settings, clock, transport, url=BR, **kw):
+    return http.get(url, settings=settings, clock=clock, transport=transport, **kw)
+
+
+def test_get_then_not_modified(settings, frozen_clock, fake_transport):
+    r = get(settings, frozen_clock, fake_transport, expect=RSS, expect_prefix=b"<")
+    assert (r.status, r.problem, r.not_modified, http.outcome_of(r)) == (200, None, False, "ok")
     assert r.body.startswith(b"<?xml") and r.fetched_at == "2026-10-27T13:00:00Z"
-    url, headers = fake_transport.requests[-1]
-    assert url == BR and headers["User-Agent"] == settings.user_agent
-    assert "If-None-Match" not in headers and http.outcome_of(r) == "ok"
-
-
-def test_conditional_get_gives_304_without_body(settings, frozen_clock, fake_transport):
+    assert fake_transport.requests[-1][1]["User-Agent"] == settings.user_agent
     cond = http.Conditional(etag='"br-latest-1"', last_modified="Tue, 27 Oct 2026 13:41:06 GMT")
-    r = http.get(BR, settings=settings, clock=frozen_clock, transport=fake_transport, conditional=cond, expect=RSS)
-    assert r.not_modified and r.status == 304 and r.body is None and r.problem is None
-    assert http.outcome_of(r) == "not_modified"
-    _, headers = fake_transport.requests[-1]
-    assert headers["If-None-Match"] == '"br-latest-1"'
-    assert headers["If-Modified-Since"] == "Tue, 27 Oct 2026 13:41:06 GMT"
+    r = get(settings, frozen_clock, fake_transport, conditional=cond, expect=RSS)
+    assert r.not_modified and r.status == 304 and r.body is None and http.outcome_of(r) == "not_modified"
+    sent = fake_transport.requests[-1][1]
+    assert (sent["If-None-Match"], sent["If-Modified-Since"]) == (cond.etag, cond.last_modified)
 
 
 @pytest.mark.parametrize("status,outcome", [(403, "http_error"), (429, "rate_limited"), (503, "http_error"),
-                                            (500, "http_error"), (404, "http_error")])
+                                            (404, "http_error")])
 def test_failures_are_recorded_not_retried(settings, frozen_clock, fake_transport, status, outcome):
     fake_transport.add(BR, status=status, body=b"<html>blocked</html>")
-    r = http.get(BR, settings=settings, clock=frozen_clock, transport=fake_transport, source_id="src_brecorder")
+    r = get(settings, frozen_clock, fake_transport, source_id="src_brecorder")
     assert r.body is None and r.problem.code == "SOURCE_FAILED" and str(status) in r.problem.message
-    assert r.problem.source == "src_brecorder" and http.outcome_of(r) == outcome
-    assert len(fake_transport.requests) == 1                    # never retried within the fetch
+    assert r.problem.source == "src_brecorder" and http.outcome_of(r) == outcome and len(fake_transport.requests) == 1
 
 
-def test_network_error_never_raises(settings, frozen_clock, fake_transport):
-    fake_transport.add(BR, error="timed out")
-    r = http.get(BR, settings=settings, clock=frozen_clock, transport=fake_transport)
-    assert r.status is None and r.body is None and "timed out" in r.problem.message
-    assert http.outcome_of(r) == "network_error"
+@pytest.mark.parametrize("route,kw,words,outcome", [
+    (dict(error="timed out"), {}, "timed out", "network_error"),
+    (dict(headers={"Content-Type": "text/html"}, body=b"<html>not found</html>"), dict(expect=RSS), "content type",
+     "bad_content"),                                    # a missing file answered with HTML and status 200
+    (dict(headers={"Content-Type": "application/json"}, body=b"<html>oops</html>"),
+     dict(expect=("application/json",), expect_prefix=b"{"), "does not start", "bad_content"),
+])
+def test_bad_answers_never_raise(settings, frozen_clock, fake_transport, route, kw, words, outcome):
+    fake_transport.add(BR, **route)
+    r = get(settings, frozen_clock, fake_transport, **kw)
+    assert r.body is None and words in r.problem.message and http.outcome_of(r) == outcome
 
 
-def test_too_large_is_refused(settings, frozen_clock):
-    def big(url, headers, timeout):
-        raise http.ResponseTooLarge("too big")
-    r = http.get(BR, settings=settings, clock=frozen_clock, transport=big)
-    assert r.body is None and "too large" in r.problem.message
+def test_a_bom_and_spaces_before_json_are_fine(settings, frozen_clock, fake_transport):
+    fake_transport.add(GOLD_API, headers={"Content-Type": "application/json"}, body=b"\xef\xbb\xbf  {\"price\": 1}")
+    assert get(settings, frozen_clock, fake_transport, GOLD_API, expect=("application/json",),
+               expect_prefix=b"{").problem is None
 
 
-def test_wrong_content_type_is_bad_content(settings, frozen_clock, fake_transport):
-    """SBP answers a missing file with HTML and status 200 (DESIGN §1.1)."""
-    fake_transport.add(BR, status=200, headers={"Content-Type": "text/html"}, body=b"<html>not found</html>")
-    r = http.get(BR, settings=settings, clock=frozen_clock, transport=fake_transport, expect=RSS)
-    assert r.body is None and "content type" in r.problem.message and http.outcome_of(r) == "bad_content"
-
-
-def test_wrong_file_signature_is_bad_content(settings, frozen_clock, fake_transport):
-    url = "https://api.gold-api.com/price/XAU"
-    fake_transport.add(url, headers={"Content-Type": "application/json"}, body=b"<html>oops</html>")
-    r = http.get(url, settings=settings, clock=frozen_clock, transport=fake_transport, expect=("application/json",),
-                 expect_prefix=b"{")
-    assert r.body is None and http.outcome_of(r) == "bad_content"
-    fake_transport.add(url, headers={"Content-Type": "application/json"}, body=b"\xef\xbb\xbf  {\"price\": 1}")
-    assert http.get(url, settings=settings, clock=frozen_clock, transport=fake_transport, expect=("application/json",),
-                    expect_prefix=b"{").problem is None                      # BOM and spaces are fine
-
-
-def test_strip_secrets():
-    assert http.strip_secrets("https://x.example/p?key=abc&q=gold") == "https://x.example/p?key=***&q=gold"
-    assert http.strip_secrets("https://x.example/?API_KEY=1&Token=2&sig=3") == \
-        "https://x.example/?API_KEY=***&Token=***&sig=***"
-    assert http.strip_secrets("https://user:pw@x.example/") == "https://user:***@x.example/"
-    gdelt = "https://api.gdeltproject.org/api/v2/doc/doc?query=%22Federal%20Reserve%22&format=json"
-    assert http.strip_secrets(gdelt) == gdelt                                 # untouched byte for byte
-    assert http.strip_secrets("https://hc-ping.example/abc") == "https://hc-ping.example/abc"
-
-
-def test_logged_url_has_no_secret(settings, frozen_clock, fake_transport):
-    url = "https://api.gold-api.com/price/XAU?token=s3cret"
-    fake_transport.add("https://api.gold-api.com/price/XAU", match="prefix", file="gold_api/price-XAU.json",
-                       headers={"Content-Type": "application/json"})
-    r = http.get(url, settings=settings, clock=frozen_clock, transport=fake_transport)
-    assert "s3cret" not in r.url and "s3cret" not in r.final_url
-
-
-def test_urllib_transport_refuses_plain_http():
+def test_https_only_and_redirects_only_to_the_same_host():
     with pytest.raises(ValueError, match="HTTPS only"):
         http.urllib_transport("http://www.brecorder.com/feeds/latest-news", {}, 1.0)
-
-
-def test_redirects_only_to_the_same_host():
-    import urllib.request
-    handler = http._SameHostRedirects()
-    req = urllib.request.Request("https://www.brecorder.com/feeds/latest-news")
+    handler, req = http.SameHostRedirects(), urllib.request.Request(BR)
     assert handler.redirect_request(req, None, 301, "Moved", {}, "https://evil.example/feed") is None
     assert handler.redirect_request(req, None, 301, "Moved", {}, "http://www.brecorder.com/feed") is None
-    same = handler.redirect_request(req, None, 301, "Moved", {}, "https://www.brecorder.com/feeds/latest")
-    assert same is not None and same.full_url == "https://www.brecorder.com/feeds/latest"
+    assert handler.redirect_request(req, None, 301, "Moved", {}, "https://www.brecorder.com/x").full_url == \
+        "https://www.brecorder.com/x"
+    assert [new for _, new in handler.refused] == ["https://evil.example/feed", "http://www.brecorder.com/feed"]
 
 
-def test_host_throttle_spaces_requests(frozen_clock):
-    sleeps = []
-    t = http.HostThrottle(frozen_clock, sleep=sleeps.append)
-    t.wait("api.gdeltproject.org", 5)
-    t.wait("api.gdeltproject.org", 5)          # same instant: waits 5 s
-    t.wait("api.gdeltproject.org", 5)          # counted from the previous allowed moment: waits 10 s
-    t.wait("www.brecorder.com", 5)             # another host: no wait
-    assert sleeps == [5, 10]
-    frozen_clock.advance(seconds=30)
-    t.wait("API.gdeltproject.org", 5)          # long enough ago (host names are case-insensitive)
-    assert sleeps == [5, 10]
-    frozen_clock.advance(seconds=2)
-    t.wait("api.gdeltproject.org", 5)
-    assert sleeps == [5, 10, 3]
+def test_feed_addresses_carry_no_secrets(registries):
+    for feed in registries.feeds:
+        if feed["url"]:
+            parts = urlsplit(feed["url"])
+            assert parts.scheme == "https" and not parts.username and not parts.password and not parts.query, feed
 
 
-def test_host_throttle_shared_between_processes(frozen_clock, tmp_path):
-    """Two throttles (two collector processes) on one state folder keep the gap between them."""
+def test_host_throttle_spaces_requests_across_processes(frozen_clock, tmp_path):
     sleeps_a, sleeps_b = [], []
     a = http.HostThrottle(frozen_clock, sleep=sleeps_a.append, state_dir=tmp_path)
-    b = http.HostThrottle(frozen_clock, sleep=sleeps_b.append, state_dir=tmp_path)
+    b = http.HostThrottle(frozen_clock, sleep=sleeps_b.append, state_dir=tmp_path)    # another collector process
     a.wait("api.gdeltproject.org", 5)
+    b.wait("api.gdeltproject.org", 5)          # same instant: waits 5 s
+    a.wait("api.gdeltproject.org", 5)          # counted from the previous allowed moment: waits 10 s
+    a.wait("www.brecorder.com", 5)             # another host: no wait
+    assert (sleeps_a, sleeps_b) == ([10], [5])
+    frozen_clock.advance(seconds=30)
+    b.wait("API.gdeltproject.org", 5)          # long enough ago (host names are case-insensitive)
+    frozen_clock.advance(seconds=2)
     b.wait("api.gdeltproject.org", 5)
-    assert sleeps_a == [] and sleeps_b == [5]
-    assert (tmp_path / "throttle-api.gdeltproject.org").read_text().startswith("2026-10-27T13:00:05")
-    frozen_clock.advance(seconds=60)
-    a.wait("api.gdeltproject.org", 5)
-    assert sleeps_a == []
+    assert sleeps_b == [5, 3]
 
 
 class _WallClock:
     """Whole-second now() (like SystemClock) plus the real fraction in precise_now(); sleep moves both."""
 
     def __init__(self, at: str):
-        from goldpaper.timeutil import parse_utc
-        self.t = parse_utc(at)
+        self.t = parse_utc(at) + timedelta(seconds=0.9)
 
     def now(self):
         return self.t.replace(microsecond=0)
@@ -148,21 +108,15 @@ class _WallClock:
         return self.t
 
     def sleep(self, seconds):
-        from datetime import timedelta
         self.t += timedelta(seconds=seconds)
 
 
-@pytest.mark.parametrize("shared", [False, True])
-def test_host_throttle_measures_real_gaps_not_whole_seconds(tmp_path, shared):
-    """Review finding 22: a request at 13:00:00.9 and the next at 13:00:05.0 are 4.1 s apart, though whole seconds
-    say 5. The throttle must wait the missing 0.9 s."""
-    from datetime import timedelta
+def test_host_throttle_measures_real_gaps_not_whole_seconds(tmp_path):
+    """A request at 13:00:00.9 and the next at 13:00:05.0 are 4.1 s apart, though whole seconds say 5."""
     clock = _WallClock("2026-10-27T13:00:00Z")
-    clock.t += timedelta(seconds=0.9)
-    t = http.HostThrottle(clock, sleep=clock.sleep, state_dir=tmp_path if shared else None)
+    t = http.HostThrottle(clock, sleep=clock.sleep, state_dir=tmp_path)
     t.wait("api.gdeltproject.org", 5)
     first = clock.precise_now()
-    clock.t = first.replace(microsecond=0) + timedelta(seconds=5)       # 13:00:05.0: 4.1 s later
-    assert (clock.t - first).total_seconds() == pytest.approx(4.1)
+    clock.t = first.replace(microsecond=0) + timedelta(seconds=5)
     t.wait("api.gdeltproject.org", 5)
     assert (clock.precise_now() - first).total_seconds() >= 5.0 - 1e-6

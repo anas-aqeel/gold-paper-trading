@@ -30,7 +30,7 @@ from pathlib import Path
 
 from goldpaper.config import Rules, Settings
 from goldpaper.contracts import Registries, bytes_hash, registries as default_registries
-from goldpaper.data.db import StoreReader
+from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import CLOCK_OFFSET_MAX_AGE
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.gate import gateway, readable, record_gate
@@ -74,7 +74,7 @@ _MARKER_WORDS = re.compile(r"(?i)\b(?:end\s+)?quoted\s+news\b")
 
 
 def fence_nonce(run_id: str) -> str:
-    """A per-run code for the quote fence (review finding 14): an article written before the run can't know it, so it
+    """A per-run code for the quote fence: an article written before the run can't know it, so it
     can't print a look-alike closing marker. Derived from the run id (random when the run starts), so the same run
     always builds the same brief."""
     return bytes_hash(f"quote-fence:{run_id}".encode("utf-8")).split(":")[-1][:12]
@@ -125,10 +125,9 @@ def _strip_comments(text: str) -> str:
 
 # ------------------------------------------------------------------ the data gate
 
-def clock_offset_at_cutoff(store: StoreReader, as_of: str) -> float | None:
+def clock_offset_at_cutoff(store: SqliteStoreReader, as_of: str) -> float | None:
     """The clock offset measured at most CLOCK_OFFSET_MAX_AGE (1 h, the writer's rule too) before the cutoff and
-    stored by it; None when there is no such measurement (review finding 24: the latest row was read with no age
-    limit and no time gate, so an old bad offset blocked every call and an old good one passed unchecked). No recent
+    stored by it; None when there is no such measurement (an old offset neither blocks nor passes a call). No recent
     measurement is not a reason to refuse: the health check alerts when the clock goes unmeasured."""
     reader = getattr(store, "state_as_of", None)
     st = (reader("clock", "offset", as_of) if reader is not None else store.state("clock", "offset")) or {}
@@ -141,7 +140,7 @@ def clock_offset_at_cutoff(store: StoreReader, as_of: str) -> float | None:
     return float(value)
 
 
-def data_gate(state: RunState, store: StoreReader, *, calendar: MarketCalendar, rules: Rules,
+def data_gate(state: RunState, store: SqliteStoreReader, *, calendar: MarketCalendar, rules: Rules,
               registries: Registries | None = None) -> DataGate:
     """The pre-session verdict at the cutoff: ok False with reasons when the TT-bar (buy and sell) or world spot is
     missing, failed, stale or suspect at the cutoff (market_closed counts as fresh), or when the clock offset measured
@@ -175,7 +174,7 @@ def data_gate(state: RunState, store: StoreReader, *, calendar: MarketCalendar, 
 
 # ------------------------------------------------------------------ stage 1
 
-def _news_lines(state: RunState, store: StoreReader, registries: Registries, rules: Rules,
+def _news_lines(state: RunState, store: SqliteStoreReader, registries: Registries, rules: Rules,
                 article_text: rp.ArticleText | None, nonce: str | None = None
                 ) -> tuple[list[tuple[BriefNewsLine, str]], str]:
     """The candidate news lines for the brief, each with its text block (without its handle), and the window start."""
@@ -202,7 +201,7 @@ def _news_lines(state: RunState, store: StoreReader, registries: Registries, rul
     return out, since
 
 
-def build_stage1(state: RunState, store: StoreReader, *, registries: Registries, calendar: MarketCalendar,
+def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
                  rules: Rules, clock: Clock, goal_text: str, article_text: rp.ArticleText | None = None) -> Brief:
     """The stage-1 brief (see module doc). Sets state.stage1_pack_hash and appends every observation and news item id it
     shows to state.read_ids. goal_text: the admin-owned goal file's text (agent_home/GOAL.md). article_text: optional
@@ -297,7 +296,7 @@ def build_stage1(state: RunState, store: StoreReader, *, registries: Registries,
 
 # ------------------------------------------------------------------ stage 2
 
-def open_calls(state: RunState, store: StoreReader) -> list[StoredRecord]:
+def open_calls(state: RunState, store: SqliteStoreReader) -> list[StoredRecord]:
     """Other runs' calls readable at the cutoff with no call outcome readable at it, oldest first."""
     c = state.cutoff
     run = c.gate_run()
@@ -312,7 +311,7 @@ def open_calls(state: RunState, store: StoreReader) -> list[StoredRecord]:
     return out
 
 
-def build_stage2(state: RunState, store: StoreReader, *, calendar: MarketCalendar, rules: Rules, clock: Clock) -> Brief:
+def build_stage2(state: RunState, store: SqliteStoreReader, *, calendar: MarketCalendar, rules: Rules, clock: Clock) -> Brief:
     """The stage-2 reveal: the still-open calls (OpenCallLine) as facts. Raises RuntimeError when the blind view's
     Receipt is not in state (the order rule of reference.stage_problems). Sets state.revealed and stage2_pack_hash.
     Each call is read through the gateway (gate, then lock) and its id goes into state.read_ids."""

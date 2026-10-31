@@ -146,7 +146,7 @@ def _text(line: CallLine, min_ind: int) -> str:
 
 def compute(store: Any, cutoff: Cutoff, rules: Rules) -> Scoreboard:
     """The scoreboard as of the cutoff, from prediction and outcome records readable at it (the time gate).
-    store: goldpaper.data.db.StoreReader."""
+    store: goldpaper.data.db.SqliteStoreReader."""
     run = cutoff.gate_run()
     preds: dict[str, dict] = {}
     for rec in store.records("prediction"):

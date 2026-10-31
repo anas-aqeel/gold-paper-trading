@@ -8,7 +8,7 @@ records (record_type 'receipt') so the run's blind Receipt can be found by id.
 How a Receipt is stored: the writer fills a body's top-level 'hash', 'prev_hash' and 'stored_at' keys with the chain's
 own values (PendingRecord), and a Receipt's 'hash' and 'prev_hash' are those of the record it acknowledges. So the
 stored body wraps it: {'receipt': <receipt@1>, 'receipt_id', 'record_id', 'action', 'status'} (receipt_record);
-stored_receipt() unwraps it. The top-level copies let readers find a Receipt with StoreReader.records(where=...).
+stored_receipt() unwraps it. The top-level copies let readers find a Receipt with SqliteStoreReader.records(where=...).
 """
 
 from __future__ import annotations

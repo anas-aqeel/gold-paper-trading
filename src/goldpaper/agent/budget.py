@@ -69,7 +69,7 @@ def _utc_from_unix(value: Any) -> str | None:
 
 class BudgetGovernor:
     def __init__(self, *, store: Any, writer: Any, rules: Rules, clock: Clock):
-        """store: goldpaper.data.db.StoreReader; writer: goldpaper.data.writer.StoreWriter."""
+        """store: goldpaper.data.db.SqliteStoreReader; writer: goldpaper.data.writer.StoreWriter."""
         self.store = store
         self.writer = writer
         self.rules = rules

@@ -1,64 +1,50 @@
-"""News collectors: RSS (Business Recorder, APP, Fed), APP's WordPress REST API, GDELT. Owner: builder 'data'.
+"""News collectors: RSS (Business Recorder, APP, Fed), APP's WordPress REST API and GDELT (PHASE1 News collector).
 
-PHASE1 News collector bullets:
-- no web search for the model; sources are the registry feeds only (contracts/registry/feeds.json): Business Recorder,
-  APP and Fed press releases every 15 min; GDELT hourly with six fixed searches, at most one request per 5 s (Q5);
-- each fetch asks the site "changed since last time?" (ETag / Last-Modified); "not changed" adds only a fetch-log row;
-- APP and GDELT are asked only for items since the last good fetch minus 30 min; the overlap catches late items;
-- fixed id + fingerprint per item (goldpaper.data.dedupe); Business Recorder's feed date is the last-edit time, so it
-  is stored as modified_at, never as published_at;
-- GDELT gives title and link only, and its links are never fetched; Business Recorder's feed holds only today's items,
-  so downtime past midnight is logged as a gap; a feed that is down makes news "partial", never "no news";
-- article text goes to a file kept 90 days (Q6), referenced by text_ref; only hash, extracted values and fetch details
-  are kept forever.
-XML is parsed with xml.etree.ElementTree after refusing any DOCTYPE/ENTITY declaration (no external entities).
+- feeds.json feeds only; each fetch asks "changed since last time?" (ETag / Last-Modified); "not changed" adds only a
+  fetch-log row;
+- APP and GDELT are asked for items since the last good fetch minus 30 min (the overlap catches late items); after
+  downtime they are asked back to it (marked late); Business Recorder's today-only feed logs the gap instead;
+- a window GDELT answers with its maximum is halved until it fits, and what is left unread (also WordPress pages past
+  the request budget) is kept in a ('cursor', feed) row for the next fetch;
+- Business Recorder's pubDate is its last-edit time: stored as modified_at, never published_at;
+- GDELT links are never fetched; article text goes to a file kept 90 days (Q6);
+- XML with a DOCTYPE or ENTITY declaration is refused (no entity expansion).
 """
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import re
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Mapping
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
-from goldpaper.config import RULES
 from goldpaper.contracts import Registries, bytes_hash, problem, registries as default_registries
 from goldpaper.data import http
-from goldpaper.data.collectors.base import (CollectContext, backoff_log, backoff_until, downtime_gap, feed_active,
-                                            gap_problem, note_rate_limit, refused_log, run_mode)
-from goldpaper.data.dedupe import clean_url, fingerprint, fixed_id, is_old, normalise_text, tag
+from goldpaper.data.collectors.base import CollectContext, Fetch, fetch, interval_seconds, refused
+from goldpaper.data.dedupe import clean_url, fingerprint, fixed_id, normalise_text, tag
 from goldpaper.data.writer import article_text_ref, stage_article_text
 from goldpaper.ids import new_id
-from goldpaper.timeutil import parse_source_time, parse_utc, to_utc_str
-from goldpaper.types import CollectResult, FetchLog, NewsItem, Problem, RecordId, UtcStr
+from goldpaper.timeutil import age_seconds, parse_source_time, parse_utc, to_utc_str
+from goldpaper.types import CollectResult, FetchLog, NewsItem, Problem, RecordId, RunMode, UtcStr
 
 CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}encoded"
 PUBDATE_IS_MODIFIED = frozenset({"src_brecorder"})
-"""Sources whose RSS pubDate is the article's last-edit time (research 08), stored as modified_at."""
 RSS_TYPES = ("application/rss+xml", "application/xml", "text/xml", "application/atom+xml")
-JSON_TYPES = ("application/json",)
-OWN_PARAMS = ("overlap_minutes",)
-"""feeds.json params that are ours (the cursor overlap), never sent to the site."""
 KINDS = {"rss": "rss", "wp_rest": "wp_rest", "gdelt_doc": "gdelt"}
 GDELT_LANGUAGES = {"english": "en", "urdu": "ur"}
-_DTD = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.I)
 CURSOR_KIND = "cursor"
-"""('cursor', feed_id) state: {open, since} when a fetch could not read its whole window (GDELT's maxrecords, WordPress
-pages); the next fetch asks from `since` again (review finding 21)."""
-MAX_REQUESTS_PER_COLLECT = 8
-"""At most 8 requests per collect (each through the host throttle: GDELT 5 s apart)."""
-MIN_SPLIT_WINDOW = timedelta(minutes=2)
-"""A GDELT window is not split below 2 minutes (its datetimes have whole-second resolution)."""
+MAX_REQUESTS_PER_COLLECT = 8                 # each through the host throttle (GDELT 5 s apart)
+MIN_SPLIT_WINDOW = timedelta(minutes=2)      # a GDELT window is not halved below 2 minutes
+GAP_FACTOR = 2                               # a last good fetch older than 2 polling intervals means downtime
+_DTD = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.I)
 
 
 @dataclass(frozen=True, slots=True)
 class RawItem:
-    """One parsed feed item before dedupe. published_at/modified_at are stored UTC strings or None (never guessed).
-    language: 'en' unless the feed says otherwise (GDELT gives the article's language)."""
+    """One parsed feed item before dedupe; times are stored UTC strings or None (never guessed)."""
     fixed_id: str
     title: str
     url: str | None
@@ -69,367 +55,268 @@ class RawItem:
     language: str = "en"
 
 
-def _body_failed(feed: Mapping[str, Any], message: str) -> Problem:
-    """A problem that means the whole body was unusable (field 'body')."""
-    return problem("SOURCE_FAILED", message, field="body", source=feed.get("source_id"))
+def _failed(feed: Mapping[str, Any], message: str) -> list[Problem]:
+    """The whole body was unusable (field 'body')."""
+    return [problem("SOURCE_FAILED", message, field="body", source=feed["source_id"])]
 
 
-def _time(text: Any, feed: Mapping[str, Any], field: str) -> tuple[str | None, list[Problem]]:
-    ts, p = parse_source_time(text if text is None else str(text), source=feed.get("source_id"), field=field)
-    return ts, ([p] if p is not None else [])
+def _add(items: list[RawItem], problems: list[Problem], feed: Mapping[str, Any], ids: Mapping[str, Any], *,
+         title: str, times: tuple[Problem | None, ...] = (), **raw: Any) -> None:
+    """Append one item, or a problem (field 'item') when it has no usable id or title."""
+    try:
+        fid = fixed_id(feed["item_id"], ids)
+        if not title:
+            raise ValueError(f"item {fid} has no title")
+    except ValueError as e:
+        problems.append(problem("UNKNOWN_VALUE", f"An item was skipped: {e}.", field="item", source=feed["source_id"]))
+        return
+    items.append(RawItem(fixed_id=fid, title=title, problems=tuple(p for p in times if p), **raw))
 
 
 def parse_rss(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list[Problem]]:
-    """RSS 2.0 → items. Text from content:encoded, else description. For Business Recorder, pubDate is the last-edit
-    time (modified_at); for APP and the Fed, pubDate is published_at. Bad XML → ([], [SOURCE_FAILED])."""
-    if _DTD.search(body or b""):
-        return [], [_body_failed(feed, "The feed declares a DOCTYPE or ENTITY; refused (never expanded).")]
+    """RSS 2.0 → items; text from content:encoded, else description."""
+    if _DTD.search(body):
+        return [], _failed(feed, "The feed declares a DOCTYPE or ENTITY; refused (never expanded).")
     try:
         root = ET.fromstring(body)
     except ET.ParseError as e:
-        return [], [_body_failed(feed, f"The feed is not valid XML: {e}.")]
-    channel = root.find("channel")
-    if root.tag != "rss" or channel is None:
-        return [], [_body_failed(feed, "The body is not an RSS 2.0 feed.")]
+        return [], _failed(feed, f"The feed is not valid XML: {e}.")
+    if root.tag != "rss" or root.find("channel") is None:
+        return [], _failed(feed, "The body is not an RSS 2.0 feed.")
     items: list[RawItem] = []
     problems: list[Problem] = []
-    modified_only = feed.get("source_id") in PUBDATE_IS_MODIFIED
-    for el in channel.findall("item"):
-        title = (el.findtext("title") or "").strip()
+    edited = feed["source_id"] in PUBDATE_IS_MODIFIED
+    for el in root.find("channel").findall("item"):
         link = (el.findtext("link") or "").strip() or None
-        guid = (el.findtext("guid") or "").strip()
-        text = el.findtext(CONTENT_NS) or el.findtext("description")
-        try:
-            fid = fixed_id(feed["item_id"], {"title": title, "link": link, "guid": guid})
-        except ValueError as e:
-            problems.append(problem("UNKNOWN_VALUE", f"An item without a usable id was skipped: {e}.",
-                                    field="item", source=feed.get("source_id")))
-            continue
-        if not title:
-            problems.append(problem("UNKNOWN_VALUE", f"Item {fid} has no title; skipped.", field="title",
-                                    source=feed.get("source_id")))
-            continue
-        ts, probs = _time(el.findtext("pubDate"), feed, "pubDate")
-        items.append(RawItem(fixed_id=fid, title=title, url=link, text=text,
-                             published_at=None if modified_only else ts, modified_at=ts if modified_only else None,
-                             problems=tuple(probs)))
+        ts, p = parse_source_time(el.findtext("pubDate"), source=feed["source_id"], field="pubDate")
+        _add(items, problems, feed, {"link": link, "guid": (el.findtext("guid") or "").strip()},
+             title=(el.findtext("title") or "").strip(), times=(p,), url=link,
+             text=el.findtext(CONTENT_NS) or el.findtext("description"),
+             published_at=None if edited else ts, modified_at=ts if edited else None)
     return items, problems
 
 
-def _wp_time(post: Mapping[str, Any], gmt_key: str, local_key: str, feed: Mapping[str, Any]
-             ) -> tuple[str | None, list[Problem]]:
-    """WordPress *_gmt fields are UTC by definition (their text carries no zone); the local fields only count when
-    they carry a zone themselves (never guessed)."""
-    gmt = post.get(gmt_key)
-    if isinstance(gmt, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", gmt.strip()):
-        return _time(gmt.strip() + "Z", feed, gmt_key)
-    return _time(post.get(local_key), feed, local_key)
+def _wp_time(post: Mapping[str, Any], key: str, feed: Mapping[str, Any]) -> tuple[str | None, Problem | None]:
+    """WordPress *_gmt fields are UTC by definition (their text has no zone); the local one counts only with a zone."""
+    gmt = str(post.get(f"{key}_gmt") or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", gmt):
+        return parse_source_time(gmt + "Z", source=feed["source_id"], field=f"{key}_gmt")
+    return parse_source_time(post.get(key), source=feed["source_id"], field=key)
 
 
 def parse_wp_rest(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list[Problem]]:
-    """WordPress /wp-json/wp/v2/posts JSON → items (id, date_gmt or date with the site's zone only when given, modified,
-    link, title.rendered, content.rendered)."""
+    """WordPress /wp-json/wp/v2/posts JSON → items."""
     try:
         posts = json.loads(body)
     except (ValueError, UnicodeDecodeError) as e:
-        return [], [_body_failed(feed, f"The answer is not valid JSON: {str(e)[:120]}.")]
+        return [], _failed(feed, f"The answer is not valid JSON: {str(e)[:120]}.")
     if not isinstance(posts, list):
-        return [], [_body_failed(feed, "The answer is not a list of posts.")]
+        return [], _failed(feed, "The answer is not a list of posts.")
     items: list[RawItem] = []
     problems: list[Problem] = []
-    for post in posts:
-        if not isinstance(post, Mapping):
-            continue
-        title = normalise_text(str((post.get("title") or {}).get("rendered") or ""))
-        text = (post.get("content") or {}).get("rendered")
+    for post in (p for p in posts if isinstance(p, Mapping)):
         guid = post.get("guid")
-        guid = guid.get("rendered") if isinstance(guid, Mapping) else guid
-        try:
-            fid = fixed_id(feed["item_id"], {"id": post.get("id"), "link": post.get("link"), "guid": guid})
-        except ValueError as e:
-            problems.append(problem("UNKNOWN_VALUE", f"A post without a usable id was skipped: {e}.",
-                                    field="id", source=feed.get("source_id")))
-            continue
-        if not title:
-            problems.append(problem("UNKNOWN_VALUE", f"Post {fid} has no title; skipped.", field="title",
-                                    source=feed.get("source_id")))
-            continue
-        published, p1 = _wp_time(post, "date_gmt", "date", feed)
-        modified, p2 = _wp_time(post, "modified_gmt", "modified", feed)
-        items.append(RawItem(fixed_id=fid, title=title, url=post.get("link"), text=text, published_at=published,
-                             modified_at=modified, problems=tuple(p1 + p2)))
+        (published, p1), (modified, p2) = _wp_time(post, "date", feed), _wp_time(post, "modified", feed)
+        _add(items, problems, feed, {"id": post.get("id"), "link": post.get("link"),
+                                     "guid": guid.get("rendered") if isinstance(guid, Mapping) else guid},
+             title=normalise_text(str((post.get("title") or {}).get("rendered") or "")), times=(p1, p2),
+             url=post.get("link"), text=(post.get("content") or {}).get("rendered"), published_at=published,
+             modified_at=modified)
     return items, problems
 
 
 def parse_gdelt(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list[Problem]]:
-    """GDELT DOC 2.0 artlist JSON → items with title, url (cleaned), seendate as published_at, text None."""
+    """GDELT DOC 2.0 artlist JSON → items: title, cleaned link, seendate as published_at, no text."""
     try:
         doc = json.loads(body)
     except (ValueError, UnicodeDecodeError) as e:
-        return [], [_body_failed(feed, f"GDELT did not answer with JSON: {str(e)[:120]}.")]
+        return [], _failed(feed, f"GDELT did not answer with JSON: {str(e)[:120]}.")
     if not isinstance(doc, Mapping):
-        return [], [_body_failed(feed, "GDELT's answer is not a JSON object.")]
+        return [], _failed(feed, "GDELT's answer is not a JSON object.")
     items: list[RawItem] = []
     problems: list[Problem] = []
-    for art in doc.get("articles") or []:
-        if not isinstance(art, Mapping):
-            continue
+    for art in (a for a in doc.get("articles") or [] if isinstance(a, Mapping)):
         url = str(art.get("url") or "").strip()
-        title = normalise_text(str(art.get("title") or ""))
-        if not url.startswith(("https://", "http://")) or not title:
-            problems.append(problem("UNKNOWN_VALUE", "A GDELT result without a link or title was skipped.",
-                                    field="articles", source=feed.get("source_id")))
-            continue
-        cleaned = clean_url(url)
-        ts, probs = _time(art.get("seendate"), feed, "seendate")
+        url = url if url.startswith(("https://", "http://")) else ""
+        ts, p = parse_source_time(art.get("seendate"), source=feed["source_id"], field="seendate")
         lang = str(art.get("language") or "English").strip().lower()
-        items.append(RawItem(fixed_id=fixed_id("clean_url", {"url": url}), title=title, url=cleaned, text=None,
-                             published_at=ts, modified_at=None, problems=tuple(probs),
-                             language=GDELT_LANGUAGES.get(lang, lang[:16] or "und")))
+        _add(items, problems, feed, {"url": url}, title=normalise_text(str(art.get("title") or "")), times=(p,),
+             url=clean_url(url), text=None, published_at=ts, modified_at=None,
+             language=GDELT_LANGUAGES.get(lang, lang[:16] or "und"))
     return items, problems
 
 
 def to_news_item(raw: RawItem, feed: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
-                 registries: Registries, late: bool = False) -> NewsItem:
-    """A NewsItem (version and first_stored_at are set by the writer) with fingerprint, categories (keywords.json) and
-    keywords_version.
-
-    The stored title is the normalised title (tags and entities removed); the article text is referenced by its
-    content-addressed file (text_ref, text_sha256 of the normalised text), which the collector stages with
-    writer.stage_article_text. Links are kept with any secret parameters stripped; GDELT links are already clean."""
-    text = normalise_text(raw.text) if raw.text else ""
-    text_sha = bytes_hash(text.encode("utf-8")) if text else None
-    title = normalise_text(raw.title)
-    item = NewsItem(
+                 registries: Registries, late: bool = False, mode: RunMode = "live") -> NewsItem:
+    """A NewsItem with fingerprint, categories and keywords_version; the writer sets version, first_stored_at and
+    is_old. The text is referenced by its content-addressed file (text_ref, text_sha256 of the normalised text)."""
+    text, title = normalise_text(raw.text), normalise_text(raw.title)
+    sha = bytes_hash(text.encode("utf-8")) if text else None
+    return NewsItem(
         item_id=new_id("nws", parse_utc(fetched_at)), source_id=feed["source_id"], feed_id=feed["feed_id"],
-        fixed_id=raw.fixed_id, version=1, fingerprint=fingerprint(raw.title, raw.text), title=title,
-        url=http.strip_secrets(raw.url) if raw.url else None, published_at=raw.published_at,
-        modified_at=raw.modified_at, fetched_at=fetched_at, available_at=fetched_at, language=raw.language,
-        text_ref=article_text_ref(text_sha) if text_sha else None, text_sha256=text_sha,
+        fixed_id=raw.fixed_id, version=1, fingerprint=fingerprint(raw.title, raw.text), title=title, url=raw.url,
+        published_at=raw.published_at, modified_at=raw.modified_at, fetched_at=fetched_at, available_at=fetched_at,
+        language=raw.language, text_ref=article_text_ref(sha) if sha else None, text_sha256=sha,
         categories=tag(title, text, registries), keywords_version=str(registries.raw["keywords"]["version"]),
-        late=late, fetch_id=fetch_id)
-    return dataclasses.replace(item, is_old=is_old(item, RULES))   # preliminary; the writer decides at first store
-
-
-# ------------------------------------------------------------------ the collector
-
-def _since(last_good_started: str | None, now: datetime, overlap_minutes: int, first_hours: int) -> datetime:
-    """Ask for items since the last good fetch minus the overlap; the first fetch asks for the last `first_hours`."""
-    if last_good_started is None:
-        return now - timedelta(hours=first_hours)
-    return parse_utc(last_good_started) - timedelta(minutes=overlap_minutes)
+        late=late, fetch_id=fetch_id, mode=mode)
 
 
 def feed_url(feed: Mapping[str, Any], *, since: datetime | None, now: datetime, page: int | None = None) -> str:
-    """The exact URL of one fetch: the feeds.json URL and params (ours removed), plus the cursor for wp_rest
-    (modified_after, and page from 2 on) and gdelt_doc (startdatetime/enddatetime)."""
-    params = {k: v for k, v in (feed.get("params") or {}).items() if k not in OWN_PARAMS}
-    if feed["kind"] == "wp_rest" and since is not None:
+    """One fetch's URL: the feeds.json URL and params (overlap_minutes is ours, never sent), plus the window for
+    wp_rest (modified_after, page from 2 on) and gdelt_doc (startdatetime, enddatetime)."""
+    params = {k: v for k, v in (feed.get("params") or {}).items() if k != "overlap_minutes"}
+    if since is not None and feed["kind"] == "wp_rest":
         params["modified_after"] = to_utc_str(since)
-    if feed["kind"] == "wp_rest" and page is not None and page > 1:
+    if page and page > 1:
         params["page"] = str(page)
-    if feed["kind"] == "gdelt_doc" and since is not None:
-        params["startdatetime"] = since.strftime("%Y%m%d%H%M%S")
-        params["enddatetime"] = now.strftime("%Y%m%d%H%M%S")
-    if not params:
-        return feed["url"]
-    return feed["url"] + "?" + urlencode(params, quote_via=quote)
-
-
-class FeedCollector:
-    """One collector for one feeds.json item of kind rss, wp_rest or gdelt_doc."""
-
-    def __init__(self, feed_id: str):
-        self.feed_id = feed_id
-        self.pending_states: list[tuple[str, str, dict]] = []
-
-    @property
-    def name(self) -> str:
-        feed = default_registries().feed(self.feed_id) or {}
-        return KINDS.get(feed.get("kind", ""), "feed")
-
-    def collect(self, ctx: CollectContext) -> CollectResult:
-        reg = ctx.registries
-        feed = reg.feed(self.feed_id)
-        if feed is None or feed.get("kind") not in KINDS:
-            raise ValueError(f"{self.feed_id!r} is not a news feed in feeds.json")
-        name = KINDS[feed["kind"]]
-        if not feed_active(feed, reg):
-            log = refused_log(feed=feed, url=feed.get("url"), collector=name, verdict=None, clock=ctx.clock,
-                              registries=reg, outcome="source_inactive")
-            return CollectResult(fetch_logs=(log,))
-        rules = ctx.settings.rules
-        now = ctx.clock.now()
-        until = backoff_until(ctx.store, self.feed_id, now)
-        if until is not None:
-            log = backoff_log(feed=feed, url=feed.get("url"), collector=name, until=until, clock=ctx.clock,
-                              registries=reg)
-            return CollectResult(fetch_logs=(log,))
-        last = ctx.store.last_good_fetch(self.feed_id)
-        problems: list[Problem] = []
-        late = False
-        gap_prob: Problem | None = None
-        gap = downtime_gap(feed, ctx.store, now)
-        if gap is not None:
-            # APP and GDELT can be asked back to the last good fetch (marked late); RSS feeds can't (a logged gap).
-            late = feed["kind"] in ("wp_rest", "gdelt_doc")
-            gap_prob = gap_problem(feed, gap[0], recoverable=late, registries=reg)
-            problems.append(gap_prob)
-        overlap = int((feed.get("params") or {}).get("overlap_minutes") or rules.news_overlap_minutes)
-        since = None if feed["kind"] == "rss" else _since(last.started_at if last else None, now, overlap,
-                                                         rules.first_run_news_hours)
-        cursor = ctx.store.state(CURSOR_KIND, self.feed_id) or {}
-        if since is not None and cursor.get("open") and cursor.get("since"):
-            since = min(since, parse_utc(cursor["since"]))      # an earlier fetch left part of its window unread
-        url = feed_url(feed, since=since, now=now)
-        verdict = ctx.robots.check(url, feed["source_id"])
-        if not verdict.allowed:
-            log = refused_log(feed=feed, url=url, collector=name, verdict=verdict, clock=ctx.clock, registries=reg)
-            return CollectResult(fetch_logs=(log,), problems=tuple(problems + ([log.problem] if log.problem else [])))
-        interval = float(feed.get("min_interval_seconds") or 0)
-        if feed["kind"] == "gdelt_doc":
-            interval = max(interval, float(rules.gdelt_min_interval_seconds))
-        conditional = None
-        if feed["kind"] == "rss" and last is not None and (last.etag or last.last_modified):
-            conditional = http.Conditional(etag=last.etag, last_modified=last.last_modified)
-
-        fetches: list[_Fetch] = []
-        uncovered: list[datetime] = []        # starts of windows left unread (the cursor for the next fetch)
-        if feed["kind"] == "gdelt_doc":
-            limit = int((feed.get("params") or {}).get("maxrecords") or 250)
-            queue: list[tuple[datetime, datetime]] = [(since, now)]   # oldest first, split depth-first
-            while queue:
-                a, b = queue.pop(0)
-                if len(fetches) >= MAX_REQUESTS_PER_COLLECT:
-                    uncovered.append(a)
-                    continue
-                f = self._fetch(ctx, feed, feed_url(feed, since=a, now=b), interval, None)
-                fetches.append(f)
-                if not f.usable:
-                    uncovered += [a] + [w[0] for w in queue]
-                    break
-                if f.count >= limit:
-                    if b - a > MIN_SPLIT_WINDOW and len(fetches) + 2 <= MAX_REQUESTS_PER_COLLECT:
-                        mid = a + (b - a) / 2
-                        f.superseded = True       # its newest-only answer is replaced by the two halves
-                        queue[:0] = [(a, mid.replace(microsecond=0)), (mid.replace(microsecond=0), b)]
-                    elif b - a > MIN_SPLIT_WINDOW:
-                        f.truncated = f"GDELT returned its maximum of {limit} articles for {to_utc_str(a)} to " \
-                                      f"{to_utc_str(b)}; older ones in that window are read next time."
-                        uncovered.append(a)
-                    else:
-                        f.truncated = f"GDELT returned its maximum of {limit} articles for a window of " \
-                                      f"{int((b - a).total_seconds())} s; articles beyond that can't be read."
-        elif feed["kind"] == "wp_rest":
-            f = self._fetch(ctx, feed, url, interval, None)
-            fetches.append(f)
-            pages = _int(http.header(f.resp.headers or {}, "X-WP-TotalPages")) if f.usable else None
-            for page in range(2, (pages or 1) + 1):
-                if len(fetches) >= MAX_REQUESTS_PER_COLLECT:
-                    fetches[-1].truncated = (f"WordPress has {pages} pages of posts for this window; only "
-                                             f"{MAX_REQUESTS_PER_COLLECT} were read, the oldest are read next time.")
-                    uncovered.append(since)
-                    break
-                more = self._fetch(ctx, feed, feed_url(feed, since=since, now=now, page=page), interval, None)
-                fetches.append(more)
-                if not more.usable:
-                    uncovered.append(since)
-                    break
-        else:
-            fetches.append(self._fetch(ctx, feed, url, interval, conditional))
-
-        if since is not None and feed["kind"] != "rss":
-            if uncovered and any(f.usable for f in fetches):   # the fetch moved last-good: keep what it missed
-                self.pending_states.append((CURSOR_KIND, self.feed_id, {
-                    "open": True, "since": to_utc_str(min(uncovered)), "set_at": to_utc_str(ctx.clock.now())}))
-            elif cursor.get("open") and all(f.usable for f in fetches):
-                self.pending_states.append((CURSOR_KIND, self.feed_id, {
-                    "open": False, "since": None, "set_at": to_utc_str(ctx.clock.now())}))
-
-        mode = run_mode(ctx.settings)
-        news: list[NewsItem] = []
-        logs: list[FetchLog] = []
-        head_problems: list[Problem] = []
-        for n, f in enumerate(fetches):
-            resp = f.resp
-            outcome = http.outcome_of(resp)
-            prob = resp.problem
-            if f.fatal is not None:
-                outcome, prob = "bad_content", f.fatal
-            problems += f.item_problems
-            if not f.superseded:
-                for raw in f.raws:
-                    problems += list(raw.problems)
-                    if raw.text:
-                        stage_article_text(ctx.settings.articles_dir, normalise_text(raw.text))
-                    item = to_news_item(raw, feed, fetch_id=f.fetch_id, fetched_at=resp.fetched_at, registries=reg,
-                                        late=late)
-                    news.append(dataclasses.replace(item, mode=mode))
-            if f.truncated and prob is None:
-                prob = problem("TRUNCATED", f.truncated, source=feed["source_id"], reg=reg)
-            if prob is not None:
-                head_problems.append(prob)
-            etag = http.header(resp.headers or {}, "ETag")
-            last_modified = http.header(resp.headers or {}, "Last-Modified")
-            if resp.not_modified and f.conditional is not None:
-                etag, last_modified = etag or f.conditional.etag, last_modified or f.conditional.last_modified
-            logs.append(FetchLog(fetch_id=f.fetch_id, feed_id=self.feed_id, source_id=feed["source_id"],
-                                 collector=name, url=http.strip_secrets(f.url), started_at=to_utc_str(f.started),
-                                 finished_at=resp.fetched_at, outcome=outcome, http_status=resp.status, etag=etag,
-                                 last_modified=last_modified, bytes=len(resp.body) if resp.body is not None else None,
-                                 content_sha256=bytes_hash(resp.body) if resp.body is not None else None,
-                                 problem=prob or (gap_prob if n == 0 else None), late=late))
-        problems[:0] = head_problems
-        return CollectResult(news=tuple(news), fetch_logs=tuple(logs), problems=tuple(problems))
-
-    def _fetch(self, ctx: CollectContext, feed: Mapping[str, Any], url: str, interval: float,
-               conditional: http.Conditional | None) -> "_Fetch":
-        """One throttled request and its parse. Every request gets its own FetchLog (built by collect)."""
-        ctx.throttle.wait(urlsplit(url).hostname or "", interval)
-        started = ctx.clock.now()
-        fetch_id = new_id("fch", started)
-        kind = feed["kind"]
-        resp = http.get(url, settings=ctx.settings, clock=ctx.clock, transport=ctx.transport, conditional=conditional,
-                        expect=RSS_TYPES if kind == "rss" else JSON_TYPES,
-                        expect_prefix=b"<" if kind == "rss" else (b"[" if kind == "wp_rest" else b"{"),
-                        source_id=feed["source_id"])
-        if resp.problem is not None:
-            ctx.robots.report_block(feed["source_id"], url, resp.status)
-        note_rate_limit(self.pending_states, feed, ctx.store, ctx.clock.now(), resp.status, resp.headers)
-        f = _Fetch(url=url, started=started, fetch_id=fetch_id, resp=resp, conditional=conditional)
-        if resp.body is not None:
-            parser = {"rss": parse_rss, "wp_rest": parse_wp_rest, "gdelt_doc": parse_gdelt}[kind]
-            raws, parse_problems = parser(resp.body, feed)
-            fatal = [p for p in parse_problems if p.field == "body"]
-            f.fatal = fatal[0] if fatal else None
-            f.raws = raws
-            f.item_problems = [p for p in parse_problems if p.field != "body"]
-            f.count = len(raws) + sum(1 for p in parse_problems if p.field in ("articles", "item", "id", "title"))
-        return f
+    if since is not None and feed["kind"] == "gdelt_doc":
+        params.update(startdatetime=since.strftime("%Y%m%d%H%M%S"), enddatetime=now.strftime("%Y%m%d%H%M%S"))
+    return feed["url"] + ("?" + urlencode(params, quote_via=quote) if params else "")
 
 
 @dataclass
-class _Fetch:
-    """One request of a collect: its response, parsed items, and whether it was cut short."""
-    url: str
-    started: datetime
-    fetch_id: RecordId
-    resp: Any
-    conditional: http.Conditional | None = None
-    raws: list = dataclasses.field(default_factory=list)
-    item_problems: list = dataclasses.field(default_factory=list)
+class _Read:
+    """One request of a collect and its parse."""
+    f: Fetch
+    raws: list[RawItem] = field(default_factory=list)
+    problems: list[Problem] = field(default_factory=list)
     fatal: Problem | None = None
-    count: int = 0
     truncated: str | None = None
-    superseded: bool = False
+    superseded: bool = False        # a full GDELT answer replaced by its two halves
 
     @property
     def usable(self) -> bool:
-        return self.resp.body is not None and self.fatal is None
+        return self.f.resp.body is not None and self.fatal is None
+
+    @property
+    def count(self) -> int:         # entries in the answer, kept or skipped
+        return len(self.raws) + sum(p.field == "item" for p in self.problems)
 
 
-def _int(text: str | None) -> int | None:
-    try:
-        return int(str(text).strip()) if text is not None else None
-    except ValueError:
-        return None
+class FeedCollector:
+    """One collector for one feeds.json feed of kind rss, wp_rest or gdelt_doc."""
+
+    def __init__(self, feed_id: str):
+        self.feed_id = feed_id
+        self.name = KINDS.get((default_registries().feed(feed_id) or {}).get("kind", ""), "feed")
+        self.pending_states: list[tuple[str, str, dict]] = []
+
+    def collect(self, ctx: CollectContext) -> CollectResult:
+        feed, rules, now = ctx.registries.feed(self.feed_id), ctx.settings.rules, ctx.clock.now()
+        if feed is None or feed.get("kind") not in KINDS:
+            raise ValueError(f"{self.feed_id!r} is not a news feed in feeds.json")
+        kind, last = feed["kind"], ctx.store.last_good_fetch(self.feed_id)
+        cursor = ctx.store.state(CURSOR_KIND, self.feed_id) or {}
+        since = None
+        if kind != "rss":
+            overlap = int(feed["params"].get("overlap_minutes") or rules.news_overlap_minutes)
+            since = now - timedelta(hours=rules.first_run_news_hours) if last is None else \
+                parse_utc(last.started_at) - timedelta(minutes=overlap)
+            if cursor.get("open"):          # an earlier fetch left part of its window unread
+                since = min(since, parse_utc(cursor["since"]))
+        url = feed_url(feed, since=since, now=now)
+        if no := refused(ctx, feed, self.name, [(url, feed["source_id"])]):
+            return no
+        gap = last is not None and age_seconds(last.started_at, now) > GAP_FACTOR * interval_seconds(feed, now)
+        late = gap and kind != "rss"
+        gap_problem = None if not gap else problem("SOURCE_FAILED", (
+            f"Catching up after downtime: asking {self.feed_id} for items since the last good fetch at "
+            f"{last.started_at} (marked late)." if late else f"Gap: {self.feed_id} was not read since "
+            f"{last.started_at}; what was published meanwhile can't be recovered."), source=feed["source_id"])
+        interval = max(float(feed["min_interval_seconds"]),
+                       float(rules.gdelt_min_interval_seconds) if kind == "gdelt_doc" else 0)
+        conditional = http.Conditional(last.etag, last.last_modified) if kind == "rss" and last else None
+        reads, uncovered = (self._gdelt(ctx, feed, since, now, interval) if kind == "gdelt_doc" else
+                            self._wp(ctx, feed, since, now, interval) if kind == "wp_rest" else
+                            ([self._read(ctx, feed, url, interval, conditional)], []))
+        if since is not None and uncovered and any(r.usable for r in reads):   # last-good moved: keep what it missed
+            self.pending_states.append((CURSOR_KIND, self.feed_id, {"open": True, "since": to_utc_str(min(uncovered)),
+                                                                    "set_at": to_utc_str(ctx.clock.now())}))
+        elif since is not None and cursor.get("open") and all(r.usable for r in reads):
+            self.pending_states.append((CURSOR_KIND, self.feed_id, {"open": False, "since": None,
+                                                                    "set_at": to_utc_str(ctx.clock.now())}))
+        return self._result(ctx, feed, reads, late, gap_problem, conditional)
+
+    def _read(self, ctx: CollectContext, feed: Mapping[str, Any], url: str, interval: float,
+              conditional: http.Conditional | None = None) -> _Read:
+        kind = feed["kind"]
+        r = _Read(fetch(self, ctx, feed, url, expect=RSS_TYPES if kind == "rss" else ("application/json",),
+                        prefix={"rss": b"<", "wp_rest": b"["}.get(kind, b"{"), interval=interval,
+                        conditional=conditional))
+        if r.f.resp.body is not None:
+            r.raws, found = {"rss": parse_rss, "wp_rest": parse_wp_rest, "gdelt_doc": parse_gdelt}[kind](
+                r.f.resp.body, feed)
+            r.fatal = next((p for p in found if p.field == "body"), None)
+            r.problems = [p for p in found if p.field != "body"]
+        return r
+
+    def _gdelt(self, ctx: CollectContext, feed: Mapping[str, Any], since: datetime, now: datetime,
+               interval: float) -> tuple[list[_Read], list[datetime]]:
+        """A window answered with GDELT's maximum is halved (oldest half first) until each part fits."""
+        limit, reads, uncovered = int(feed["params"].get("maxrecords") or 250), [], []
+        queue = [(since, now)]
+        while queue:
+            a, b = queue.pop(0)
+            if len(reads) >= MAX_REQUESTS_PER_COLLECT:
+                uncovered.append(a)
+                continue
+            r = self._read(ctx, feed, feed_url(feed, since=a, now=b), interval)
+            reads.append(r)
+            if not r.usable:
+                uncovered += [a] + [w[0] for w in queue]
+                break
+            if r.count < limit:
+                continue
+            if b - a > MIN_SPLIT_WINDOW and len(reads) + 2 <= MAX_REQUESTS_PER_COLLECT:
+                mid = (a + (b - a) / 2).replace(microsecond=0)
+                r.superseded = True
+                queue[:0] = [(a, mid), (mid, b)]
+            elif b - a > MIN_SPLIT_WINDOW:
+                r.truncated = (f"GDELT returned its maximum of {limit} articles for {to_utc_str(a)} to "
+                               f"{to_utc_str(b)}; older ones in that window are read next time.")
+                uncovered.append(a)
+            else:
+                r.truncated = (f"GDELT returned its maximum of {limit} articles for a window of "
+                               f"{int((b - a).total_seconds())} s; articles beyond that can't be read.")
+        return reads, uncovered
+
+    def _wp(self, ctx: CollectContext, feed: Mapping[str, Any], since: datetime, now: datetime,
+            interval: float) -> tuple[list[_Read], list[datetime]]:
+        """Every page WordPress reports (X-WP-TotalPages), within the request budget."""
+        reads = [self._read(ctx, feed, feed_url(feed, since=since, now=now), interval)]
+        pages = (http.header(reads[0].f.resp.headers, "X-WP-TotalPages") or "").strip()
+        for page in range(2, int(pages) + 1 if reads[0].usable and pages.isdigit() else 2):
+            if len(reads) >= MAX_REQUESTS_PER_COLLECT:
+                reads[-1].truncated = (f"WordPress has {pages} pages of posts for this window; only "
+                                       f"{MAX_REQUESTS_PER_COLLECT} were read, the oldest are read next time.")
+                return reads, [since]
+            reads.append(self._read(ctx, feed, feed_url(feed, since=since, now=now, page=page), interval))
+            if not reads[-1].usable:
+                return reads, [since]
+        return reads, []
+
+    def _result(self, ctx: CollectContext, feed: Mapping[str, Any], reads: list[_Read], late: bool,
+                gap_problem: Problem | None, conditional: http.Conditional | None) -> CollectResult:
+        """The items of every read that was not superseded (texts staged), one FetchLog per read."""
+        news: list[NewsItem] = []
+        logs: list[FetchLog] = []
+        head: list[Problem] = []
+        problems = [gap_problem] if gap_problem else []
+        for n, r in enumerate(reads):
+            resp = r.f.resp
+            problems += r.problems
+            for raw in [] if r.superseded else r.raws:
+                problems += raw.problems
+                if raw.text:
+                    stage_article_text(ctx.settings.articles_dir, normalise_text(raw.text))
+                news.append(to_news_item(raw, feed, fetch_id=r.f.fetch_id, fetched_at=resp.fetched_at,
+                                         registries=ctx.registries, late=late, mode=ctx.settings.mode))
+            prob = r.fatal or resp.problem or (problem("TRUNCATED", r.truncated, source=feed["source_id"])
+                                               if r.truncated else None)
+            head += [prob] if prob else []
+            old = conditional if resp.not_modified and conditional else http.Conditional()
+            logs.append(r.f.log(outcome="bad_content" if r.fatal else http.outcome_of(resp),
+                                problem=prob or (gap_problem if n == 0 else None), late=late,
+                                etag=http.header(resp.headers, "ETag") or old.etag,
+                                last_modified=http.header(resp.headers, "Last-Modified") or old.last_modified))
+        return CollectResult(news=tuple(news), fetch_logs=tuple(logs), problems=tuple(head + problems))

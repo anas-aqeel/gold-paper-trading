@@ -33,7 +33,7 @@ from typing import Any, Literal, Mapping, Sequence
 
 from goldpaper.config import RULES, Rules
 from goldpaper.contracts import ContractError, Registries, problem, read_lenient, validate
-from goldpaper.data.db import StoreReader
+from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import is_id, new_id
 from goldpaper.knowledge import reports as rp
@@ -84,7 +84,7 @@ class HandleTable:
         self.seen_ids: set[str] = set()
 
     @classmethod
-    def build(cls, state: RunState, store: StoreReader) -> "HandleTable":
+    def build(cls, state: RunState, store: SqliteStoreReader) -> "HandleTable":
         t = cls()
         for rid in state.read_ids:
             t.add_id(rid, store)
@@ -102,7 +102,7 @@ class HandleTable:
         self.by_ref[key] = h
         return h
 
-    def add_id(self, rid: str, store: StoreReader | None = None) -> list[Handle]:
+    def add_id(self, rid: str, store: SqliteStoreReader | None = None) -> list[Handle]:
         """Add one read id (as read_ids would) and return the handles it gave (none for an id read before)."""
         if rid in self.seen_ids:
             return []
@@ -153,7 +153,7 @@ class Readers:
     """One per run. Methods return JSON-ready dicts: a Digest (digest@1.1), a Report section, records@1, or
     {'problems': [{code, message, field, source}]} when refused (see the module doc for the exact shapes)."""
 
-    def __init__(self, *, state: RunState, store: StoreReader, writer: StoreWriter, registries: Registries,
+    def __init__(self, *, state: RunState, store: SqliteStoreReader, writer: StoreWriter, registries: Registries,
                  calendar: MarketCalendar, clock: Clock, rules: Rules = RULES,
                  article_text: rp.ArticleText | None = None):
         self.state = state

@@ -43,7 +43,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/contracts.py` | Registries, schema validation, canonical bytes, hashes, decimals | scaffolder | Registries, Store |
 | `src/goldpaper/ids.py` | Record ids | scaffolder | Write tools and record chain |
 | `src/goldpaper/data/http.py`, `robots.py` | HTTP helper, robots.txt guard, source pausing | data | Price collectors, News collector, Guardrails |
-| `src/goldpaper/data/store_schema.py`, `db.py`, `writer.py` | Schema and triggers, read repository, single writer | data | Store |
+| `src/goldpaper/data/store_schema.py`, `db.py`, `writer.py` | Schema and triggers; row mapper and read repository; single writer, its socket roles, alert rows (`alert_state`) | data | Store |
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
 | `src/goldpaper/data/collectors/*` | Your tools, gold-api, news feeds, association-rate reader | data | Price collectors, News collector |

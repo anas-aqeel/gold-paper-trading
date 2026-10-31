@@ -97,8 +97,8 @@ VIEW_RULE = "res.view.dir3.v1"
 EVENT_RULE = "res.std_e12.v1"
 USABLE_STATUSES = ("verified", "unverified")
 CLOSED_FLAGS = ("market_closed",)
-"""Flags that mean the counter was not dealing. 'not_confirmed_today' is NOT one (review finding 16): pakgold confirms
-its base late in the afternoon or evening (20:19 PKT in your sample, 16:03 PKT in research 07), so every reading before
+"""Flags that mean the counter was not dealing. 'not_confirmed_today' is NOT one: pakgold confirms its base late in
+the afternoon or evening (20:19 PKT in your sample), so every reading before
 that carries it, which would have closed most of every session. It stays a display flag; holidays are already excluded
 by the calendar's counter hours."""
 UNRESOLVED_WINDOW_SESSIONS = 3
@@ -268,7 +268,7 @@ def _day(ts: str) -> str:
 class ChecksEngine:
     def __init__(self, *, store: Any, writer: Any, registries: Registries, calendar: MarketCalendar, rules: Rules,
                  clock: Clock):
-        """store: goldpaper.data.db.StoreReader; writer: goldpaper.data.writer.StoreWriter."""
+        """store: goldpaper.data.db.SqliteStoreReader; writer: goldpaper.data.writer.StoreWriter."""
         self.store = store
         self.writer = writer
         self.registries = registries

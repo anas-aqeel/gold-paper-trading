@@ -7,7 +7,7 @@ token expiry alerts 30, 14, 7 and 1 days before (the expiry date is admin-entere
 alerts: data age per series while its market is open, disk, clock, backup or restore failures, chain-verify failures,
 auth and terminal errors, governor lockouts, an unexpected Claude Code version or policy-file change.
 
-The checks only read: the store (StoreReader), the backup folder's file names and the disk. Each check returns a
+The checks only read: the store (SqliteStoreReader), the backup folder's file names and the disk. Each check returns a
 HealthCheck with a plain-English message; one check that cannot run fails on its own and never hides the others.
 ``alerts_for`` turns changes into messages: a newly failing check opens an alert (state row ('alert',
 'health:<name>')) and sends it once; a check that passes again clears it and sends the all-clear. The Claude-token
@@ -306,7 +306,7 @@ EGRESS_DROPINS = (Path("/etc/systemd/system/goldpaper-run-daily.service.d/egress
 
 
 def _agent_egress(settings: Settings, now: datetime) -> HealthCheck:
-    """A go-live blocker (review finding 7): PHASE1 Guardrails want the predictor's service to reach only Anthropic's
+    """A go-live blocker: PHASE1 Guardrails want the predictor's service to reach only Anthropic's
     hosts through a local proxy, everything else blocked. Fails while the drop-in is missing on the VPS (live mode);
     elsewhere (development, tests) there is no systemd unit to check."""
     if settings.mode != "live":
@@ -322,7 +322,7 @@ def _agent_egress(settings: Settings, now: datetime) -> HealthCheck:
 
 
 STUCK_RUN_GRACE_MINUTES = 10
-"""A run still 'started' after the session timeout plus 10 minutes has lost its runner (review finding 17)."""
+"""A run still 'started' after the session timeout plus 10 minutes has lost its runner."""
 
 
 def _stuck_runs(settings: Settings, store: Any, now: datetime) -> HealthCheck:
@@ -363,7 +363,7 @@ def run_health(settings: Settings, *, store: Any, clock: Clock, calendar: Any) -
     notify_delivery, stuck_runs (a run 'started' longer than the session timeout + 10 min), agent_egress (the
     predictor's egress drop-in, live mode only). (A paused source is alerted by the robots guard itself; relay_state_alerts delivers it.)
 
-    store: goldpaper.data.db.StoreReader; calendar: timeutil.MarketCalendar. A check that raises becomes a failing
+    store: goldpaper.data.db.SqliteStoreReader; calendar: timeutil.MarketCalendar. A check that raises becomes a failing
     check saying so; it never stops the others."""
     now = clock.now()
     plan: list[tuple[str, Callable[[], HealthCheck | list[HealthCheck]]]] = [

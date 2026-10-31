@@ -49,7 +49,7 @@ from jsonschema import Draft7Validator
 
 from goldpaper.config import Rules, Settings
 from goldpaper.contracts import Registries, canonical_bytes, dec_str, problem, validate
-from goldpaper.data.db import StoreReader
+from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
@@ -155,7 +155,7 @@ def check_call(call: Call, *, entry_tt_sell: Decimal, rules: Rules,
 
     The stop is judged on the TT-bar buy (the checks engine fires it when a TT-bar buy is at or below it), so with
     entry_tt_buy given it must also be below today's TT-bar buy: a stop inside the buy–sell gap would be hit by the
-    first reading after entry with no price move at all (review finding 15)."""
+    first reading after entry with no price move at all."""
     entry = Decimal(entry_tt_sell)
     target, stop = Decimal(call.target), Decimal(call.stop)
     fmt = (lambda d: rp.fmt_amount(d, "PKR/tola"))
@@ -210,8 +210,7 @@ _DATE_LIKE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{
 
 def impossible_dates(output: Any, path: str = "") -> list[FieldError]:
     """Strings in the model's output shaped like a date (the schema's date_or_time pattern) that are not real dates
-    or times ('2026-02-30', '2026-13-45', 'T25:00'): each is a refusal of that field (review finding 9: they used to
-    raise inside the tool and come back as an internal failure, uncounted)."""
+    or times ('2026-02-30', '2026-13-45', 'T25:00'): each is a counted refusal of that field."""
     out: list[FieldError] = []
     if isinstance(output, Mapping):
         for k, v in output.items():
@@ -239,7 +238,7 @@ def _to_problem(e: FieldError | Problem) -> Problem:
 class WriteTools:
     """One per run. Every method returns a Receipt (also stored) and logs a run event through the RunLog."""
 
-    def __init__(self, *, state: RunState, store: StoreReader, writer: StoreWriter, registries: Registries,
+    def __init__(self, *, state: RunState, store: SqliteStoreReader, writer: StoreWriter, registries: Registries,
                  calendar: MarketCalendar, rules: Rules, settings: Settings, clock: Clock,
                  provenance: Mapping[str, Any], runlog: Any):
         """runlog: goldpaper.records.runlog.RunLog for this run (None: nothing is logged). provenance: the
@@ -341,7 +340,7 @@ class WriteTools:
         else:
             st.final_report_id = stored.record_id
         # The view's P(E) round trip ends 12 sessions after its cutoff, counted with the holiday list in force now;
-        # it is fixed here (report@1.1 has no field for it) so a later calendar edit can't move it (review finding 19).
+        # it is fixed here (report@1.1 has no field for it) so a later calendar edit can't move it.
         p_event_deadline = self.calendar.session_deadline(c.as_of, self.rules.call_horizon_sessions)
         self._log("report", {"tool": tool, "stage": stage, "report_id": stored.record_id,
                              "receipt_id": receipt.receipt_id, "hash": stored.hash,

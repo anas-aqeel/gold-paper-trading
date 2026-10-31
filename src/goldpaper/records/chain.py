@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from goldpaper.contracts import chain_hash, content_hash
-from goldpaper.data.db import StoreReader
+from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import RECORD_ID_FIELDS
 from goldpaper.types import StoredRecord
 
@@ -38,7 +38,7 @@ record_type to its hashed body)."""
 
 def metadata_problem(rec: StoredRecord) -> str | None:
     """The row columns the time gate and the readers use are not inside the hash, so each is checked against the
-    hashed body where the body carries it (review finding 29): the record's own id (which also pins record_type),
+    hashed body where the body carries it: the record's own id (which also pins record_type),
     stored_at, as_of, and the run (run_id, root_run_id, mode). None when they agree."""
     body = rec.body if isinstance(rec.body, dict) else {}
     field = ID_FIELDS.get(rec.record_type)
@@ -59,7 +59,7 @@ def metadata_problem(rec: StoredRecord) -> str | None:
     return None
 
 
-def verify_chain(store: StoreReader) -> ChainVerdict:
+def verify_chain(store: SqliteStoreReader) -> ChainVerdict:
     """Walk the chain in seq order: seq 1 has prev_hash None; each prev_hash equals the previous record's hash; each
     hash equals expected_hash; a body's own prev_hash/hash fields (prediction@1) equal the row's. Stops at the first
     break. Also checked: seq has no gaps (a deleted row) and content_hash matches the stored body (the body as

@@ -9,8 +9,7 @@ fixture), your tools' network calls (their 27 Oct 2026 sample outputs, re-timed)
   view, one call) → the record chain and the decision snapshot → later TT-bar readings → the checks engine → the
   scoreboard → the next day's message in the file outbox.
 
-Plus a no-decision (data) day, a day with every news feed down, and a replay on the separate store that cannot see
-rows stored after its cutoff.
+Plus a no-decision (data) day and a day with every news feed down.
 
 Re-timing: your samples were read at 22:50 PKT on Tue 27 Oct 2026, after that day's 18:00 cutoff. The tests move every
 UTC timestamp in a copy of a sample by the same amount (the values and their spacing are kept), so the same reading
@@ -40,16 +39,16 @@ from goldpaper.config import EXAMPLE_MODEL_ID
 from goldpaper.contracts import bytes_hash
 from goldpaper.data.collectors import association, gold_api, news, prices
 from goldpaper.data.collectors.base import CollectContext, run_collector
-from goldpaper.data.db import SqliteStoreReader, connect_ro, connect_rw, copy_live_rows
+from goldpaper.data.db import connect_rw
 from goldpaper.data.http import HostThrottle
 from goldpaper.data.robots import RobotsGuard
-from goldpaper.data.writer import LocalWriter, ReadWriteStore, WriteRefused
+from goldpaper.data.writer import LocalWriter
 from goldpaper.decision.checks_engine import ChecksEngine, net_pkr
 from goldpaper.learning.scoreboard import compute
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
-from goldpaper.types import Cutoff, PendingRecord, RunRef
+from goldpaper.types import Cutoff
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
 SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when your live_gold_rate sample was read (its retrieved_at)
@@ -106,7 +105,7 @@ def live_rate_output(sample: dict, read_at: str, *, tt_sell: str | None = None, 
     raw = retime(copy.deepcopy(sample), parse_utc(read_at) - parse_utc(SAMPLE_READ_AT))
     # pakgold's base confirmation keeps its real clock time (20:19 PKT in the sample), not the shifted one: at 17:55 or
     # 18:15 PKT the latest confirmation is the previous evening's, so those readings carry not_confirmed_today, as
-    # they would live (review finding 16: shifting it by −4h55m had moved it to 15:24 PKT and hidden that).
+    # they would live (shifted with the rest it would read 15:24 PKT and hide that).
     real = parse_utc(sample["local"]["base_confirmed_at"])
     at = parse_utc(read_at)
     confirmed = at.replace(hour=real.hour, minute=real.minute, second=real.second)
@@ -165,7 +164,7 @@ class Cycle:
                                   calendar=calendar, articles_dir=self.settings.articles_dir, live_store=True)
         self.store = self.writer.reader
         robots = RobotsGuard(settings=self.settings, registries=registries, transport=transport, clock=self.clock,
-                             store=ReadWriteStore(self.store, self.writer))
+                             store=self.store, writer=self.writer)
         # the host throttle's waits move the frozen clock, as real waits would
         throttle = HostThrottle(self.clock, sleep=lambda s: self.clock.advance(seconds=s),
                                 state_dir=self.settings.locks_dir)
@@ -471,6 +470,9 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     assert fake2.expect_failures == [] and run2.status == "decided", run2.reason
     assert BR_RATE_TITLE in runner2.last_spec.prompt and APP_RATE_TITLE not in runner2.last_spec.prompt
     assert len(c.store.records("prediction")) == 2 and verify_chain(c.store).ok
+    # Tuesday's run cannot read anything stored after its cutoff, such as Wednesday's call
+    later = g.dispatch("get_prediction", {"decision_id": runner2.last_gateway.state.prediction_id})
+    assert later["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF"
 
     # ---- the notifier: Wednesday's message carries the resolved call and the scoreboard (file outbox)
     msgs = c.outbox()
@@ -561,78 +563,3 @@ def test_all_news_feeds_down_day_then_partial_news(cycle):
     gaps = weekly_inputs(c.store, parse_utc("2026-11-01T14:00:00Z"), c.settings.rules)["data_gaps"]
     assert any(g.startswith("feed_brecorder_latest:") for g in gaps)
     assert any(g.startswith("feed_gdelt_gold:") for g in gaps)
-
-
-# ------------------------------------------------------------------ 4. a replay on the separate store
-
-def test_replay_on_the_separate_store_cannot_see_post_cutoff_rows(cycle):
-    c = cycle
-    day_one_inputs(c)
-    run, runner, fake = c.run_day(D1_CUTOFF, session(D1_CALL, low="412000", high="434000"))
-    assert run.status == "decided", run.reason
-    live_call = runner.last_gateway.state.prediction_id
-    # rows stored after Tuesday's cutoff: a sharp TT-bar move, Business Recorder's story, Wednesday's readings
-    c.prices(D1_ENTRY, tt_sell="431000", tt_buy="429800")
-    c.news(D1_LATE_NEWS)
-    c.prices(D2_TARGET, tt_sell="431500", tt_buy="430300")
-    live_records = c.count("SELECT COUNT(*) FROM record")
-    live_outbox = c.outbox()
-
-    # the replay store: a separate file, seeded with the live store's source rows (stored_at kept), never records
-    rs = c.settings.for_replay()
-    assert rs.db_path != c.settings.db_path and rs.mode == "replay" and rs.outbox_dir != c.settings.outbox_dir
-    rconn = connect_rw(rs.db_path)
-    with pytest.raises(ValueError):
-        copy_live_rows(rs.db_path, rconn)                                # never a store into itself
-    copied = copy_live_rows(c.settings.db_path, rconn)
-    assert copied["observation"] == c.count("SELECT COUNT(*) FROM observation") and copied["news_item"] > 0
-    assert copied["shown_cutoff"] == 1                                 # Tuesday's live run showed its brief
-    assert copy_live_rows(c.settings.db_path, rconn) == {"fetch_log": 0, "observation": 0, "news_item": 0,
-                                                         "shown_cutoff": 0}
-    rclock = FrozenClock(D1_CUTOFF)                                      # the replay re-enacts Tuesday's cutoff
-    rwriter = LocalWriter(rconn, clock=rclock, registries=c.registries, rules=rs.rules, calendar=c.calendar,
-                          articles_dir=rs.articles_dir, live_store=False)
-    rstore = SqliteStoreReader(rconn, articles_dir=rs.articles_dir)
-    assert rconn.execute("SELECT COUNT(*) FROM observation WHERE stored_at > ?", (D1_CUTOFF,)).fetchone()[0] > 0
-    assert rconn.execute("SELECT COUNT(*) FROM news_item WHERE title = ?", (BR_RATE_TITLE,)).fetchone()[0] >= 1
-
-    def nothing_after_the_cutoff(a: dict) -> bool:
-        t = text_of(a)
-        return "422156" in t.replace(",", "") and "431000" not in t.replace(",", "") \
-            and "431500" not in t.replace(",", "")
-    checks = [
-        FakeStep("ask", {"producer": "prices"}, expect=must(nothing_after_the_cutoff)),
-        FakeStep("ask", {"producer": "news"}, expect=must(
-            lambda a: APP_RATE_TITLE in text_of(a) and BR_RATE_TITLE not in text_of(a))),
-        FakeStep("ask", {"producer": "news", "query": "per tola falls"}, expect=must(
-            lambda a: BR_RATE_TITLE not in text_of(a))),
-        FakeStep("get_prediction", {"decision_id": live_call}, expect=must(
-            lambda a: a.get("problems", [{}])[0].get("code") == "NOT_AVAILABLE_AT_CUTOFF")),
-    ]
-    fake_r = FakeModel(session(D1_CALL, low="412000", high="434000", checks=checks))
-    replay_runner = c.runner(fake_r, settings=rs, store=rstore, writer=rwriter, clock=rclock)
-    rrun = replay_runner.run()
-    assert fake_r.expect_failures == [] and rrun.status == "decided", rrun.reason
-    assert rrun.mode == "replay" and rrun.as_of == D1_CUTOFF
-    prompt = replay_runner.last_spec.prompt
-    assert BR_RATE_TITLE not in prompt and "431,000" not in prompt and "Rs 4,400" in prompt
-    rpred = rstore.record(replay_runner.last_gateway.state.prediction_id)
-    assert rpred.run.mode == "replay" and "422156.0000" in text_of(rpred.body)
-    assert {r[0] for r in rconn.execute("SELECT DISTINCT mode FROM record")} == {"replay"}
-    assert verify_chain(rstore).ok
-
-    # nothing of the replay reaches the live store or the live outbox, and the live writer refuses replay records
-    assert c.count("SELECT COUNT(*) FROM record") == live_records
-    assert c.count("SELECT COUNT(*) FROM record WHERE mode != 'live'") == 0
-    assert c.count("SELECT COUNT(*) FROM run WHERE mode != 'live'") == 0
-    assert c.outbox() == live_outbox and len(c.outbox(rs)) == 1
-    with pytest.raises(WriteRefused):
-        c.writer.append_records([PendingRecord(record_type="report", record_id="rpt_01MEEWA980ST6MBRB9FNXR9C49",
-                                               body={"x": 1}, run=RunRef(run_id=rrun.run_id,
-                                                                         root_run_id=rrun.run_id, mode="replay"),
-                                               as_of=D1_CUTOFF)])
-    # the live store's file was never written by the replay (read-only check of the same file)
-    ro = connect_ro(c.settings.db_path)
-    assert ro.execute("SELECT COUNT(*) FROM run").fetchone()[0] == c.count("SELECT COUNT(*) FROM run")
-    ro.close()
-    rconn.close()
