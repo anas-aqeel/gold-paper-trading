@@ -138,7 +138,8 @@ def _collect_context(settings: Settings, clock, store, writer):
     return base.CollectContext(
         settings=settings, registries=reg, calendar=_calendar(), clock=clock, transport=transport, store=store,
         throttle=HostThrottle(clock, state_dir=settings.locks_dir),
-        robots=RobotsGuard(settings=settings, registries=reg, transport=transport, clock=clock, store=store, writer=writer))
+        robots=RobotsGuard(settings=settings, registries=reg, transport=transport, clock=clock, store=store,
+                           writer=writer))
 
 
 def _collectors(what: str, settings: Settings) -> list[Any] | None:
