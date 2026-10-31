@@ -1,0 +1,416 @@
+{
+  "contract": "report",
+  "schema_version": "1.0",
+  "report_id": "rpt_01M5Z870BGQJYZE13Y23CC08KX",
+  "asset": "gold.pk.24k",
+  "producer": {
+    "name": "predictor",
+    "kind": "composite",
+    "version": "1.0.0",
+    "implementation": "claude_code_headless",
+    "model": "example-model-id",
+    "prompt_ref": "sha256:6274b34ae6d80cb980823435c3e23196815a8e333d18755ff0adbf8fb4cd5993",
+    "code_ref": "git:0000000"
+  },
+  "request": {
+    "request_id": "req_01M5Z80K90KBRY3S2J96Q92XWD",
+    "requested_by": "scheduler",
+    "asset": "gold.pk.24k",
+    "question": "Daily review: should we buy, and what do we expect over 14 days?",
+    "categories": [],
+    "since": null,
+    "as_of": "2026-10-27T17:55:00Z",
+    "depth": "normal",
+    "horizon_days": 14,
+    "max_findings": null,
+    "params": {}
+  },
+  "run": {
+    "run_id": "run_01M5Z80K90E4M2JBPP4EF0ZKYE",
+    "parent_run_id": null,
+    "root_run_id": "run_01M5Z80K90E4M2JBPP4EF0ZKYE",
+    "mode": "live",
+    "session_id": "session-example-0001",
+    "trace_id": null,
+    "transcript_ref": "runs/2026/10/27/cycle/stream.jsonl",
+    "started_at": "2026-10-27T17:55:00Z",
+    "finished_at": "2026-10-27T17:58:30Z",
+    "usage": {
+      "input_tokens": 48000,
+      "output_tokens": 2600,
+      "cost_usd_estimate": null
+    }
+  },
+  "created_at": "2026-10-27T17:58:30Z",
+  "as_of": "2026-10-27T17:55:00Z",
+  "status": "partial",
+  "status_reason": "Global news search was down this cycle.",
+  "summary": "(Illustrative) World gold rose 1.4% today; the TT bar sits Rs 20 above the association rate, which fell Rs 1,300 at today's fixing. A Fed decision is due next week. Memory: in past Fed weeks the local rate followed world rises late and partly.",
+  "view": {
+    "view_id": "viw_01M5Z870BG8DE4S9DCM2SMM4EP",
+    "direction": "up",
+    "probabilities": {
+      "up": 0.45,
+      "flat": 0.35,
+      "down": 0.2
+    },
+    "reference_series": "gold.pk.rwp.tt_bar.tola_24k",
+    "reference_side": "sell",
+    "reference_value": "422156.0000",
+    "reference_unit": "PKR/tola",
+    "reference_observed_at": "2026-10-27T17:50:27Z",
+    "reference_session_date": null,
+    "flat_band_pct": "0.5",
+    "horizon_days": 14,
+    "ends_at": "2026-11-10T17:55:00Z",
+    "resolution_rule": "res.view.dir3.v1",
+    "expected_low": "418000",
+    "expected_high": "432000",
+    "events": [
+      {
+        "rule": "res.std_e12.v1",
+        "probability": 0.48
+      }
+    ],
+    "confidence": {
+      "level": "moderate",
+      "basis": "Fresh prices; news coverage thin (GDELT down)."
+    },
+    "drivers": [
+      "fnd_01M5Z870BG3D7CFH94PHPWBPRN",
+      "fnd_01M5Z870BGMS7STBRTEEMXHZRW"
+    ],
+    "counterpoints": [
+      "fnd_01M5Z870BG066XRY4J2V99G775"
+    ],
+    "change_indicators": [
+      "world gold gives back today's rise",
+      "Fed signals no cut"
+    ],
+    "scenario_tags": [
+      "scenario.fed_week",
+      "scenario.record_highs"
+    ],
+    "rationale": "World strength usually reaches the local rate with a lag; the fixing fell today, so a catch-up is more likely than not."
+  },
+  "findings": [
+    {
+      "finding_id": "fnd_01M5Z870BG3D7CFH94PHPWBPRN",
+      "type": "analysis",
+      "category": "gold.world",
+      "also_categories": [
+        "technicals.local"
+      ],
+      "title": "(Illustrative) World up 1.4%; local rates only partly followed",
+      "statement": "World spot rose 1.4% on the day while the local fixing fell; past Fed weeks show a lagged catch-up.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2026-10-27T17:55:00Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "up",
+        "strength": "medium",
+        "horizon": "weeks_1_2",
+        "acts_on": "local",
+        "channels": [
+          "local_premium"
+        ],
+        "probability": null,
+        "rationale": "Lagged pass-through of the world rise."
+      },
+      "confidence": {
+        "level": "moderate",
+        "basis": "Price data fresh; the lag is a lesson, not yet a tested signal."
+      },
+      "importance": 4,
+      "novelty": null,
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01M5Z7R9N0SWJTZNRXDP6VG5CZ",
+        "evd_01M5Z7R9N0FMED6Q5KCMJ42N5X",
+        "evd_01M5CJXHG07WQPJ1JFKS8CFHGQ"
+      ],
+      "metric_ids": [
+        "met_01M5Z7R9N0ZN0X9FDE6CTW23ZK",
+        "met_01M5Z7R9N025D45ZW22WNT2NQH"
+      ],
+      "derived_from": [
+        "fnd_01M5Z80K9097Y251TP1BB80GNE"
+      ],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    },
+    {
+      "finding_id": "fnd_01M5Z870BG066XRY4J2V99G775",
+      "type": "analysis",
+      "category": "local.pk.gold_market",
+      "also_categories": [],
+      "title": "(Illustrative) Association rate fell Rs 1,300 today",
+      "statement": "Today's fixing fell to Rs 422,136, against the world move.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2026-10-27T17:55:00Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "down",
+        "strength": "low",
+        "horizon": "days",
+        "acts_on": "local",
+        "channels": [
+          "local_demand"
+        ],
+        "probability": null,
+        "rationale": "The fixing can stay low for a few sessions."
+      },
+      "confidence": {
+        "level": "moderate",
+        "basis": "One outlet, matches the formula."
+      },
+      "importance": 3,
+      "novelty": null,
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01M5YFPCY0D8CVBM0RR496XYKS"
+      ],
+      "metric_ids": [],
+      "derived_from": [
+        "fnd_01M5Z80K90M4Y44N9C69NTYZYP"
+      ],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    },
+    {
+      "finding_id": "fnd_01M5Z870BGMS7STBRTEEMXHZRW",
+      "type": "analysis",
+      "category": "macro.us.monetary_policy",
+      "also_categories": [],
+      "title": "(Illustrative) Fed decision inside the horizon",
+      "statement": "A Fed decision falls inside the 14-day horizon; markets expect a cut.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2026-10-27T17:55:00Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "up",
+        "strength": "low",
+        "horizon": "weeks_1_2",
+        "acts_on": "world",
+        "channels": [
+          "real_rates"
+        ],
+        "probability": null,
+        "rationale": "A cut would lower real rates."
+      },
+      "confidence": {
+        "level": "low",
+        "basis": "One headline; no detail."
+      },
+      "importance": 3,
+      "novelty": null,
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01M5Y9P4K0W6Y4QZSMHM15Z19S"
+      ],
+      "metric_ids": [],
+      "derived_from": [
+        "fnd_01M5Z80K90Y3XRT05XPGW7S8M4"
+      ],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [
+        "scenario.fed_week"
+      ],
+      "extensions": {}
+    }
+  ],
+  "metrics": [
+    {
+      "metric_id": "met_01M5Z7R9N025D45ZW22WNT2NQH",
+      "name": "gold.pk.rwp.tt_bar.tola_24k",
+      "side": "sell",
+      "value": "422156.0000",
+      "unit": "PKR/tola",
+      "session_date": null,
+      "observed_at": "2026-10-27T17:50:27Z",
+      "available_at": "2026-10-27T17:50:28Z",
+      "status": "unverified",
+      "change": null,
+      "evidence_id": "evd_01M5Z7R9N0FMED6Q5KCMJ42N5X",
+      "raw_ref": "raw/2026/10/27/live_gold_rate-175028.json",
+      "extensions": {}
+    },
+    {
+      "metric_id": "met_01M5Z7R9N0ZN0X9FDE6CTW23ZK",
+      "name": "gold.world.spot.usd_oz",
+      "side": "spot",
+      "value": "4061.1600",
+      "unit": "USD/oz",
+      "session_date": null,
+      "observed_at": "2026-10-27T17:48:00Z",
+      "available_at": "2026-10-27T17:50:28Z",
+      "status": "verified",
+      "change": null,
+      "evidence_id": "evd_01M5Z7R9N0SWJTZNRXDP6VG5CZ",
+      "raw_ref": "raw/2026/10/27/live_gold_rate-175028.json",
+      "extensions": {}
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "evd_01M5Z7R9N0FMED6Q5KCMJ42N5X",
+      "kind": "data_feed",
+      "source_id": "src_pakgold",
+      "source_name": "pakgold.net",
+      "url": "https://www.pakgold.net/",
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": null,
+      "published_at": null,
+      "fetched_at": "2026-10-27T17:50:28Z",
+      "available_at": "2026-10-27T17:50:28Z",
+      "excerpt": null,
+      "content_hash": "sha256:237311291202367d96407ae10fbba621c977bbabb84eb388b9f0b08f9661519b",
+      "document_ref": null,
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01M5Z7R9N0SWJTZNRXDP6VG5CZ",
+      "kind": "data_feed",
+      "source_id": "src_livepriceofgold",
+      "source_name": "livepriceofgold.com",
+      "url": "https://www.livepriceofgold.com/usa-gold-price.html",
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": null,
+      "published_at": null,
+      "fetched_at": "2026-10-27T17:50:28Z",
+      "available_at": "2026-10-27T17:50:28Z",
+      "excerpt": null,
+      "content_hash": "sha256:ecb4aa6211a2a85ac9f645cd907e3cf0c5315a6a05f2b55d7ac92f0d7ebe30c0",
+      "document_ref": null,
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01M5YFPCY0D8CVBM0RR496XYKS",
+      "kind": "article",
+      "source_id": "src_brecorder",
+      "source_name": "Business Recorder",
+      "url": "https://example.org/illustrative/br-gold",
+      "title": "Gold price falls by Rs1,300 per tola",
+      "author": null,
+      "author_ref": null,
+      "language": "en",
+      "published_at": "2026-10-27T10:41:00Z",
+      "fetched_at": "2026-10-27T10:50:00Z",
+      "available_at": "2026-10-27T10:50:00Z",
+      "excerpt": null,
+      "content_hash": "sha256:bcf9a99e16d6f37224cf7507d592c8eaadf2ee38d04a4c90bbbf74d2953c2661",
+      "document_ref": "doc/2026/10/27/br-gold",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01M5Y9P4K0W6Y4QZSMHM15Z19S",
+      "kind": "article",
+      "source_id": "src_app",
+      "source_name": "Associated Press of Pakistan",
+      "url": "https://example.org/illustrative/app-fed",
+      "title": "(Illustrative) Fed decision due next week",
+      "author": null,
+      "author_ref": null,
+      "language": "en",
+      "published_at": "2026-10-27T08:30:00Z",
+      "fetched_at": "2026-10-27T09:05:00Z",
+      "available_at": "2026-10-27T09:05:00Z",
+      "excerpt": null,
+      "content_hash": "sha256:961110dadd02839109247018be3fa04f0d781b92a4de707d103e1a357d76f3f3",
+      "document_ref": "doc/2026/10/27/app-fed",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01M5CJXHG07WQPJ1JFKS8CFHGQ",
+      "kind": "memory_record",
+      "source_id": null,
+      "source_name": "lessons",
+      "url": null,
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": null,
+      "published_at": null,
+      "fetched_at": null,
+      "available_at": "2026-10-20T12:00:00Z",
+      "excerpt": null,
+      "content_hash": null,
+      "document_ref": "lsn_01M5CJXHG032Y5A4PHFSQ56EJG",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    }
+  ],
+  "children": [
+    {
+      "report_id": "rpt_01M5Z80M88SZJGDGPC334T0FW9",
+      "producer": "prices",
+      "kind": "tool",
+      "status": "complete",
+      "content_hash": "sha256:a90453a13a1c25bd061ba8ee5e262d1a386d94f894afe7fae009a38ec5654155",
+      "summary": "TT bar (Rawalpindi/Islamabad, 22:50 PKT): sell Rs 422,156, buy Rs 420,956 per tola. Rawa: sell Rs 418,656, buy Rs 417,456. sarafa.pk Karachi card: Rs 418,800 (read 21:37 PKT; value time unknown). World spot: $4,061.16/oz (22:48 PKT). Open-market dollar: buy 277.50, sell 280.00."
+    },
+    {
+      "report_id": "rpt_01M5Z80N7GQ3ACZAK82NFF9D36",
+      "producer": "news",
+      "kind": "tool",
+      "status": "partial",
+      "content_hash": "sha256:59db33a9bb7bb305217e82a5f4a6ace975b0a09a3d8d3f4438ebf2fb39772e80",
+      "summary": "3 items since 22:55 PKT yesterday: 1 local gold market, 1 US monetary policy, 1 Pakistan monetary policy. Failed: GDELT. Newest: 'Gold price falls by Rs1,300 per tola'."
+    },
+    {
+      "report_id": "rpt_01M5Z80M88SS5ACP46C6Q70127",
+      "producer": "memory",
+      "kind": "tool",
+      "status": "complete",
+      "content_hash": "sha256:7e0a4cf9c682179956d62f6531083c38cb9fbbcfd745721b7a952430e6f8051a",
+      "summary": "1 approved lesson and 1 resolved prediction match (illustrative)."
+    }
+  ],
+  "coverage": {
+    "categories": [
+      "gold",
+      "local.pk",
+      "macro.us",
+      "memory"
+    ],
+    "sources_ok": [
+      "prices",
+      "news",
+      "memory"
+    ],
+    "sources_failed": [],
+    "gaps": [
+      "No global news search this cycle."
+    ]
+  },
+  "warnings": [],
+  "errors": [],
+  "extensions": {}
+}

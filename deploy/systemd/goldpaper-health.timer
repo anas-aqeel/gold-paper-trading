@@ -1,0 +1,12 @@
+[Unit]
+Description=goldpaper timer: every 15 min
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=*-*-* *:02,17,32,47:00
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=goldpaper.target

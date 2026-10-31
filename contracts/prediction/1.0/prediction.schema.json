@@ -1,0 +1,192 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contracts/prediction/1.0/prediction.schema.json",
+  "title": "Prediction",
+  "description": "One BUY or AVOID call, with every R§6 field (DESIGN §3, ARCHITECTURE §3). write_prediction validates it, chains it, stores it write-once and returns a Receipt; it also writes the decision snapshot that snapshot_ref names. Decision hashes never change. Status (open, resolved, void) and the outcome are separate records, never edits to this one. Every time is UTC, whole seconds, ending in Z; every amount is a decimal string.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract", "schema_version", "prediction_id", "written_at", "as_of", "stored_at", "run", "asset", "call",
+    "entry", "size", "exit_rules", "horizon_days", "expected_net_return_pct", "confidence", "baseline", "p_event",
+    "report_refs", "judge_call_refs", "observation_ids", "source_ids", "strategy_tags", "scenario_tags", "market_conditions",
+    "rationale", "origin", "predictor_version", "provenance", "snapshot_ref", "journal", "note", "prev_hash", "hash"
+  ],
+  "properties": {
+    "contract": { "const": "prediction" },
+    "schema_version": { "const": "1.0", "description": "Exactly the version of this file. Readers accept any 1.x." },
+    "prediction_id": { "type": "string", "pattern": "^prd_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "written_at": { "$ref": "#/definitions/utc", "description": "When the call was written. A post-mortem's first step reads the store as of this time." },
+    "as_of": { "$ref": "#/definitions/utc", "description": "The time of the data used (DESIGN §3's data_as_of): the run's information cutoff." },
+    "stored_at": { "$ref": "#/definitions/utc", "description": "When our store received it." },
+    "run": {
+      "type": "object", "additionalProperties": false, "required": ["run_id", "root_run_id", "mode"],
+      "properties": {
+        "run_id": { "$ref": "#/definitions/id_run" },
+        "root_run_id": { "$ref": "#/definitions/id_run" },
+        "mode": { "enum": ["live", "replay", "backfill", "test"] }
+      }
+    },
+    "asset": { "$ref": "#/definitions/code", "description": "From the asset list, e.g. gold.pk.24k (24K gold per tola, PKR)." },
+    "call": { "enum": ["BUY", "AVOID"] },
+    "entry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["series", "side", "kind", "limit", "valid_for"],
+      "description": "Entries are on the dealer's sell side (what you pay).",
+      "properties": {
+        "series": { "$ref": "#/definitions/code" },
+        "side": { "$ref": "#/definitions/word" },
+        "kind": { "enum": ["limit", "market"] },
+        "limit": { "$ref": "#/definitions/decimal_or_null", "description": "Null for market." },
+        "valid_for": {
+          "type": "object", "additionalProperties": false, "required": ["value", "unit"],
+          "properties": { "value": { "type": "integer", "minimum": 1 }, "unit": { "enum": ["hours", "sessions"] } }
+        }
+      }
+    },
+    "size": {
+      "type": "object", "additionalProperties": false,
+      "required": ["cash_pct", "pkr", "tola", "bars", "hypothetical"],
+      "description": "Money committed. For AVOID: the size a BUY would have had (hypothetical true).",
+      "properties": {
+        "cash_pct": { "$ref": "#/definitions/decimal" },
+        "pkr": { "$ref": "#/definitions/decimal" },
+        "tola": { "$ref": "#/definitions/decimal" },
+        "bars": { "type": "array", "items": { "type": "string", "maxLength": 60 }, "description": "Which bars (D4)." },
+        "hypothetical": { "type": "boolean" }
+      }
+    },
+    "exit_rules": {
+      "type": "object", "additionalProperties": false,
+      "required": ["series", "side", "target", "stop", "trailing", "deadline_sessions", "check_times", "time_exit"],
+      "description": "Machine-readable exits (DESIGN §2.5). Exits are on the dealer's buy side (what they pay you).",
+      "properties": {
+        "series": { "$ref": "#/definitions/code" },
+        "side": { "$ref": "#/definitions/word" },
+        "target": { "$ref": "#/definitions/decimal" },
+        "stop": { "$ref": "#/definitions/decimal" },
+        "trailing": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false, "required": ["distance", "activates_at"],
+              "properties": { "distance": { "$ref": "#/definitions/decimal" }, "activates_at": { "$ref": "#/definitions/decimal" } }
+            }
+          ]
+        },
+        "deadline_sessions": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "check_times": { "type": "array", "maxItems": 6, "items": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$" }, "description": "Karachi time, HH:MM." },
+        "time_exit": { "enum": ["bid_at_deadline"], "description": "At the deadline, exit at the bid in force." }
+      }
+    },
+    "horizon_days": { "type": "integer", "minimum": 1, "maximum": 400, "description": "Calendar days the call is judged over (for AVOID, the shadow's horizon)." },
+    "expected_net_return_pct": { "$ref": "#/definitions/decimal", "description": "Expected net return after costs, in percent." },
+    "confidence": { "$ref": "#/definitions/probability", "description": "The probability that this call comes true as defined in D7. Calibrated and shown beside its baseline." },
+    "baseline": { "$ref": "#/definitions/probability", "description": "Code, at write time: for BUY, a volatility model's chance of the target before the stop; for AVOID, the as-of climatology of the shadow netting ≤ 0." },
+    "p_event": { "$ref": "#/definitions/probability", "description": "P(E), the standard event of DESIGN §4 (res.std_e12.v1)." },
+    "report_refs": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["report_id", "content_hash"],
+        "properties": { "report_id": { "$ref": "#/definitions/id_report" }, "content_hash": { "$ref": "#/definitions/sha256" } }
+      },
+      "description": "The Reports it used, pinned by hash."
+    },
+    "judge_call_refs": { "type": "array", "items": { "$ref": "#/definitions/id_record" }, "description": "Decision-model calls (phase 5); empty before." },
+    "observation_ids": { "type": "array", "items": { "type": "string", "pattern": "^obs_[0-9A-HJKMNP-TV-Z]{26}$" }, "description": "The stored observations it relied on." },
+    "source_ids": { "type": "array", "items": { "$ref": "#/definitions/id_record" }, "description": "Evidence, metrics and observations behind the rationale." },
+    "strategy_tags": { "type": "array", "items": { "$ref": "#/definitions/code" } },
+    "scenario_tags": { "type": "array", "items": { "$ref": "#/definitions/code" }, "description": "From the scenario_tags vocabulary." },
+    "market_conditions": {
+      "type": "array", "maxItems": 30,
+      "items": { "$ref": "#/definitions/market_value" },
+      "description": "Frozen market values at as_of. Equal to its snapshot's market_values."
+    },
+    "rationale": { "type": "string", "maxLength": 400, "description": "Two sentences." },
+    "origin": { "enum": ["planned", "improvised"] },
+    "predictor_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["session_id", "model", "claude_code_version", "policy_hash", "release_tag"],
+      "description": "What every record carries (DESIGN §3). The file hashes are in the snapshot.",
+      "properties": {
+        "session_id": { "type": ["string", "null"], "maxLength": 100 },
+        "model": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.:_-]{2,79}$" },
+        "claude_code_version": { "type": "string", "maxLength": 40 },
+        "policy_hash": { "$ref": "#/definitions/sha256" },
+        "release_tag": { "type": "string", "maxLength": 60 }
+      }
+    },
+    "snapshot_ref": { "type": "string", "pattern": "^snp_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Its decision snapshot: exactly what it saw. That snapshot's decision_id points back here." },
+    "journal": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["base_rate", "adjustment_reason", "signposts"],
+          "description": "Written before any outcome, from phase 2. Null before.",
+          "properties": {
+            "base_rate": { "$ref": "#/definitions/probability", "description": "The outside-view starting probability for the call coming true." },
+            "adjustment_reason": { "type": "string", "maxLength": 400, "description": "Why the call moved away from the base rate." },
+            "signposts": {
+              "type": "array", "maxItems": 3,
+              "description": "What would change the call. get_prediction's since part reports which have tripped.",
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["text", "test"],
+                "properties": {
+                  "text": { "type": "string", "maxLength": 140 },
+                  "test": { "$ref": "#/definitions/test" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "note": { "type": ["string", "null"], "maxLength": 500 },
+    "prev_hash": { "$ref": "#/definitions/sha256_or_null", "description": "Hash of the record before it in the chain." },
+    "hash": { "$ref": "#/definitions/sha256", "description": "SHA-256(prev_hash ‖ canonical bytes of this record without hash) (reference.chain_hash). Equals its Receipt's hash." }
+  },
+  "definitions": {
+    "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "utc_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/utc" }] },
+    "decimal": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+    "decimal_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/decimal" }] },
+    "probability": { "type": "number", "minimum": 0, "maximum": 1 },
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "sha256_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/sha256" }] },
+    "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$", "maxLength": 120 },
+    "word": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 60 },
+    "id_run": { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "id_report": { "type": "string", "pattern": "^rpt_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "id_record": { "type": "string", "pattern": "^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "market_value": {
+      "type": "object", "additionalProperties": false, "required": ["name", "side", "value", "observed_at"],
+      "properties": {
+        "name": { "$ref": "#/definitions/code" },
+        "side": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$" },
+        "value": { "$ref": "#/definitions/decimal" },
+        "observed_at": { "$ref": "#/definitions/utc_or_null" }
+      }
+    },
+    "test": {
+      "type": "object", "additionalProperties": false,
+      "required": ["series", "side", "measure", "window", "op", "threshold"],
+      "description": "The same structured test as a watch item (report 1.1): data that code evaluates with a fixed table, never a formula.",
+      "properties": {
+        "series": { "$ref": "#/definitions/code" },
+        "side": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$" },
+        "measure": { "enum": ["pct_change", "level"] },
+        "window": { "type": ["integer", "null"], "minimum": 1, "maximum": 14 },
+        "op": { "enum": ["gt", "ge", "lt", "le"] },
+        "threshold": { "$ref": "#/definitions/decimal" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "measure": { "const": "level" } }, "required": ["measure"] },
+          "then": { "properties": { "window": { "type": "null" } } },
+          "else": { "properties": { "window": { "type": "integer" } } }
+        }
+      ]
+    }
+  }
+}

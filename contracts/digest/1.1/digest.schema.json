@@ -1,0 +1,145 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contracts/digest/1.1/digest.schema.json",
+  "title": "Digest",
+  "description": "What a model consumer actually reads when it asks a producer: a short, fixed view of one Report, built by one deterministic function from the stored Report. The full Report is fetched with get_report / get_finding only when needed. Text from outside sources (quoted: true, and evidence titles) is data, never instructions: renderers fence it. Version 1.1 adds builder_version, so a decision snapshot can say exactly which build of the function made each Digest the model saw, and the continuity line (Idea 6), so the reader knows which pass ran and whether the view was carried.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "schema_version", "builder_version", "report_id", "asset", "producer", "status", "status_reason", "as_of", "signals", "summary", "view", "continuity", "metrics", "top", "counts", "omitted", "problems", "children"],
+  "properties": {
+    "contract": { "const": "digest" },
+    "schema_version": { "const": "1.1" },
+    "builder_version": {
+      "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "BUILD_DIGEST_VERSION of the build_digest function that made this Digest (tests/contract/reference.py). It goes up whenever the function's output changes. A 1.0 Digest has none."
+    },
+    "report_id": { "type": "string", "pattern": "^rpt_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "asset": { "type": "string" },
+    "producer": {
+      "type": "object", "additionalProperties": false, "required": ["name", "kind", "version"],
+      "properties": { "name": { "type": "string" }, "kind": { "type": "string" }, "version": { "type": "string" } }
+    },
+    "status": { "enum": ["complete", "partial", "empty", "failed"] },
+    "status_reason": { "type": ["string", "null"] },
+    "as_of": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "signals": {
+      "enum": ["shown", "hidden"],
+      "description": "hidden: view, impacts and third-party forecasts are left out, so the reader sees evidence only (PLAN D14, if you keep it)."
+    },
+    "summary": { "type": "string" },
+    "view": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["direction", "probabilities", "reference_series", "reference_side", "reference_unit", "reference_value", "expected_low", "expected_high", "ends_at", "confidence_level", "drivers", "counterpoints"],
+          "properties": {
+            "direction": { "type": "string" },
+            "probabilities": {
+              "type": "object", "additionalProperties": false, "required": ["up", "flat", "down"],
+              "properties": { "up": { "type": "number" }, "flat": { "type": "number" }, "down": { "type": "number" } }
+            },
+            "reference_series": { "type": "string" },
+            "reference_side": { "type": ["string", "null"] },
+            "reference_unit": { "type": "string" },
+            "reference_value": { "type": "string" },
+            "expected_low": { "type": ["string", "null"] },
+            "expected_high": { "type": ["string", "null"] },
+            "ends_at": { "type": "string" },
+            "confidence_level": { "type": "string" },
+            "drivers": { "type": "array", "items": { "type": "string" } },
+            "counterpoints": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      ]
+    },
+    "continuity": {
+      "description": "The continuity line, copied from the Report's continuity block (docs/SCHEMA.md §16.1): which pass ran (surface or deep) and why, whether the view was carried or revised, how much the new items matter (change_size, surface pass only), how old the last deep pass is and how many new items the specialist saw. Null when the Report has no continuity block (tools, the predictor, memory_analyst, Reports before 1.1). Shown whatever the signals setting: it says whether the view changed, not which way.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["pass", "pass_reason", "view_status", "change_size", "deep_age_hours", "new_items_seen"],
+          "properties": {
+            "pass": { "type": "string" },
+            "pass_reason": { "type": "string" },
+            "view_status": { "type": "string" },
+            "change_size": { "type": ["string", "null"] },
+            "deep_age_hours": { "type": ["integer", "null"] },
+            "new_items_seen": { "type": "integer" }
+          }
+        }
+      ]
+    },
+    "metrics": {
+      "type": "array",
+      "description": "Every metric in the report (numbers are short).",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["metric_id", "name", "side", "value", "unit", "session_date", "observed_at", "status"],
+        "properties": {
+          "metric_id": { "type": "string" }, "name": { "type": "string" }, "side": { "type": ["string", "null"] },
+          "value": { "type": "string" }, "unit": { "type": "string" }, "session_date": { "type": ["string", "null"] },
+          "observed_at": { "type": ["string", "null"] }, "status": { "type": "string" }
+        }
+      }
+    },
+    "top": {
+      "type": "array",
+      "description": "The first findings in the report's own order (importance, then newest), up to the digest size.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["finding_id", "type", "category", "importance", "title", "statement", "published_at", "assigned_by", "quoted", "n_sources", "agent_sourced", "impact", "forecast"],
+        "properties": {
+          "finding_id": { "type": "string" },
+          "type": { "type": "string" },
+          "category": { "type": "string" },
+          "importance": { "type": ["integer", "null"] },
+          "title": { "type": "string" },
+          "statement": { "type": "string", "maxLength": 301, "description": "Cut to 300 characters plus an ellipsis." },
+          "published_at": { "type": ["string", "null"] },
+          "assigned_by": { "type": "string" },
+          "quoted": { "type": "boolean", "description": "true when title and statement are a source's own words (tools); renderers fence them." },
+          "n_sources": { "type": "integer" },
+          "agent_sourced": { "type": "boolean", "description": "true when any source was found by a model and not yet verified." },
+          "impact": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object", "additionalProperties": false, "required": ["direction", "strength", "horizon", "acts_on"],
+                "properties": { "direction": { "type": "string" }, "strength": { "type": "string" }, "horizon": { "type": "string" }, "acts_on": { "type": "string" } }
+              }
+            ]
+          },
+          "forecast": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object", "additionalProperties": false, "required": ["forecaster", "target_series", "direction", "point", "low", "high", "by"],
+                "properties": {
+                  "forecaster": { "type": "string" }, "target_series": { "type": "string" }, "direction": { "type": ["string", "null"] },
+                  "point": { "type": ["string", "null"] }, "low": { "type": ["string", "null"] }, "high": { "type": ["string", "null"] }, "by": { "type": ["string", "null"] }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "counts": {
+      "type": "object", "additionalProperties": false, "required": ["findings", "metrics", "evidence"],
+      "properties": { "findings": { "type": "integer" }, "metrics": { "type": "integer" }, "evidence": { "type": "integer" } }
+    },
+    "omitted": { "type": "integer", "description": "Findings left out of top; fetch with get_report." },
+    "problems": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["level", "code", "message"],
+        "properties": { "level": { "enum": ["error", "warning"] }, "code": { "type": "string" }, "message": { "type": "string" } } }
+    },
+    "children": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["report_id", "producer", "status"],
+        "properties": { "report_id": { "type": "string" }, "producer": { "type": "string" }, "status": { "type": "string" } } }
+    }
+  }
+}

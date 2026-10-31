@@ -1,0 +1,329 @@
+{
+  "contract": "report",
+  "schema_version": "1.1",
+  "report_id": "rpt_01MEM14MHGRSNRT3GDAH1NJB3S",
+  "asset": "gold.pk.24k",
+  "producer": {
+    "name": "predictor",
+    "kind": "composite",
+    "version": "2.0.0",
+    "implementation": "claude_code_headless",
+    "model": "example-model-id",
+    "prompt_ref": "sha256:c71359ee5af4b812c071145d6bca214f6fd50ede25f87032fcca23ed0a7f3604",
+    "code_ref": "git:0000000"
+  },
+  "request": {
+    "request_id": "req_01MEM0A2Y0AQ3Q8GCM1K65S9V1",
+    "requested_by": "scheduler",
+    "asset": "gold.pk.24k",
+    "question": "Daily review: buy, hold or exit, and what do we expect over 14 days?",
+    "categories": [],
+    "since": null,
+    "as_of": "2027-02-12T05:30:00Z",
+    "depth": "normal",
+    "horizon_days": 14,
+    "max_findings": null,
+    "params": {}
+  },
+  "run": {
+    "run_id": "run_01MEM0A2Y007R2A10595ZA12WW",
+    "parent_run_id": null,
+    "root_run_id": "run_01MEM0A2Y007R2A10595ZA12WW",
+    "mode": "live",
+    "session_id": "session-example-0006",
+    "trace_id": null,
+    "transcript_ref": "runs/2027/02/12/cycle/stream.jsonl",
+    "started_at": "2027-02-12T05:30:00Z",
+    "finished_at": "2027-02-12T05:44:30Z",
+    "usage": {
+      "input_tokens": 31000,
+      "output_tokens": 2300,
+      "cost_usd_estimate": null
+    }
+  },
+  "created_at": "2027-02-12T05:44:30Z",
+  "as_of": "2027-02-12T05:30:00Z",
+  "stored_at": "2027-02-12T05:44:30Z",
+  "opinion_stage": "final",
+  "status": "complete",
+  "status_reason": null,
+  "summary": "(Illustrative) Ceasefire talks continue and the rupee is steady; US payrolls are due today. prd_01MEEWGPAGZFES3MWWFGG2GTFK (cutoff 2027-02-10T05:42:00Z) is open; its signposts haven't tripped.",
+  "view": {
+    "view_id": "viw_01MEM14MHG18ZRT0BB3K6Y6PY1",
+    "direction": "flat",
+    "probabilities": {
+      "up": 0.27,
+      "flat": 0.45,
+      "down": 0.28
+    },
+    "reference_series": "gold.pk.rwp.tt_bar.tola_24k",
+    "reference_side": "sell",
+    "reference_value": "429700.0000",
+    "reference_unit": "PKR/tola",
+    "reference_observed_at": "2027-02-12T05:26:00Z",
+    "reference_session_date": null,
+    "flat_band_pct": "0.5",
+    "horizon_days": 14,
+    "ends_at": "2027-02-26T05:30:00Z",
+    "resolution_rule": "res.view.dir3.v1",
+    "expected_low": "424500",
+    "expected_high": "434500",
+    "events": [
+      {
+        "rule": "res.std_e12.v1",
+        "probability": 0.41
+      }
+    ],
+    "confidence": {
+      "level": "moderate",
+      "basis": "One specialist; payrolls ahead."
+    },
+    "drivers": [
+      "fnd_01MEM14MHGW4FVS5CF9XG9Q09R"
+    ],
+    "counterpoints": [
+      "fnd_01MEM14MHG6XCY835A735FPMHH"
+    ],
+    "change_indicators": [
+      "payrolls far from expectations",
+      "talks collapse"
+    ],
+    "scenario_tags": [
+      "scenario.us_data_week"
+    ],
+    "rationale": "Final view after the reveal: the open call adds no market information, so the blind view stands with a small move toward flat."
+  },
+  "continuity": null,
+  "findings": [
+    {
+      "finding_id": "fnd_01MEM14MHGW4FVS5CF9XG9Q09R",
+      "type": "analysis",
+      "category": "geopolitics.diplomacy",
+      "also_categories": [],
+      "title": "(Illustrative) Talks continue; the safe-haven bid is fading",
+      "statement": "Ceasefire talks are still going, so the escalation premium in world gold is unlikely to come back this week.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2027-02-12T01:05:00Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "down",
+        "strength": "low",
+        "horizon": "weeks_1_2",
+        "acts_on": "world",
+        "channels": [
+          "safe_haven"
+        ],
+        "probability": null,
+        "rationale": "Less fear, less demand for gold."
+      },
+      "confidence": {
+        "level": "moderate",
+        "basis": "One specialist, two reports."
+      },
+      "importance": 4,
+      "novelty": null,
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MEGZAEH0YVPKDCM10K814WR3",
+        "evd_01MEKH4VK0XRAWWCQ7ZX0P863K"
+      ],
+      "metric_ids": [],
+      "derived_from": [
+        "fnd_01MEM0P9J0PMKH66Y8RXT1G48A"
+      ],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    },
+    {
+      "finding_id": "fnd_01MEM14MHG6XCY835A735FPMHH",
+      "type": "analysis",
+      "category": "macro.us.labour",
+      "also_categories": [],
+      "title": "(Illustrative) Payrolls today could move the dollar either way",
+      "statement": "The jobs report is due this evening; a large surprise would move world gold within days.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2027-02-09T06:00:00Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "mixed",
+        "strength": "medium",
+        "horizon": "days",
+        "acts_on": "world",
+        "channels": [
+          "usd_strength"
+        ],
+        "probability": null,
+        "rationale": "Direction depends on the surprise."
+      },
+      "confidence": {
+        "level": "moderate",
+        "basis": "Calendar fact; direction unknown."
+      },
+      "importance": 3,
+      "novelty": null,
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MECATVR09649W6WGRJ8ZZ5KF"
+      ],
+      "metric_ids": [],
+      "derived_from": [
+        "fnd_01MEM0P9J04VJ8MR2JEZXZNK54"
+      ],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [
+        "scenario.us_data_week"
+      ],
+      "extensions": {}
+    },
+    {
+      "finding_id": "fnd_01MEM14MHG7JDGZNBH4DNBXSYY",
+      "type": "analysis",
+      "category": "memory.past_prediction",
+      "also_categories": [],
+      "title": "(Illustrative) prd_01MEEWGPAGZFES3MWWFGG2GTFK (cutoff 2027-02-10T05:42:00Z) is open",
+      "statement": "prd_01MEEWGPAGZFES3MWWFGG2GTFK (cutoff 2027-02-10T05:42:00Z): a 2-tola BUY with its target at Rs 441,000 and its stop at Rs 425,000, judged over 12 sessions. Its signposts haven't tripped.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2027-02-10T05:47:30Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": null,
+      "confidence": {
+        "level": "high",
+        "basis": "Exact stored record."
+      },
+      "importance": 2,
+      "novelty": null,
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MEEWGPAGP0EZHR25BWC4BQ88"
+      ],
+      "metric_ids": [],
+      "derived_from": [],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    }
+  ],
+  "metrics": [],
+  "evidence": [
+    {
+      "evidence_id": "evd_01MEGZAEH0YVPKDCM10K814WR3",
+      "kind": "article",
+      "source_id": null,
+      "source_name": "Newswire A (illustrative)",
+      "url": "https://example.org/illustrative/wire-a-talks",
+      "title": "(Illustrative) Ceasefire talks announced",
+      "author": null,
+      "author_ref": null,
+      "language": "en",
+      "published_at": "2027-02-11T00:50:00Z",
+      "fetched_at": "2027-02-11T01:15:00Z",
+      "available_at": "2027-02-11T01:15:00Z",
+      "excerpt": null,
+      "content_hash": "sha256:163697d260ab125660c8988818523a2e92243d184c27db475dc2d1453d6d80ba",
+      "document_ref": "doc/2027/02/11/wire-a-talks",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01MEKH4VK0XRAWWCQ7ZX0P863K",
+      "kind": "article",
+      "source_id": null,
+      "source_name": "Newswire A (illustrative)",
+      "url": "https://example.org/illustrative/wire-a-round2",
+      "title": "(Illustrative) Second round of talks set for Sunday",
+      "author": null,
+      "author_ref": null,
+      "language": "en",
+      "published_at": "2027-02-12T00:40:00Z",
+      "fetched_at": "2027-02-12T01:05:00Z",
+      "available_at": "2027-02-12T01:05:00Z",
+      "excerpt": null,
+      "content_hash": "sha256:c70c94d3095f0c666702993504f9e28fd802d7c156f57238b48bc71d27cc0052",
+      "document_ref": "doc/2027/02/12/wire-a-round2",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01MECATVR09649W6WGRJ8ZZ5KF",
+      "kind": "data_feed",
+      "source_id": null,
+      "source_name": "economic_calendar (illustrative)",
+      "url": null,
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": null,
+      "published_at": null,
+      "fetched_at": "2027-02-09T06:00:00Z",
+      "available_at": "2027-02-09T06:00:00Z",
+      "excerpt": null,
+      "content_hash": "sha256:bf8257b6f39a13714af9c144274d637a74ae7ac4c97772459a4605956d541cbb",
+      "document_ref": null,
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01MEEWGPAGP0EZHR25BWC4BQ88",
+      "kind": "memory_record",
+      "source_id": null,
+      "source_name": "prediction registry",
+      "url": null,
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": null,
+      "published_at": null,
+      "fetched_at": null,
+      "available_at": "2027-02-10T05:47:30Z",
+      "excerpt": null,
+      "content_hash": "sha256:47e04f4bb7e3a19b00fe3a9063a42fceb85f23088146724f56fa5372b96c276e",
+      "document_ref": "prd_01MEEWGPAGZFES3MWWFGG2GTFK",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    }
+  ],
+  "children": [
+    {
+      "report_id": "rpt_01MEM0P9J0J5BXF773YJ8WCXYV",
+      "producer": "news",
+      "kind": "agent",
+      "status": "complete",
+      "content_hash": "sha256:94e44d5bcbbd53918e0dc836cef81eb404cae1dc905ebed5827495d015335ab1",
+      "summary": "(Illustrative) news (surface pass, view carried): talks continue, rupee steady, payrolls due today."
+    }
+  ],
+  "coverage": {
+    "categories": [
+      "geopolitics",
+      "macro.us",
+      "local.pk",
+      "memory.past_prediction"
+    ],
+    "sources_ok": [
+      "news",
+      "get_prediction"
+    ],
+    "sources_failed": [],
+    "gaps": []
+  },
+  "warnings": [],
+  "errors": [],
+  "extensions": {}
+}

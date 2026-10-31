@@ -1,0 +1,410 @@
+{
+  "contract": "report",
+  "schema_version": "1.2",
+  "report_id": "rpt_01MEVQTXQGNA8AHXE28W0D2CA6",
+  "asset": "gold.pk.24k",
+  "producer": {
+    "name": "news",
+    "kind": "agent",
+    "version": "2.2.0",
+    "implementation": "claude_code_headless",
+    "model": "example-model-id",
+    "prompt_ref": "sha256:7db183311d2442bd538bd924bdf799d583ceef69591121be67dd4f566347175c",
+    "code_ref": "git:0000000"
+  },
+  "request": {
+    "request_id": "req_01MEVQG7Y0TY7RY7G3ZA39GZAH",
+    "requested_by": "predictor",
+    "asset": "gold.pk.24k",
+    "question": "What could move gold in Pakistan over the next two weeks?",
+    "categories": [],
+    "since": "2027-02-13T05:30:00Z",
+    "as_of": "2027-02-15T05:30:00Z",
+    "depth": "normal",
+    "horizon_days": 14,
+    "max_findings": 20,
+    "params": {}
+  },
+  "run": {
+    "run_id": "run_01MEVQGBV0NP5M2YCJXRAVV951",
+    "parent_run_id": "run_01MEVQG7Y0YT53EGFY602TE7CM",
+    "root_run_id": "run_01MEVQG7Y0YT53EGFY602TE7CM",
+    "mode": "live",
+    "session_id": "session-example-0007",
+    "trace_id": null,
+    "transcript_ref": "runs/2027/02/15/news3/stream.jsonl",
+    "started_at": "2027-02-15T05:30:04Z",
+    "finished_at": "2027-02-15T05:35:50Z",
+    "usage": {
+      "input_tokens": 39000,
+      "output_tokens": 1900,
+      "cost_usd_estimate": null
+    }
+  },
+  "created_at": "2027-02-15T05:35:50Z",
+  "as_of": "2027-02-15T05:30:00Z",
+  "stored_at": "2027-02-15T05:35:51Z",
+  "opinion_stage": "final",
+  "status": "complete",
+  "status_reason": null,
+  "summary": "(Illustrative) No new strikes were reported over the weekend, and ships are moving on the lane again. World gold is $4,236.80, 2.1% above Friday's close; the Karachi TT-bar is Rs 441,300 sell, Rs 440,100 buy.",
+  "view": {
+    "view_id": "viw_01MEVQTXQGTWGETQ0C4M25WSBH",
+    "direction": "flat",
+    "probabilities": {
+      "up": 0.35,
+      "flat": 0.4,
+      "down": 0.25
+    },
+    "reference_series": "gold.pk.rwp.tt_bar.tola_24k",
+    "reference_side": "sell",
+    "reference_value": "441300.0000",
+    "reference_unit": "PKR/tola",
+    "reference_observed_at": "2027-02-15T05:26:00Z",
+    "reference_session_date": null,
+    "flat_band_pct": "0.5",
+    "horizon_days": 14,
+    "ends_at": "2027-03-01T05:30:00Z",
+    "resolution_rule": "res.view.dir3.v1",
+    "expected_low": "436000",
+    "expected_high": "447000",
+    "events": [
+      {
+        "rule": "res.std_e12.v1",
+        "probability": 0.35
+      }
+    ],
+    "confidence": {
+      "level": "moderate",
+      "basis": "Much of the strike premium is already in the price."
+    },
+    "drivers": [
+      "fnd_01MEVQTXQGSHZMKVCQ9DVTNYCV"
+    ],
+    "counterpoints": [
+      "fnd_01MEVQTXQGSW8V3WDH2K4MA3YV"
+    ],
+    "change_indicators": [
+      "strikes resume",
+      "talks restart"
+    ],
+    "scenario_tags": [],
+    "rationale": "Most of the move on the strikes has happened; with no new strikes, flat is now most likely."
+  },
+  "continuity": {
+    "builds_on": {
+      "report_id": "rpt_01MEPKH1S0B5ZRNBZE17NME69V",
+      "content_hash": "sha256:0c4217863017a8448f9ed18ce2169003400d92c948e24d74e6697a971d5ff054"
+    },
+    "view_status": "revised",
+    "reference_move_pct": "2.0111",
+    "watch": [
+      {
+        "watch_id": "wch_01MEHEQA0GXGP1EKPE4S3QMN93",
+        "text": "Rupee slips again: open-market dollar sell above 284",
+        "until": "2027-02-25T05:30:00Z",
+        "refs": [
+          "fnd_01MEEW5560JXBEAM4NRMWXVEG0"
+        ],
+        "disposition": "carried",
+        "test": {
+          "series": "fx.usdpkr.open_market",
+          "side": "sell",
+          "measure": "level",
+          "window": null,
+          "op": "gt",
+          "threshold": "284"
+        }
+      },
+      {
+        "watch_id": "wch_01MEPKH1S0ZGQZ34PKTNHZY7KT",
+        "text": "De-escalation: TT-bar sell back below Rs 428,000",
+        "until": "2027-02-27T05:30:00Z",
+        "refs": [
+          "fnd_01MEPKH1S0C6AW5MPR6Q8YBBZD"
+        ],
+        "disposition": "carried",
+        "test": {
+          "series": "gold.pk.rwp.tt_bar.tola_24k",
+          "side": "sell",
+          "measure": "level",
+          "window": null,
+          "op": "lt",
+          "threshold": "428000"
+        }
+      }
+    ],
+    "pass": "surface",
+    "pass_reason": "no_trigger",
+    "deep_age_hours": 48,
+    "new_items_seen": 3,
+    "change_size": "minor"
+  },
+  "findings": [
+    {
+      "finding_id": "fnd_01MEVQTXQGSHZMKVCQ9DVTNYCV",
+      "type": "event",
+      "category": "geopolitics.conflict",
+      "also_categories": [],
+      "title": "(Illustrative) No new strikes since Saturday; ships moving on the lane again",
+      "statement": "No new strikes were reported over the weekend, and shipping on the lane resumed on Sunday under escort.",
+      "occurred_at": "2027-02-14T09:00:00Z",
+      "published_at": "2027-02-14T10:00:00Z",
+      "available_at": "2027-02-14T10:20:00Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "down",
+        "strength": "medium",
+        "horizon": "days",
+        "acts_on": "world",
+        "channels": [
+          "safe_haven"
+        ],
+        "probability": null,
+        "rationale": "A quieter weekend takes some of the strike premium out."
+      },
+      "confidence": {
+        "level": "moderate",
+        "basis": "One newswire; no reports of new strikes."
+      },
+      "importance": 4,
+      "novelty": "update",
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MESNPH40907T2ZERTB77DTJC",
+        "evd_01MENTNRJ0YZ1KF13BQSFBD3FQ"
+      ],
+      "metric_ids": [],
+      "derived_from": [
+        "fnd_01MEPKH1S0C6AW5MPR6Q8YBBZD"
+      ],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    },
+    {
+      "finding_id": "fnd_01MEVQTXQGSW8V3WDH2K4MA3YV",
+      "type": "analysis",
+      "category": "gold.world",
+      "also_categories": [],
+      "title": "(Illustrative) World gold 2.1% above Friday's close",
+      "statement": "World spot is $4,236.80 this morning, 2.1% above Friday's close, after the strikes.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2027-02-15T05:26:30Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "mixed",
+        "strength": "low",
+        "horizon": "days",
+        "acts_on": "world",
+        "channels": [
+          "safe_haven"
+        ],
+        "probability": null,
+        "rationale": "Much of the strike premium is already in the price."
+      },
+      "confidence": {
+        "level": "moderate",
+        "basis": "One price feed."
+      },
+      "importance": 3,
+      "novelty": "update",
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MEVQ9TVGR5RTCCNC5T7MRG6F"
+      ],
+      "metric_ids": [
+        "met_01MEVQ9TVGA7XV6DY2M4YJ98V8"
+      ],
+      "derived_from": [],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    },
+    {
+      "finding_id": "fnd_01MEVQTXQGY2QNCP8CCR1PA2NQ",
+      "type": "event",
+      "category": "local.pk.gold_market",
+      "also_categories": [],
+      "title": "(Illustrative) Karachi TT-bar at Rs 441,300 sell, Rs 440,100 buy",
+      "statement": "The TT-bar sell rate is Rs 441,300 this morning and the buy rate Rs 440,100, following world gold.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2027-02-15T05:26:30Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": null,
+      "confidence": {
+        "level": "high",
+        "basis": "Price feed."
+      },
+      "importance": 2,
+      "novelty": "update",
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MEVQ9TVGR5RTCCNC5T7MRG6F"
+      ],
+      "metric_ids": [
+        "met_01MEVQ9TVG45FQRWPBR35H1BY0",
+        "met_01MEVQ9TVGK900EXJDQ2CTS7XE"
+      ],
+      "derived_from": [],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    }
+  ],
+  "metrics": [
+    {
+      "metric_id": "met_01MEVQ9TVGA7XV6DY2M4YJ98V8",
+      "name": "gold.world.spot.usd_oz",
+      "side": "spot",
+      "value": "4236.8000",
+      "unit": "USD/oz",
+      "session_date": null,
+      "observed_at": "2027-02-15T05:25:00Z",
+      "available_at": "2027-02-15T05:26:30Z",
+      "status": "unverified",
+      "change": {
+        "abs": "85.6000",
+        "pct": "2.0621",
+        "since": "2027-02-12T21:58:00Z"
+      },
+      "evidence_id": "evd_01MEVQ9TVGR5RTCCNC5T7MRG6F",
+      "raw_ref": "raw/2027/02/15/live_gold_rate-052630.json",
+      "extensions": {}
+    },
+    {
+      "metric_id": "met_01MEVQ9TVG45FQRWPBR35H1BY0",
+      "name": "gold.pk.rwp.tt_bar.tola_24k",
+      "side": "sell",
+      "value": "441300.0000",
+      "unit": "PKR/tola",
+      "session_date": null,
+      "observed_at": "2027-02-15T05:26:00Z",
+      "available_at": "2027-02-15T05:26:30Z",
+      "status": "unverified",
+      "change": {
+        "abs": "8700.0000",
+        "pct": "2.0111",
+        "since": "2027-02-13T05:26:00Z"
+      },
+      "evidence_id": "evd_01MEVQ9TVGR5RTCCNC5T7MRG6F",
+      "raw_ref": "raw/2027/02/15/live_gold_rate-052630.json",
+      "extensions": {}
+    },
+    {
+      "metric_id": "met_01MEVQ9TVGK900EXJDQ2CTS7XE",
+      "name": "gold.pk.rwp.tt_bar.tola_24k",
+      "side": "buy",
+      "value": "440100.0000",
+      "unit": "PKR/tola",
+      "session_date": null,
+      "observed_at": "2027-02-15T05:26:00Z",
+      "available_at": "2027-02-15T05:26:30Z",
+      "status": "unverified",
+      "change": null,
+      "evidence_id": "evd_01MEVQ9TVGR5RTCCNC5T7MRG6F",
+      "raw_ref": "raw/2027/02/15/live_gold_rate-052630.json",
+      "extensions": {}
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "evd_01MESNPH40907T2ZERTB77DTJC",
+      "kind": "article",
+      "source_id": null,
+      "source_name": "Newswire A (illustrative)",
+      "url": "https://example.org/illustrative/wire-a-shipping",
+      "title": "(Illustrative) Ships move on the lane again; no new strikes reported",
+      "author": null,
+      "author_ref": null,
+      "language": "en",
+      "published_at": "2027-02-14T10:00:00Z",
+      "fetched_at": "2027-02-14T10:20:00Z",
+      "available_at": "2027-02-14T10:20:00Z",
+      "excerpt": null,
+      "content_hash": "sha256:c05f1983f61c8b37f2a3bb7110182b14e2d5f09352dbca49ed78e5b403ca25d6",
+      "document_ref": "doc/2027/02/14/wire-a-shipping",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01MENTNRJ0YZ1KF13BQSFBD3FQ",
+      "kind": "article",
+      "source_id": null,
+      "source_name": "Newswire A (illustrative)",
+      "url": "https://example.org/illustrative/wire-a-strikes",
+      "title": "(Illustrative) Second round of talks called off; strikes on a shipping lane resume",
+      "author": null,
+      "author_ref": null,
+      "language": "en",
+      "published_at": "2027-02-12T22:10:00Z",
+      "fetched_at": "2027-02-12T22:30:00Z",
+      "available_at": "2027-02-12T22:30:00Z",
+      "excerpt": null,
+      "content_hash": "sha256:5cf2defb7b2040394bf68877344a7645f6c4bc5625b48d293a2a9262b2205c76",
+      "document_ref": "doc/2027/02/12/wire-a-strikes",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01MEVQ9TVGR5RTCCNC5T7MRG6F",
+      "kind": "data_feed",
+      "source_id": "src_pakgold",
+      "source_name": "pakgold.net",
+      "url": "https://www.pakgold.net/",
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": null,
+      "published_at": null,
+      "fetched_at": "2027-02-15T05:26:30Z",
+      "available_at": "2027-02-15T05:26:30Z",
+      "excerpt": null,
+      "content_hash": "sha256:2b5825a9e9b75ef40abc4e16014a267d8d01758e0cb06e2a829892410d11e376",
+      "document_ref": null,
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    }
+  ],
+  "children": [],
+  "coverage": {
+    "categories": [
+      "geopolitics",
+      "gold.world",
+      "local.pk"
+    ],
+    "sources_ok": [
+      "news",
+      "prices"
+    ],
+    "sources_failed": [],
+    "gaps": []
+  },
+  "warnings": [],
+  "errors": [],
+  "case_actions": [
+    {
+      "action": "update",
+      "case_id": "cas_01MEPKH2R8C75BGZ0R7APSA1DB",
+      "label": "GEO-21",
+      "record_type": "case_event",
+      "record_id": "cev_01MEVQTYPRPFR3NKD1NNZG2DHA",
+      "content_hash": "sha256:30c070c3e48a4ebf79400da214e1f5fee40c30488dc9766463517c7ced232e50"
+    }
+  ],
+  "extensions": {}
+}

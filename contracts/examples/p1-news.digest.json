@@ -1,0 +1,84 @@
+{
+  "contract": "digest",
+  "schema_version": "1.0",
+  "report_id": "rpt_01M5Z80N7GQ3ACZAK82NFF9D36",
+  "asset": "gold.pk.24k",
+  "producer": {
+    "name": "news",
+    "kind": "tool",
+    "version": "1.0.0"
+  },
+  "status": "partial",
+  "status_reason": "GDELT search failed; stored RSS items only.",
+  "as_of": "2026-10-27T17:55:00Z",
+  "signals": "shown",
+  "summary": "3 items since 22:55 PKT yesterday: 1 local gold market, 1 US monetary policy, 1 Pakistan monetary policy. Failed: GDELT. Newest: 'Gold price falls by Rs1,300 per tola'.",
+  "view": null,
+  "metrics": [],
+  "top": [
+    {
+      "finding_id": "fnd_01M5Z80K90M4Y44N9C69NTYZYP",
+      "type": "event",
+      "category": "local.pk.gold_market",
+      "importance": null,
+      "title": "Gold price falls by Rs1,300 per tola",
+      "statement": "The price of 24-karat gold decreased by Rs1,300 to Rs422,136 per tola, the All Pakistan Sarafa Gems and Jewellers Association said.",
+      "published_at": "2026-10-27T10:41:00Z",
+      "assigned_by": "rules",
+      "quoted": true,
+      "n_sources": 1,
+      "agent_sourced": false,
+      "impact": null,
+      "forecast": null
+    },
+    {
+      "finding_id": "fnd_01M5Z80K90Y3XRT05XPGW7S8M4",
+      "type": "event",
+      "category": "macro.us.monetary_policy",
+      "importance": null,
+      "title": "(Illustrative) Fed decision due next week",
+      "statement": "(Illustrative) Markets await the Federal Reserve's policy decision next week.",
+      "published_at": "2026-10-27T08:30:00Z",
+      "assigned_by": "rules",
+      "quoted": true,
+      "n_sources": 1,
+      "agent_sourced": false,
+      "impact": null,
+      "forecast": null
+    },
+    {
+      "finding_id": "fnd_01M5Z80K90V38WX5FEFA7GCT1K",
+      "type": "event",
+      "category": "local.pk.monetary_policy",
+      "importance": null,
+      "title": "(Illustrative) SBP keeps policy rate unchanged",
+      "statement": "(Illustrative) The State Bank of Pakistan kept its policy rate unchanged.",
+      "published_at": null,
+      "assigned_by": "rules",
+      "quoted": true,
+      "n_sources": 1,
+      "agent_sourced": false,
+      "impact": null,
+      "forecast": null
+    }
+  ],
+  "counts": {
+    "findings": 3,
+    "metrics": 0,
+    "evidence": 3
+  },
+  "omitted": 0,
+  "problems": [
+    {
+      "level": "warning",
+      "code": "SOURCE_FAILED",
+      "message": "GDELT search timed out."
+    },
+    {
+      "level": "warning",
+      "code": "NO_PUBLISH_TIME",
+      "message": "Feed item has no publication time; left null."
+    }
+  ],
+  "children": []
+}

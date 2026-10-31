@@ -1,0 +1,21 @@
+{
+  "registry": "sources",
+  "version": "1.1",
+  "rules": [
+    "One entry per publisher or data source. evidence.source_id points here.",
+    "reliability is the Admiralty letter (A–F) we assign; null until you approve a rating. Later it can be computed from scored history.",
+    "use records what we may do with the source (research 01, 07, 08). A source with use 'no' is never read."
+  ],
+  "items": [
+    { "source_id": "src_sarafa_pk", "name": "sarafa.pk", "kind": "data_feed", "url": "https://sarafa.pk/en/", "use": "read page; robots allows", "reliability": null, "status": "active", "added_in": "1.0" },
+    { "source_id": "src_pakgold", "name": "pakgold.net", "kind": "data_feed", "url": "https://www.pakgold.net/", "use": "read page via your live_gold_rate tool", "reliability": null, "status": "active", "added_in": "1.0" },
+    { "source_id": "src_livepriceofgold", "name": "livepriceofgold.com", "kind": "data_feed", "url": "https://www.livepriceofgold.com/", "use": "read page via your live_gold_rate tool", "reliability": null, "status": "active", "added_in": "1.0" },
+    { "source_id": "src_brecorder", "name": "Business Recorder", "kind": "news", "url": "https://www.brecorder.com/", "use": "RSS, own non-commercial use", "reliability": null, "status": "active", "added_in": "1.0" },
+    { "source_id": "src_app", "name": "Associated Press of Pakistan", "kind": "news", "url": "https://www.app.com.pk/", "use": "RSS and WordPress REST API", "reliability": null, "status": "active", "added_in": "1.0" },
+    { "source_id": "src_gdelt", "name": "GDELT", "kind": "search_service", "url": "https://www.gdeltproject.org/", "use": "DOC API; any use must cite GDELT with a link. Results are attributed to their publisher, not to GDELT.", "reliability": null, "status": "active", "added_in": "1.0" },
+    { "source_id": "src_ary", "name": "ARY News", "kind": "news", "url": "https://arynews.tv/", "use": "no (robots forbids scraping)", "reliability": null, "status": "retired", "added_in": "1.0" },
+    { "source_id": "src_gold_pk", "name": "gold.pk", "kind": "data_feed", "url": "https://gold.pk/", "use": "no (terms forbid use)", "reliability": null, "status": "retired", "added_in": "1.0" },
+    { "source_id": "src_gold_api", "name": "gold-api.com", "kind": "data_feed", "url": "https://api.gold-api.com/", "use": "keyless JSON price API (world spot); terms permit commercial use; poll at most every 30 s (we poll every 60 s)", "reliability": null, "status": "active", "added_in": "1.1" },
+    { "source_id": "src_fed", "name": "Federal Reserve Board press releases", "kind": "news", "url": "https://www.federalreserve.gov/", "use": "RSS of monetary press releases; robots.txt and terms re-checked by the collector before use", "reliability": null, "status": "active", "added_in": "1.1" }
+  ]
+}

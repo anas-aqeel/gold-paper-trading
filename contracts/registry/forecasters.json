@@ -1,0 +1,12 @@
+{
+  "registry": "forecasters",
+  "version": "1.0",
+  "rules": [
+    "forecaster_id is resolved by code from the platform's own stable id for the author (evidence.author_ref), never from a display name. Renamed channels keep their id; two channels with the same name stay apart.",
+    "Aliases (names) are kept for display only. A person may map an unmapped forecaster; until then their forecasts are stored but not scored.",
+    "Entries with status example exist only for the contract examples."
+  ],
+  "items": [
+    { "forecaster_id": "fcr_example_gold_channel", "kind": "youtuber", "handles": [{ "platform": "YouTube", "platform_id": "UC_EXAMPLE_ILLUSTRATIVE" }], "names": ["Example Gold Channel"], "status": "example", "added_in": "1.0" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "contract": "receipt",
+  "schema_version": "1.0",
+  "receipt_id": "rcp_01M5Z87B3890YH3E0HGRJM6BBA",
+  "action": "write_prediction",
+  "record_type": "prediction",
+  "record_id": "prd_01M5Z87B38B43SJWEXYWHFKWTK",
+  "status": "accepted",
+  "hash": "sha256:7c2ce4321f6d696645288246d90573ca0fd2df3f26a5e58ae55a81ec38e6cb54",
+  "prev_hash": "sha256:7d802e497cb5f34658f8b859649c83a24d587bc4e276257e59e4c48686df40c2",
+  "created_at": "2026-10-27T17:58:41Z",
+  "run_id": "run_01M5Z80K90E4M2JBPP4EF0ZKYE",
+  "errors": [],
+  "warnings": []
+}

@@ -1,0 +1,9 @@
+# All goldpaper processes share one memory and CPU budget, so a runaway job can't starve the VPS.
+[Unit]
+Description=goldpaper: resource limits for all jobs
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+
+[Slice]
+MemoryMax=2G
+CPUQuota=150%
+TasksMax=512

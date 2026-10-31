@@ -1,0 +1,50 @@
+# Daily before the run: a broken chain pauses new calls (the runner reads state chain/verify).
+[Unit]
+Description=goldpaper: re-check the record chain
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+Wants=goldpaper-writer.service network-online.target
+After=goldpaper-writer.service network-online.target
+OnFailure=goldpaper-alert@%n.service
+
+[Service]
+Type=oneshot
+User=goldpaper-writer
+Group=goldpaper
+Slice=goldpaper.slice
+WorkingDirectory=/opt/goldpaper/current
+Environment=GOLDPAPER_CONFIG=/etc/goldpaper/config.toml
+# producers only queue messages in the outbox; only the sender service delivers them
+Environment=GOLDPAPER_NOTIFIER=outbox
+ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli verify-chain
+TimeoutStartSec=20min
+# exit 3 = skipped (lock busy, holiday, budget): not a failure
+SuccessExitStatus=3
+# --- hardening (deploy/README.md "Hardening"): read-only system, only the folders below are writable
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0027
+MemoryDenyWriteExecute=yes
+ReadWritePaths=/var/lib/goldpaper/locks
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+IPAddressDeny=any

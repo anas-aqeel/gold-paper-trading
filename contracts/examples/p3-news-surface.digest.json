@@ -1,0 +1,129 @@
+{
+  "contract": "digest",
+  "schema_version": "1.1",
+  "builder_version": "1.2.0",
+  "report_id": "rpt_01MEM0P9J0J5BXF773YJ8WCXYV",
+  "asset": "gold.pk.24k",
+  "producer": {
+    "name": "news",
+    "kind": "agent",
+    "version": "2.1.0"
+  },
+  "status": "complete",
+  "status_reason": null,
+  "as_of": "2027-02-12T05:30:00Z",
+  "signals": "shown",
+  "summary": "(Illustrative) The first round of ceasefire talks ended without a deal; a second round is set for Sunday. The open-market dollar is steady at 282.6 rupees. US payrolls are due today at 18:30 PKT.",
+  "view": {
+    "direction": "flat",
+    "probabilities": {
+      "up": 0.3,
+      "flat": 0.4,
+      "down": 0.3
+    },
+    "reference_series": "gold.pk.rwp.tt_bar.tola_24k",
+    "reference_side": "sell",
+    "reference_unit": "PKR/tola",
+    "reference_value": "429700.0000",
+    "expected_low": "424000",
+    "expected_high": "434000",
+    "ends_at": "2027-02-26T05:30:00Z",
+    "confidence_level": "moderate",
+    "drivers": [
+      "fnd_01MEM0P9J0PMKH66Y8RXT1G48A"
+    ],
+    "counterpoints": [
+      "fnd_01MEM0P9J04VJ8MR2JEZXZNK54"
+    ]
+  },
+  "continuity": {
+    "pass": "surface",
+    "pass_reason": "no_trigger",
+    "view_status": "carried",
+    "change_size": "minor",
+    "deep_age_hours": 24,
+    "new_items_seen": 4
+  },
+  "metrics": [
+    {
+      "metric_id": "met_01MEM02RJ0KX5DFMA3SH5BNG77",
+      "name": "fx.usdpkr.open_market",
+      "side": "sell",
+      "value": "282.6000",
+      "unit": "PKR/USD",
+      "session_date": null,
+      "observed_at": null,
+      "status": "unverified"
+    }
+  ],
+  "top": [
+    {
+      "finding_id": "fnd_01MEM0P9J0PMKH66Y8RXT1G48A",
+      "type": "event",
+      "category": "geopolitics.diplomacy",
+      "importance": 3,
+      "title": "(Illustrative) Talks continue; second round on Sunday",
+      "statement": "The first round of ceasefire talks ended without a deal; a second round is set for Sunday.",
+      "published_at": "2027-02-11T00:50:00Z",
+      "assigned_by": "model",
+      "quoted": false,
+      "n_sources": 2,
+      "agent_sourced": false,
+      "impact": {
+        "direction": "down",
+        "strength": "low",
+        "horizon": "days",
+        "acts_on": "world"
+      },
+      "forecast": null
+    },
+    {
+      "finding_id": "fnd_01MEM0P9J04VJ8MR2JEZXZNK54",
+      "type": "scheduled",
+      "category": "macro.us.labour",
+      "importance": 3,
+      "title": "(Illustrative) US payrolls due today, 18:30 PKT",
+      "statement": "The US jobs report for January is due today at 18:30 PKT.",
+      "published_at": null,
+      "assigned_by": "model",
+      "quoted": false,
+      "n_sources": 1,
+      "agent_sourced": false,
+      "impact": {
+        "direction": "mixed",
+        "strength": "medium",
+        "horizon": "days",
+        "acts_on": "world"
+      },
+      "forecast": null
+    },
+    {
+      "finding_id": "fnd_01MEM0P9J0GAMCZX7CS8848YTD",
+      "type": "event",
+      "category": "local.pk.fx",
+      "importance": 2,
+      "title": "(Illustrative) Rupee steady near 282.6",
+      "statement": "The open-market dollar sold at 282.6 rupees this morning, a little below Wednesday's 283.",
+      "published_at": null,
+      "assigned_by": "model",
+      "quoted": false,
+      "n_sources": 1,
+      "agent_sourced": false,
+      "impact": {
+        "direction": "neutral",
+        "strength": "low",
+        "horizon": "days",
+        "acts_on": "local"
+      },
+      "forecast": null
+    }
+  ],
+  "counts": {
+    "findings": 3,
+    "metrics": 1,
+    "evidence": 4
+  },
+  "omitted": 0,
+  "problems": [],
+  "children": []
+}

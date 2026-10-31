@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contracts/invalidation/1.0/invalidation.schema.json",
+  "title": "Invalidation",
+  "description": "Withdraws a lesson without editing it. Written once. A run whose cutoff is before stored_at still sees the lesson; a later run doesn't.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "schema_version", "invalidation_id", "target_type", "target_id", "reason", "note", "refs", "decided_by", "decided_at", "run", "stored_at"],
+  "properties": {
+    "contract": { "const": "invalidation" },
+    "schema_version": { "const": "1.0", "description": "Exactly the version of this file. Readers accept any 1.x." },
+    "invalidation_id": { "type": "string", "pattern": "^inv_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "target_type": { "enum": ["lesson"] },
+    "target_id": { "type": "string", "pattern": "^lsn_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "reason": {
+      "enum": ["forward_test_failed", "contradicted", "vetoed", "withdrawn", "replaced"],
+      "description": "forward_test_failed: it did no better than no lesson. contradicted: later results went against it. vetoed: you vetoed a grader's approval within 3 days. withdrawn: you took it back. replaced: a newer lesson covers it (named in refs)."
+    },
+    "note": { "type": "string", "maxLength": 400 },
+    "refs": { "type": "array", "maxItems": 20, "items": { "type": "string", "pattern": "^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$" }, "description": "Records behind the decision: a scoreboard Report, outcomes, a replacing lesson." },
+    "decided_by": { "enum": ["user", "grader", "code"] },
+    "decided_at": { "$ref": "#/definitions/utc" },
+    "run": {
+      "type": "object", "additionalProperties": false, "required": ["run_id", "root_run_id", "mode"],
+      "properties": {
+        "run_id": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/id_run" }] },
+        "root_run_id": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/id_run" }] },
+        "mode": { "enum": ["live", "replay", "backfill", "test"] }
+      }
+    },
+    "stored_at": { "$ref": "#/definitions/utc", "description": "When it was stored, at or after decided_at. The time gate uses it." }
+  },
+  "definitions": {
+    "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "id_run": { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" }
+  }
+}

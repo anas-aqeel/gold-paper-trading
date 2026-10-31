@@ -1,0 +1,70 @@
+{
+  "registry": "extensions",
+  "version": "1.2",
+  "rules": [
+    "Keys are namespace/name@major. A breaking change is a new key (…@2), never an edit.",
+    "Producers may only write registered keys, and the payload must match the schema here. Readers ignore keys they don't know but keep them; composites carry them forward.",
+    "When two or more producers use an extension, its fields may be promoted into the core in a minor version; producers keep writing the extension too until the next major.",
+    "Model producers get only the extension keys listed on their producer card, injected into their output schema."
+  ],
+  "items": [
+    {
+      "key": "crypto/onchain@1", "applies_to": ["finding"], "owner": "news.crypto", "status": "planned", "added_in": "1.0",
+      "description": "On-chain flows that may signal money moving between crypto and gold.",
+      "schema": {
+        "type": "object", "additionalProperties": false, "required": ["exchange_netflow_btc", "note"],
+        "properties": {
+          "exchange_netflow_btc": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+          "note": { "type": ["string", "null"], "maxLength": 200 }
+        }
+      }
+    },
+    {
+      "key": "memory/sample@1", "applies_to": ["finding"], "owner": "memory_analyst", "status": "planned", "added_in": "1.1",
+      "description": "The sample behind a pattern finding, computed by code (record() and climatology(), as of the cutoff). n counts calls; n_ind counts independent 12-session windows. raw = calls that came true / n. shrunk = (raw × n_ind + k × prior) / (n_ind + k): a beta prior of strength k on the base rate as of the cutoff (prior). interval95 is the normal approximation to that beta posterior. Rates have 4 decimals. Every record id must resolve and be cited in the finding's evidence. Below n_ind 10 the finding gets an ANECDOTE warning.",
+      "schema": {
+        "type": "object", "additionalProperties": false, "required": ["n", "n_ind", "raw", "prior", "k", "shrunk", "interval95", "record_ids"],
+        "properties": {
+          "n": { "type": "integer", "minimum": 1 },
+          "n_ind": { "type": "integer", "minimum": 1 },
+          "raw": { "type": "string", "pattern": "^(0\\.[0-9]{4}|1\\.0000)$" },
+          "prior": { "type": "string", "pattern": "^(0\\.[0-9]{4}|1\\.0000)$" },
+          "k": { "type": "integer", "minimum": 0 },
+          "shrunk": { "type": "string", "pattern": "^(0\\.[0-9]{4}|1\\.0000)$" },
+          "interval95": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "string", "pattern": "^(0\\.[0-9]{4}|1\\.0000)$" } },
+          "record_ids": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "type": "string", "pattern": "^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$" } }
+        }
+      }
+    },
+    {
+      "key": "study/event_profile@1", "applies_to": ["finding"], "owner": "event_study", "status": "planned", "added_in": "1.2",
+      "description": "One event type's profile from the descriptive event study (TOOLS B13, DESIGN §6.4), computed by code, one finding per registered event type. event_rule_hash: the hash of the pre-registered code rule that selects the events (events are never labelled by a model or chosen by outcome). series: the association rate (gold.pk.khi.association.tola_24k, rebuilt under D13 e), otherwise world spot; proxy is true when it is not the TT-bar sell. by_session has one row for each session k = 1..24 after the event: row k counts an event only if its session + k is no later than last_complete_session (so no window overlaps data not yet complete). median_move_pct: the median % move from the event's last value before it to session k. share_faded_pct: the share of events whose move at k, signed in the direction of the largest move up to k, is below half that largest move. n counts events (event_ids); n_ind their independent 12-session windows. The outside view only: it feeds the dashboard, lesson bases, the opener's pack, case.prior and the size-skill baseline, never the orchestrator's pack.",
+      "schema": {
+        "type": "object", "additionalProperties": false,
+        "required": ["event_type", "event_rule_hash", "series", "proxy", "last_complete_session", "n", "n_ind", "event_ids", "by_session"],
+        "properties": {
+          "event_type": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "event_rule_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+          "series": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$" },
+          "proxy": { "type": "boolean" },
+          "last_complete_session": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "n": { "type": "integer", "minimum": 0 },
+          "n_ind": { "type": "integer", "minimum": 0 },
+          "event_ids": { "type": "array", "maxItems": 500, "items": { "type": "string", "pattern": "^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$" } },
+          "by_session": {
+            "type": "array", "minItems": 24, "maxItems": 24,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["k", "n", "median_move_pct", "share_faded_pct"],
+              "properties": {
+                "k": { "type": "integer", "minimum": 1, "maximum": 24 },
+                "n": { "type": "integer", "minimum": 0 },
+                "median_move_pct": { "type": ["string", "null"], "pattern": "^-?[0-9]+\\.[0-9]{4}$" },
+                "share_faded_pct": { "type": ["string", "null"], "pattern": "^[0-9]+\\.[0-9]{4}$" }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

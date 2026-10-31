@@ -1,0 +1,25 @@
+# /etc/goldpaper/config.toml: the admin config (root:goldpaper 0640). Copied here by deploy/install.sh on the first
+# install and never overwritten. No secrets in this file: they go in /etc/goldpaper/credentials (deploy/set-secret.sh).
+
+[paths]
+data_dir = "/var/lib/goldpaper"
+writer_socket = "/run/goldpaper/writer.sock"
+# agent_home and tools_dir default to the current release (read-only): /opt/goldpaper/current/agent_home, .../src/tools
+
+[agent]
+# The model name is kept here, on the VPS only, never in the repo. Use the most capable model on your plan.
+# The runner refuses to start until it is set.
+# model = ""
+# A pinned Claude Code binary; leave unset to use the one bundled with the pinned claude-agent-sdk.
+# claude_cli = "/opt/claude-code/<version>/claude"
+
+[notifier]
+# Who delivers the messages. "outbox": nobody yet; messages wait in /var/lib/goldpaper/outbox/queue and you read them
+# with `sudo goldpaper notify list`. "whatsapp_cloud" once the WhatsApp sender is built and you have chosen it.
+# Only the sender service reads this; every other service always queues in the outbox.
+adapter = "outbox"
+# to = ""   # your main WhatsApp number, international format (+92...): a private chat only. A WhatsApp Channel or
+#           # group is refused: messages carry pakgold's TT-bar prices, which may be shown only to you (PHASE1 Q4).
+
+[run]
+mode = "live"

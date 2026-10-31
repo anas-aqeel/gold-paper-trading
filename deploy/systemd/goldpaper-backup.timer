@@ -1,0 +1,12 @@
+[Unit]
+Description=goldpaper timer: hourly
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=*-*-* *:07:00
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=goldpaper.target

@@ -1,0 +1,44 @@
+# goldpaper: Phase 1 of a paper-trading research system for physical 24K gold in Karachi (PKR per tola).
+# Dependencies are pinned exactly; the VPS installs from requirements.lock with --require-hashes.
+# Third-party packages allowed (31 Oct 2026): claude-agent-sdk, jsonschema; pytest for tests. Anything else needs
+# the user's approval first. The build backend below is only needed for `pip install .` (console entry points); it is
+# NOT installed yet and needs the user's approval (setuptools, MIT, build-time only). Until then run
+# `python -m goldpaper.cli` and pytest (which reads src/ through pythonpath below).
+
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "goldpaper"
+version = "0.1.0"
+description = "Paper-trading research system for physical 24K gold in Karachi (paper only; research, not advice)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary (private repository)" }
+dependencies = [
+    "claude-agent-sdk==0.2.176",  # MIT; bundles Claude Code CLI 2.1.316; run on your Max plan via CLAUDE_CODE_OAUTH_TOKEN
+    "jsonschema==4.26.0",         # MIT; record formats (contracts/)
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]           # MIT
+
+[project.scripts]
+goldpaper = "goldpaper.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["goldpaper*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra --strict-markers --import-mode=importlib"
+xfail_strict = true
+markers = [
+    "stub: a placeholder test for a stub; it xfails until the owning builder implements the module (then replace it)",
+]

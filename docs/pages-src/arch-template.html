@@ -1,0 +1,344 @@
+<title>Gold Paper-Trading Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,500&family=Silkscreen:wght@400;700&display=swap">
+<style>
+/* Layout: a printed system map. Pixel-type title, dashed layer trays on a warm ground, white cards, one master loop in the middle. */
+:root {
+  --bg: #F3EDE1;
+  --group: #ECE4D4;
+  --panel: #FFFCF6;
+  --ink: #29231C;
+  --muted: #6C6253;
+  --line: #A99C86;
+  --card-line: #DCD2C0;
+  --arrow: #C24A19;
+  --arrow-soft: #978B78;
+  --core: #D2521B;
+  --core-soft: #F8DFCF;
+  --title-shadow: #8A3011;
+  --on-chip: #FFFFFF;
+  --good: #2D7F45;
+  --want: #B98710;
+  --c-data: #177E6B;
+  --c-know: #6A4BB6;
+  --c-trig: #2C66B8;
+  --c-tool: #A8650F;
+  --c-dec: #A93A2C;
+  --c-out: #2D7F45;
+  --c-rec: #4A5D70;
+  --c-spec: #3F4FC4;
+  --c-learn: #A0306F;
+  --p1: #B8441A;
+  --p2: #9A6410;
+  --p3: #2B7465;
+  --p4: #3D59A6;
+  --p5: #7A3F96;
+  --display: "Silkscreen", "Courier New", monospace;
+  --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #18150F; --group: #211D17; --panel: #2A251E; --ink: #F2EADC; --muted: #B6AA95;
+    --line: #5E5446; --card-line: #403830; --arrow: #F07C4A; --arrow-soft: #8C8170;
+    --core: #F07C4A; --core-soft: #4A2A1C; --title-shadow: #5B1E07; --on-chip: #FFFFFF;
+    --good: #3FA35E; --want: #D9A62F;
+    --c-data: #4CC2A8; --c-know: #A891F0; --c-trig: #74A6F0; --c-tool: #E3A04A; --c-dec: #EE7D6B;
+    --c-out: #6CC487; --c-rec: #9AB0C6; --c-spec: #8C99F2; --c-learn: #E07AB2;
+    --p1: #B8441A; --p2: #9A6410; --p3: #2B7465; --p4: #3D59A6; --p5: #7A3F96;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #18150F; --group: #211D17; --panel: #2A251E; --ink: #F2EADC; --muted: #B6AA95;
+  --line: #5E5446; --card-line: #403830; --arrow: #F07C4A; --arrow-soft: #8C8170;
+  --core: #F07C4A; --core-soft: #4A2A1C; --title-shadow: #5B1E07; --on-chip: #FFFFFF;
+  --good: #3FA35E; --want: #D9A62F;
+  --c-data: #4CC2A8; --c-know: #A891F0; --c-trig: #74A6F0; --c-tool: #E3A04A; --c-dec: #EE7D6B;
+  --c-out: #6CC487; --c-rec: #9AB0C6; --c-spec: #8C99F2; --c-learn: #E07AB2;
+  --p1: #B8441A; --p2: #9A6410; --p3: #2B7465; --p4: #3D59A6; --p5: #7A3F96;
+  color-scheme: dark;
+}
+
+body { background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.55; }
+.wrap {
+  max-width: 1320px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 56px;
+  display: grid; gap: 28px;
+}
+.wrap > * { min-width: 0; }
+
+/* header */
+.kicker { font: 600 12px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+.title-row { display: flex; align-items: center; gap: 18px; }
+.title-row h1 { flex: 1; min-width: 0; }
+.burst { width: clamp(34px, 5vw, 56px); height: clamp(34px, 5vw, 56px); flex: none; color: var(--core); }
+h1 {
+  margin: 0; font-family: var(--display); font-weight: 700; color: var(--core);
+  font-size: clamp(26px, 4.6vw, 54px); line-height: 1.05; letter-spacing: .02em;
+  text-shadow: 3px 3px 0 var(--title-shadow); text-wrap: balance;
+}
+.lede { max-width: 68ch; margin: 14px 0 0; color: var(--ink); }
+
+/* phase switch */
+.phase { display: grid; gap: 10px; }
+.phase-label { font: 600 12px var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg button {
+  font: 600 13px var(--sans); color: var(--ink); background: var(--panel);
+  border: 1.5px solid var(--card-line); border-radius: 999px; padding: 7px 14px; cursor: pointer;
+}
+.seg button:hover { border-color: var(--core); }
+.seg button[aria-pressed="true"] { background: var(--core); border-color: var(--core); color: var(--on-chip); }
+.seg button:focus-visible { outline: 3px solid var(--c-trig); outline-offset: 2px; }
+.phase-note { margin: 0; max-width: 80ch; color: var(--muted); min-height: 3.1em; }
+.phase-note b { color: var(--ink); }
+
+/* the map */
+figure { margin: 0; display: grid; gap: 10px; }
+.scroll { overflow-x: auto; border-radius: 18px; background: var(--bg); -webkit-overflow-scrolling: touch; }
+#map { display: block; width: 100%; min-width: 1080px; height: auto; }
+figcaption { color: var(--muted); font-size: 13.5px; max-width: 90ch; }
+.swipe { display: none; font-weight: 600; color: var(--ink); }
+@media (max-width: 1100px) { .swipe { display: inline; } }
+
+.group-box { fill: var(--group); stroke: var(--line); stroke-width: 1.4; stroke-dasharray: 6 5; }
+.t-group { font: 700 13px var(--sans); letter-spacing: .09em; fill: var(--ink); }
+.t-gsub { font: 400 11px var(--sans); fill: var(--muted); }
+.card-box { fill: var(--panel); stroke: var(--card-line); stroke-width: 1.4; }
+.card.c-data { --layer: var(--c-data); } .card.c-know { --layer: var(--c-know); } .card.c-trig { --layer: var(--c-trig); }
+.card.c-tool { --layer: var(--c-tool); } .card.c-dec { --layer: var(--c-dec); } .card.c-out { --layer: var(--c-out); }
+.card.c-rec { --layer: var(--c-rec); } .card.c-spec { --layer: var(--c-spec); } .card.c-learn { --layer: var(--c-learn); }
+.card .ico { color: var(--layer); }
+.card[data-id="s_threads"] .card-box { stroke: var(--c-spec); }
+.t-title { font: 600 14.5px var(--sans); fill: var(--ink); }
+.t-sub { font: 400 11.5px var(--sans); fill: var(--muted); }
+.chip-p1 { fill: var(--p1); } .chip-p2 { fill: var(--p2); } .chip-p3 { fill: var(--p3); } .chip-p4 { fill: var(--p4); } .chip-p5 { fill: var(--p5); }
+.t-chip { font: 700 9.5px var(--mono); fill: var(--on-chip); }
+.badge-yours { fill: var(--good); }
+.badge-tick { fill: none; stroke: var(--on-chip); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.badge-want { fill: var(--want); }
+
+.arr path { fill: none; stroke-width: 1.9; stroke-linejoin: round; }
+.arr-main path { stroke: var(--arrow); }
+.arr-soft path { stroke: var(--arrow-soft); stroke-dasharray: 5 4; }
+.arr-loop path { stroke: var(--c-learn); stroke-dasharray: 8 5; stroke-width: 2.2; }
+.mk-main { fill: var(--arrow); } .mk-soft { fill: var(--arrow-soft); } .mk-loop { fill: var(--c-learn); }
+.t-arrow { font: italic 500 11px var(--sans); fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.t-loop-label { font: italic 600 11.5px var(--sans); fill: var(--c-learn); }
+
+.orch-box { fill: var(--panel); stroke: var(--core); stroke-width: 2.6; }
+.orch-ring { fill: var(--core-soft); }
+.orch-ico { color: var(--core); }
+.t-orch { font: 700 17px var(--sans); fill: var(--ink); }
+.t-orch-sub { font: 600 10px var(--sans); letter-spacing: .1em; text-transform: uppercase; fill: var(--muted); }
+.t-loop { font: 500 11.5px var(--mono); fill: var(--ink); }
+.t-otool { font: italic 500 11px var(--sans); fill: var(--muted); }
+.orch-chip { fill: var(--group); stroke: var(--card-line); }
+.t-ochip-p { font: 700 10px var(--mono); fill: var(--core); }
+.t-ochip { font: 500 9.5px var(--sans); fill: var(--muted); }
+.band-box { fill: var(--core); }
+.t-band { font: 700 11px var(--mono); letter-spacing: .02em; fill: var(--on-chip); }
+
+#map .ph-1, #map .ph-2, #map .ph-3, #map .ph-4, #map .ph-5 { transition: opacity .25s ease; }
+#map[data-show="1"] :is(.ph-2, .ph-3, .ph-4, .ph-5),
+#map[data-show="2"] :is(.ph-3, .ph-4, .ph-5),
+#map[data-show="3"] :is(.ph-4, .ph-5),
+#map[data-show="4"] .ph-5 { opacity: .14; }
+#map .until-2 { transition: opacity .25s ease; }
+#map:is([data-show="3"], [data-show="4"], [data-show="5"]) .until-2 { opacity: .22; }
+.strip-box { fill: var(--panel); stroke: var(--card-line); stroke-width: 1.4; }
+.t-strip-h { font: 700 10px var(--sans); letter-spacing: .12em; fill: var(--c-tool); }
+.t-strip { font: 500 11px var(--mono); fill: var(--muted); white-space: pre; }
+.t-memo-h { font: 700 10px var(--sans); letter-spacing: .12em; fill: var(--c-spec); }
+@media (prefers-reduced-motion: reduce) { #map .ph-1, #map .ph-2, #map .ph-3, #map .ph-4, #map .ph-5, #map .until-2 { transition: none; } }
+
+/* legend */
+.legend { display: flex; flex-wrap: wrap; gap: 10px 22px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.legend svg { flex: none; }
+.legend .lg-main { stroke: var(--arrow); } .legend .lg-soft { stroke: var(--arrow-soft); }
+.legend .lg-loop { stroke: var(--c-learn); }
+
+/* sections below */
+section { display: grid; gap: 14px; }
+h2 { margin: 0; font: 700 13px var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--core); }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 28px; align-items: start; }
+.cols > * { min-width: 0; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 10px; }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: start; }
+ol.steps li::before {
+  content: counter(s); font: 700 12px var(--mono); color: var(--on-chip); background: var(--core);
+  width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; margin-top: 1px;
+}
+ul.rules { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; max-width: 100ch; }
+ul.rules li { position: relative; padding-left: 22px; }
+ul.rules li::before { content: ""; position: absolute; left: 4px; top: .55em; width: 8px; height: 8px; background: var(--core); transform: rotate(45deg); }
+.phases { display: grid; gap: 10px; }
+.ph-card { display: grid; grid-template-columns: 38px 1fr; gap: 12px; align-items: start; background: var(--panel); border: 1px solid var(--card-line); border-radius: 12px; padding: 12px 14px; }
+.ph-card .pill { font: 700 11px var(--mono); color: var(--on-chip); border-radius: 999px; padding: 3px 0; text-align: center; }
+.ph-card p { margin: 0; }
+.pill.p1 { background: var(--p1); } .pill.p2 { background: var(--p2); } .pill.p3 { background: var(--p3); }
+.pill.p4 { background: var(--p4); } .pill.p5 { background: var(--p5); }
+
+.tools-wrap { overflow-x: auto; border: 1px solid var(--card-line); border-radius: 12px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--card-line); vertical-align: top; }
+th { font: 600 11.5px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); background: var(--group); }
+tr:last-child td { border-bottom: 0; }
+td code, p code, li code { font: 500 12.5px var(--mono); }
+.st { font: 700 11px var(--mono); padding: 2px 8px; border-radius: 999px; white-space: nowrap; color: var(--on-chip); }
+.st.have { background: var(--good); } .st.want { background: var(--want); }
+.rank { font: 700 12px var(--mono); color: var(--muted); }
+.note { color: var(--muted); max-width: 90ch; margin: 0; }
+footer { color: var(--muted); font-size: 12.5px; border-top: 1px dashed var(--line); padding-top: 14px; }
+</style>
+
+<main class="wrap">
+  <header>
+    <p class="kicker">Ultimate design · built in five phases · paper only</p>
+    <div class="title-row">
+      <svg class="burst" viewBox="0 0 60 60" aria-hidden="true"><g fill="currentColor"><rect x="27" y="2" width="6" height="56" rx="3"/><rect x="27" y="2" width="6" height="56" rx="3" transform="rotate(45 30 30)"/><rect x="27" y="2" width="6" height="56" rx="3" transform="rotate(90 30 30)"/><rect x="27" y="2" width="6" height="56" rx="3" transform="rotate(135 30 30)"/><rect x="27" y="2" width="6" height="56" rx="3" transform="rotate(22.5 30 30)"/><rect x="27" y="2" width="6" height="56" rx="3" transform="rotate(67.5 30 30)"/><rect x="27" y="2" width="6" height="56" rx="3" transform="rotate(112.5 30 30)"/><rect x="27" y="2" width="6" height="56" rx="3" transform="rotate(157.5 30 30)"/></g></svg>
+      <h1>Gold Paper-Trading Architecture</h1>
+    </div>
+    <p class="lede">The whole system on one map. Data comes in on the left. A trigger starts a cycle. The orchestrator in the middle reads exact facts itself and reasons with specialist agents that all answer in one contract; the specialists, not the orchestrator, use the reading and analysis tools. It writes a blind view before it may see its own open calls. A paper trade is made and checked on the right, and outcomes flow back as lessons and trust. Pick a phase to see what exists at that point.</p>
+  </header>
+
+  <div class="phase">
+    <span class="phase-label" id="phase-label">Show the system at</span>
+    <div class="seg" role="group" aria-labelledby="phase-label">
+      <button type="button" id="ph-btn-1" data-p="1" aria-pressed="false">Phase 1</button>
+      <button type="button" id="ph-btn-2" data-p="2" aria-pressed="false">Phase 2</button>
+      <button type="button" id="ph-btn-3" data-p="3" aria-pressed="false">Phase 3</button>
+      <button type="button" id="ph-btn-4" data-p="4" aria-pressed="false">Phase 4</button>
+      <button type="button" id="ph-btn-5" data-p="5" aria-pressed="true">Phase 5 · ultimate</button>
+    </div>
+    <p class="phase-note" id="phase-note" aria-live="polite"><b>Phase 5, the ultimate system.</b> Everything below is live: specialists in persistent threads, the Jev decision model, the knowledge graph, trust weights by situation and the replay harness. A grader approves lessons and you can veto. The memory analyst stays only if it has measurably helped.</p>
+  </div>
+
+  <figure>
+    <div class="scroll" tabindex="0" aria-label="Architecture map, scrolls sideways on small screens">
+<!--SVG-->
+    </div>
+    <figcaption><span class="swipe">Scroll sideways to see the whole map. </span>Every producer, whether a tool now or a specialist later, answers through the same contract (the orange band). The orchestrator keeps one name from phase 1 to phase 5, so its track record never resets. Nothing on the map can place a real order.</figcaption>
+  </figure>
+
+  <div class="legend" aria-label="Legend">
+    <span><svg width="34" height="10" aria-hidden="true"><line class="lg-main" x1="1" y1="5" x2="33" y2="5" stroke-width="2"/></svg>main flow</span>
+    <span><svg width="34" height="10" aria-hidden="true"><line class="lg-soft" x1="1" y1="5" x2="33" y2="5" stroke-width="2" stroke-dasharray="5 4"/></svg>feeds or records</span>
+    <span><svg width="34" height="10" aria-hidden="true"><line class="lg-loop" x1="1" y1="5" x2="33" y2="5" stroke-width="2.2" stroke-dasharray="8 5"/></svg>learning loop</span>
+    <span><svg width="22" height="14" aria-hidden="true"><rect width="22" height="14" rx="7" style="fill:var(--p1)"/><text x="11" y="10.5" text-anchor="middle" style="font:700 9.5px var(--mono);fill:var(--on-chip)">P1</text></svg>phase it arrives in</span>
+    <span><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" style="fill:var(--good)"/><path d="M4.5,8 l2.5,2.5 l4.5,-5" style="fill:none;stroke:var(--on-chip)" stroke-width="2" stroke-linecap="round"/></svg>your tool, already provided</span>
+    <span><svg width="16" height="16" aria-hidden="true"><path d="M8,1 l7,7 l-7,7 l-7,-7 z" style="fill:var(--want)"/></svg>a tool you could provide plugs in here</span>
+  </div>
+
+  <section aria-labelledby="h-who">
+    <h2 id="h-who">Who calls what</h2>
+    <p class="note">The orchestrator never has two ways to answer the same question. Tools that read and interpret belong to a specialist; the orchestrator keeps only tools that return facts it must quote exactly, or that write.</p>
+    <div class="tools-wrap">
+      <table>
+        <thead><tr><th>Who</th><th>Phases 1–2</th><th>Phase 3 onward</th></tr></thead>
+        <tbody>
+          <tr><td><b>Orchestrator</b> (the predictor)</td><td>Calls the source readers (news, macro, calendars, voices) and, from phase 2, the analysis tools itself. Reads exact facts directly (listed below). Writes a blind view first; only then sees its open calls and writes the final view and the prediction.</td><td>Asks specialists: today's sources go through the specialist that owns them. Still reads exact facts directly, including the store as it stood at a past call's cutoff. Drills into stored Reports. After the blind view, reads open cases (stage 2) and may call its one own tool, <code>remaining_move_after_costs</code>: how much of a case's or call's expected move is left after costs. From phase 4 may ask the memory analyst, only after the blind view. Asks Jev (phase 5). Writes a blind view, then the final view and the prediction. <b>No source readers or analysis tools.</b></td></tr>
+          <tr><td><b>Specialists</b></td><td>Not there yet</td><td>Use the source readers, the analysis tools and the tools they build in the workshop, each within the categories it owns. Each keeps its memory as a write-once continuity block in its own Reports (below). Each opens and updates cases in its own categories; code measures the move.</td></tr>
+          <tr><td><b>Memory analyst</b></td><td>Not there yet</td><td>From phase 4. Gives context about past calls and runs weekly post-mortems, using the fact readers (cases included, as they stood at past cutoffs) and its own <code>similar_calls</code> tool. Called only after the blind view. Makes no forecast and grades nothing; it is retired unless it measurably helps.</td></tr>
+          <tr><td><b>MCP gateway</b></td><td>Carries every call. Applies the time gate and the blind lock.</td><td>Carries every call. It isn't a choice anyone makes: it checks the contract, permissions and budget, applies the time gate and the blind lock, and logs the call.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul class="rules">
+      <li><span><b>Exact facts, in every phase.</b> The orchestrator reads these itself, through code that returns records by id or by a fixed filter: prices; approved lessons and resolved past calls (<code>memory</code>); one past call with its decision snapshot, a record of exactly what it saw (<code>get_prediction</code>). From phase 2 also its scores (<code>scoreboard</code>), its paper account, the ids of its open items (<code>open_items</code>) and the store as it stood at a past call's cutoff, each item marked as seen or not seen then (<code>store_as_of</code>).</span></li>
+      <li><span><b>Nothing after the cutoff.</b> Every read passes a time gate. A cycle sees only its own run's records and live records our store had received by its cutoff. Anything later answers <code>NOT_AVAILABLE_AT_CUTOFF</code>.</span></li>
+      <li><span><b>Blind first, then reveal.</b> Each cycle starts from a small first pack: prices, the trigger, the specialists' digests (in phases 1–2, the source readers), up to 3 lessons and the goal file. The orchestrator writes and stores a blind view from that. Until it does, asking for its open calls, open cases, account, positions or the memory analyst returns <code>RECORD_LOCKED_UNTIL_BLIND</code>. Then the second pack is revealed and it writes its final view. Past calls are shown as "prd_… (cutoff …)", never as "your view". Only final views count in track records, and blind against final shows how much old calls sway it.</span></li>
+      <li><span><b>Specialists remember through their own Reports.</b> From phase 3 every Report carries a short continuity block: the Report it builds on, whether the view is new, carried or revised, and up to 5 things to watch. It is write-once like the rest of the Report; there are no editable notebooks. Before each session the runtime, not the model, picks a pass. A surface pass re-issues the view from the block. A deep pass re-checks everything: it runs when a watch test trips, the last deep pass is 7 days old, 3 minor changes have built up (or one major), a big calendar event is due, or the orchestrator asks. On about 1 quiet day in 10, a blind audit runs a deep pass without the block, to measure how sticky the specialist is.</span></li>
+      <li><span><b>One owner per category.</b> Each category in the registry (geopolitics, local market, crypto…) has exactly one active producer, and the contract tests check it. When news becomes an agent, the news tool leaves the orchestrator's list and becomes that agent's own tool. There is never a tool and a specialist answering the same question.</span></li>
+      <li><span><b>Scheduled reviews ask every specialist.</b> At each daily review every specialist answers, with the same information cutoff, so each one is scored every time and trust can be learned. The questions come from a fixed template, so the orchestrator can't hint at its open call. Its judgement goes into the follow-ups: whom to cross-question, about what, and when to ask Jev.</span></li>
+      <li><span><b>Event checks ask the owner.</b> A sharp move or breaking story goes to the specialist that owns its category, found from the registry, not guessed.</span></li>
+      <li><span><b>Every tool has exactly one owner.</b> Specialists build the tools for their own domains. The orchestrator builds only cross-specialist tools nobody else owns, such as how much of an expected move is left after costs. Anything inside a specialist's domain, it requests from that specialist. You approve every new tool before it is used.</span></li>
+      <li><span><b>Open cases.</b> From phase 3, when a specialist sees an event whose effect on gold may take days, such as a strike near a shipping lane, it can open a case: only in its own categories, only on a deep pass, and at most 5 open at once. Code stamps the price at open (the TT-bar sell and world gold), a deadline 1 to 24 trading sessions away that never moves, and how similar past events went when there is enough history. The specialist gives 2 to 4 scenarios with their chances and sizes, and code works out the expected move. Quiet days update a case rather than close it, and nothing is edited: each change is a new case event. Code alone measures how far the price has already moved since the case opened, closes it at its deadline and scores the expected size against what happened. The orchestrator never writes a case. It sees open cases only after its blind view, as facts (sessions used, world and TT-bar move since open), and its one own tool, <code>remaining_move_after_costs</code>, says how much of the expected move is left after the round-trip cost of about Rs 3,200. Labels like GEO-17 appear in messages to you, never in a specialist's Report text.</span></li>
+    </ul>
+  </section>
+
+  <div class="cols">
+    <section aria-labelledby="h-cycle">
+      <h2 id="h-cycle">One cycle, end to end</h2>
+      <ol class="steps">
+        <li><span>A trigger fires: the daily review after the association fixing, a sharp price move, breaking news, or a wake-up the agent asked for. The cycle's information cutoff is fixed.</span></li>
+        <li><span>The context builder packs in two stages. The first holds prices, the trigger, the latest digests, up to 3 lessons and the goal file. The second adds the open calls, the paper account, the open cases (from phase 3) and a short past-call section. Both are hashed into the decision snapshot.</span></li>
+        <li><span>The orchestrator asks producers. Each answers with a Report that is stored and hashed; the orchestrator reads its short Digest and drills down only when it needs to.</span></li>
+        <li><span>It writes a blind view from the first stage and stores it. Only then is the second revealed, and from phase 4 it may ask the memory analyst about past calls.</span></li>
+        <li><span>From phase 4 it goes back to specialists in their own threads and cross-questions them on likelihood, timing and size.</span></li>
+        <li><span>From phase 5 it sends the state to Jev under several scenarios and gets yes/no stamps back.</span></li>
+        <li><span>It writes a prediction (entry, target, stop, size, horizon, confidence) and its own scored final view. Every scored decision gets a snapshot of exactly what it saw. All are write-once.</span></li>
+        <li><span>The paper ledger fills at the TT-bar price plus Rs 2,000 packing. The checks engine applies stops and targets on each new price and keeps watching after a sale.</span></li>
+        <li><span>Outcomes are scored: every view, P(E) and every forecaster's call. Approved lessons and trust weights go back into memory for the next cycle. You approve each lesson until phase 5; from then a grader approves and you have 3 days to veto.</span></li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="h-grow">
+      <h2 id="h-grow">How it grows</h2>
+      <div class="phases">
+        <div class="ph-card"><span class="pill p1">P1</span><p><b>Working predictor.</b> One agent reads exact facts and calls the source readers itself. It writes a blind view, then a scored view and a prediction with its snapshot. Collectors, store, records, run log, scoreboard, Telegram.</p></div>
+        <div class="ph-card"><span class="pill p2">P2</span><p><b>More information.</b> Macro, FX, calendars and market-voice data; analysis tools and chart images; paper ledger; event triggers; phone dashboard. The orchestrator can read its scores and the store at a past cutoff.</p></div>
+        <div class="ph-card"><span class="pill p3">P3</span><p><b>Specialists.</b> News, market voices, technicals, macro and local-market agents return Reports. The predictor becomes the orchestrator. Each specialist keeps a write-once memory block, with surface and deep passes. Tool workshop, forecaster track records. Open cases (Idea 7): the owning specialist opens and updates them; code measures the move since each opened, closes it at its deadline and scores its size; the orchestrator sees them after its blind view.</p></div>
+        <div class="ph-card"><span class="pill p4">P4</span><p><b>Conversation.</b> Persistent threads: the orchestrator cross-questions each specialist and keeps disagreements visible. The memory analyst starts: past-call context and weekly post-mortems, tested live.</p></div>
+        <div class="ph-card"><span class="pill p5">P5</span><p><b>Judgement and learning.</b> Jev decision model, knowledge graph, trust weights by situation, replay harness and training-data export. A grader approves lessons, with your 3-day veto. The memory analyst is kept or retired.</p></div>
+      </div>
+    </section>
+  </div>
+
+  <section aria-labelledby="h-tools">
+    <h2 id="h-tools">Tools you can provide</h2>
+    <p class="note">Each one follows the same rules as your two price tools: fixed output, fail closed, prices as decimal strings, times with a zone, robots.txt and site terms respected. An adapter turns each into a Report, so the rest of the system never changes when you improve one. Listed in the order they would help most.</p>
+    <div class="tools-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Tool</th><th>What it gives the system</th><th>Plugs into</th><th>Phase</th><th>Status</th></tr></thead>
+        <tbody>
+          <tr><td class="rank">—</td><td><code>live_gold_rate</code></td><td>TT-bar and Rawa buy/sell, world spot, open-market USD/PKR</td><td>Data · Gold prices</td><td>P1</td><td><span class="st have">provided</span></td></tr>
+          <tr><td class="rank">—</td><td><code>association_rate</code></td><td>sarafa.pk's Karachi card (not the association's published figure)</td><td>Data · Association rate</td><td>P1</td><td><span class="st have">provided</span></td></tr>
+          <tr><td class="rank">1</td><td><code>association_press</code></td><td>The APSGJA published rate from Business Recorder and APP reports, checked with the 100 × $/oz + offset formula</td><td>Data · Association rate</td><td>P1</td><td><span class="st want">wanted</span></td></tr>
+          <tr><td class="rank">2</td><td><code>news_feeds</code></td><td>Business Recorder and APP RSS, full text where offered</td><td>Data · News</td><td>P1</td><td><span class="st want">wanted</span></td></tr>
+          <tr><td class="rank">3</td><td><code>news_search</code></td><td>GDELT search across world news (wars, Fed, central banks), cited as GDELT asks</td><td>Data · News</td><td>P1</td><td><span class="st want">wanted</span></td></tr>
+          <tr><td class="rank">4</td><td><code>telegram_send</code></td><td>Daily and weekly messages, alerts and chart images to your chat</td><td>Output · Telegram</td><td>P1</td><td><span class="st want">wanted</span></td></tr>
+          <tr><td class="rank">5</td><td><code>pakistan_calendar</code>, <code>economic_calendar</code></td><td>Eid, holidays and closures; FOMC, SBP and US CPI dates</td><td>Data · Voices &amp; macro</td><td>P1–2</td><td><span class="st want">wanted</span></td></tr>
+          <tr><td class="rank">6</td><td><code>usdpkr_interbank</code></td><td>SBP's interbank rate, with history</td><td>Data · Voices &amp; macro</td><td>P2</td><td><span class="st want">wanted</span></td></tr>
+          <tr><td class="rank">7</td><td>Analysis set</td><td>Candles, indicators, candlestick patterns, a chart image the agent can look at, volatility</td><td>Toolbox · Analysis</td><td>P2</td><td><span class="st want">wanted</span></td></tr>
+          <tr><td class="rank">8</td><td><code>macro_series</code>, <code>crypto_mood</code></td><td>FRED series and the Fed funds rate; bitcoin and the fear index</td><td>Data · Voices &amp; macro</td><td>P2</td><td><span class="st want">wanted</span></td></tr>
+          <tr><td class="rank">9</td><td>Market-voice readers</td><td>Transcripts from a watch-list of gold YouTube channels; your goldrate.pk WhatsApp channel. Terms checked first.</td><td>Data · Voices &amp; macro</td><td>P2–3</td><td><span class="st want">wanted</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Built here rather than provided: the MCP gateway, ledger, write-once records, checks engine, scoring and registries. They enforce the fixed rules (paper only, prices from tools, records that can't be edited), so they are built and tested against the contract tests.</p>
+  </section>
+
+  <footer>Drawn from docs/ARCHITECTURE.md, docs/SCHEMA.md, docs/CONCEPT.md (Idea 7, open cases, accepted 30 Oct 2026) and docs/research/10-idea8-memory.md, 30 Oct 2026. Icons: Lucide (ISC licence).</footer>
+</main>
+
+<script>
+(function () {
+  var notes = {
+    1: "<b>Phase 1, a working predictor.</b> One agent reads exact facts (prices, lessons, its past calls) and calls the source readers itself. It writes a blind view, then a scored view and a prediction. Collectors, store, records, run log, scoreboard and Telegram are live. Faded parts come later.",
+    2: "<b>Phase 2, more information.</b> Macro, FX, calendar and market-voice data, analysis tools and chart images, the paper ledger, event triggers and the phone dashboard join. The orchestrator can also read its scores and the store as it stood at a past cutoff.",
+    3: "<b>Phase 3, specialists.</b> Five specialist agents return the same Report as the tools did, and the source readers and analysis tools move inside them: the orchestrator stops calling those itself but keeps its exact-fact readers. Each specialist keeps a write-once memory block in its Reports. The predictor becomes the orchestrator under the same name. The tool workshop and forecaster track records start, and specialists open cases on slow-burning events while code measures the move since each opened (Idea 7).",
+    4: "<b>Phase 4, conversation.</b> Each specialist keeps a persistent thread, so the orchestrator can go back and cross-question it. The memory analyst joins: after the blind view, it gives context about past calls and runs weekly post-mortems.",
+    5: "<b>Phase 5, the ultimate system.</b> Everything below is live: specialists in persistent threads, the Jev decision model, the knowledge graph, trust weights by situation and the replay harness. A grader approves lessons and you can veto. The memory analyst stays only if it has measurably helped."
+  };
+  var map = document.getElementById("map");
+  var note = document.getElementById("phase-note");
+  var buttons = Array.prototype.slice.call(document.querySelectorAll(".seg button"));
+  function show(p) {
+    map.setAttribute("data-show", p);
+    note.innerHTML = notes[p];
+    buttons.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-p") === String(p) ? "true" : "false"); });
+    try { localStorage.setItem("arch-phase", String(p)); } catch (e) {}
+  }
+  buttons.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-p")); }); });
+  var saved = null;
+  try { saved = localStorage.getItem("arch-phase"); } catch (e) {}
+  if (saved && notes[saved]) show(saved);
+})();
+</script>

@@ -1,0 +1,174 @@
+{
+  "contract": "report",
+  "schema_version": "1.0",
+  "report_id": "rpt_01MKBY5RQRTEG3HGZ37C90PHNW",
+  "asset": "gold.pk.24k",
+  "producer": {
+    "name": "news.crypto",
+    "kind": "agent",
+    "version": "1.0.0",
+    "implementation": "claude_code_headless",
+    "model": "example-model-id",
+    "prompt_ref": "sha256:9dd3c24d1e61dfae3b9430129ddc7f97dccd6b00a6564ebab8be8edd009131aa",
+    "code_ref": "git:0000000"
+  },
+  "request": {
+    "request_id": "req_01MKBXRFY05NNPR2J6TCV7EQR5",
+    "requested_by": "news",
+    "asset": "gold.pk.24k",
+    "question": "Is money moving between crypto and gold?",
+    "categories": [
+      "markets.crypto"
+    ],
+    "since": "2027-04-05T05:30:00Z",
+    "as_of": null,
+    "depth": "normal",
+    "horizon_days": 14,
+    "max_findings": null,
+    "params": {}
+  },
+  "run": {
+    "run_id": "run_01MKBY5RQR1631VSBQ896MQ85W",
+    "parent_run_id": "run_01MKBXRFY0PD2WK42ASHB27C1M",
+    "root_run_id": "run_01MKBXRFY0E4M2JBPP4EF0ZKYE",
+    "mode": "live",
+    "session_id": "session-example-0004",
+    "trace_id": null,
+    "transcript_ref": null,
+    "started_at": "2027-04-12T05:31:00Z",
+    "finished_at": "2027-04-12T05:37:15Z",
+    "usage": null
+  },
+  "created_at": "2027-04-12T05:37:15Z",
+  "as_of": "2027-04-12T05:37:15Z",
+  "status": "complete",
+  "status_reason": null,
+  "summary": "(Illustrative) Bitcoin fell 9% in a week and the crypto fear index dropped to 22.",
+  "view": null,
+  "findings": [
+    {
+      "finding_id": "fnd_01MKBY5RQR1Z67DZKSYHEZS5ZH",
+      "type": "analysis",
+      "category": "markets.crypto",
+      "also_categories": [
+        "markets.risk_sentiment"
+      ],
+      "title": "(Illustrative) Bitcoin down 9% in a week",
+      "statement": "Bitcoin fell 9% in 7 days and the crypto fear index dropped to 22 (fear).",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2027-04-12T05:35:10Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "up",
+        "strength": "low",
+        "horizon": "days",
+        "acts_on": "world",
+        "channels": [
+          "crypto_substitution",
+          "risk_sentiment"
+        ],
+        "probability": null,
+        "rationale": "Crypto stress sometimes pushes money into gold; the link is weak so far."
+      },
+      "confidence": {
+        "level": "low",
+        "basis": "The crypto-to-gold link isn't proven in our data."
+      },
+      "importance": 2,
+      "novelty": "new",
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MKBY1YNGJC0M12F6EA35J6ZG"
+      ],
+      "metric_ids": [
+        "met_01MKBY1YNG9C0C2HTTSPQGJNG2",
+        "met_01MKBY1YNG0VB9KNDFDAPNNRYQ"
+      ],
+      "derived_from": [],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {
+        "crypto/onchain@1": {
+          "exchange_netflow_btc": "-12000",
+          "note": "illustrative"
+        }
+      }
+    }
+  ],
+  "metrics": [
+    {
+      "metric_id": "met_01MKBY1YNG9C0C2HTTSPQGJNG2",
+      "name": "crypto.btc.usd",
+      "side": "spot",
+      "value": "61000.00",
+      "unit": "USD/BTC",
+      "session_date": null,
+      "observed_at": "2027-04-12T05:35:00Z",
+      "available_at": "2027-04-12T05:35:10Z",
+      "status": "unverified",
+      "change": {
+        "abs": "-6030.00",
+        "pct": "-9.00",
+        "since": "2027-04-05T05:35:00Z"
+      },
+      "evidence_id": "evd_01MKBY1YNGJC0M12F6EA35J6ZG",
+      "raw_ref": null,
+      "extensions": {}
+    },
+    {
+      "metric_id": "met_01MKBY1YNG0VB9KNDFDAPNNRYQ",
+      "name": "crypto.fear_greed",
+      "side": "level",
+      "value": "22",
+      "unit": "index",
+      "session_date": "2027-04-12",
+      "observed_at": null,
+      "available_at": "2027-04-12T05:35:10Z",
+      "status": "unverified",
+      "change": null,
+      "evidence_id": "evd_01MKBY1YNGJC0M12F6EA35J6ZG",
+      "raw_ref": null,
+      "extensions": {}
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "evd_01MKBY1YNGJC0M12F6EA35J6ZG",
+      "kind": "data_feed",
+      "source_id": null,
+      "source_name": "crypto_mood tool (illustrative)",
+      "url": null,
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": null,
+      "published_at": null,
+      "fetched_at": "2027-04-12T05:35:10Z",
+      "available_at": "2027-04-12T05:35:10Z",
+      "excerpt": null,
+      "content_hash": "sha256:da85ac2a58a46d086031881ffaa85836b27c58eeab727994e340b05128d7dfd6",
+      "document_ref": null,
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    }
+  ],
+  "children": [],
+  "coverage": {
+    "categories": [
+      "markets.crypto"
+    ],
+    "sources_ok": [
+      "crypto_mood"
+    ],
+    "sources_failed": [],
+    "gaps": []
+  },
+  "warnings": [],
+  "errors": [],
+  "extensions": {}
+}

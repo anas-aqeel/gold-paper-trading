@@ -1,0 +1,416 @@
+{
+  "contract": "report",
+  "schema_version": "1.2",
+  "report_id": "rpt_01MEPKH1S0B5ZRNBZE17NME69V",
+  "asset": "gold.pk.24k",
+  "producer": {
+    "name": "news",
+    "kind": "agent",
+    "version": "2.2.0",
+    "implementation": "claude_code_headless",
+    "model": "example-model-id",
+    "prompt_ref": "sha256:7db183311d2442bd538bd924bdf799d583ceef69591121be67dd4f566347175c",
+    "code_ref": "git:0000000"
+  },
+  "request": {
+    "request_id": "req_01MEPJPSY04Z6KKBHV27NTZF7S",
+    "requested_by": "predictor",
+    "asset": "gold.pk.24k",
+    "question": "What could move gold in Pakistan over the next two weeks?",
+    "categories": [],
+    "since": "2027-02-12T05:30:00Z",
+    "as_of": "2027-02-13T05:30:00Z",
+    "depth": "deep",
+    "horizon_days": 14,
+    "max_findings": 20,
+    "params": {}
+  },
+  "run": {
+    "run_id": "run_01MEPJPYT8YYZ5VTSJ9C490ZPP",
+    "parent_run_id": "run_01MEPJPSY015E4499WS7A2R9PP",
+    "root_run_id": "run_01MEPJPSY015E4499WS7A2R9PP",
+    "mode": "live",
+    "session_id": "session-example-0006",
+    "trace_id": null,
+    "transcript_ref": "runs/2027/02/13/news3/stream.jsonl",
+    "started_at": "2027-02-13T05:30:05Z",
+    "finished_at": "2027-02-13T05:44:20Z",
+    "usage": {
+      "input_tokens": 168000,
+      "output_tokens": 5900,
+      "cost_usd_estimate": null
+    }
+  },
+  "created_at": "2027-02-13T05:44:20Z",
+  "as_of": "2027-02-13T05:30:00Z",
+  "stored_at": "2027-02-13T05:44:21Z",
+  "opinion_stage": "final",
+  "status": "complete",
+  "status_reason": null,
+  "summary": "(Illustrative) The second round of ceasefire talks was called off and strikes on a shipping lane resumed overnight. World gold closed Friday 1.3% above Thursday morning, and the Karachi TT-bar sell is Rs 432,600, above the Rs 432,000 level watched since Thursday.",
+  "view": {
+    "view_id": "viw_01MEPKH1S0PCMF3MABDWXVVE6H",
+    "direction": "up",
+    "probabilities": {
+      "up": 0.55,
+      "flat": 0.25,
+      "down": 0.2
+    },
+    "reference_series": "gold.pk.rwp.tt_bar.tola_24k",
+    "reference_side": "sell",
+    "reference_value": "432600.0000",
+    "reference_unit": "PKR/tola",
+    "reference_observed_at": "2027-02-13T05:26:00Z",
+    "reference_session_date": null,
+    "flat_band_pct": "0.5",
+    "horizon_days": 14,
+    "ends_at": "2027-02-27T05:30:00Z",
+    "resolution_rule": "res.view.dir3.v1",
+    "expected_low": "428000",
+    "expected_high": "445000",
+    "events": [
+      {
+        "rule": "res.std_e12.v1",
+        "probability": 0.5
+      }
+    ],
+    "confidence": {
+      "level": "moderate",
+      "basis": "One newswire; how far the fighting spreads is unclear."
+    },
+    "drivers": [
+      "fnd_01MEPKH1S0C6AW5MPR6Q8YBBZD",
+      "fnd_01MEPKH1S0EWEJMEH4TJT4D1V0"
+    ],
+    "counterpoints": [],
+    "change_indicators": [
+      "talks restart",
+      "no further strikes for several days"
+    ],
+    "scenario_tags": [
+      "scenario.conflict_escalation"
+    ],
+    "rationale": "Renewed strikes bring back the escalation premium; a quick return to talks is the main risk."
+  },
+  "continuity": {
+    "builds_on": {
+      "report_id": "rpt_01MEM0P9J0J5BXF773YJ8WCXYV",
+      "content_hash": "sha256:94e44d5bcbbd53918e0dc836cef81eb404cae1dc905ebed5827495d015335ab1"
+    },
+    "view_status": "revised",
+    "reference_move_pct": "0.6749",
+    "watch": [
+      {
+        "watch_id": "wch_01MEHEQA0GMPD5QK5X6BMXDZY0",
+        "text": "Payrolls surprise lifts the dollar: world gold down more than 1.5% in 2 days",
+        "until": "2027-02-14T05:30:00Z",
+        "refs": [
+          "fnd_01MEHEQA0G1VZFGRQY56DKF33P"
+        ],
+        "disposition": "resolved",
+        "test": {
+          "series": "gold.world.spot.usd_oz",
+          "side": "spot",
+          "measure": "pct_change",
+          "window": 2,
+          "op": "lt",
+          "threshold": "-1.5"
+        }
+      },
+      {
+        "watch_id": "wch_01MEHEQA0GDYYYJ1P9VMR2YMGA",
+        "text": "Talks collapse: TT-bar sell back above Rs 432,000",
+        "until": "2027-02-18T05:30:00Z",
+        "refs": [
+          "fnd_01MEHEQA0G3MAVB4JBFZMXAQ3C"
+        ],
+        "disposition": "resolved",
+        "test": {
+          "series": "gold.pk.rwp.tt_bar.tola_24k",
+          "side": "sell",
+          "measure": "level",
+          "window": null,
+          "op": "gt",
+          "threshold": "432000"
+        }
+      },
+      {
+        "watch_id": "wch_01MEHEQA0GXGP1EKPE4S3QMN93",
+        "text": "Rupee slips again: open-market dollar sell above 284",
+        "until": "2027-02-25T05:30:00Z",
+        "refs": [
+          "fnd_01MEEW5560JXBEAM4NRMWXVEG0"
+        ],
+        "disposition": "carried",
+        "test": {
+          "series": "fx.usdpkr.open_market",
+          "side": "sell",
+          "measure": "level",
+          "window": null,
+          "op": "gt",
+          "threshold": "284"
+        }
+      },
+      {
+        "watch_id": "wch_01MEPKH1S0ZGQZ34PKTNHZY7KT",
+        "text": "De-escalation: TT-bar sell back below Rs 428,000",
+        "until": "2027-02-27T05:30:00Z",
+        "refs": [
+          "fnd_01MEPKH1S0C6AW5MPR6Q8YBBZD"
+        ],
+        "disposition": "new",
+        "test": {
+          "series": "gold.pk.rwp.tt_bar.tola_24k",
+          "side": "sell",
+          "measure": "level",
+          "window": null,
+          "op": "lt",
+          "threshold": "428000"
+        }
+      }
+    ],
+    "pass": "deep",
+    "pass_reason": "watch_tripped",
+    "deep_age_hours": 48,
+    "new_items_seen": 6,
+    "change_size": null
+  },
+  "findings": [
+    {
+      "finding_id": "fnd_01MEPKH1S0C6AW5MPR6Q8YBBZD",
+      "type": "event",
+      "category": "geopolitics.conflict",
+      "also_categories": [],
+      "title": "(Illustrative) Talks called off; strikes on a shipping lane resume",
+      "statement": "The second round of ceasefire talks, set for Sunday, was called off overnight, and strikes on a shipping lane resumed.",
+      "occurred_at": "2027-02-12T21:00:00Z",
+      "published_at": "2027-02-12T22:10:00Z",
+      "available_at": "2027-02-12T22:30:00Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "up",
+        "strength": "high",
+        "horizon": "weeks_1_2",
+        "acts_on": "world",
+        "channels": [
+          "safe_haven"
+        ],
+        "probability": null,
+        "rationale": "Renewed fighting on a trade route brings back the safe-haven bid."
+      },
+      "confidence": {
+        "level": "moderate",
+        "basis": "One newswire; the cancellation was confirmed by both sides."
+      },
+      "importance": 5,
+      "novelty": "new",
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MENTNRJ0YZ1KF13BQSFBD3FQ"
+      ],
+      "metric_ids": [],
+      "derived_from": [],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [
+        "scenario.conflict_escalation"
+      ],
+      "extensions": {}
+    },
+    {
+      "finding_id": "fnd_01MEPKH1S0EWEJMEH4TJT4D1V0",
+      "type": "analysis",
+      "category": "gold.world",
+      "also_categories": [],
+      "title": "(Illustrative) World gold closed Friday 1.3% above Thursday morning",
+      "statement": "World spot closed Friday at $4,151.20, 1.3% above Thursday morning, as the talks faltered.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2027-02-13T05:26:30Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "up",
+        "strength": "medium",
+        "horizon": "days",
+        "acts_on": "world",
+        "channels": [
+          "safe_haven",
+          "risk_sentiment"
+        ],
+        "probability": null,
+        "rationale": "The escalation premium is coming back."
+      },
+      "confidence": {
+        "level": "moderate",
+        "basis": "One price feed."
+      },
+      "importance": 3,
+      "novelty": "new",
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MEPJGCVG8GKGAPZB2TZQFH5N"
+      ],
+      "metric_ids": [
+        "met_01MEPJGCVGDCAS3E9AYDFY4WWC"
+      ],
+      "derived_from": [],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    },
+    {
+      "finding_id": "fnd_01MEPKH1S060ZSBK0JVM1M6Q4J",
+      "type": "event",
+      "category": "local.pk.gold_market",
+      "also_categories": [],
+      "title": "(Illustrative) Karachi TT-bar sell at Rs 432,600, up Rs 2,900 since Friday",
+      "statement": "The TT-bar sell rate is Rs 432,600 this morning, Rs 2,900 above Friday, following world gold.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2027-02-13T05:26:30Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": null,
+      "confidence": {
+        "level": "high",
+        "basis": "Price feed."
+      },
+      "importance": 2,
+      "novelty": "update",
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MEPJGCVG8GKGAPZB2TZQFH5N"
+      ],
+      "metric_ids": [
+        "met_01MEPJGCVGNSSC2RPRXK9ZZNN3"
+      ],
+      "derived_from": [],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    }
+  ],
+  "metrics": [
+    {
+      "metric_id": "met_01MEPJGCVGDCAS3E9AYDFY4WWC",
+      "name": "gold.world.spot.usd_oz",
+      "side": "spot",
+      "value": "4151.2000",
+      "unit": "USD/oz",
+      "session_date": null,
+      "observed_at": "2027-02-12T21:58:00Z",
+      "available_at": "2027-02-13T05:26:30Z",
+      "status": "unverified",
+      "change": {
+        "abs": "52.9000",
+        "pct": "1.2908",
+        "since": "2027-02-11T05:27:00Z"
+      },
+      "evidence_id": "evd_01MEPJGCVG8GKGAPZB2TZQFH5N",
+      "raw_ref": "raw/2027/02/13/live_gold_rate-052630.json",
+      "extensions": {}
+    },
+    {
+      "metric_id": "met_01MEPJGCVGNSSC2RPRXK9ZZNN3",
+      "name": "gold.pk.rwp.tt_bar.tola_24k",
+      "side": "sell",
+      "value": "432600.0000",
+      "unit": "PKR/tola",
+      "session_date": null,
+      "observed_at": "2027-02-13T05:26:00Z",
+      "available_at": "2027-02-13T05:26:30Z",
+      "status": "unverified",
+      "change": {
+        "abs": "2900.0000",
+        "pct": "0.6749",
+        "since": "2027-02-12T05:26:00Z"
+      },
+      "evidence_id": "evd_01MEPJGCVG8GKGAPZB2TZQFH5N",
+      "raw_ref": "raw/2027/02/13/live_gold_rate-052630.json",
+      "extensions": {}
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "evd_01MENTNRJ0YZ1KF13BQSFBD3FQ",
+      "kind": "article",
+      "source_id": null,
+      "source_name": "Newswire A (illustrative)",
+      "url": "https://example.org/illustrative/wire-a-strikes",
+      "title": "(Illustrative) Second round of talks called off; strikes on a shipping lane resume",
+      "author": null,
+      "author_ref": null,
+      "language": "en",
+      "published_at": "2027-02-12T22:10:00Z",
+      "fetched_at": "2027-02-12T22:30:00Z",
+      "available_at": "2027-02-12T22:30:00Z",
+      "excerpt": null,
+      "content_hash": "sha256:5cf2defb7b2040394bf68877344a7645f6c4bc5625b48d293a2a9262b2205c76",
+      "document_ref": "doc/2027/02/12/wire-a-strikes",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01MEPJGCVG8GKGAPZB2TZQFH5N",
+      "kind": "data_feed",
+      "source_id": "src_pakgold",
+      "source_name": "pakgold.net",
+      "url": "https://www.pakgold.net/",
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": null,
+      "published_at": null,
+      "fetched_at": "2027-02-13T05:26:30Z",
+      "available_at": "2027-02-13T05:26:30Z",
+      "excerpt": null,
+      "content_hash": "sha256:c4c8220460ba3e3d40a1b048ec1bda383cab630140cf21b24dc0e20f65101d04",
+      "document_ref": null,
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    }
+  ],
+  "children": [],
+  "coverage": {
+    "categories": [
+      "geopolitics",
+      "gold.world",
+      "local.pk"
+    ],
+    "sources_ok": [
+      "news",
+      "prices"
+    ],
+    "sources_failed": [],
+    "gaps": []
+  },
+  "warnings": [
+    {
+      "code": "NO_CALENDAR",
+      "message": "No pakistan_calendar Report was readable at the cutoff, so the new case's deadline counts Monday to Saturday only.",
+      "field": "case_opens[0]",
+      "source": null
+    }
+  ],
+  "errors": [],
+  "case_actions": [
+    {
+      "action": "open",
+      "case_id": "cas_01MEPKH2R8C75BGZ0R7APSA1DB",
+      "label": "GEO-21",
+      "record_type": "case",
+      "record_id": "cas_01MEPKH2R8C75BGZ0R7APSA1DB",
+      "content_hash": "sha256:76e831d0586efe10b5ac902002bb6f054b86e39a36c24f48445029dfec53b9ea"
+    }
+  ],
+  "extensions": {}
+}

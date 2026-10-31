@@ -1,0 +1,17 @@
+# Same schedule as the live gold rate tool.
+[Unit]
+Description=goldpaper timer: your sarafa.pk tool
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=Mon..Sat *-*-* 10..21:00,15,30,45:00 Asia/Karachi
+OnCalendar=Mon..Sat *-*-* 22:00:00 Asia/Karachi
+OnCalendar=Mon..Sat *-*-* 00..09,23:00:00 Asia/Karachi
+OnCalendar=Sun *-*-* *:00:00 Asia/Karachi
+OnCalendar=Mon..Sat *-*-* 17:55:00 Asia/Karachi
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=goldpaper.target

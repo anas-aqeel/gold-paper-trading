@@ -1,0 +1,25 @@
+{
+  "contract": "case_event",
+  "schema_version": "1.0",
+  "event_id": "cev_01MFPXTQR89KDEPRGFFYTMJNMW",
+  "case_id": "cas_01MEPKH2R8C75BGZ0R7APSA1DB",
+  "kind": "expire",
+  "by": {
+    "kind": "code",
+    "producer": null,
+    "report_id": null
+  },
+  "run": {
+    "run_id": null,
+    "root_run_id": null,
+    "mode": "live"
+  },
+  "as_of": "2027-02-25T19:00:00Z",
+  "stored_at": "2027-02-25T19:00:05Z",
+  "status": null,
+  "anchor": [],
+  "scenarios": null,
+  "scenarios_from_today": null,
+  "expected_move_pct": null,
+  "note": null
+}

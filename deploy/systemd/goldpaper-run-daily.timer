@@ -1,0 +1,13 @@
+# Holidays are skipped by the runner (calendar.json); a missed run is never backdated (Persistent=false).
+[Unit]
+Description=goldpaper timer: the 18:00 PKT daily run
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=Mon..Sat *-*-* 18:00:00 Asia/Karachi
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=goldpaper.target

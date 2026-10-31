@@ -1,0 +1,31 @@
+{
+  "registry": "calendar",
+  "version": "1.0",
+  "rules": [
+    "The market calendar for the TT-bar counter (Rawalpindi/Islamabad), where the paper fill price is set (PLAN D1). PHASE1 Q1 default: Mon–Sat 11:00–21:00 PKT, checked against pakgold's real update times in week 1, plus this holiday list, which you correct.",
+    "A market session is a Karachi calendar date, Monday to Saturday, that is not an active holiday here. Sunday is never a session.",
+    "Only items with status active are holidays. An item with status planned is an estimate (moon-sighting dates) and is NOT in force until you confirm it by setting status active; estimated stays true so the record shows it was announced late.",
+    "Deadlines are fixed when a call is written, from the list in force then (its version is stored with the call); a later edit to this list never moves a stored deadline.",
+    "Add or confirm a holiday by editing this file and bumping version; never delete an item that was active, retire it."
+  ],
+  "timezone": "Asia/Karachi",
+  "counter_hours": { "weekdays": [0, 1, 2, 3, 4, 5], "open": "11:00", "close": "21:00", "basis": "PHASE1 Q1 default; to be checked against pakgold's real update times in week 1" },
+  "items": [
+    { "date": "2026-11-09", "name": "Iqbal Day", "kind": "public", "estimated": false, "status": "active", "added_in": "1.0" },
+    { "date": "2026-12-25", "name": "Quaid-e-Azam Day", "kind": "public", "estimated": false, "status": "active", "added_in": "1.0" },
+    { "date": "2027-02-05", "name": "Kashmir Solidarity Day", "kind": "public", "estimated": false, "status": "active", "added_in": "1.0" },
+    { "date": "2027-03-10", "name": "Eid ul Fitr (estimate; confirm when announced)", "kind": "religious", "estimated": true, "status": "planned", "added_in": "1.0" },
+    { "date": "2027-03-11", "name": "Eid ul Fitr (estimate; confirm when announced)", "kind": "religious", "estimated": true, "status": "planned", "added_in": "1.0" },
+    { "date": "2027-03-12", "name": "Eid ul Fitr (estimate; confirm when announced)", "kind": "religious", "estimated": true, "status": "planned", "added_in": "1.0" },
+    { "date": "2027-03-23", "name": "Pakistan Day", "kind": "public", "estimated": false, "status": "active", "added_in": "1.0" },
+    { "date": "2027-05-01", "name": "Labour Day", "kind": "public", "estimated": false, "status": "active", "added_in": "1.0" },
+    { "date": "2027-05-17", "name": "Eid ul Adha (estimate; confirm when announced)", "kind": "religious", "estimated": true, "status": "planned", "added_in": "1.0" },
+    { "date": "2027-05-18", "name": "Eid ul Adha (estimate; confirm when announced)", "kind": "religious", "estimated": true, "status": "planned", "added_in": "1.0" },
+    { "date": "2027-05-28", "name": "Youm-e-Takbeer", "kind": "public", "estimated": false, "status": "active", "added_in": "1.0" },
+    { "date": "2027-06-14", "name": "Ashura (estimate; confirm when announced)", "kind": "religious", "estimated": true, "status": "planned", "added_in": "1.0" },
+    { "date": "2027-06-15", "name": "Ashura (estimate; confirm when announced)", "kind": "religious", "estimated": true, "status": "planned", "added_in": "1.0" },
+    { "date": "2027-08-14", "name": "Independence Day", "kind": "public", "estimated": false, "status": "active", "added_in": "1.0" },
+    { "date": "2027-11-09", "name": "Iqbal Day", "kind": "public", "estimated": false, "status": "active", "added_in": "1.0" },
+    { "date": "2027-12-25", "name": "Quaid-e-Azam Day", "kind": "public", "estimated": false, "status": "active", "added_in": "1.0" }
+  ]
+}

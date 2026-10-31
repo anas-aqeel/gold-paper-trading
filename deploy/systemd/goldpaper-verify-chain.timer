@@ -1,0 +1,12 @@
+[Unit]
+Description=goldpaper timer: daily 17:30 PKT
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=*-*-* 17:30:00 Asia/Karachi
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=goldpaper.target

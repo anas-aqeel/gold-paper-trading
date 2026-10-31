@@ -1,0 +1,156 @@
+{
+  "registry": "vocabularies",
+  "version": "1.2",
+  "rules": [
+    "Each list is open: values are added here, not in the schema. Producers may only emit active values.",
+    "Never delete or reuse a value; retire it (status retired, replaced_by).",
+    "A reader that meets an unknown value treats it generically (an unknown finding type is read with the common fields only; an unknown enum value as null) and logs UNKNOWN_VALUE.",
+    "Evidence from our own store (lessons, past calls, outcomes, snapshots) uses the evidence kind memory_record. memory_analyst cites each one by its record id (document_ref) and content_hash.",
+    "Open cases (Idea 7, docs/SCHEMA.md §17): case_status is the status of a case and its updates; a case label is its top-level category's prefix from case_prefixes plus a sequence per prefix (GEO-17); event_types are the event study's types (DESIGN §6.4), each with the categories it covers."
+  ],
+  "assets": [
+    {
+      "value": "gold.pk.24k", "label": "Pakistani 24K gold, PKR per tola", "status": "active", "added_in": "1.0",
+      "timezone": "Asia/Karachi",
+      "view_reference": {
+        "series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell",
+        "decision": "PROPOSED, your decision (SCHEMA §11). TT-bar sell is the paper fill price (PLAN D1), so views, P(E) and the ledger are measured on the same series. Alternative: the Karachi association rate once its press reader exists."
+      },
+      "flat_band_pct": "0.5",
+      "flat_band_note": "A view is 'flat' if the series ends within ±0.5% of its frozen value: about the Rs 2,000 packing on a tola. A change is a new resolution rule, never an edit.",
+      "view_resolution_rule": "res.view.dir3.v1"
+    }
+  ],
+  "finding_types": [
+    { "value": "event", "meaning": "Something happened or was announced. occurred_at at or before as_of.", "status": "active", "added_in": "1.0" },
+    { "value": "scheduled", "meaning": "A dated upcoming event: central-bank meeting, data release, holiday, Eid, market closure. occurred_at = when it is due (may be after as_of). Moon-sighting dates are marked estimated in confidence.basis.", "status": "active", "added_in": "1.0" },
+    { "value": "forecast", "meaning": "Someone else predicts something. Carries the forecast block so it can be scored.", "status": "active", "added_in": "1.0" },
+    { "value": "analysis", "meaning": "The producer's own interpretation, e.g. a chart pattern or 'real yields falling supports gold'. Rests on other findings (derived_from), metrics or evidence.", "status": "active", "added_in": "1.0" },
+    { "value": "sentiment", "meaning": "The mood of a group: traders, creators, a fear-and-greed index.", "status": "active", "added_in": "1.0" },
+    { "value": "lesson", "meaning": "An approved lesson from memory, with its evidence and expiry.", "status": "active", "added_in": "1.0" },
+    { "value": "record", "meaning": "A past prediction and its outcome, from memory.", "status": "active", "added_in": "1.0" },
+    { "value": "pattern", "meaning": "A pattern across our own past calls, from memory_analyst only. Must carry memory/sample@1 (n, n_ind, raw and shrunk rates, k, interval, record ids), every number computed by code. Below n_ind 10 it is labelled ANECDOTE.", "status": "active", "added_in": "1.1" }
+  ],
+  "impact_channels": [
+    { "value": "safe_haven", "meaning": "Fear pushes money into gold.", "status": "active", "added_in": "1.0" },
+    { "value": "usd_strength", "meaning": "A stronger dollar usually pushes the dollar gold price down.", "status": "active", "added_in": "1.0" },
+    { "value": "real_rates", "meaning": "Higher real interest rates make gold less attractive.", "status": "active", "added_in": "1.0" },
+    { "value": "inflation_hedge", "meaning": "Inflation fears push money into gold.", "status": "active", "added_in": "1.0" },
+    { "value": "central_bank_demand", "meaning": "Official buying or selling.", "status": "active", "added_in": "1.0" },
+    { "value": "etf_flows", "meaning": "Fund buying or selling.", "status": "active", "added_in": "1.0" },
+    { "value": "physical_demand", "meaning": "Jewellery, bar and coin buying worldwide.", "status": "active", "added_in": "1.0" },
+    { "value": "risk_sentiment", "meaning": "Risk-on or risk-off moves across markets.", "status": "active", "added_in": "1.0" },
+    { "value": "crypto_substitution", "meaning": "Money moving between crypto and gold.", "status": "active", "added_in": "1.0" },
+    { "value": "pkr_fx", "meaning": "A rupee move changes world parity and dealer/TT-bar prices. It moves the association rate (100 × $/oz + a fixed offset) only when the offset is re-based.", "status": "active", "added_in": "1.0" },
+    { "value": "local_premium", "meaning": "The gap between a local rate and world parity changes.", "status": "active", "added_in": "1.0" },
+    { "value": "local_demand", "meaning": "Weddings, Eid, local buying, or jewellers' hesitancy.", "status": "active", "added_in": "1.0" },
+    { "value": "local_supply", "meaning": "Import rules, smuggling, availability at the counter.", "status": "active", "added_in": "1.0" },
+    { "value": "local_liquidity", "meaning": "Dealers widen spreads or refuse buy-back in volatile or stale markets (the ±Rs 5,000 you described).", "status": "active", "added_in": "1.0" },
+    { "value": "domestic_rates", "meaning": "SBP rates change the return on cash against holding gold.", "status": "active", "added_in": "1.0" },
+    { "value": "other", "meaning": "Explain in the rationale.", "status": "active", "added_in": "1.0" }
+  ],
+  "evidence_kinds": [
+    { "value": "article", "meaning": "News article.", "status": "active", "added_in": "1.0" },
+    { "value": "video", "meaning": "Video, e.g. YouTube.", "status": "active", "added_in": "1.0" },
+    { "value": "post", "meaning": "Social or forum post, channel message (e.g. WhatsApp).", "status": "active", "added_in": "1.0" },
+    { "value": "data_feed", "meaning": "A price or data source read by a tool.", "status": "active", "added_in": "1.0" },
+    { "value": "official", "meaning": "Official release: central bank, government, association.", "status": "active", "added_in": "1.0" },
+    { "value": "report", "meaning": "Research report or survey.", "status": "active", "added_in": "1.0" },
+    { "value": "transcript", "meaning": "Transcript of a video or speech.", "status": "active", "added_in": "1.0" },
+    { "value": "tool_output", "meaning": "Output of one of our analysis tools or a computation.", "status": "active", "added_in": "1.0" },
+    { "value": "memory_record", "meaning": "One of our own stored records.", "status": "active", "added_in": "1.0" },
+    { "value": "other", "meaning": "", "status": "active", "added_in": "1.0" }
+  ],
+  "forecaster_kinds": [
+    { "value": "youtuber", "meaning": "", "status": "active", "added_in": "1.0" },
+    { "value": "trader", "meaning": "", "status": "active", "added_in": "1.0" },
+    { "value": "signal_group", "meaning": "Telegram or WhatsApp signal channels.", "status": "active", "added_in": "1.0" },
+    { "value": "bank", "meaning": "", "status": "active", "added_in": "1.0" },
+    { "value": "analyst", "meaning": "Independent or institutional analyst.", "status": "active", "added_in": "1.0" },
+    { "value": "institution", "meaning": "Central bank, IMF, World Gold Council and similar.", "status": "active", "added_in": "1.0" },
+    { "value": "survey", "meaning": "A survey of forecasters, e.g. LBMA.", "status": "active", "added_in": "1.0" },
+    { "value": "prediction_market", "meaning": "", "status": "active", "added_in": "1.0" },
+    { "value": "media", "meaning": "A newspaper or channel's own forecast.", "status": "active", "added_in": "1.0" },
+    { "value": "model", "meaning": "A published quantitative model.", "status": "active", "added_in": "1.0" },
+    { "value": "other", "meaning": "", "status": "active", "added_in": "1.0" }
+  ],
+  "sides": [
+    { "value": "spot", "meaning": "A continuous market price.", "status": "active", "added_in": "1.0" },
+    { "value": "mid", "meaning": "Halfway between buy and sell.", "status": "active", "added_in": "1.0" },
+    { "value": "buy", "meaning": "What the dealer pays you.", "status": "active", "added_in": "1.0" },
+    { "value": "sell", "meaning": "What you pay the dealer.", "status": "active", "added_in": "1.0" },
+    { "value": "bid", "meaning": "Interbank bid.", "status": "active", "added_in": "1.0" },
+    { "value": "ask", "meaning": "Interbank ask.", "status": "active", "added_in": "1.0" },
+    { "value": "level", "meaning": "A single published or computed level.", "status": "active", "added_in": "1.0" },
+    { "value": "close", "meaning": "A session close.", "status": "active", "added_in": "1.0" },
+    { "value": "fix_am", "meaning": "Morning fixing.", "status": "active", "added_in": "1.0" },
+    { "value": "fix_pm", "meaning": "Afternoon fixing.", "status": "active", "added_in": "1.0" }
+  ],
+  "units": [
+    { "value": "PKR/tola", "meaning": "Rupees per tola. 1 tola = 11.6638038 g = 0.375 troy oz (R§3). The association's own 10 g figure uses 11.664 g with truncation; checks of that figure use the same.", "status": "active", "added_in": "1.0" },
+    { "value": "PKR/10g", "meaning": "Rupees per 10 grams. 1 tola ≈ 1.16638 × 10 g.", "status": "active", "added_in": "1.0" },
+    { "value": "USD/oz", "meaning": "Dollars per troy ounce (31.1034768 g).", "status": "active", "added_in": "1.0" },
+    { "value": "PKR/USD", "meaning": "Rupees per dollar.", "status": "active", "added_in": "1.0" },
+    { "value": "USD/BTC", "meaning": "Dollars per bitcoin.", "status": "active", "added_in": "1.0" },
+    { "value": "pct", "meaning": "Percent.", "status": "active", "added_in": "1.0" },
+    { "value": "index", "meaning": "Index points.", "status": "active", "added_in": "1.0" },
+    { "value": "sessions", "meaning": "Market sessions: Monday to Saturday in Asia/Karachi, minus Pakistan holidays in the stored calendar.", "status": "active", "added_in": "1.2" }
+  ],
+  "scenario_tags": [
+    { "value": "scenario.calm_trend", "meaning": "Steady trend, low volatility.", "basis": "ex_ante", "assigned_by": "rules", "rule": "to define before trust learning: e.g. 20-session realised volatility below its 1-year median and |20-session return| > 1 sd", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.high_volatility", "meaning": "Large daily swings.", "basis": "ex_ante", "assigned_by": "rules", "rule": "to define: 20-session realised volatility above its 1-year 80th percentile", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.conflict_escalation", "meaning": "A war or conflict is escalating.", "basis": "ex_ante", "assigned_by": "model", "rule": "judged by a producer; kept as a regime call", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.fed_week", "meaning": "A Fed decision is inside the horizon.", "basis": "ex_ante", "assigned_by": "rules", "rule": "an FOMC decision in [as_of, ends_at] per the stored calendar", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.us_data_week", "meaning": "A major US data release is inside the horizon.", "basis": "ex_ante", "assigned_by": "rules", "rule": "a CPI or payrolls release in [as_of, ends_at] per the stored calendar", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.sbp_week", "meaning": "An SBP policy decision is inside the horizon.", "basis": "ex_ante", "assigned_by": "rules", "rule": "an SBP MPC decision in [as_of, ends_at] per the stored calendar", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.pkr_stress", "meaning": "The rupee is under pressure.", "basis": "ex_ante", "assigned_by": "rules", "rule": "to define: open-market USD/PKR up more than x% over 20 sessions", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.local_premium_wide", "meaning": "A local rate is far above or below world parity.", "basis": "ex_ante", "assigned_by": "rules", "rule": "to define once the premium metric exists", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.festival_demand", "meaning": "Eid, wedding season or similar is near.", "basis": "ex_ante", "assigned_by": "rules", "rule": "an entry of the Pakistan calendar within the horizon", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.record_highs", "meaning": "Gold is at or near record highs.", "basis": "ex_ante", "assigned_by": "rules", "rule": "world spot within 2% of its all-time high as of as_of", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.rate_stale", "meaning": "The local rate hasn't moved while world gold has.", "basis": "ex_ante", "assigned_by": "rules", "rule": "to define", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.local_market_closed", "meaning": "No fixing today: Sunday, holiday, strike.", "basis": "ex_ante", "assigned_by": "rules", "rule": "per the Pakistan calendar", "status": "active", "added_in": "1.0" },
+    { "value": "scenario.rate_suspended", "meaning": "The association has suspended rate announcements.", "basis": "ex_ante", "assigned_by": "rules", "rule": "no fixing for more than 2 sessions on market days", "status": "active", "added_in": "1.0" }
+  ],
+  "opinion_stage": [
+    { "value": "blind", "meaning": "The orchestrator's view written before it may see its open calls, the account or other runs' predictor Reports (stage 1). Kept and scored for comparison only.", "status": "active", "added_in": "1.1" },
+    { "value": "final", "meaning": "The view written after the reveal (stage 2), or by any producer that has no blind stage. Only final views count in track records and trust weights. A 1.0 Report is final.", "status": "active", "added_in": "1.1" }
+  ],
+  "view_status": [
+    { "value": "new", "meaning": "No earlier Report to build on (first run or blind audit), so the view is fresh.", "status": "active", "added_in": "1.1" },
+    { "value": "carried", "meaning": "The view of builds_on, re-issued unchanged. Allowed only if the reference price moved less than the flat band since then; otherwise code forces revised.", "status": "active", "added_in": "1.1" },
+    { "value": "revised", "meaning": "The view changed since builds_on, or the reference price moved by the flat band or more.", "status": "active", "added_in": "1.1" }
+  ],
+  "pass": [
+    { "value": "surface", "meaning": "A quick pass that re-issues the view from last_run and looks only at what is new. Chosen by the runtime before the session; the Request's depth is not deep.", "status": "active", "added_in": "1.1" },
+    { "value": "deep", "meaning": "A full pass: a Request with depth deep. Runs when a watch test trips, the last deep pass is 7 days old, 3 minor changes have built up (or one major), a high-impact calendar event falls in the window, the orchestrator asks, on a first run, or as a blind audit. It sets a disposition on every watch item.", "status": "active", "added_in": "1.1" }
+  ],
+  "change_size": [
+    { "value": "none", "meaning": "Surface pass: nothing new since builds_on bears on the view.", "status": "active", "added_in": "1.1" },
+    { "value": "minor", "meaning": "Surface pass: something new, but the view holds. Code counts these since the last deep pass; 3 make the next pass deep.", "status": "active", "added_in": "1.1" },
+    { "value": "major", "meaning": "Surface pass: something new could change the view. The next pass is deep at once.", "status": "active", "added_in": "1.1" }
+  ],
+  "case_status": [
+    { "value": "developing", "meaning": "The story is unfolding as the owner expected. A case opens as developing or escalating.", "status": "active", "added_in": "1.2" },
+    { "value": "escalating", "meaning": "The story is getting bigger or spreading.", "status": "active", "added_in": "1.2" },
+    { "value": "fading", "meaning": "The story is losing force; quiet days update the case, they don't close it.", "status": "active", "added_in": "1.2" },
+    { "value": "resolved", "meaning": "The owner says the story is over. The case closes, but its size is still scored at the deadline.", "status": "active", "added_in": "1.2" }
+  ],
+  "case_prefixes": [
+    { "value": "GEO", "meaning": "Geopolitics", "category": "geopolitics", "status": "active", "added_in": "1.2" },
+    { "value": "MAC", "meaning": "Macro", "category": "macro", "status": "active", "added_in": "1.2" },
+    { "value": "MKT", "meaning": "Markets", "category": "markets", "status": "active", "added_in": "1.2" },
+    { "value": "LOC", "meaning": "Local", "category": "local", "status": "active", "added_in": "1.2" },
+    { "value": "GLD", "meaning": "Gold", "category": "gold", "status": "active", "added_in": "1.2" },
+    { "value": "SEN", "meaning": "Sentiment", "category": "sentiment", "status": "active", "added_in": "1.2" },
+    { "value": "TEC", "meaning": "Technicals", "category": "technicals", "status": "active", "added_in": "1.2" }
+  ],
+  "event_types": [
+    { "value": "sbp_decision", "meaning": "An SBP monetary policy decision, from the stored calendar.", "categories": ["local.pk.monetary_policy"], "status": "active", "added_in": "1.2" },
+    { "value": "fomc_decision", "meaning": "A US Federal Reserve (FOMC) decision, from the stored calendar.", "categories": ["macro.us.monetary_policy"], "status": "active", "added_in": "1.2" },
+    { "value": "us_cpi", "meaning": "A US CPI release, from the stored calendar.", "categories": ["macro.us.inflation"], "status": "active", "added_in": "1.2" },
+    { "value": "geopolitical", "meaning": "War and geopolitical news, from GDELT themes.", "categories": ["geopolitics"], "status": "active", "added_in": "1.2" },
+    { "value": "crypto_move", "meaning": "A large crypto move.", "categories": ["markets.crypto"], "status": "active", "added_in": "1.2" },
+    { "value": "import_rule", "meaning": "Import-duty and import-rule news.", "categories": ["local.pk.trade_policy"], "status": "active", "added_in": "1.2" },
+    { "value": "season", "meaning": "Wedding season and Eid, from the calendar.", "categories": ["local.pk.demand"], "status": "active", "added_in": "1.2" }
+  ]
+}

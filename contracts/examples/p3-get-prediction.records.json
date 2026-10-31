@@ -1,0 +1,248 @@
+{
+  "contract": "records",
+  "schema_version": "1.0",
+  "tool": "get_prediction",
+  "params": {
+    "decision_id": "prd_01MEEWGPAGZFES3MWWFGG2GTFK",
+    "parts": [
+      "call",
+      "snapshot",
+      "outcome"
+    ]
+  },
+  "run": {
+    "run_id": "run_01MEM0A2Y007R2A10595ZA12WW",
+    "root_run_id": "run_01MEM0A2Y007R2A10595ZA12WW",
+    "mode": "live",
+    "as_of": "2027-02-12T05:30:00Z"
+  },
+  "as_of": "2027-02-12T05:30:00Z",
+  "created_at": "2027-02-12T05:41:10Z",
+  "blind_receipt_id": "rcp_01MEM0WJQGPKFS7T0RFCWWG689",
+  "items": [
+    {
+      "record_type": "prediction",
+      "record_id": "prd_01MEEWGPAGZFES3MWWFGG2GTFK",
+      "part": "call",
+      "content_hash": "sha256:47e04f4bb7e3a19b00fe3a9063a42fceb85f23088146724f56fa5372b96c276e",
+      "stored_at": "2027-02-10T05:47:30Z",
+      "receipt_id": "rcp_01MEEWGPAGNNT8FGDX2BMH4FJ0",
+      "status": "open",
+      "seen": null,
+      "body": {
+        "contract": "prediction",
+        "schema_version": "1.0",
+        "prediction_id": "prd_01MEEWGPAGZFES3MWWFGG2GTFK",
+        "written_at": "2027-02-10T05:47:30Z",
+        "as_of": "2027-02-10T05:42:00Z",
+        "stored_at": "2027-02-10T05:47:30Z",
+        "run": {
+          "run_id": "run_01MEEVGMY0E4M2JBPP4EF0ZKYE",
+          "root_run_id": "run_01MEEVGMY0E4M2JBPP4EF0ZKYE",
+          "mode": "live"
+        },
+        "asset": "gold.pk.24k",
+        "call": "BUY",
+        "entry": {
+          "series": "gold.pk.rwp.tt_bar.tola_24k",
+          "side": "sell",
+          "kind": "limit",
+          "limit": "432000.0000",
+          "valid_for": {
+            "value": 6,
+            "unit": "hours"
+          }
+        },
+        "size": {
+          "cash_pct": "43.30",
+          "pkr": "866000.0000",
+          "tola": "2",
+          "bars": [
+            "2-tola bar"
+          ],
+          "hypothetical": false
+        },
+        "exit_rules": {
+          "series": "gold.pk.rwp.tt_bar.tola_24k",
+          "side": "buy",
+          "target": "441000.0000",
+          "stop": "425000.0000",
+          "trailing": null,
+          "deadline_sessions": 12,
+          "check_times": [
+            "11:00",
+            "16:00",
+            "21:00"
+          ],
+          "time_exit": "bid_at_deadline"
+        },
+        "horizon_days": 14,
+        "expected_net_return_pct": "0.90",
+        "confidence": 0.42,
+        "baseline": 0.35,
+        "p_event": 0.5,
+        "report_refs": [
+          {
+            "report_id": "rpt_01MEEW55600MHQQ7HK1SDHHZMV",
+            "content_hash": "sha256:a8e75efe3f9794634ffbeb63fb9eb7eb627300a941d7978246ea66237c44a83e"
+          }
+        ],
+        "judge_call_refs": [],
+        "observation_ids": [
+          "obs_01MEEVSSX0K3N20NYENKA0X64G",
+          "obs_01MEEVQZA0W3KRW06EV9GNG07J"
+        ],
+        "source_ids": [
+          "evd_01MEE9S0W04P41EY08V28C0BKH",
+          "met_01MEEVSSX0DC2JWNTJT088DS2T"
+        ],
+        "strategy_tags": [],
+        "scenario_tags": [
+          "scenario.conflict_escalation",
+          "scenario.us_data_week"
+        ],
+        "market_conditions": [
+          {
+            "name": "gold.pk.rwp.tt_bar.tola_24k",
+            "side": "sell",
+            "value": "431500.0000",
+            "observed_at": "2027-02-10T05:35:00Z"
+          },
+          {
+            "name": "gold.world.spot.usd_oz",
+            "side": "spot",
+            "value": "4140.5000",
+            "observed_at": "2027-02-10T05:34:00Z"
+          },
+          {
+            "name": "fx.usdpkr.open_market",
+            "side": "sell",
+            "value": "283.0000",
+            "observed_at": null
+          }
+        ],
+        "rationale": "(Illustrative) Conflict risk and a weaker rupee point up over two weeks; payrolls on 12 Feb are the main risk. The entry is limited to Rs 432,000 so a spike isn't chased.",
+        "origin": "planned",
+        "predictor_version": "2.0.0",
+        "provenance": {
+          "session_id": "session-example-0003",
+          "model": "example-model-id",
+          "claude_code_version": "0.0.0-example",
+          "policy_hash": "sha256:e2db58b23be57f6a56f4fd53065b4a4c484b4507e6b729db0e640198541f7073",
+          "release_tag": "example-release"
+        },
+        "snapshot_ref": "snp_01MEEWGPAGECJ6MZMX3BFKM0E0",
+        "journal": {
+          "base_rate": 0.35,
+          "adjustment_reason": "(Illustrative) Raised from the 0.35 baseline because conflict risk and a weaker rupee both point up; kept below 0.5 because payrolls could lift the dollar.",
+          "signposts": [
+            {
+              "text": "World gold falls more than 2% in 2 days",
+              "test": {
+                "series": "gold.world.spot.usd_oz",
+                "side": "spot",
+                "measure": "pct_change",
+                "window": 2,
+                "op": "lt",
+                "threshold": "-2"
+              }
+            },
+            {
+              "text": "Open-market dollar back below 281",
+              "test": {
+                "series": "fx.usdpkr.open_market",
+                "side": "sell",
+                "measure": "level",
+                "window": null,
+                "op": "lt",
+                "threshold": "281"
+              }
+            }
+          ]
+        },
+        "note": null,
+        "prev_hash": "sha256:5674406bee3be3f2afcb0bfea869c20dacf7bc2f7a9f16a28efd97c66534fb06",
+        "hash": "sha256:ab45c7050c89b5c811004b1b3afbab21c014e02ed739afab0499a78fcc85a418"
+      }
+    },
+    {
+      "record_type": "snapshot",
+      "record_id": "snp_01MEEWGPAGECJ6MZMX3BFKM0E0",
+      "part": "snapshot",
+      "content_hash": "sha256:3ff939884272f227a895513e35e970e38bb3a235350908b38e300ad1a4c6b3a8",
+      "stored_at": "2027-02-10T05:47:30Z",
+      "receipt_id": null,
+      "status": null,
+      "seen": null,
+      "body": {
+        "contract": "snapshot",
+        "schema_version": "1.0",
+        "snapshot_id": "snp_01MEEWGPAGECJ6MZMX3BFKM0E0",
+        "decision_id": "prd_01MEEWGPAGZFES3MWWFGG2GTFK",
+        "decision_kind": "BUY",
+        "decision_hash": "sha256:ab45c7050c89b5c811004b1b3afbab21c014e02ed739afab0499a78fcc85a418",
+        "run": {
+          "run_id": "run_01MEEVGMY0E4M2JBPP4EF0ZKYE",
+          "root_run_id": "run_01MEEVGMY0E4M2JBPP4EF0ZKYE",
+          "mode": "live"
+        },
+        "as_of": "2027-02-10T05:42:00Z",
+        "stored_at": "2027-02-10T05:47:30Z",
+        "signals": "shown",
+        "packs": {
+          "stage1": "sha256:f7ef5684ca56a7f253f39de5090d3fb8e6dd98bba13c8afdfb3beaaa009c3bf3",
+          "stage2": "sha256:fdb2f52fbeeab1236636df6a3466103b3f11333d4c2b3d5a1a25c84f4c670000"
+        },
+        "seen": [
+          {
+            "report_id": "rpt_01MEEW55600MHQQ7HK1SDHHZMV",
+            "content_hash": "sha256:a8e75efe3f9794634ffbeb63fb9eb7eb627300a941d7978246ea66237c44a83e",
+            "signals": "shown",
+            "digest_builder_version": "1.1.0"
+          }
+        ],
+        "read_ids": [
+          "rpt_01MEEW55600MHQQ7HK1SDHHZMV",
+          "rpt_01MEEWA980ST6MBRB9FNXR9C49"
+        ],
+        "lessons_in_force": [],
+        "blind_view_ref": "rpt_01MEEWA980ST6MBRB9FNXR9C49",
+        "market_values": [
+          {
+            "name": "gold.pk.rwp.tt_bar.tola_24k",
+            "side": "sell",
+            "value": "431500.0000",
+            "observed_at": "2027-02-10T05:35:00Z"
+          },
+          {
+            "name": "gold.world.spot.usd_oz",
+            "side": "spot",
+            "value": "4140.5000",
+            "observed_at": "2027-02-10T05:34:00Z"
+          },
+          {
+            "name": "fx.usdpkr.open_market",
+            "side": "sell",
+            "value": "283.0000",
+            "observed_at": null
+          }
+        ],
+        "provenance": {
+          "session_id": "session-example-0003",
+          "model": "example-model-id",
+          "claude_code_version": "0.0.0-example",
+          "policy_hash": "sha256:e2db58b23be57f6a56f4fd53065b4a4c484b4507e6b729db0e640198541f7073",
+          "release_tag": "example-release",
+          "file_hashes": {
+            "prompt": "sha256:cf07194ee232eb531e15f690000d19846dea69cf05504782658afcfacb9228a2",
+            "agent_files": "sha256:8c70b25cbbbe8e7935bbc70516181551934ae5e917b40d25c4a72bbbd865f2e4",
+            "goal": "sha256:525566f7a8b7cb8d659fd190dd5075d9f781a8be714f6f9b938d903b5b0e62e0",
+            "lessons": "sha256:6b75d31e6fef82eae25294339126e459285c50b27578074a3f25359085f6f746",
+            "playbooks": "sha256:ae3e7545412d00624efab5a93a2366000b9a3d690d6cf749ed1701763f0415b6"
+          }
+        }
+      }
+    }
+  ],
+  "problems": []
+}

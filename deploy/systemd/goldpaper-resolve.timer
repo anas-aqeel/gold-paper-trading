@@ -1,0 +1,12 @@
+[Unit]
+Description=goldpaper timer: nightly catch-up of the checks engine
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=*-*-* 21:20:00 Asia/Karachi
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=goldpaper.target

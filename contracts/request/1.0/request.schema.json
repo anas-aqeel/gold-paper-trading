@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contracts/request/1.0/request.schema.json",
+  "title": "Request",
+  "description": "The one input every information producer accepts: ask(producer, Request) -> Report. A model never writes this whole object: it fills tool-input.schema.json, and the gateway stamps contract, version, ids, asker, producer, asset default, as_of and run. Swapping a tool for an agent changes neither side.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "schema_version", "request_id", "requested_by", "producer", "asset", "question", "categories", "since", "as_of", "depth", "horizon_days", "max_findings", "params", "run"],
+  "properties": {
+    "contract": { "const": "request" },
+    "schema_version": { "const": "1.0" },
+    "request_id": { "type": "string", "pattern": "^req_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "requested_by": { "type": "string", "maxLength": 120, "description": "The asking producer's name (e.g. predictor), 'scheduler' for the cycle's own request, or 'user'." },
+    "producer": { "$ref": "#/definitions/code", "description": "The producer being asked (from the MCP tool name)." },
+    "asset": { "$ref": "#/definitions/code", "description": "The asset the question is about, from the asset list. Defaults to the cycle's asset." },
+    "question": { "type": ["string", "null"], "maxLength": 1000 },
+    "categories": { "type": "array", "items": { "$ref": "#/definitions/code" }, "description": "Limit to these categories and their children. Empty = the producer's default scope." },
+    "since": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/utc" }], "description": "Only information newer than this. The gateway converts model input to UTC." },
+    "as_of": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/utc" }],
+      "description": "The cycle's information cutoff, shared by every producer in the cycle (live or replay). Set only by code, never by a model. Null = now."
+    },
+    "depth": { "enum": ["quick", "normal", "deep"] },
+    "horizon_days": { "type": ["integer", "null"], "minimum": 0, "maximum": 400 },
+    "max_findings": { "type": ["integer", "null"], "minimum": 1, "maximum": 200, "description": "Null = the producer card's default_max_findings." },
+    "params": { "type": "object", "description": "Producer-specific options listed on its card. The consumer must work without them." },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parent_run_id", "root_run_id", "mode"],
+      "properties": {
+        "parent_run_id": { "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" }] },
+        "root_run_id": { "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" }] },
+        "mode": { "enum": ["live", "replay", "backfill", "test"] }
+      }
+    }
+  },
+  "definitions": {
+    "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$", "maxLength": 120 }
+  }
+}

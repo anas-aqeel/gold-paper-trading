@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+<title>FRB: Press Release - Monetary Policy</title>
+<link>https://www.federalreserve.gov/</link>
+<description>Hand-made test fixture.</description>
+<item>
+  <title>(Illustrative) Federal Reserve issues FOMC statement</title>
+  <link>https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm</link>
+  <guid isPermaLink="true">https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm</guid>
+  <pubDate>Wed, 28 Oct 2026 18:00:00 GMT</pubDate>
+  <description>(Illustrative) The Federal Open Market Committee decided to maintain the target range for the federal funds rate.</description>
+</item>
+</channel>
+</rss>

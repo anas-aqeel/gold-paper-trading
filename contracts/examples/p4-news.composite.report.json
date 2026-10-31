@@ -1,0 +1,292 @@
+{
+  "contract": "report",
+  "schema_version": "1.0",
+  "report_id": "rpt_01MKBYAVTG20DVHQ00ASFSQW91",
+  "asset": "gold.pk.24k",
+  "producer": {
+    "name": "news",
+    "kind": "composite",
+    "version": "3.0.0",
+    "implementation": "claude_code_headless; merges news.geopolitics + news.crypto",
+    "model": "example-model-id",
+    "prompt_ref": "sha256:c807169ff2b005aaeeb7f658d2667719c6b5d054c5b461496189340d3e113187",
+    "code_ref": "git:0000000"
+  },
+  "request": {
+    "request_id": "req_01MKBXRFY0FXY5SEV9H4HRWAQN",
+    "requested_by": "predictor",
+    "asset": "gold.pk.24k",
+    "question": "What could move gold in Pakistan over the next two weeks?",
+    "categories": [],
+    "since": "2027-04-11T05:30:00Z",
+    "as_of": null,
+    "depth": "normal",
+    "horizon_days": 14,
+    "max_findings": 20,
+    "params": {}
+  },
+  "run": {
+    "run_id": "run_01MKBXRFY0PD2WK42ASHB27C1M",
+    "parent_run_id": "run_01MKBXRFY0E4M2JBPP4EF0ZKYE",
+    "root_run_id": "run_01MKBXRFY0E4M2JBPP4EF0ZKYE",
+    "mode": "live",
+    "session_id": "session-example-0005",
+    "trace_id": null,
+    "transcript_ref": null,
+    "started_at": "2027-04-12T05:30:30Z",
+    "finished_at": "2027-04-12T05:40:02Z",
+    "usage": null
+  },
+  "created_at": "2027-04-12T05:40:02Z",
+  "as_of": "2027-04-12T05:40:02Z",
+  "status": "complete",
+  "status_reason": null,
+  "summary": "(Illustrative) Ceasefire talks resumed yesterday. Bitcoin fell 9% in a week and the crypto fear index is at 22. The two specialists point in opposite directions; both are kept.",
+  "view": {
+    "view_id": "viw_01MKBYAVTGTS0N9FH9BX2F0D4C",
+    "direction": "mixed",
+    "probabilities": {
+      "up": 0.32,
+      "flat": 0.36,
+      "down": 0.32
+    },
+    "reference_series": "gold.pk.rwp.tt_bar.tola_24k",
+    "reference_side": "sell",
+    "reference_value": "452300.0000",
+    "reference_unit": "PKR/tola",
+    "reference_observed_at": "2027-04-12T05:30:00Z",
+    "reference_session_date": null,
+    "flat_band_pct": "0.5",
+    "horizon_days": 14,
+    "ends_at": "2027-04-26T05:40:02Z",
+    "resolution_rule": "res.view.dir3.v1",
+    "expected_low": "442000",
+    "expected_high": "460000",
+    "events": [],
+    "confidence": {
+      "level": "low",
+      "basis": "Children disagree; neither driver is strong."
+    },
+    "drivers": [
+      "fnd_01MKBYAVTGT3290AHEW8Y3750M"
+    ],
+    "counterpoints": [
+      "fnd_01MKBYAVTGEEEJAAV6E2CQJ00M"
+    ],
+    "change_indicators": [
+      "talks collapse",
+      "crypto sell-off deepens"
+    ],
+    "scenario_tags": [
+      "scenario.calm_trend"
+    ],
+    "rationale": "The specialists point opposite ways with low strength; no clear call."
+  },
+  "findings": [
+    {
+      "finding_id": "fnd_01MKBYAVTGT3290AHEW8Y3750M",
+      "type": "analysis",
+      "category": "geopolitics.diplomacy",
+      "also_categories": [],
+      "title": "(Illustrative) Lower conflict risk this week",
+      "statement": "Ceasefire talks resumed; less safe-haven demand is likely.",
+      "occurred_at": "2027-04-11T12:00:00Z",
+      "published_at": "2027-04-11T13:00:00Z",
+      "available_at": "2027-04-11T13:20:00Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "down",
+        "strength": "low",
+        "horizon": "days",
+        "acts_on": "world",
+        "channels": [
+          "safe_haven"
+        ],
+        "probability": null,
+        "rationale": "From news.geopolitics."
+      },
+      "confidence": {
+        "level": "moderate",
+        "basis": "As in the child report."
+      },
+      "importance": 3,
+      "novelty": "new",
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MKA68C003JFT4GWN3B4ADRVP"
+      ],
+      "metric_ids": [],
+      "derived_from": [
+        "fnd_01MKBY8BR0DV7JB644MK6QNQYN"
+      ],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {}
+    },
+    {
+      "finding_id": "fnd_01MKBYAVTGEEEJAAV6E2CQJ00M",
+      "type": "analysis",
+      "category": "markets.crypto",
+      "also_categories": [],
+      "title": "(Illustrative) Crypto stress may help gold a little",
+      "statement": "Bitcoin's 9% fall may push some money into gold; the link is weak.",
+      "occurred_at": null,
+      "published_at": null,
+      "available_at": "2027-04-12T05:35:10Z",
+      "valid_until": null,
+      "entities": [],
+      "impact": {
+        "direction": "up",
+        "strength": "low",
+        "horizon": "days",
+        "acts_on": "world",
+        "channels": [
+          "crypto_substitution"
+        ],
+        "probability": null,
+        "rationale": "From news.crypto."
+      },
+      "confidence": {
+        "level": "low",
+        "basis": "As in the child report."
+      },
+      "importance": 2,
+      "novelty": "new",
+      "assigned_by": "model",
+      "evidence_ids": [
+        "evd_01MKBY1YNGJC0M12F6EA35J6ZG"
+      ],
+      "metric_ids": [
+        "met_01MKBY1YNG9C0C2HTTSPQGJNG2",
+        "met_01MKBY1YNG0VB9KNDFDAPNNRYQ"
+      ],
+      "derived_from": [
+        "fnd_01MKBY5RQR1Z67DZKSYHEZS5ZH"
+      ],
+      "supersedes": null,
+      "supersede_reason": null,
+      "forecast": null,
+      "scenario_tags": [],
+      "extensions": {
+        "crypto/onchain@1": {
+          "exchange_netflow_btc": "-12000",
+          "note": "illustrative"
+        }
+      }
+    }
+  ],
+  "metrics": [
+    {
+      "metric_id": "met_01MKBY1YNG9C0C2HTTSPQGJNG2",
+      "name": "crypto.btc.usd",
+      "side": "spot",
+      "value": "61000.00",
+      "unit": "USD/BTC",
+      "session_date": null,
+      "observed_at": "2027-04-12T05:35:00Z",
+      "available_at": "2027-04-12T05:35:10Z",
+      "status": "unverified",
+      "change": {
+        "abs": "-6030.00",
+        "pct": "-9.00",
+        "since": "2027-04-05T05:35:00Z"
+      },
+      "evidence_id": "evd_01MKBY1YNGJC0M12F6EA35J6ZG",
+      "raw_ref": null,
+      "extensions": {}
+    },
+    {
+      "metric_id": "met_01MKBY1YNG0VB9KNDFDAPNNRYQ",
+      "name": "crypto.fear_greed",
+      "side": "level",
+      "value": "22",
+      "unit": "index",
+      "session_date": "2027-04-12",
+      "observed_at": null,
+      "available_at": "2027-04-12T05:35:10Z",
+      "status": "unverified",
+      "change": null,
+      "evidence_id": "evd_01MKBY1YNGJC0M12F6EA35J6ZG",
+      "raw_ref": null,
+      "extensions": {}
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "evd_01MKA68C003JFT4GWN3B4ADRVP",
+      "kind": "article",
+      "source_id": null,
+      "source_name": "Newswire A (illustrative)",
+      "url": "https://example.org/illustrative/talks",
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": "en",
+      "published_at": "2027-04-11T13:00:00Z",
+      "fetched_at": "2027-04-11T13:20:00Z",
+      "available_at": "2027-04-11T13:20:00Z",
+      "excerpt": null,
+      "content_hash": "sha256:d164b9db828cab0f90ba81784c74e915dfa6d1899c58790a0827018c7863da1c",
+      "document_ref": "doc/2027/04/11/talks",
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    },
+    {
+      "evidence_id": "evd_01MKBY1YNGJC0M12F6EA35J6ZG",
+      "kind": "data_feed",
+      "source_id": null,
+      "source_name": "crypto_mood tool (illustrative)",
+      "url": null,
+      "title": null,
+      "author": null,
+      "author_ref": null,
+      "language": null,
+      "published_at": null,
+      "fetched_at": "2027-04-12T05:35:10Z",
+      "available_at": "2027-04-12T05:35:10Z",
+      "excerpt": null,
+      "content_hash": "sha256:da85ac2a58a46d086031881ffaa85836b27c58eeab727994e340b05128d7dfd6",
+      "document_ref": null,
+      "captured_by": "tool",
+      "reliability": null,
+      "credibility": null
+    }
+  ],
+  "children": [
+    {
+      "report_id": "rpt_01MKBY8BR06MN6HXE3Q1310BH6",
+      "producer": "news.geopolitics",
+      "kind": "agent",
+      "status": "complete",
+      "content_hash": "sha256:411a8debde1367fce2528f63dff6ed42eacc0428e5ac464a60c3ac467308347a",
+      "summary": "(Illustrative) Ceasefire talks resumed yesterday for the first time in a month."
+    },
+    {
+      "report_id": "rpt_01MKBY5RQRTEG3HGZ37C90PHNW",
+      "producer": "news.crypto",
+      "kind": "agent",
+      "status": "complete",
+      "content_hash": "sha256:b2ed786e6245d2039cf2e37daf4ea704cf68f5806615124f5088fb8695bab557",
+      "summary": "(Illustrative) Bitcoin fell 9% in a week and the crypto fear index dropped to 22."
+    }
+  ],
+  "coverage": {
+    "categories": [
+      "geopolitics",
+      "markets.crypto"
+    ],
+    "sources_ok": [
+      "news.geopolitics",
+      "news.crypto"
+    ],
+    "sources_failed": [],
+    "gaps": []
+  },
+  "warnings": [],
+  "errors": [],
+  "extensions": {}
+}

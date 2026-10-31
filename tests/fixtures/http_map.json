@@ -1,0 +1,124 @@
+{
+  "comment": "URL \u2192 fixture served by the fake_transport fixture (tests/conftest.py). match 'prefix' ignores the query string and anything after the URL. A request whose If-None-Match equals the route's ETag gets 304 with an empty body. Unlisted URLs raise OSError: tests never use the network. Robots files for pakgold, livepriceofgold, sarafa.pk, GDELT and gold-api are illustrative allow-all.",
+  "routes": [
+    {
+      "url": "https://www.brecorder.com/feeds/latest-news",
+      "file": "news/brecorder-latest-news.xml",
+      "headers": {
+        "Content-Type": "application/rss+xml; charset=UTF-8",
+        "ETag": "\"br-latest-1\"",
+        "Last-Modified": "Tue, 27 Oct 2026 13:41:06 GMT"
+      }
+    },
+    {
+      "url": "https://www.brecorder.com/feeds/markets",
+      "file": "news/brecorder-markets.xml",
+      "headers": {
+        "Content-Type": "application/rss+xml; charset=UTF-8",
+        "ETag": "\"br-markets-1\""
+      }
+    },
+    {
+      "url": "https://www.app.com.pk/tag/gold-prices/feed/",
+      "file": "news/app-gold-prices.xml",
+      "headers": {
+        "Content-Type": "application/rss+xml; charset=UTF-8",
+        "ETag": "\"app-gold-1\""
+      }
+    },
+    {
+      "url": "https://www.app.com.pk/business/feed/",
+      "file": "news/app-business.xml",
+      "headers": {
+        "Content-Type": "application/rss+xml; charset=UTF-8"
+      }
+    },
+    {
+      "url": "https://www.app.com.pk/wp-json/wp/v2/posts",
+      "match": "prefix",
+      "file": "news/app-wp-tola.json",
+      "headers": {
+        "Content-Type": "application/json; charset=UTF-8"
+      }
+    },
+    {
+      "url": "https://www.federalreserve.gov/feeds/press_monetary.xml",
+      "file": "news/fed-press-monetary.xml",
+      "headers": {
+        "Content-Type": "text/xml"
+      }
+    },
+    {
+      "url": "https://api.gdeltproject.org/api/v2/doc/doc",
+      "match": "prefix",
+      "file": "news/gdelt-gold.json",
+      "headers": {
+        "Content-Type": "application/json"
+      }
+    },
+    {
+      "url": "https://api.gold-api.com/price/XAU",
+      "file": "gold_api/price-XAU.json",
+      "headers": {
+        "Content-Type": "application/json",
+        "Date": "Tue, 27 Oct 2026 17:48:31 GMT"
+      }
+    },
+    {
+      "url": "https://www.brecorder.com/robots.txt",
+      "file": "robots/brecorder.txt",
+      "headers": {
+        "Content-Type": "text/plain"
+      }
+    },
+    {
+      "url": "https://www.app.com.pk/robots.txt",
+      "file": "robots/app.txt",
+      "headers": {
+        "Content-Type": "text/plain"
+      }
+    },
+    {
+      "url": "https://www.federalreserve.gov/robots.txt",
+      "file": "robots/federalreserve.txt",
+      "headers": {
+        "Content-Type": "text/plain"
+      }
+    },
+    {
+      "url": "https://api.gdeltproject.org/robots.txt",
+      "file": "robots/allow-all.txt",
+      "headers": {
+        "Content-Type": "text/plain"
+      }
+    },
+    {
+      "url": "https://api.gold-api.com/robots.txt",
+      "file": "robots/allow-all.txt",
+      "headers": {
+        "Content-Type": "text/plain"
+      }
+    },
+    {
+      "url": "https://www.pakgold.net/robots.txt",
+      "file": "robots/allow-all.txt",
+      "headers": {
+        "Content-Type": "text/plain"
+      }
+    },
+    {
+      "url": "https://www.livepriceofgold.com/robots.txt",
+      "file": "robots/allow-all.txt",
+      "headers": {
+        "Content-Type": "text/plain"
+      }
+    },
+    {
+      "url": "https://sarafa.pk/robots.txt",
+      "file": "robots/allow-all.txt",
+      "headers": {
+        "Content-Type": "text/plain"
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+# PHASE1: GDELT hourly, at most one request per 5 s (the collector's host throttle).
+[Unit]
+Description=goldpaper timer: GDELT's six searches, hourly
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=*-*-* *:20:00
+AccuracySec=1min
+Persistent=false
+Unit=goldpaper-news@src_gdelt.service
+
+[Install]
+WantedBy=goldpaper.target

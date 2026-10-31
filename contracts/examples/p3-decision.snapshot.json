@@ -1,0 +1,68 @@
+{
+  "contract": "snapshot",
+  "schema_version": "1.0",
+  "snapshot_id": "snp_01MEEWGPAGECJ6MZMX3BFKM0E0",
+  "decision_id": "prd_01MEEWGPAGZFES3MWWFGG2GTFK",
+  "decision_kind": "BUY",
+  "decision_hash": "sha256:ab45c7050c89b5c811004b1b3afbab21c014e02ed739afab0499a78fcc85a418",
+  "run": {
+    "run_id": "run_01MEEVGMY0E4M2JBPP4EF0ZKYE",
+    "root_run_id": "run_01MEEVGMY0E4M2JBPP4EF0ZKYE",
+    "mode": "live"
+  },
+  "as_of": "2027-02-10T05:42:00Z",
+  "stored_at": "2027-02-10T05:47:30Z",
+  "signals": "shown",
+  "packs": {
+    "stage1": "sha256:f7ef5684ca56a7f253f39de5090d3fb8e6dd98bba13c8afdfb3beaaa009c3bf3",
+    "stage2": "sha256:fdb2f52fbeeab1236636df6a3466103b3f11333d4c2b3d5a1a25c84f4c670000"
+  },
+  "seen": [
+    {
+      "report_id": "rpt_01MEEW55600MHQQ7HK1SDHHZMV",
+      "content_hash": "sha256:a8e75efe3f9794634ffbeb63fb9eb7eb627300a941d7978246ea66237c44a83e",
+      "signals": "shown",
+      "digest_builder_version": "1.1.0"
+    }
+  ],
+  "read_ids": [
+    "rpt_01MEEW55600MHQQ7HK1SDHHZMV",
+    "rpt_01MEEWA980ST6MBRB9FNXR9C49"
+  ],
+  "lessons_in_force": [],
+  "blind_view_ref": "rpt_01MEEWA980ST6MBRB9FNXR9C49",
+  "market_values": [
+    {
+      "name": "gold.pk.rwp.tt_bar.tola_24k",
+      "side": "sell",
+      "value": "431500.0000",
+      "observed_at": "2027-02-10T05:35:00Z"
+    },
+    {
+      "name": "gold.world.spot.usd_oz",
+      "side": "spot",
+      "value": "4140.5000",
+      "observed_at": "2027-02-10T05:34:00Z"
+    },
+    {
+      "name": "fx.usdpkr.open_market",
+      "side": "sell",
+      "value": "283.0000",
+      "observed_at": null
+    }
+  ],
+  "provenance": {
+    "session_id": "session-example-0003",
+    "model": "example-model-id",
+    "claude_code_version": "0.0.0-example",
+    "policy_hash": "sha256:e2db58b23be57f6a56f4fd53065b4a4c484b4507e6b729db0e640198541f7073",
+    "release_tag": "example-release",
+    "file_hashes": {
+      "prompt": "sha256:cf07194ee232eb531e15f690000d19846dea69cf05504782658afcfacb9228a2",
+      "agent_files": "sha256:8c70b25cbbbe8e7935bbc70516181551934ae5e917b40d25c4a72bbbd865f2e4",
+      "goal": "sha256:525566f7a8b7cb8d659fd190dd5075d9f781a8be714f6f9b938d903b5b0e62e0",
+      "lessons": "sha256:6b75d31e6fef82eae25294339126e459285c50b27578074a3f25359085f6f746",
+      "playbooks": "sha256:ae3e7545412d00624efab5a93a2366000b9a3d690d6cf749ed1701763f0415b6"
+    }
+  }
+}

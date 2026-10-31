@@ -1,0 +1,13 @@
+# Enabled for src_brecorder, src_app and src_fed (PHASE1: every 15 min, always).
+[Unit]
+Description=goldpaper timer: news feeds of %i every 15 min
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=*-*-* *:00,15,30,45:30
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=goldpaper.target

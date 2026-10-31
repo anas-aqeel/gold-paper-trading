@@ -1,0 +1,81 @@
+{
+  "contract": "report",
+  "schema_version": "1.0",
+  "report_id": "rpt_01M60H7JA00922JPY91WJMKV8V",
+  "asset": "gold.pk.24k",
+  "producer": {
+    "name": "news",
+    "kind": "tool",
+    "version": "1.0.0",
+    "implementation": "rss+gdelt+keyword_rules",
+    "model": null,
+    "prompt_ref": null,
+    "code_ref": "git:0000000"
+  },
+  "request": {
+    "request_id": "req_01M60H6YS0HSZEB34C6YFW6DWZ",
+    "requested_by": "predictor",
+    "asset": "gold.pk.24k",
+    "question": null,
+    "categories": [],
+    "since": "2026-10-27T17:55:00Z",
+    "as_of": "2026-10-28T05:55:00Z",
+    "depth": "normal",
+    "horizon_days": 14,
+    "max_findings": 20,
+    "params": {}
+  },
+  "run": {
+    "run_id": "run_01M60H7JA01590P3MRCK01H6VG",
+    "parent_run_id": "run_01M60H6YS0E4M2JBPP4EF0ZKYE",
+    "root_run_id": "run_01M60H6YS0E4M2JBPP4EF0ZKYE",
+    "mode": "live",
+    "session_id": null,
+    "trace_id": null,
+    "transcript_ref": null,
+    "started_at": "2026-10-28T05:55:01Z",
+    "finished_at": "2026-10-28T05:55:20Z",
+    "usage": null
+  },
+  "created_at": "2026-10-28T05:55:20Z",
+  "as_of": "2026-10-28T05:55:00Z",
+  "status": "failed",
+  "status_reason": "No source could be read.",
+  "summary": "News unavailable this cycle: every source failed. This is not the same as 'no news'.",
+  "view": null,
+  "findings": [],
+  "metrics": [],
+  "evidence": [],
+  "children": [],
+  "coverage": {
+    "categories": [],
+    "sources_ok": [],
+    "sources_failed": [
+      {
+        "source": "src_brecorder",
+        "error": "HTTP 503"
+      },
+      {
+        "source": "src_app",
+        "error": "network unreachable"
+      },
+      {
+        "source": "src_gdelt",
+        "error": "network unreachable"
+      }
+    ],
+    "gaps": [
+      "No news at all this cycle."
+    ]
+  },
+  "warnings": [],
+  "errors": [
+    {
+      "code": "ALL_SOURCES_FAILED",
+      "message": "Every news source failed; see coverage.sources_failed.",
+      "field": null,
+      "source": null
+    }
+  ],
+  "extensions": {}
+}

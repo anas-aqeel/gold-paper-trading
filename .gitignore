@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# Virtual environment
+.venv/
+venv/
+
+# Runtime data: stores, raw files, article text, packs, run archives, outbox, backups (never in the repo)
+# Anchored to the repo root: an unanchored 'data/' would also ignore src/goldpaper/data and tests/data.
+/var/
+/data/
+*.sqlite3
+*.sqlite3-*
+*.db
+*.age
+*.tar.gz
+/outbox/
+
+# Secrets and local admin config (never in the repo)
+.env
+.env.*
+*.pem
+*.key
+secrets/
+credentials/
+config.toml
+!tests/fixtures/**/config.toml
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

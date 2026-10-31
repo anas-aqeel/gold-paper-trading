@@ -1,0 +1,12 @@
+# Alerts go out at once: a new file in the outbox queue starts the sender.
+[Unit]
+Description=goldpaper: start the sender when a message is queued
+Documentation=file:///opt/goldpaper/current/deploy/README.md
+PartOf=goldpaper.target
+
+[Path]
+PathChanged=/var/lib/goldpaper/outbox/queue
+Unit=goldpaper-notify.service
+
+[Install]
+WantedBy=goldpaper.target
