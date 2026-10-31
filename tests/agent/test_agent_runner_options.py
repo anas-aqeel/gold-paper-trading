@@ -1,12 +1,15 @@
 """The locked-down session: SDK options exactly as specified, the CLI flags they become, the child environment,
-every refusal rule, the deny-by-default hook and the startup check (PHASE1 Session runner, Guardrails; the 31 Oct
-decisions: Max plan via CLAUDE_CODE_OAUTH_TOKEN only, never an API key, never --bare, never resume)."""
+every refusal rule, the deny-by-default hook, the startup check, agent_home and the pinned SDK (PHASE1 Session runner,
+Guardrails: Max plan via CLAUDE_CODE_OAUTH_TOKEN only, never an API key, never --bare, never resume)."""
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
+import re
+import typing
 from dataclasses import replace
 from pathlib import Path
 
@@ -336,12 +339,11 @@ def test_secret_env_names_are_known_to_the_runner():
     assert SECRET_ENV["claude_oauth_token"] == "CLAUDE_CODE_OAUTH_TOKEN"
 
 
-# ------------------------------------------------------------------ review findings 3, 6, 31: provider switches, tool search
+# ------------------------------------------------------------------ provider switches, tool search
 
 def _pinned_cli_env_names() -> set[str]:
     """Provider, key and base-URL variable names found in the bundled (pinned) Claude Code binary."""
     import mmap
-    import re
     try:
         from claude_agent_sdk import __file__ as sdk_file
     except Exception:
@@ -362,7 +364,7 @@ def test_preflight_refuses_every_provider_switch_and_key_the_pinned_cli_reads(se
         pytest.skip("the pinned Claude Code binary is not installed here")
     for must in ("CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
                  "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "ANTHROPIC_FOUNDRY_API_KEY"):
-        assert must in names, must      # the scan itself still finds what the review found
+        assert must in names, must      # the scan still finds the known names
     missed = [n for n in sorted(names) if codes(rn.preflight(settings, OK_ENV | {n: "1"}, euid=1000))
               != [rn.P_ENV_FORBIDDEN]]
     assert missed == []
@@ -402,3 +404,37 @@ def test_tool_search_is_off_and_checked(spec):
     bad = replace(spec, env={k: v for k, v in spec.env.items() if k != rn.TOOL_SEARCH_ENV})
     problems = rn.startup_check(default_init(bad, "s1"), bad, expected_cli_version=rn.PINNED_CLI_VERSION)
     assert [p.field for p in problems] == [rn.TOOL_SEARCH_ENV]
+
+
+# ------------------------------------------------------------------ agent_home and the pinned SDK
+
+def test_agent_home_and_skills():
+    home = Path(__file__).resolve().parents[2] / "agent_home"
+    assert (home / "CLAUDE.md").is_file() and (home / "GOAL.md").is_file()
+    for name in rn.SKILL_NAMES:
+        text = (home / ".claude" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        front = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+        assert front and re.search(rf"^name: {re.escape(name)}$", front.group(1), re.M), name
+        assert re.search(r"^description: .{20,}$", front.group(1), re.M), name
+    assert not any(re.search(r"^memory:", p.read_text(), re.M) for p in home.rglob("*.md")), \
+        "agent files with memory: frontmatter are rejected"
+
+
+def test_agent_sdk_names_exist_in_pinned_package():
+    """The names the runner and gateway rely on, checked in the installed claude-agent-sdk (0.2.176)."""
+    import claude_agent_sdk as sdk
+    from importlib.metadata import version
+    assert version("claude-agent-sdk") == "0.2.176"
+    from claude_agent_sdk._cli_version import __cli_version__
+    assert __cli_version__ == "2.1.316"
+    for n in ("query", "ClaudeAgentOptions", "ClaudeSDKClient", "tool", "create_sdk_mcp_server", "HookMatcher",
+              "ResultMessage", "SystemMessage", "AssistantMessage", "RateLimitEvent", "PermissionResultDeny"):
+        assert hasattr(sdk, n), n
+    fields = {f.name for f in dataclasses.fields(sdk.ClaudeAgentOptions)}
+    assert {"tools", "allowed_tools", "disallowed_tools", "permission_mode", "setting_sources", "skills", "hooks",
+            "max_turns", "cwd", "env", "model", "mcp_servers", "strict_mcp_config", "cli_path", "system_prompt",
+            "continue_conversation", "resume"} <= fields
+    hints = typing.get_type_hints(sdk.ClaudeAgentOptions)
+    assert "dontAsk" in typing.get_args(typing.get_args(hints["permission_mode"])[0])
+    assert {"session_id", "num_turns", "usage", "model_usage", "total_cost_usd"} <= \
+        {f.name for f in dataclasses.fields(sdk.ResultMessage)}
