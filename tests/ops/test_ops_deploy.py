@@ -387,7 +387,7 @@ is_email "$(notifier_value to)" && echo has-to
 def _installer(tmp_path: Path, body: str) -> str:
     """A bash script with install.sh's own state, say/die, clean_up, on_error and traps (the [notifier] helpers
     sourced against a temp admin config, and systemctl replaced by a line in tmp_path/systemctl.log), then `body`.
-    The release is tmp_path/releases/v0.1."""
+    PREFIX is tmp_path and the release is tmp_path/releases/v0.1."""
     text = (DEPLOY / "install.sh").read_text()
     head = text[text.index('REL=""'):text.index('for arg in "$@"')]
     cfg = tmp_path / "config.toml"
@@ -398,6 +398,7 @@ CONFIG={cfg}
 source {DEPLOY / "notifier-config.sh"}
 SYSTEMCTL_LOG={tmp_path / "systemctl.log"}
 systemctl() {{ printf '%s\\n' "$*" >> "$SYSTEMCTL_LOG"; }}
+PREFIX={tmp_path}
 REL={tmp_path / "releases" / "v0.1"}
 {body}
 say "NOT REACHED"
@@ -472,6 +473,19 @@ while :; do sleep 0.1; done     # read may see the hang-up before the signal: wa
 REMOVED = "Removing the half-installed release"
 RESTARTED = "Restarting the timers of the running release."
 STAY_STOPPED = "timers stay stopped"
+SWITCH = 'ln -sfn "$REL" "$PREFIX/current"'
+
+
+def _lines(start: str, end: str) -> str:
+    """install.sh from the line that starts with `start` up to (not including) the line that starts with `end`."""
+    text = (DEPLOY / "install.sh").read_text()
+    i = text.index("\n" + start) + 1
+    return text[i:text.index("\n" + end, i) + 1]
+
+
+def _switch_and_start() -> str:
+    """install.sh step 7: switch 'current' to the new release, then enable and start the timers."""
+    return _lines('ln -sfn "$REL"', 'say "Switched') + _lines('systemctl enable "$', "# ---")
 
 
 @pytest.mark.parametrize("state, stop, says", [
@@ -483,13 +497,17 @@ STAY_STOPPED = "timers stay stopped"
     ("CREATED_REL=1 TIMERS_STOPPED=1", 'die "the record chain check failed; not updating. Look at it first."',
      {REMOVED, RESTARTED}),
     # step 7, after the switch: the new release stays, the timers stay stopped, and it says so
-    ("CREATED_REL=1 TIMERS_STOPPED=1 SWITCHED=1",
+    (f"CREATED_REL=1 TIMERS_STOPPED=1; {SWITCH}",
      'die "the store writer did not start (journalctl -u goldpaper-writer)."', {STAY_STOPPED}),
+    # the same on a first install: no timers ran before, none were started
+    (f"CREATED_REL=1; {SWITCH}", 'die "the store writer did not start (journalctl -u goldpaper-writer)."',
+     {STAY_STOPPED}),
     # step 1, this tag is already installed: that release is not this run's to remove
     ("CREATED_REL=0", 'die "release v0.1 is already installed at $REL."', set()),
     # a failed command (the ERR trap) runs the same clean-up
     ("CREATED_REL=1 TIMERS_STOPPED=1", "false", {REMOVED, RESTARTED}),
-], ids=["tests-failed", "backup-failed", "chain-failed", "after-switch", "already-installed", "command-failed"])
+], ids=["tests-failed", "backup-failed", "chain-failed", "after-switch", "first-install-after-switch",
+        "already-installed", "command-failed"])
 def test_every_stop_runs_the_clean_up_once(tmp_path, state, stop, says):
     """Review (31 Oct 2026): die() only exited, so every stop after the release folder was made (step 3 on) left the
     half-built release (the next install stopped with 'already installed'), a failed backup or chain check during an
@@ -497,7 +515,7 @@ def test_every_stop_runs_the_clean_up_once(tmp_path, state, stop, says):
     never printed. die, a failed command and an interrupt now run one clean_up, once, and exit 1."""
     rel = tmp_path / "releases" / "v0.1"
     (rel / "src").mkdir(parents=True)
-    body = state.replace(" ", "\n") + "\n" + stop + "\n"
+    body = state + "\n" + stop + "\n"
     r = subprocess.run(["bash", "-c", _installer(tmp_path, body)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 1, r.stderr
     assert r.stderr.count("STOPPED") == 1 and "NOT REACHED" not in r.stderr
@@ -547,6 +565,96 @@ die "the backup before the update failed (is backup_age_recipient set?)."
     assert r.returncode == 1, r.stderr
     assert "Could not remove" in r.stderr and r.stderr.count("STOPPED") == 1
     assert _systemctl_calls(tmp_path) == ["start goldpaper.target"]
+
+
+def test_a_failed_command_substitution_stops_and_cleans_up_once(tmp_path):
+    """Review (31 Oct 2026): with set -E the ERR trap also ran inside $(...), so a failure there (step 3, the new
+    venv's site folder) stopped and cleaned up in the subshell and again in the script: two STOPPED, two removals."""
+    rel = tmp_path / "releases" / "v0.1"
+    script = _installer(tmp_path, f"""CREATED_REL=1
+install -d "$REL/src"
+{_lines("site=$(", "printf ")}""")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1, r.stderr
+    assert r.stderr.count("STOPPED") == 1 and r.stderr.count(REMOVED) == 1, r.stderr
+    assert not rel.exists() and "NOT REACHED" not in r.stderr
+
+
+def test_a_failed_timer_count_does_not_stop_a_finished_install(tmp_path):
+    """Review (31 Oct 2026): `systemctl list-timers` failing inside the last message's $(...) printed 'STOPPED' and
+    'timers stay stopped' (the clean-up ran in the subshell) although the install had finished and started them."""
+    rel = tmp_path / "releases" / "v0.1"
+    script = _installer(tmp_path, f"""systemctl() {{
+    printf '%s\\n' "$*" >> "$SYSTEMCTL_LOG"; [[ $1 != list-timers ]]
+}}
+TAG=v0.1
+CREATED_REL=1
+TIMERS_STOPPED=1
+install -d "$REL/src"
+timers=(goldpaper-backup.timer)
+{_switch_and_start()}{_lines('say "Installed goldpaper', "if ")}exit 0
+""")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert "Installed goldpaper v0.1. Timers: 0 active." in r.stderr
+    assert "STOPPED" not in r.stderr and STAY_STOPPED not in r.stderr and REMOVED not in r.stderr, r.stderr
+    assert rel.is_dir()
+
+
+def test_a_failure_after_the_timers_started_does_not_say_they_stay_stopped(tmp_path):
+    """Review (31 Oct 2026): a stop in step 8 (after step 7 started the timers) said 'timers stay stopped'. Now it
+    says that only while they are: the new release stays, nothing is removed or restarted."""
+    rel = tmp_path / "releases" / "v0.1"
+    script = _installer(tmp_path, f"""CREATED_REL=1
+TIMERS_STOPPED=1
+install -d "$REL/src"
+timers=(goldpaper-backup.timer)
+{_switch_and_start()}false
+""")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1, r.stderr
+    assert r.stderr.count("STOPPED") == 1
+    assert STAY_STOPPED not in r.stderr and REMOVED not in r.stderr and RESTARTED not in r.stderr, r.stderr
+    assert rel.is_dir() and (tmp_path / "current").resolve() == rel
+    assert _systemctl_calls(tmp_path) == ["enable goldpaper-backup.timer goldpaper-notify.path",
+                                          "start goldpaper.target"]
+
+
+def test_an_interrupt_as_current_switches_keeps_the_new_release(tmp_path):
+    """Review (31 Oct 2026): the switch was recorded by a flag set after `mv -T`, so a stop arriving as mv finished
+    removed the release 'current' now points to and restarted the timers on it. The clean-up now reads 'current'."""
+    rel = tmp_path / "releases" / "v0.1"
+    script = _installer(tmp_path, f"""mv() {{ command mv "$@"; kill -INT $$; }}
+CREATED_REL=1
+TIMERS_STOPPED=1
+install -d "$REL/src"
+{_lines('ln -sfn "$REL"', 'say "Switched')}""")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1, r.stderr
+    assert "STOPPED: interrupted." in r.stderr and r.stderr.count(STAY_STOPPED) == 1, r.stderr
+    assert REMOVED not in r.stderr and RESTARTED not in r.stderr and _systemctl_calls(tmp_path) == []
+    assert rel.is_dir() and (tmp_path / "current").resolve() == rel
+
+
+def test_an_interrupt_at_the_address_prompt_stops_on_a_new_line(tmp_path):
+    """Review (31 Oct 2026): Ctrl-C at the address prompt printed the stop on the prompt's line
+    ('...? ^CSTOPPED: interrupted.'). It now starts a new line first."""
+    import pty
+    script = _installer(tmp_path, f"""say READY
+{_lines("# Email through Gmail", "missing=()")}""")
+    master, slave = pty.openpty()                                       # read -p prompts only at a terminal
+    try:
+        p = subprocess.Popen(["bash", "-c", script], stdin=slave, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        err = b""
+        while b"Email address" not in err:
+            err += os.read(p.stderr.fileno(), 1024)
+        p.send_signal(signal.SIGINT)
+        assert p.wait(timeout=30) == 1
+        err += p.stderr.read()
+    finally:
+        os.close(master)
+        os.close(slave)
+    assert err.count(b"STOPPED") == 1 and b"? \nSTOPPED: interrupted.\n" in err, err
 
 
 def test_the_email_rule_is_the_same_in_the_scripts_and_the_code():

@@ -4,6 +4,8 @@ docs/DEV.md is the rulebook and wins over any skill, including ponytail.
 
 Writing (the owner's standing rule): code, docs, READMEs, commit messages and replies are short, precise and only what is relevant. No history, review logs, status narrative or repeated explanations in READMEs. Replies to the owner are executive: decisions, results, what is needed from them.
 
+Review gate (the owner's standing rule): every file must be needed now, not nice to have. If the same logic fits in 3 lines, it is 3 lines, not 10–15. Prefer deleting to adding. A review fails if it finds an unneeded file or stretched code.
+
 Ponytail runs only when typed: `/ponytail` (full or lite, never ultra) while building, `/ponytail-review` on every change before commit, `/ponytail-audit` before each release tag.
 
 - "Installed dependency" means only claude-agent-sdk, jsonschema, pytest (DEV.md §4 rule 13). Never import the SDK's own dependencies.

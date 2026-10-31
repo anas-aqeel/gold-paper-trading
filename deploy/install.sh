@@ -45,7 +45,8 @@ EGRESS_DROPINS=(/etc/systemd/system/goldpaper-run-daily.service.d/egress.conf
 REL=""
 CREATED_REL=0
 TIMERS_STOPPED=0
-SWITCHED=0
+TIMERS_STARTED=0
+PROMPTING=0
 CLEANED_UP=0
 
 say() { printf '%s\n' "$*" >&2 || true; }   # never fails: after an SSH drop the terminal is gone; clean up anyway
@@ -54,24 +55,30 @@ clean_up() {  # every stop (die, a failed command, an interrupt) runs this once,
     trap '' INT TERM HUP                        # a second Ctrl-C does not cut the clean-up short
     [[ $CLEANED_UP -eq 0 ]] || return 0         # once: a failure after it (in the EXIT trap, say) does not repeat it
     CLEANED_UP=1
-    if [[ $SWITCHED -eq 0 && $CREATED_REL -eq 1 && -n $REL ]]; then
+    local switched=0                            # 'current' points at the new release (also when stopped mid-switch)
+    if [[ -n $REL && $(readlink -f "$PREFIX/current" || true) == "$REL" ]]; then switched=1; fi
+    if [[ $switched -eq 0 && $CREATED_REL -eq 1 && -n $REL ]]; then
         say "Removing the half-installed release $REL; the running release is unchanged."
         chmod -R u+w "$REL" 2>/dev/null || true
         rm -rf -- "$REL" || say "Could not remove $REL: remove it before installing again."
     fi
-    if [[ $TIMERS_STOPPED -eq 1 && $SWITCHED -eq 0 ]]; then
+    if [[ $TIMERS_STOPPED -eq 1 && $switched -eq 0 ]]; then
         say "Restarting the timers of the running release."
         systemctl start goldpaper.target || true
     fi
-    if [[ $SWITCHED -eq 1 ]]; then
+    if [[ $switched -eq 1 && $TIMERS_STARTED -eq 0 ]]; then
         say "The new release is in place but did not finish its checks: timers stay stopped. Read deploy/README.md"
         say "\"When an update stops\" before starting them again."
     fi
 }
 die() { say "STOPPED: $*"; clean_up; exit 1; }
-on_error() { say "STOPPED at line $1: '$2' failed."; clean_up; exit 1; }
+on_error() {
+    [[ $BASHPID -eq $$ ]] || exit 1             # inside $(...) (set -E): only the main script stops and cleans up
+    say "STOPPED at line $1: '$2' failed."; clean_up; exit 1
+}
 trap 'on_error $LINENO "$BASH_COMMAND"' ERR
-trap 'die "interrupted."' INT TERM HUP   # Ctrl-C or an SSH drop (at the email prompt, say) cleans up like a failure
+# Ctrl-C or an SSH drop (at the email prompt, say) cleans up like a failure; at a prompt, off the prompt's line first.
+trap '[[ $PROMPTING -eq 0 ]] || say ""; die "interrupted."' INT TERM HUP
 
 for arg in "$@"; do
     case $arg in
@@ -196,8 +203,10 @@ fi
 # Email through Gmail: the two addresses go only into the admin config. The adapter stays "outbox" until the app
 # password is entered (set-secret.sh gmail_app_password switches it on and lifts any hold). An address that is set but
 # is not one plain address (a WhatsApp number from the old design, say) is asked for again and replaced in place.
+PROMPTING=1
 ask_address from "the AI's own Gmail address, the sender (its app password is entered with set-secret.sh)"
 ask_address to "your own inbox, where the messages go (exactly one address)"
+PROMPTING=0
 missing=()
 for s in "${SECRETS[@]}"; do
     [[ -f $CRED/$s ]] || install -o root -g root -m 0600 /dev/null "$CRED/$s"   # empty = not set (read_secret)
@@ -232,7 +241,6 @@ systemctl daemon-reload
 
 ln -sfn "$REL" "$PREFIX/current.new"
 mv -T "$PREFIX/current.new" "$PREFIX/current"
-SWITCHED=1
 say "Switched $PREFIX/current to $TAG."
 
 systemctl stop goldpaper-writer.service 2>/dev/null || true
@@ -274,7 +282,7 @@ if [[ ${#egress_missing[@]} -gt 0 ]]; then
 fi
 systemctl enable "${timers[@]}" goldpaper-notify.path >/dev/null
 systemctl start goldpaper.target
-TIMERS_STOPPED=0
+TIMERS_STARTED=1
 
 # ------------------------------------------------------------------ 8. tidy up and tell you what is left to do
 mapfile -t old < <(find "$PREFIX/releases" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%T@ %p\n' \
