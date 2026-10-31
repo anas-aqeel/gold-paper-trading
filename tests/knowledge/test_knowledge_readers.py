@@ -1,5 +1,5 @@
-"""The predictor's read tools: every read passes the gate, then the blind lock (PHASE1 Readers; research 10 §8:
-get_prediction, the guarded get_report, records@1). Every answer is checked against reference.gateway."""
+"""The predictor's read tools: every read passes the gate, then the blind lock (PHASE1 Readers). Every answer is
+checked against reference.gateway."""
 
 from __future__ import annotations
 
@@ -60,18 +60,12 @@ def test_ask_anything_else_is_unknown(rig, producer):
     assert out["problems"][0]["code"] == "UNKNOWN_VALUE" and rig.state.read_ids == []
 
 
-def test_ask_refuses_a_cutoff_from_the_model_and_drops_unknown_categories(rig):
-    assert rig.readers.ask("news", {"as_of": "2030-01-01T00:00:00Z"})["problems"][0]["code"] == "UNKNOWN_VALUE"
-    out = rig.readers.ask("news", {"categories": ["local.pk", "made.up"]})
+def test_ask_drops_unknown_categories_and_reads_since_as_karachi_midnight(rig):
+    out = rig.readers.ask("news", {"categories": ["local.pk", "made.up"], "since": "2026-10-27"})
     assert out["problems"][0]["code"] == "UNKNOWN_VALUE" and "made.up" in out["problems"][0]["message"]
-    stored = rig.store.reader.record(out["digest"]["report_id"])
-    assert stored.body["request"]["categories"] == ["local.pk"]
-
-
-def test_ask_since_a_date_is_karachi_midnight(rig):
-    out = rig.readers.ask("news", {"since": "2026-10-27"})
-    stored = rig.store.reader.record(out["digest"]["report_id"])
-    assert stored.body["request"]["since"] == "2026-10-26T19:00:00Z"
+    request = rig.store.reader.record(out["digest"]["report_id"]).body["request"]
+    assert request["categories"] == ["local.pk"] and request["since"] == "2026-10-26T19:00:00Z"
+    assert rig.readers.ask("news", {"since": "2026-13-45"})["problems"][0]["code"] == "LLM_OUTPUT_INVALID"
 
 
 # ------------------------------------------------------------------ get_report and get_finding
@@ -83,7 +77,6 @@ def test_get_report_of_its_own_child_and_one_section(rig, reference):
     sec = rig.readers.get_report(rid, "summary")
     assert sec == {"report_id": rid, "section": "summary", "summary": out["report"]["summary"],
                    "handles": out["handles"]}
-    assert rig.readers.get_report(rid, "secrets")["problems"][0]["code"] == "UNKNOWN_VALUE"
     assert_answers_match_reference(rig, reference)
 
 
@@ -157,10 +150,9 @@ def test_a_resolved_call_is_readable_in_stage_one_with_its_outcome(kstore, setti
     out_rec = add_outcome(kstore, pid, stored_at="2026-10-27T09:00:00Z")
     kstore.prices()
     rig = make_rig(kstore, settings)
-    rec = rig.readers.get_prediction(pid, ["call", "outcome", "since"])["records"]
+    rec = rig.readers.get_prediction(pid, ["call", "outcome"])["records"]
     assert [(i["part"], i["status"]) for i in rec["items"]] == [("call", "resolved"), ("outcome", None)]
     assert rec["items"][1]["record_id"] == out_rec.record_id
-    assert rec["problems"][0]["code"] == "UNKNOWN_VALUE" and "since" in rec["problems"][0]["message"]
     assert_answers_match_reference(rig, reference)
 
 

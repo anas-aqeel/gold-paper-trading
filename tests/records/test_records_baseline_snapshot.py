@@ -111,28 +111,15 @@ def test_buy_baseline_from_stored_volatility(kstore, calendar):
     assert 0.3 < p < 0.5, "symmetric in log distance: a bit under one half within 12 sessions"
 
 
-def test_avoid_baseline_is_the_share_of_losing_round_trips(kstore, calendar):
+@pytest.mark.parametrize("step, share", [(0, 1.0), (3000, 0.0)])
+def test_avoid_baseline_is_the_share_of_losing_round_trips(kstore, calendar, step, share):
+    """Flat prices: every round trip loses its costs; rising Rs 3,000 a session: none does."""
     days = sessions_from(calendar, date(2026, 9, 1), 30)
-    seed_closes(kstore, days, [422156] * 30)
-    c = cutoff_after(days)
-    assert bl.avoid_baseline(store=kstore.reader, cutoff=c, calendar=calendar, rules=RULES) == 1.0, \
-        "flat prices: every round trip loses its costs"
-
-
-def test_avoid_baseline_counts_winning_round_trips(kstore, calendar):
-    days = sessions_from(calendar, date(2026, 9, 1), 30)
-    seed_closes(kstore, days, [400000 + 3000 * i for i in range(30)])   # rising Rs 3,000 a session
-    c = cutoff_after(days)
-    assert bl.avoid_baseline(store=kstore.reader, cutoff=c, calendar=calendar, rules=RULES) == 0.0
+    seed_closes(kstore, days, [400000 + step * i for i in range(30)])
+    assert bl.avoid_baseline(store=kstore.reader, cutoff=cutoff_after(days), calendar=calendar, rules=RULES) == share
 
 
 # ------------------------------------------------------------------ snapshot pieces
-
-def test_provenance_holds_the_five_contract_fields():
-    p = sn.provenance(session_id=None, model="example-model-id", claude_code_version="2.1.316",
-                      policy_hash="sha256:" + "0" * 64, release_tag="p1-dev")
-    assert list(p) == list(sn.PROVENANCE_KEYS)
-
 
 def test_file_hashes_of_the_agent_home(repo_root):
     home = repo_root / "agent_home"

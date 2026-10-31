@@ -1,25 +1,14 @@
-"""The no-skill baseline attached to each call. Owner: builder 'knowledge'.
+"""The no-skill baseline attached to each call, fixed before the first call (method p1.random_walk_barrier.v1 +
+avoid_share.v1); 'not yet available' until 20 trading days are stored (PHASE1 Write tools). Owner: 'knowledge'.
 
-PHASE1 Write tools: "The baseline is fixed before the first call: for a BUY, the random-walk chance of hitting the
-target before the stop, from stored TT-bar volatility; for an AVOID, the share of stored 12-trading-day round trips
-that netted ≤ 0. It shows 'not yet available' until 20 trading days are stored." DESIGN §4 (BUY and AVOID baselines).
-Both read only TT-bar rows readable at the cutoff (the time gate); the method is fixed here and versioned
-(BASELINE_METHOD) so it can't be picked after the fact.
-
-The method, fixed (p1.random_walk_barrier.v1):
-- daily closes: one TT-bar value per session, the last non-suspect reading in counter hours, readable at the cutoff;
-- volatility: driftless, sigma² = Σ r² / Σ k over consecutive stored closes (r the log change, k the sessions between
-  them, so a missing session doesn't shrink the estimate);
-- BUY: the walk is on the TT-bar buy (the series the exits are judged on), starting at the latest TT-bar buy readable
-  at the cutoff. P(target before stop within H = 12 sessions) for a driftless Brownian motion in log price, absorbed at
-  ln(stop) and ln(target): with w = ln(target/stop) and x = ln(start/stop),
+- Daily closes: one TT-bar value per session, the last non-suspect reading in counter hours, readable at the cutoff.
+- Volatility: driftless, sigma² = Σ r² / Σ k over consecutive closes (r the log change, k the sessions between them).
+- BUY: P(target before stop within H = 12 sessions) for a driftless Brownian motion in log price starting at the
+  latest TT-bar buy, absorbed at ln(stop) and ln(target); with w = ln(target/stop) and x = ln(start/stop),
       P = x/w − Σ_{n≥1} 2(−1)^{n+1}/(nπ) · sin(nπx/w) · exp(−n²π²σ²H / (2w²)),
-  summed until a term's exponential factor drops below 1e-15 (at most 10,000 terms); the infinite-horizon limit is the
-  gambler's-ruin share x/w. Continuous monitoring: the real checks run after each reading, so this is a slight upper
-  bound;
-- AVOID (avoid_share.v1): for every stored session d with a TT-bar sell close and a TT-bar buy close on the 12th session
-  after d (calendar in force), net = bar_tola × (buy − sell) − packing; the share with net ≤ 0.
-Probabilities are rounded to 4 decimals.
+  summed until a term's factor drops below 1e-15 (at most 10,000 terms).
+- AVOID: the share of stored sessions d whose round trip (TT-bar sell at d, TT-bar buy 12 sessions later, packing)
+  netted ≤ 0. Probabilities are rounded to 4 decimals.
 """
 
 from __future__ import annotations
@@ -39,17 +28,13 @@ MAX_TERMS = 10_000
 
 
 def _readable_rows(store: SqliteStoreReader, cutoff: Cutoff, side: str) -> list[Observation]:
-    """TT-bar rows of one side observed by the cutoff that pass the time gate (a backfill study may read rows stored
-    later whose available_at is by the cutoff, so stored_by is left open for it and the gate decides)."""
-    run = cutoff.gate_run()
-    rows = store.observations(TT_SERIES, side, observed_to=cutoff.as_of,
-                              stored_by=None if cutoff.mode == "backfill" else cutoff.as_of, mode="live")
-    return [o for o in rows if readable(observation_gate(o), run)]
+    rows = store.observations(TT_SERIES, side, observed_to=cutoff.as_of, stored_by=cutoff.as_of, mode="live")
+    return [o for o in rows if readable(observation_gate(o), cutoff.gate_run())]
 
 
-def daily_closes(store: SqliteStoreReader, cutoff: Cutoff, calendar: MarketCalendar, side: str) -> list[tuple[str, Decimal]]:
-    """One TT-bar value per session (the last reading in counter hours), sessions up to the cutoff, readable at it.
-    Suspect rows are left out (they are flagged wrong numbers). Oldest first, as (YYYY-MM-DD, value)."""
+def daily_closes(store: SqliteStoreReader, cutoff: Cutoff, calendar: MarketCalendar,
+                 side: str) -> list[tuple[str, Decimal]]:
+    """[(YYYY-MM-DD, close)] oldest first; suspect rows are left out."""
     last: dict[str, Observation] = {}
     for o in _readable_rows(store, cutoff, side):
         if o.status == "suspect" or not calendar.in_counter_hours(o.observed_at):
@@ -63,7 +48,7 @@ def daily_closes(store: SqliteStoreReader, cutoff: Cutoff, calendar: MarketCalen
 
 
 def session_sigma(closes: list[tuple[str, Decimal]], calendar: MarketCalendar) -> float:
-    """The driftless per-session volatility of log price: sqrt(Σ r² / Σ k) (see module doc). 0.0 with < 2 closes."""
+    """sqrt(Σ r² / Σ k); 0.0 with fewer than 2 closes."""
     num, den = 0.0, 0
     for (d0, v0), (d1, v1) in zip(closes, closes[1:]):
         k = calendar.sessions_between(d0, d1)
@@ -76,8 +61,7 @@ def session_sigma(closes: list[tuple[str, Decimal]], calendar: MarketCalendar) -
 
 
 def barrier_probability(start: Decimal, target: Decimal, stop: Decimal, sigma: float, horizon: int) -> float:
-    """P(the target is hit before the stop within `horizon` sessions) for a driftless random walk in log price with
-    per-session volatility sigma (the series in the module doc). Unrounded."""
+    """P(target before stop within `horizon` sessions), unrounded (the series in the module doc)."""
     if start >= target:
         return 1.0
     if start <= stop:
@@ -97,11 +81,7 @@ def barrier_probability(start: Decimal, target: Decimal, stop: Decimal, sigma: f
 
 def buy_baseline(entry: Decimal, target: Decimal, stop: Decimal, *, store: SqliteStoreReader, cutoff: Cutoff,
                  calendar: MarketCalendar, rules: Rules) -> float | None:
-    """P(target before stop within rules.call_horizon_sessions) for a driftless random walk in log price with the
-    stored per-session volatility (closed form for the two-barrier problem, truncated at the horizon by a fixed
-    numerical method). None when fewer than rules.baseline_min_sessions sessions are stored. The walk starts at the
-    latest TT-bar buy readable at the cutoff (the exit series); `entry` (the TT-bar sell) is used only when no buy
-    reading exists."""
+    """None below rules.baseline_min_sessions sessions; the walk starts at the latest TT-bar buy (entry if none)."""
     closes = daily_closes(store, cutoff, calendar, "buy")
     if len(closes) < rules.baseline_min_sessions:
         return None
@@ -113,9 +93,7 @@ def buy_baseline(entry: Decimal, target: Decimal, stop: Decimal, *, store: Sqlit
 
 
 def avoid_baseline(*, store: SqliteStoreReader, cutoff: Cutoff, calendar: MarketCalendar, rules: Rules) -> float | None:
-    """The share of stored 12-session round trips (buy at TT-bar sell + packing, sell at TT-bar buy 12 sessions later)
-    that netted ≤ 0. None when fewer than rules.baseline_min_sessions sessions are stored, or no round trip is
-    complete yet."""
+    """None below rules.baseline_min_sessions sessions or before the first round trip is complete."""
     sells = dict(daily_closes(store, cutoff, calendar, "sell"))
     buys = dict(daily_closes(store, cutoff, calendar, "buy"))
     if min(len(sells), len(buys)) < rules.baseline_min_sessions:

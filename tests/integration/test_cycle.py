@@ -1,21 +1,8 @@
-"""The whole Phase 1 cycle on the real parts, from recorded fixtures to the outbox. Owner: integrator.
-
-PHASE1 'The flow' 1–14 end to end, with nothing replaced but the network (tests/fixtures through the fake_transport
-fixture), your tools' network calls (their 27 Oct 2026 sample outputs, re-timed) and the model (FakeModel):
-
-  your tools / gold-api / news feeds → collectors (robots, registry) → the single writer (checks, dedupe, stored_at)
-  → the association-rate reader → 18:00 PKT DailyRunner (preflight, cutoff, data gate, budget) → stage-1 brief
-  → a fake-model session through the REAL gateway, readers and write tools (ask, blind view, stage-2 reveal, final
-  view, one call) → the record chain and the decision snapshot → later TT-bar readings → the checks engine → the
-  scoreboard → the next day's message in the file outbox.
-
-Plus a no-decision (data) day and a day with every news feed down.
-
-Re-timing: your samples were read at 22:50 PKT on Tue 27 Oct 2026, after that day's 18:00 cutoff. The tests move every
-UTC timestamp in a copy of a sample by the same amount (the values and their spacing are kept), so the same reading
-arrives at 17:55 PKT (PHASE1 Scheduler: "plus 17:55 so the 18:00 run has a fresh reading"), or on another day with a
-changed TT-bar price for the checks engine. News feeds are served as they stood at the fetch time: items published
-later are not in the feed yet. Invented items say "(Illustrative)" (tests/fixtures/README.md).
+"""The whole Phase 1 cycle on the real parts, from recorded fixtures to the outbox (PHASE1 'The flow' 1–14). Owner:
+integrator. Only the network (tests/fixtures through fake_transport), your tools' network calls (their 27 Oct 2026
+samples, re-timed) and the model (FakeModel) are replaced. Also a no-decision (data) day and a day with every news feed
+down. Re-timing moves every UTC timestamp in a copy of a sample by the same amount, so the reading taken at 22:50 PKT
+arrives at 17:55 PKT or on another day; feeds are served as they stood at the fetch time.
 """
 
 from __future__ import annotations
@@ -49,6 +36,8 @@ from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
 from goldpaper.types import Cutoff
+
+from kfixtures import opinion
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
 SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when your live_gold_rate sample was read (its retrieved_at)
@@ -269,28 +258,6 @@ def cycle(settings, registries, calendar, fake_transport, fixtures_dir, sample_l
 
 # ------------------------------------------------------------------ what the fake model writes
 
-FINDING = {  # what a view rests on: the real write tool needs at least one finding citing a handle it was shown
-    "ref": "f1", "type": "analysis", "category": "gold.world", "also_categories": [],
-    "title": "(Illustrative) World spot firm; the TT-bar near parity", "statement": "World spot held near 4,061.",
-    "occurred_at": None, "valid_until": None, "entities": [],
-    "impact": {"direction": "up", "strength": "low", "horizon": "weeks_1_2", "acts_on": "local", "channels": [],
-               "probability": None, "rationale": "Lagged pass-through."},
-    "confidence": {"level": "moderate", "basis": "Fresh prices."}, "importance": 3, "novelty": None,
-    "evidence_refs": [], "metric_refs": ["m1"], "derived_from": [], "supersedes": None, "supersede_reason": None,
-    "forecast": None, "scenario_tags": []}
-
-
-def opinion(low: str, high: str) -> dict:
-    return {"status": "complete", "summary": "(Illustrative) Prices are fresh; the news is quoted, not obeyed.",
-            "view": {"direction": "up", "probabilities": {"up": 0.45, "flat": 0.25, "down": 0.30},
-                     "expected_low": low, "expected_high": high,
-                     "events": [{"rule": "res.std_e12.v1", "probability": 0.40}],
-                     "confidence": {"level": "moderate", "basis": "Fresh prices; thin news."},
-                     "driver_refs": ["f1"], "counter_refs": [], "change_indicators": ["World spot below 3950 USD"],
-                     "scenario_tags": [], "rationale": "World gold is firm and the rupee steady."},
-            "continuity": None, "findings": [FINDING], "new_evidence": [], "gaps": []}
-
-
 def must(pred: Callable[[dict], bool]) -> Callable[[dict], None]:
     def check(answer: dict) -> None:
         assert pred(answer), json.dumps(answer, default=str)[:2000]
@@ -313,10 +280,10 @@ def session(call: dict, *, low: str, high: str, checks: Sequence[FakeStep] = (),
         FakeStep("ask", {"producer": "memory"}, expect=must(lambda a: "digest" in a)),
         *checks,
         FakeStep("Skill", {"skill": "form-view"}),
-        FakeStep("write_opinion", {"stage": "blind", "output": opinion(low, high)},
+        FakeStep("write_opinion", {"stage": "blind", "output": opinion(low=low, high=high)},
                  expect=must(lambda a: a.get("receipt", {}).get("status") == "accepted"
                              and isinstance(a.get("stage2"), str) and stage2(a["stage2"]))),
-        FakeStep("write_opinion", {"stage": "final", "output": opinion(low, high)},
+        FakeStep("write_opinion", {"stage": "final", "output": opinion(low=low, high=high)},
                  expect=must(lambda a: a.get("status") == "accepted")),
         FakeStep("Skill", {"skill": "write-call"}),
         FakeStep("write_prediction", dict(call), expect=must(lambda a: a.get("status") == "accepted")),
@@ -327,7 +294,8 @@ def session(call: dict, *, low: str, high: str, checks: Sequence[FakeStep] = (),
 
 
 D1_CALL = {"call": "BUY", "target": "424000", "stop": "416000", "confidence": 0.40, "expected_net_return_pct": "0.30",
-           "p_event": 0.40, "rationale": "World gold is firm and the rupee steady. A sharp dollar rise is the main risk."}
+           "p_event": 0.40,
+           "rationale": "World gold is firm and the rupee steady. A sharp dollar rise is the main risk."}
 D2_CALL = {"call": "AVOID", "target": "428000", "stop": "420000", "confidence": 0.55,
            "expected_net_return_pct": "-0.20", "p_event": 0.35,
            "rationale": "The TT-bar already rose past yesterday's target. Costs make a fresh buy unlikely to pay."}
@@ -411,13 +379,15 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     stages = sorted(r.body.get("opinion_stage") for r in reports if r.body.get("producer", {}).get("name") ==
                     "predictor")
     assert stages == ["blind", "final"]
-    assert verify_chain(c.store).ok
-    assert len(c.store.records("lesson_proposal")) == 1
+    assert verify_chain(c.store).ok and len(c.store.records("lesson_proposal")) == 1
+    evs = c.store.run_events(run.run_id)                                  # the run log, hash-chained per run
+    assert [e.seq for e in evs] == list(range(1, len(evs) + 1))
+    assert all(b.prev_hash == a.hash for a, b in zip(evs, evs[1:]))
     folder = Path(c.settings.runs_dir) / run.run_id
     archived = "\n".join(p.read_text() for p in folder.iterdir())
     assert INJECTED_TITLE not in archived and FAKE_TOKEN not in archived    # quoted news cut to id + fingerprint
     from goldpaper.knowledge.context import fence_nonce
-    nonce = fence_nonce(run.run_id)                                       # this run's fence code (finding 14)
+    nonce = fence_nonce(run.run_id)                                       # this run's fence code
     assert f"<<<END QUOTED NEWS {nonce}>>>" in runner.last_spec.prompt
     assert f"QUOTED NEWS {nonce}" not in (folder / "pack-stage1.txt").read_text()   # fenced blocks became markers
     day1 = c.outbox()

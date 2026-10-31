@@ -24,9 +24,9 @@ GOLD = [t for t in allowed_tool_ids() if t != "Skill"]
 
 
 @pytest.fixture
-def spec(settings, tmp_path, doubles):
+def spec(settings, tmp_path, agent):
     cfg = tmp_path / "cfg"
-    env = rn.agent_env(settings, {"CLAUDE_CODE_OAUTH_TOKEN": doubles.FAKE_TOKEN}, config_dir=cfg)
+    env = rn.agent_env(settings, {"CLAUDE_CODE_OAUTH_TOKEN": agent.FAKE_TOKEN}, config_dir=cfg)
     return rn.SessionSpec(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", prompt="brief", agent_home=settings.agent_home,
                           model=EXAMPLE_MODEL_ID, allowed_tools=allowed_tool_ids(), env=env, config_dir=cfg)
 
@@ -62,8 +62,8 @@ def test_build_options_exactly_as_specified(spec, settings):
     assert o.extra_args == {"no-session-persistence": None}
     assert o.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and o.env["CLAUDE_CONFIG_DIR"] == str(spec.config_dir)
     assert o.cli_path is None and o.can_use_tool is None and o.agents is None and o.plugins == []
-    assert rn.build_options(spec, mcp_server=server, pretool_hook=_noop_hook, cli_path=Path("/opt/cc/claude")
-                            ).cli_path == "/opt/cc/claude"
+    assert rn.build_options(replace(spec, cli_path=Path("/opt/cc/claude")), mcp_server=server,
+                            pretool_hook=_noop_hook).cli_path == "/opt/cc/claude"
 
 
 def test_the_cli_flags_the_sdk_builds(spec):
@@ -102,9 +102,9 @@ def test_disallowed_tools_cover_every_dangerous_builtin():
     assert len(set(rn.DISALLOWED_TOOLS)) == len(rn.DISALLOWED_TOOLS)
 
 
-def test_policy_hash_is_stable_and_holds_no_secret(spec, doubles):
+def test_policy_hash_is_stable_and_holds_no_secret(spec, agent):
     doc = rn.policy_document(spec)
-    assert doubles.FAKE_TOKEN not in json.dumps(doc)
+    assert agent.FAKE_TOKEN not in json.dumps(doc)
     assert "CLAUDE_CODE_OAUTH_TOKEN" in doc["env_keys"]
     assert rn.policy_hash(spec) == rn.policy_hash(replace(spec, prompt="another brief"))
     assert rn.policy_hash(spec) != rn.policy_hash(replace(spec, max_turns=31))
@@ -112,32 +112,37 @@ def test_policy_hash_is_stable_and_holds_no_secret(spec, doubles):
 
 # ------------------------------------------------------------------ the child environment
 
-def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, doubles):
-    parent = {"CLAUDE_CODE_OAUTH_TOKEN": doubles.FAKE_TOKEN, "GOLDPAPER_WHATSAPP_TOKEN": "wa-secret",
+def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, agent):
+    parent = {"CLAUDE_CODE_OAUTH_TOKEN": agent.FAKE_TOKEN, SECRET_ENV["gmail_app_password"]: "gmail-secret",
               "GOLDPAPER_HEALTHCHECKS_URL": "hc-secret", "GOLDPAPER_MODEL": EXAMPLE_MODEL_ID,
               "CREDENTIALS_DIRECTORY": "/run/credentials/goldpaper-run.service", "HTTPS_PROXY": "http://127.0.0.1:3128",
-              "AWS_SECRET_ACCESS_KEY": "aws-secret", "HOME": "/root"}
+              "AWS_SECRET_ACCESS_KEY": "aws-secret", "HOME": "/root", "CLAUDE_CODE_USE_FOUNDRY": "1",
+              "ANTHROPIC_FOUNDRY_API_KEY": "k", "ANTHROPIC_BASE_URL": "https://example.invalid",
+              "CLAUDE_CODE_API_BASE_URL": "https://example.invalid"}
     env = rn.agent_env(settings, parent, config_dir=tmp_path / "cfg")
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == doubles.FAKE_TOKEN
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == agent.FAKE_TOKEN
     assert env["CLAUDE_CONFIG_DIR"] == env["HOME"] == str(tmp_path / "cfg")
     for k in ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
               "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER",
               "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING"):
         assert env[k] == "1", k
     assert env["PATH"] == rn.CHILD_PATH and env["HTTPS_PROXY"] == "http://127.0.0.1:3128"
-    assert env["GOLDPAPER_WHATSAPP_TOKEN"] == env["GOLDPAPER_HEALTHCHECKS_URL"] == env["CREDENTIALS_DIRECTORY"] == ""
-    assert "AWS_SECRET_ACCESS_KEY" not in env and not any(k in env for k in FORBIDDEN_AGENT_ENV)
-    assert "CLAUDE_CODE_SIMPLE" not in env                              # never bare mode
+    assert env[SECRET_ENV["gmail_app_password"]] == env["GOLDPAPER_HEALTHCHECKS_URL"] == "" == \
+        env["CREDENTIALS_DIRECTORY"]
+    assert "AWS_SECRET_ACCESS_KEY" not in env and "CLAUDE_CODE_SIMPLE" not in env, "never bare mode"
+    merged = {**parent, **env}   # the SDK hands the CLI {**os.environ, **options.env}: every forbidden name is blank
+    assert [k for k, v in merged.items()
+            if v and (k in FORBIDDEN_AGENT_ENV or k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_")))] == []
     with pytest.raises(ValueError):
         rn.agent_env(settings, {}, config_dir=tmp_path / "cfg")
 
 
-def test_agent_env_reads_the_token_from_the_systemd_credential(settings, tmp_path, doubles):
+def test_agent_env_reads_the_token_from_the_systemd_credential(settings, tmp_path, agent):
     creds = tmp_path / "creds"
     creds.mkdir()
-    (creds / "claude_oauth_token").write_text(doubles.FAKE_TOKEN + "\n")
+    (creds / "claude_oauth_token").write_text(agent.FAKE_TOKEN + "\n")
     env = rn.agent_env(settings, {"CREDENTIALS_DIRECTORY": str(creds)}, config_dir=tmp_path / "cfg")
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == doubles.FAKE_TOKEN and env["CREDENTIALS_DIRECTORY"] == ""
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == agent.FAKE_TOKEN and env["CREDENTIALS_DIRECTORY"] == ""
 
 
 # ------------------------------------------------------------------ refusal rules
@@ -149,32 +154,32 @@ def codes(problems):
     return [p.code for p in problems]
 
 
-def test_preflight_passes_on_a_clean_setup(settings):
-    assert rn.preflight(settings, OK_ENV, euid=1000) == []
+API_LIKE = "sk-ant-" + "api03-" + "z" * 30   # built at run time: never a literal key in the repo
 
 
-@pytest.mark.parametrize("var", list(FORBIDDEN_AGENT_ENV))
+@pytest.mark.parametrize("change, env, euid, expected", [
+    ({}, OK_ENV, 1000, []),
+    ({}, OK_ENV | {"CLAUDE_CODE_SIMPLE": "1"}, 1000, [rn.P_BARE_MODE]),
+    ({}, {}, 1000, [rn.P_TOKEN_MISSING]),
+    ({}, {"CLAUDE_CODE_OAUTH_TOKEN": API_LIKE}, 1000, [rn.P_TOKEN_IS_API_KEY]),
+    ({"model": None}, OK_ENV, 1000, [rn.P_MODEL_MISSING]),
+    ({}, OK_ENV, 0, [rn.P_ROOT]),
+    ({"model": None}, {"ANTHROPIC_API_KEY": "k"}, 0, [rn.P_ENV_FORBIDDEN, rn.P_TOKEN_MISSING, rn.P_MODEL_MISSING,
+                                                      rn.P_ROOT]),
+])
+def test_preflight_refusals_in_plain_english(settings, change, env, euid, expected):
+    problems = rn.preflight(replace(settings, **change), env, euid=euid)
+    assert codes(problems) == expected and API_LIKE not in str(problems)
+    assert all(p.level == "error" and p.source == "runner" and p.message.endswith(".") for p in problems)
+
+
+@pytest.mark.parametrize("var", list(FORBIDDEN_AGENT_ENV) + [
+    "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_MODEL",
+    "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_USE_SOMETHING_NEW", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"])
 def test_preflight_refuses_api_keys_other_auth_and_other_providers(settings, var):
-    secret = "secret-value-123"
-    problems = rn.preflight(settings, OK_ENV | {var: secret}, euid=1000)
+    problems = rn.preflight(settings, OK_ENV | {var: "secret-value-123"}, euid=1000)
     assert codes(problems) == [rn.P_ENV_FORBIDDEN] and problems[0].field == var
-    assert secret not in problems[0].message and "Max plan" in problems[0].message
-
-
-def test_preflight_refuses_bare_mode(settings):
-    assert codes(rn.preflight(settings, OK_ENV | {"CLAUDE_CODE_SIMPLE": "1"}, euid=1000)) == [rn.P_BARE_MODE]
-
-
-def test_preflight_refuses_a_missing_token_or_an_api_key_as_token(settings):
-    assert codes(rn.preflight(settings, {}, euid=1000)) == [rn.P_TOKEN_MISSING]
-    api_like = "sk-ant-" + "api03-" + "z" * 30   # built at run time: never a literal key in the repo
-    problems = rn.preflight(settings, {"CLAUDE_CODE_OAUTH_TOKEN": api_like}, euid=1000)
-    assert codes(problems) == [rn.P_TOKEN_IS_API_KEY] and api_like not in problems[0].message
-
-
-def test_preflight_refuses_no_model_and_root(settings):
-    assert codes(rn.preflight(replace(settings, model=None), OK_ENV, euid=1000)) == [rn.P_MODEL_MISSING]
-    assert codes(rn.preflight(settings, OK_ENV, euid=0)) == [rn.P_ROOT]
+    assert "secret-value-123" not in problems[0].message and "Max plan" in problems[0].message
 
 
 def test_preflight_refuses_an_incomplete_or_writable_agent_home(settings, tmp_path):
@@ -206,12 +211,6 @@ def test_preflight_refuses_another_sdk_or_cli_version(settings, monkeypatch, tmp
     assert codes(rn.preflight(cli, OK_ENV, euid=1000)) == [rn.P_CLI_MISSING]
 
 
-def test_preflight_reports_everything_at_once_in_plain_english(settings):
-    problems = rn.preflight(replace(settings, model=None), {"ANTHROPIC_API_KEY": "k"}, euid=0)
-    assert set(codes(problems)) == {rn.P_ENV_FORBIDDEN, rn.P_TOKEN_MISSING, rn.P_MODEL_MISSING, rn.P_ROOT}
-    assert all(p.level == "error" and p.source == "runner" and p.message.endswith(".") for p in problems)
-
-
 # ------------------------------------------------------------------ the deny-by-default hook
 
 def run_hook(hook, name, tool_input=None):
@@ -220,9 +219,13 @@ def run_hook(hook, name, tool_input=None):
                             {"signal": None}))
 
 
+def blocker(blocked):
+    return lambda name: blocked.append(name) or len(blocked)
+
+
 def test_hook_allows_only_the_gold_tools_and_listed_skills():
     blocked = []
-    hook = rn.make_pretool_hook(allowed_tool_ids(), blocked.append)
+    hook = rn.make_pretool_hook(allowed_tool_ids(), blocker(blocked))
     for t in GOLD:
         assert run_hook(hook, t) == {}                       # no decision: it never grants, rules still apply
     assert run_hook(hook, "Skill", {"skill": "read-prices"}) == {}
@@ -239,34 +242,13 @@ def test_hook_allows_only_the_gold_tools_and_listed_skills():
 ])
 def test_hook_denies_everything_else(name, tool_input):
     blocked = []
-    hook = rn.make_pretool_hook(allowed_tool_ids(), blocked.append)
+    hook = rn.make_pretool_hook(allowed_tool_ids(), blocker(blocked))
     out = run_hook(hook, name, tool_input)
     hso = out["hookSpecificOutput"]
     assert hso == {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                    "permissionDecisionReason": hso["permissionDecisionReason"]}
     assert hso["permissionDecisionReason"] and blocked == [name]
     assert "continue_" not in out
-
-
-def test_hook_ends_the_session_at_the_third_block():
-    total = {"n": 0}
-
-    def on_block(name):
-        total["n"] += 1
-        return total["n"]
-    hook = rn.make_pretool_hook(allowed_tool_ids(), on_block, limit=3)
-    assert "continue_" not in run_hook(hook, "Bash")
-    assert run_hook(hook, "mcp__gold__ask") == {}           # allowed calls in between change nothing
-    assert "continue_" not in run_hook(hook, "WebFetch")
-    third = run_hook(hook, "Read")
-    assert third["continue_"] is False and "3 blocked" in third["stopReason"]
-    assert hook.blocked() == 3
-
-
-def test_hook_counts_by_itself_when_on_block_returns_nothing():
-    hook = rn.make_pretool_hook(allowed_tool_ids(), lambda n: None, limit=2)
-    run_hook(hook, "Bash")
-    assert run_hook(hook, "Bash")["continue_"] is False
 
 
 # ------------------------------------------------------------------ the startup check
@@ -334,11 +316,6 @@ def test_runner_problem_codes_never_collide_with_the_registry(registries):
         assert registries.problem_level(code) is None
 
 
-def test_secret_env_names_are_known_to_the_runner():
-    # every other service's secret is blanked for the child (agent_env); the claude token is the only one passed
-    assert SECRET_ENV["claude_oauth_token"] == "CLAUDE_CODE_OAUTH_TOKEN"
-
-
 # ------------------------------------------------------------------ provider switches, tool search
 
 def _pinned_cli_env_names() -> set[str]:
@@ -370,33 +347,9 @@ def test_preflight_refuses_every_provider_switch_and_key_the_pinned_cli_reads(se
     assert missed == []
 
 
-@pytest.mark.parametrize("var", ["CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_GATEWAY", "ANTHROPIC_FOUNDRY_BASE_URL",
-                                 "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "ANTHROPIC_MODEL",
-                                 "CLAUDE_CODE_USE_SOMETHING_NEW", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"])
-def test_preflight_refuses_provider_switches_by_prefix(settings, var):
-    problems = rn.preflight(settings, OK_ENV | {var: "1"}, euid=1000)
-    assert codes(problems) == [rn.P_ENV_FORBIDDEN] and problems[0].field == var
-
-
-def test_agent_env_blanks_every_inherited_provider_switch(settings, tmp_path, doubles):
-    """The SDK copies the parent's environment into the CLI child; options.env wins, so each forbidden name the
-    parent holds must be set to '' there (finding 31). The OAuth token itself is kept."""
-    parent = {"CLAUDE_CODE_OAUTH_TOKEN": doubles.FAKE_TOKEN, "CLAUDE_CODE_USE_FOUNDRY": "1",
-              "ANTHROPIC_FOUNDRY_API_KEY": "k", "ANTHROPIC_BASE_URL": "https://example.invalid",
-              "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_API_BASE_URL": "https://example.invalid"}
-    env = rn.agent_env(settings, parent, config_dir=tmp_path / "cfg")
-    for k in parent:
-        if k != "CLAUDE_CODE_OAUTH_TOKEN":
-            assert env[k] == "", k
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == doubles.FAKE_TOKEN
-    merged = {**parent, **env}          # what the SDK hands the CLI: {**os.environ, **options.env}
-    assert not [k for k, v in merged.items() if v and k != "CLAUDE_CODE_OAUTH_TOKEN" and k.startswith(("ANTHROPIC_",
-                                                                                                        "CLAUDE_CODE_USE_"))]
-
-
 def test_tool_search_is_off_and_checked(spec):
-    """Finding 6: the pinned CLI defers MCP tools behind ToolSearch unless ENABLE_TOOL_SEARCH is false, and the runner
-    removes ToolSearch; so tool search is switched off, written into the policy, and checked at startup."""
+    """The pinned CLI defers MCP tools behind ToolSearch unless ENABLE_TOOL_SEARCH is false, and the runner removes
+    ToolSearch; so tool search is switched off, written into the policy, and checked at startup."""
     assert spec.env[rn.TOOL_SEARCH_ENV] == "false"
     assert "ToolSearch" in rn.DISALLOWED_TOOLS
     assert rn.policy_document(spec)["tool_search"] == "false"

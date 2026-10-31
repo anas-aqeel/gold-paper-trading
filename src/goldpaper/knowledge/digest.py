@@ -1,9 +1,5 @@
-"""The one Digest builder (SCHEMA §9). Owner: builder 'knowledge'.
-
-A model never reads a full Report: ask() returns its Digest, built by this one fixed function. It must equal
-tests/contract/reference.py's build_digest byte for byte (canonical bytes) for every Report in contracts/examples, and
-BUILD_DIGEST_VERSION must equal the reference's (a decision snapshot lists it for every Digest the model saw).
-"""
+"""The one Digest builder: what ask() returns instead of a full Report. Owner: 'knowledge'. Twin of
+tests/contract/reference.py's build_digest (canonical bytes equal); BUILD_DIGEST_VERSION equals the reference's."""
 
 from __future__ import annotations
 
@@ -53,7 +49,7 @@ def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] 
             "finding_id": f["finding_id"], "type": f["type"], "category": f["category"],
             "importance": f["importance"], "title": f["title"], "statement": _cut_statement(f["statement"]),
             "published_at": f["published_at"], "assigned_by": f["assigned_by"],
-            # tool findings are other people's words: renderers fence them (SCHEMA §9 "Quoted text is data")
+            # tool findings are other people's words: renderers fence them
             "quoted": f["assigned_by"] == "rules",
             "n_sources": len(f["evidence_ids"]),
             "agent_sourced": any(evidence[e]["captured_by"] == "agent" for e in f["evidence_ids"] if e in evidence),

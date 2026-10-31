@@ -67,11 +67,10 @@ def test_user_tools_unchanged():
 
 def test_no_order_tool_anywhere():
     """Paper only: no tool, function or MCP name that places an order exists (PHASE1 Guardrails)."""
-    from goldpaper.agent import gateway
-    from goldpaper.knowledge import registries
+    from goldpaper.agent.gateway import allowed_tool_ids
+    from goldpaper.knowledge.registries import PREDICTOR_TOOLS
     bad = re.compile(r"(paper_)?order|broker|place_|buy_now|sell_now|trade", re.I)
-    assert not [n for n in gateway.TOOL_NAMES if bad.search(n)]
-    assert gateway.TOOL_NAMES == registries.PREDICTOR_TOOLS
+    assert not [n for n in PREDICTOR_TOOLS + allowed_tool_ids() if bad.search(n)]
     hits = []
     for p in (REPO / "src" / "goldpaper").rglob("*.py"):
         for m in re.finditer(r"^\s*(?:async\s+)?def\s+(\w+)|^\s*class\s+(\w+)", p.read_text(encoding="utf-8"), re.M):

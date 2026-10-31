@@ -1,22 +1,13 @@
-"""The time gate and the blind lock: production versions of tests/contract/reference.py's rules. Owner: 'knowledge'.
-
-PHASE1 Readers: "Anything stored after the cutoff answers 'not available at cutoff'"; "Until the blind view is stored,
-open calls and other runs' predictor reports answer 'locked'". SCHEMA §16.2 (the gate) and §16.3 (the lock); research
-10 §8 (what Idea 8 puts in P1). Each function must give the same answer as its reference twin for every input; the
-tests in tests/knowledge/ compare them on the contract examples and on synthetic data (reference.readable, gate_view,
-blind_locked, gateway, stage_problems).
-
-Besides the four reference twins this module holds the gate views of the Phase 1 data rows (observations and news
-items have no contract record shape, so their gate view is built here from the row's own fields) and `gate_run_for`,
-which turns a Cutoff into the dict the gate reads.
-"""
+"""The time gate and the blind lock: twins of tests/contract/reference.py (readable, gate_view, blind_locked, gateway).
+Owner: 'knowledge'. PHASE1 Readers: anything stored after the cutoff answers 'not available at cutoff'; until the blind
+view is stored, open calls and other runs' predictor reports answer 'locked'. Also the gate views of stored rows."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from goldpaper.types import NewsItem, Observation, RunState, StoredRecord
+from goldpaper.types import NewsItem, Observation, StoredRecord
 
 NOT_AVAILABLE = "NOT_AVAILABLE_AT_CUTOFF"
 LOCKED = "RECORD_LOCKED_UNTIL_BLIND"
@@ -29,8 +20,6 @@ def _utc(s: str) -> datetime:
     """A stored time as an aware UTC datetime, parsed exactly as reference.utc does (so both accept the same inputs)."""
     return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc)
 
-
-# ------------------------------------------------------------------ the time gate (SCHEMA §16.2)
 
 def gate_view(record_type: str, body: Mapping[str, Any]) -> dict:
     """The fields the gate reads from any stored record (reference.gate_view): a 1.0 Report has no stored_at, read it
@@ -58,8 +47,6 @@ def readable(record: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
         return True
     return False
 
-
-# ------------------------------------------------------------------ the blind lock (SCHEMA §16.3)
 
 def blind_locked(read: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
     """reference.blind_locked: nothing is locked once run['blind_receipt_id'] is set; before that, open decisions,
@@ -90,36 +77,23 @@ def gateway(read: Mapping[str, Any], run: Mapping[str, Any]) -> str | None:
     return None
 
 
-# ------------------------------------------------------------------ gate views of Phase 1 rows and records
+# ------------------------------------------------------------------ gate views of stored rows and records
 
 def observation_gate(obs: Observation) -> dict:
-    """An observation's gate view: data rows have no run, so only rule (b) (live, stored_at ≤ T) or, for a backfill
-    study, rule (c) (available_at ≤ T) can make them readable. A row not yet stored is never readable."""
-    return {"root_run_id": None, "mode": obs.mode, "as_of": obs.observed_at,
-            "stored_at": obs.stored_at or "9999-12-31T23:59:59Z", "available_at": obs.available_at}
+    """A data row has no run: only rule (b) (live, stored_at ≤ T) can make it readable."""
+    return {"root_run_id": None, "mode": obs.mode, "as_of": obs.observed_at, "stored_at": obs.stored_at,
+            "available_at": obs.available_at}
 
 
 def news_gate(item: NewsItem) -> dict:
-    """A news item version's gate view (same rules as an observation): its own stored_at, never the publish time."""
-    return {"root_run_id": None, "mode": item.mode, "as_of": item.first_stored_at or item.stored_at
-            or "9999-12-31T23:59:59Z", "stored_at": item.stored_at or "9999-12-31T23:59:59Z",
+    """A news item version: its own stored_at, never the publish time."""
+    return {"root_run_id": None, "mode": item.mode, "as_of": item.first_stored_at, "stored_at": item.stored_at,
             "available_at": item.available_at}
 
 
 def record_gate(stored: StoredRecord) -> dict:
-    """The gate view of a stored record: reference.gate_view on its body when the body carries the fields (Reports,
-    predictions, snapshots, outcomes), else the row's own run, as_of and stored_at (StoredRecord.gate_view)."""
-    body = stored.body
-    try:
-        if stored.record_type == "report" or "stored_at" in body:
-            gv = gate_view(stored.record_type, body)
-            if gv["mode"] is not None:
-                return gv
-    except (KeyError, TypeError):
-        pass
+    """gate_view of the body when it carries the gate fields (Reports, predictions, snapshots, outcomes), else the
+    row's own run, as_of and stored_at."""
+    if stored.record_type == "report" or "stored_at" in stored.body:
+        return gate_view(stored.record_type, stored.body)
     return stored.gate_view()
-
-
-def gate_run(state: RunState) -> dict:
-    """The run dict gateway() takes for this run (RunState.gate_run(): cutoff fields plus blind_receipt_id)."""
-    return state.gate_run()

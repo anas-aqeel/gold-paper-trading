@@ -1,31 +1,9 @@
-"""The budget governor: keep Claude usage inside your Max plan. Owner: builder 'agent'.
-
-PHASE1 Session runner and budget governor: at most 2 sessions a day (the run plus one retry); Claude Code reports only
-total weekly use (yours plus the system's), so a run is skipped when that is above the Q9 limit (80%); usage limit →
-wait for the reset if before 21:00, else skip the day; login, billing or unknown error → stop all runs and alert you.
-ARCHITECTURE X2: allow(session_kind) → yes/no. Usage seen (RateLimitEvent utilization and resets_at, per window) and
-sessions started are stored as state rows (kind 'budget'), so the governor survives restarts. Pay-as-you-go extra
-usage stays off: an 'overage' window allowed is treated as refused.
-
-What usage data the SDK actually gives (claude-agent-sdk 0.2.176, read in the installed package):
-- RateLimitEvent.rate_limit_info (RateLimitInfo): status ('allowed' | 'allowed_warning' | 'rejected'), resets_at (Unix
-  seconds), rate_limit_type ('five_hour' | 'seven_day' | 'seven_day_opus' | 'seven_day_sonnet' | 'overage'),
-  utilization (fraction 0–1, may be None), overage_status, overage_resets_at, overage_disabled_reason, raw. The CLI
-  sends one only when the rate-limit state CHANGES (for example allowed → allowed_warning), so utilization is sparse:
-  there is no call that asks for the current weekly use. The governor therefore works from the latest event it has
-  stored per window, and treats a window whose reset time has passed as unknown (not as a reason to skip).
-- ResultMessage: usage (input/output/cache token counts), model_usage (per model: tokens, costUSD, context window),
-  total_cost_usd (a client-side estimate, not billing; meaningless on a subscription), num_turns, duration_ms,
-  api_error_status (429, 529, ...), errors, subtype ('success', 'error_max_turns', ...), terminal_reason.
-- AssistantMessage.error: 'authentication_failed' | 'billing_error' | 'rate_limit' | 'invalid_request' |
-  'server_error' | 'unknown'.
-These are recorded per session (run events 'session_end' and 'message'); only the rate-limit windows drive decisions.
-
-State rows (StoreWriter.append_state, latest row wins):
-  ('budget', 'sessions')  {date (Karachi), count, run_ids}
-  ('budget', 'usage')     {windows: {type: {status, utilization, resets_at, seen_at, overage_status}}, updated_at}
-  ('budget', 'limit')     {until, reason, set_at}      a usage limit in force (rejected window, or extra usage in use)
-  ('budget', 'stop_all')  {active, error_class, reason, since, cleared_at?, note?}
+"""The budget governor: keep Claude usage inside your Max plan (PHASE1 Session runner and budget governor). Owner:
+'agent'. At most 2 sessions a day; a run is skipped when the weekly use seen is above the Q9 limit (80%); a usage limit
+is waited out if it resets before 21:00 PKT, else the day is skipped; paid extra usage counts as a limit; a login,
+billing, unknown or startup-check error stops all runs until you clear it. The CLI sends a RateLimitEvent only when a
+window's state changes, so the governor keeps the latest per window as state rows (kind 'budget': sessions, usage,
+limit, stop_all) and treats a window whose reset has passed as unknown.
 """
 
 from __future__ import annotations
@@ -34,6 +12,8 @@ from datetime import datetime, timezone
 from typing import Any, Literal, Mapping
 
 from goldpaper.config import Rules
+from goldpaper.data.db import SqliteStoreReader
+from goldpaper.data.writer import StoreWriter
 from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, pkt_at, to_utc_str
 from goldpaper.types import BudgetDecision, SessionResult
 
@@ -68,14 +48,8 @@ def _utc_from_unix(value: Any) -> str | None:
 
 
 class BudgetGovernor:
-    def __init__(self, *, store: Any, writer: Any, rules: Rules, clock: Clock):
-        """store: goldpaper.data.db.SqliteStoreReader; writer: goldpaper.data.writer.StoreWriter."""
-        self.store = store
-        self.writer = writer
-        self.rules = rules
-        self.clock = clock
-
-    # ------------------------------------------------------------------ reading the stored state
+    def __init__(self, *, store: SqliteStoreReader, writer: StoreWriter, rules: Rules, clock: Clock):
+        self.store, self.writer, self.rules, self.clock = store, writer, rules, clock
 
     def _state(self, key: str) -> dict:
         return dict(self.store.state(KIND, key) or {})
@@ -130,8 +104,6 @@ class BudgetGovernor:
             return max(until)
         return "unknown" if unknown else None
 
-    # ------------------------------------------------------------------ the decision
-
     def allow(self, kind: Literal["daily", "retry"] = "daily") -> BudgetDecision:
         """Refused when: a stop-all is in force (terminal error not yet cleared by you); sessions today (Karachi date)
         ≥ rules.sessions_per_day; the last seen seven-day utilization > rules.weekly_usage_skip_pct; a usage limit is in
@@ -162,12 +134,11 @@ class BudgetGovernor:
                                          f"{self.rules.rerun_until_pkt} PKT, so today is skipped.")
         if pct is not None and pct > self.rules.weekly_usage_skip_pct:
             return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct,
-                                  reason=f"Weekly Max use is at {pct:.0f}%, above the {self.rules.weekly_usage_skip_pct}% "
+                                  reason=f"Weekly Max use is at {pct:.0f}%, above the "
+                                         f"{self.rules.weekly_usage_skip_pct}% "
                                          "limit, so the run is skipped to keep your own Claude use from running short.")
         return BudgetDecision(allowed=True, sessions_today=n, weekly_utilization_pct=pct,
                               reason=f"Allowed: {n} of {self.rules.sessions_per_day} sessions used today.")
-
-    # ------------------------------------------------------------------ recording
 
     def record_start(self, run_id: str) -> None:
         today = karachi_date(self._now()).isoformat()
@@ -196,11 +167,8 @@ class BudgetGovernor:
             self.writer.append_state(KIND, "limit", {"active": True, "until": until, "reason": reason, "set_at": now})
 
     def record_result(self, result: SessionResult) -> Literal["ok", "retry", "wait_reset", "stop_all"]:
-        """Classify a finished session: ok; crash/timeout/max_turns → retry (if before 21:00); rate_limit/overloaded →
-        wait_reset; auth, billing, model_not_found or unknown → stop_all (stored; alert).
-
-        Also: a guardrail stop is 'ok' for the budget (no retry: the run is 'no decision (agent)'); a startup-check
-        mismatch is 'stop_all' (it needs you). A crash after 21:00 PKT is 'ok': the day ends."""
+        """ok (also a guardrail stop, and a crash after 21:00 PKT); crash, timeout or max_turns → retry; rate_limit or
+        overloaded → wait_reset; anything else → stop_all (stored; the runner alerts you)."""
         ec = result.error_class
         now = to_utc_str(self._now())
         if result.ok or ec is None or ec == "guardrail":
@@ -218,6 +186,6 @@ class BudgetGovernor:
         return "stop_all"
 
     def clear_stop_all(self, note: str = "cleared by the admin") -> None:
-        """You clear a stop after fixing its cause (the ops CLI calls this). Additive to the agreed interface."""
+        """You clear a stop after fixing its cause (the admin CLI)."""
         self.writer.append_state(KIND, "stop_all", {"active": False, "cleared_at": to_utc_str(self._now()),
                                                     "note": note[:200]})

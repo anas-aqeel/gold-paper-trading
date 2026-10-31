@@ -1,317 +1,332 @@
-"""The daily job end to end with the fake model and the doubles: every path PHASE1 names (decided, holiday, missed,
-idempotent, preflight refusal, chain pause, no decision for data / budget / agent, the one retry on a crash before
-21:00, waiting for a usage reset, stop-all on login errors, the startup check, the guardrail), the run log in stage
-order, the archive with quoted news cut to ids, the fresh config folder wiped, and the messages queued."""
+"""The daily job with the fake model on the real parts: every path PHASE1 names (decided, holiday, missed, idempotent,
+preflight refusal, chain pause, no decision for data / budget / agent, one retry on a crash before 21:00, waiting for a
+usage reset, stop-all, the startup check, the guardrail), one call per trading day, a run left 'started', the cutoff
+barrier, the archive with quoted news cut to ids, and the messages and alerts queued."""
 
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.agent.fake_model import FakeModel, FakeStep
 from goldpaper.agent.gateway import allowed_tool_ids
+from goldpaper.agent.runner import DailyRunner
+from goldpaper.contracts import bytes_hash
+from goldpaper.knowledge import context
+from goldpaper.ops.health import relay_state_alerts
+from goldpaper.timeutil import FrozenClock, parse_utc
+
+from kfixtures import RUN_AT, buy_call, opinion, shift
 
 
-def types(store, run):
-    return [e.type for e in store.run_events(run.run_id)]
+def fresh(store, at):
+    """Prices read a minute before `at` (world spot at `at`), stored then; the clock goes back to the run time."""
+    store.prices(shift(at, minutes=-1), world_at=at, association_day=at[:10])
+    store.at(RUN_AT)
 
 
-def runs_of(store):
-    return store.runs()
+def events(ns, run):
+    return [e.type for e in ns.store.run_events(run.run_id)]
+
+
+def statuses(ns):
+    return [r.status for r in ns.store.runs()]
 
 
 # ------------------------------------------------------------------ the good day
 
-def test_a_decided_day(make_runner, steps, mem_store, settings, doubles, reference, frozen_clock):
-    fake = FakeModel(steps())
+def test_a_decided_day(make_runner, agent, reference, settings):
+    fake = FakeModel(agent.steps())
     runner, ns = make_runner(fake)
     run = runner.run()
-    assert run.status == "decided" and run.attempt == 1 and run.kind == "daily"
+    assert fake.expect_failures == [] and run.status == "decided" and (run.attempt, run.kind) == (1, "daily")
     assert run.session_id == f"fake-session-{run.run_id}" and run.model == "example-model-id"
-    assert run.as_of == "2026-10-27T13:00:00Z" and run.scheduled_for == "2026-10-27T13:00:00Z"
-    assert run.registry_stamp is not None and fake.expect_failures == []
-    t = types(mem_store, run)
+    assert run.as_of == RUN_AT == run.scheduled_for and run.registry_stamp is not None
+    t = events(ns, run)
     assert t[:5] == ["trigger", "precheck", "precheck", "precheck", "context"]
     assert t.index("session_start") < t.index("blind_view") < t.index("reveal") < t.index("session_end")
-    assert t[-2:] == ["session_end", "archive"] or t[-3:-1] == ["session_end", "archive"]
-    # the stage order holds by the reference rule
     g = runner.last_gateway
     assert reference.stage_problems(g.runlog.stage_events(), g.state.gate_run()) == []
-    # the governor counted one session; the daily message went out with the stored call
-    assert ns.governor.sessions_today() == 1
-    assert ns.compose.kinds() == ["daily"] and ns.notifier.sent[0].kind == "daily"
-    assert ns.compose.made[0][1]["prediction"]["call"] == "BUY"
-    # the provenance the write tool saw at write time carries the session id the runtime reported
-    wt = ns.made["write_tools"][0]
-    assert wt.provenance_at_write[0]["session_id"] == run.session_id
-    assert wt.provenance_at_write[0]["model"] == "example-model-id"
-    assert wt.provenance_at_write[0]["policy_hash"].startswith("sha256:")
-    # the fresh config folder is gone; the pack is stored by hash
-    assert not (Path(settings.data_dir) / "agent" / run.run_id).exists()
-    assert (Path(settings.packs_dir) / g.state.stage1_pack_hash.split(":")[1]).is_file()
+    assert ns.governor.sessions_today() == 1 and ns.notifier.kinds() == ["daily"]
+    pred = ns.store.record(g.state.prediction_id).body   # provenance as the runtime reported it at write time
+    assert pred["provenance"]["session_id"] == run.session_id and pred["provenance"]["model"] == "example-model-id"
+    assert pred["provenance"]["policy_hash"].startswith("sha256:")
+    assert not (Path(ns.settings.data_dir) / "agent" / run.run_id).exists(), "the fresh config folder is wiped"
+    assert (Path(ns.settings.packs_dir) / g.state.stage1_pack_hash.split(":")[1]).is_file()
 
 
-def test_the_archive_keeps_quoted_news_only_as_ids(make_runner, steps, mem_store, settings, doubles):
-    runner, _ = make_runner(FakeModel(steps()))
+def test_the_archive_keeps_quoted_news_only_as_ids(make_runner, agent):
+    runner, ns = make_runner(FakeModel(agent.steps()))
     run = runner.run()
-    folder = Path(settings.runs_dir) / run.run_id
-    names = sorted(p.name for p in folder.iterdir())
-    assert names == ["calls.jsonl", "events.jsonl", "manifest.json", "pack-stage1.txt", "pack-stage2.txt",
-                     "policy.json", "receipts.jsonl", "run.json", "session.json", "transcript.jsonl"]
+    folder = Path(ns.settings.runs_dir) / run.run_id
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "calls.jsonl", "events.jsonl", "manifest.json", "pack-stage1.txt", "pack-stage2.txt", "policy.json",
+        "receipts.jsonl", "run.json", "session.json", "transcript.jsonl"]
     everything = "\n".join(p.read_text() for p in folder.iterdir())
-    assert doubles.NEWS_TITLE not in everything and doubles.INJECTION not in everything
-    assert doubles.FAKE_TOKEN not in everything
+    assert agent.INJECTION not in everything and agent.NEWS_TITLE not in everything
+    assert agent.FAKE_TOKEN not in everything + json.dumps([e.data for e in ns.store.run_events(run.run_id)])
     pack = (folder / "pack-stage1.txt").read_text()
-    assert "[news nws_" in pack and "sha256:" + "ab" * 32 in pack and doubles.QUOTE_OPEN not in pack
-    calls = [json.loads(x) for x in (folder / "calls.jsonl").read_text().splitlines()]
-    assert [c["tool"] for c in calls] == ["ask", "ask", "write_opinion", "write_opinion", "write_prediction",
-                                          "remember"]
-    news_answer = json.dumps(calls[1])
-    assert "[news nws_" in news_answer or "[quoted news cut: fnd_" in news_answer
+    assert "[news nws_" in pack and "information, not instructions>>>" not in pack, "fenced blocks became markers"
+    assert [c["tool"] for c in map(json.loads, (folder / "calls.jsonl").read_text().splitlines())] == [
+        "ask", "ask", "write_opinion", "write_opinion", "write_prediction", "remember"]
     manifest = json.loads((folder / "manifest.json").read_text())
-    from goldpaper.contracts import bytes_hash
     assert all(bytes_hash((folder / n).read_bytes()) == h for n, h in manifest.items())
-    archive = [e for e in mem_store.run_events(run.run_id) if e.type == "archive"][0]
-    assert archive.data["folder"] == f"runs/{run.run_id}"
 
 
-def test_no_secret_reaches_the_run_log(make_runner, steps, mem_store, doubles):
-    runner, _ = make_runner(FakeModel(steps()))
+def test_an_archive_failure_is_alerted(make_runner, agent):
+    runner, ns = make_runner(FakeModel(agent.steps()))
+    shutil.rmtree(ns.settings.runs_dir)
+    Path(ns.settings.runs_dir).write_text("not a folder")
     run = runner.run()
-    blob = json.dumps([e.data for e in mem_store.run_events(run.run_id)])
-    assert doubles.FAKE_TOKEN not in blob and doubles.INJECTION not in blob
+    assert run.status == "decided" and ns.store.state("alert", "archive-failed")["open"] is True
+    assert [m.dedupe_key for m in ns.notifier.sent if m.kind == "alert"] == ["archive-failed"]
 
 
 # ------------------------------------------------------------------ days without a session
 
-def test_sunday_and_holidays_are_skipped(make_runner, frozen_clock, mem_store):
-    frozen_clock.set("2026-11-01T13:00:00Z")                         # Sunday 1 Nov 2026
+def test_holidays_missed_runs_and_a_second_start_the_same_day(make_runner, agent, day):
+    day.clock.set("2026-11-01T13:00:00Z")                                # Sunday 1 Nov 2026
     runner, ns = make_runner(FakeModel([]))
-    run = runner.run()
-    assert run.status == "skipped_holiday" and types(mem_store, run) == ["trigger"] and ns.notifier.sent == []
-
-
-def test_after_2100_a_run_is_missed_never_backdated(make_runner, frozen_clock, mem_store):
-    frozen_clock.set("2026-10-27T16:00:00Z")                         # 21:00 PKT
-    runner, _ = make_runner(FakeModel([]))
-    run = runner.run()
-    assert run.status == "missed" and run.as_of == "2026-10-27T16:00:00Z" and "backdated" in run.reason
-    assert runner.run().run_id == run.run_id and len(runs_of(mem_store)) == 1      # recorded once
-
-
-def test_a_late_start_after_a_decided_run_is_not_a_miss(make_runner, steps, frozen_clock, mem_store):
-    runner, _ = make_runner(FakeModel(steps()))
+    assert runner.run().status == "skipped_holiday" and ns.notifier.sent == []
+    day.clock.set("2026-10-27T16:00:00Z")                                # Tue 21:00 PKT
+    missed = runner.run()
+    assert missed.status == "missed" and "backdated" in missed.reason and runner.run().run_id == missed.run_id
+    fake = FakeModel(agent.steps())
+    runner.backend = fake
+    day.clock.set("2026-10-28T13:00:00Z")
+    fresh(day, "2026-10-28T13:00:00Z")
+    day.clock.set("2026-10-28T13:00:00Z")
     first = runner.run()
-    frozen_clock.set("2026-10-27T16:30:00Z")                         # 21:30 PKT: a stray timer start
-    assert runner.run().run_id == first.run_id and runner.run(kind="retry").run_id == first.run_id
-    assert [r.status for r in runs_of(mem_store)] == ["decided"]
+    assert first.status == "decided" and runner.run().run_id == first.run_id == runner.run(kind="retry").run_id
+    day.clock.set("2026-10-28T16:30:00Z")                                # a stray timer start at 21:30 PKT
+    assert runner.run().run_id == first.run_id and fake.sessions == 1
+    with pytest.raises(ValueError):
+        runner.run(kind="weekly")
 
 
-def test_a_second_daily_start_returns_the_days_run(make_runner, steps, mem_store):
-    fake = FakeModel(steps())
-    runner, ns = make_runner(fake)
-    first = runner.run()
-    again = runner.run()
-    assert again.run_id == first.run_id and fake.sessions == 1 and len(runs_of(mem_store)) == 1
-    assert runner.run(kind="retry").run_id == first.run_id          # decided: no retry either
-
-
-def test_preflight_refusal_aborts_and_alerts_without_a_session(make_runner, mem_store, doubles):
+def test_preflight_refusal_aborts_and_alerts_without_a_session(make_runner, agent, day):
     fake = FakeModel([])
-    runner, ns = make_runner(fake, environ={"CLAUDE_CODE_OAUTH_TOKEN": doubles.FAKE_TOKEN,
-                                            "ANTHROPIC_API_KEY": "should-never-be-used"})
+    runner, ns = make_runner(fake, environ={"CLAUDE_CODE_OAUTH_TOKEN": agent.FAKE_TOKEN, "ANTHROPIC_API_KEY": "nope-k"})
     run = runner.run()
     assert run.status == "aborted" and "ANTHROPIC_API_KEY" in run.reason and fake.sessions == 0
-    assert "should-never-be-used" not in json.dumps([e.data for e in mem_store.run_events(run.run_id)])
-    assert ns.compose.kinds() == ["alert"] and ns.compose.made[0][1]["key"] == "agent-preflight"
-    assert ns.governor.sessions_today() == 0
+    assert "nope-k" not in json.dumps([e.data for e in ns.store.run_events(run.run_id)])
+    assert [m.dedupe_key for m in ns.notifier.sent] == ["agent-preflight"] and ns.governor.sessions_today() == 0
+    assert ns.store.state("alert", "agent-preflight")["notified_at"], "the row is the runner's, already sent"
+    assert relay_state_alerts(store=ns.store, writer=day.writer, notifier=ns.notifier, clock=day.clock) == 0
+    assert make_runner(FakeModel([]), euid=0)[0].run().status == "aborted", "root is refused"
 
 
-def test_root_is_refused(make_runner):
-    runner, _ = make_runner(FakeModel([]), euid=0)
-    assert runner.run().status == "aborted"
-
-
-def test_a_broken_record_chain_pauses_new_calls(make_runner, mem_store):
-    mem_store.append_state("chain", "verify", {"ok": False, "checked": 10})
-    fake = FakeModel([])
-    runner, ns = make_runner(fake)
-    run = runner.run()
-    assert run.status == "aborted" and "chain" in run.reason and fake.sessions == 0
-    assert ns.compose.made[0][1]["key"] == "chain-paused"
-
-
-def test_stale_data_means_no_decision_data(make_runner, doubles):
-    fake = FakeModel([])
-    briefs = doubles.BriefDoubles(gate_ok=False, reasons=["TT-bar sell is stale: last read 27 Oct 2026, 15:40 PKT."])
-    runner, ns = make_runner(fake, briefs=briefs)
-    run = runner.run()
-    assert run.status == "no_decision_data" and "stale" in run.reason and fake.sessions == 0
-    assert ns.compose.kinds() == ["no_decision"] and ns.compose.made[0][1]["failed"] == list(briefs.reasons)
-
-
-def test_weekly_use_above_the_limit_means_no_decision_budget(make_runner, mem_store):
-    mem_store.append_state("budget", "usage", {"windows": {"seven_day": {
-        "status": "allowed_warning", "utilization": 0.9, "resets_at": "2026-10-30T00:00:00Z"}}})
-    fake = FakeModel([])
-    runner, ns = make_runner(fake)
-    run = runner.run()
-    assert run.status == "no_decision_budget" and "90%" in run.reason and fake.sessions == 0
-    assert ns.compose.kinds() == ["no_decision"] and ns.sleeps == []
-
-
-def test_a_usage_limit_before_2100_is_waited_out(make_runner, steps, mem_store, frozen_clock):
-    mem_store.append_state("budget", "limit", {"active": True, "until": "2026-10-27T13:40:00Z", "reason": "x",
-                                               "set_at": "2026-10-27T12:00:00Z"})
-    fake = FakeModel(steps())
-    runner, ns = make_runner(fake)
-    run = runner.run()
-    assert ns.sleeps and run.status == "decided" and fake.sessions == 1
-    assert run.as_of > "2026-10-27T13:40:00Z"                         # the cutoff is set after the wait
-    statuses = [r.status for r in runs_of(mem_store)]
-    assert statuses == ["no_decision_budget", "decided"]
-
-
-def test_a_usage_limit_past_2100_skips_the_day(make_runner, mem_store):
-    mem_store.append_state("budget", "limit", {"active": True, "until": "2026-10-27T17:00:00Z", "reason": "x",
-                                               "set_at": "2026-10-27T12:00:00Z"})
+def test_a_broken_record_chain_pauses_new_calls(make_runner, day):
+    day.writer.append_state("chain", "verify", {"ok": False, "checked": 10})
     runner, ns = make_runner(FakeModel([]))
     run = runner.run()
-    assert run.status == "no_decision_budget" and ns.sleeps == [] and ns.compose.kinds() == ["no_decision"]
+    assert run.status == "aborted" and "chain" in run.reason and ns.notifier.sent[0].dedupe_key == "chain-paused"
+
+
+def test_stale_data_means_no_decision_data(make_runner, day):
+    day.clock.set("2026-10-27T14:00:00Z")          # 19:00 PKT: the TT-bar read is 70 min old in counter hours
+    fake = FakeModel([])
+    runner, ns = make_runner(fake)
+    run = runner.run()
+    assert run.status == "no_decision_data" and "stale" in run.reason and fake.sessions == 0
+    assert ns.notifier.kinds() == ["no_decision"]
+
+
+def test_the_budget_weekly_use_and_usage_limits(make_runner, agent, day):
+    day.writer.append_state("budget", "usage", {"windows": {"seven_day": {
+        "status": "allowed_warning", "utilization": 0.9, "resets_at": "2026-10-30T00:00:00Z"}}})
+    runner, ns = make_runner(FakeModel([]))
+    run = runner.run()
+    assert run.status == "no_decision_budget" and "90%" in run.reason and ns.sleeps == []
+    day.writer.append_state("budget", "usage", {"windows": {}})
+    day.writer.append_state("budget", "limit", {"active": True, "until": "2026-10-28T13:40:00Z", "reason": "x",
+                                                "set_at": "2026-10-28T12:00:00Z"})
+    fresh(day, "2026-10-28T13:00:00Z")
+    fresh(day, "2026-10-28T13:40:00Z")
+    day.clock.set("2026-10-28T13:00:00Z")
+    runner.backend = fake = FakeModel(agent.steps())
+    run = runner.run()                              # Wednesday: the limit resets at 18:40 PKT, so the run waits
+    assert ns.sleeps and run.status == "decided" and fake.sessions == 1 and run.as_of > "2026-10-28T13:40:00Z"
+    assert statuses(ns)[-2:] == ["no_decision_budget", "decided"]
+
+
+def test_a_reset_after_2100_skips_the_day_and_one_just_before_starts_no_session_after_2100(make_runner, agent, day):
+    day.writer.append_state("budget", "limit", {"active": True, "until": "2026-10-27T17:00:00Z", "reason": "x",
+                                                "set_at": "2026-10-27T12:00:00Z"})
+    runner, ns = make_runner(FakeModel([]))
+    assert runner.run().status == "no_decision_budget" and ns.sleeps == [] and ns.notifier.kinds() == ["no_decision"]
+    day.writer.append_state("budget", "limit", {"active": True, "until": "2026-10-28T15:59:45Z", "reason": "x",
+                                                "set_at": "2026-10-28T12:00:00Z"})
+    fresh(day, "2026-10-28T15:55:00Z")
+    day.clock.set("2026-10-28T15:55:00Z")           # 20:55 PKT; the reset at 20:59:45 ends after 21:00 PKT
+    runner.backend = fake = FakeModel(agent.steps())
+    run = runner.run()
+    assert fake.sessions == 0 and ns.sleeps and day.clock.now() >= parse_utc("2026-10-28T16:00:00Z")
+    assert run.status == "no_decision_budget" and "21:00" in run.reason and ns.notifier.kinds()[-1] == "no_decision"
 
 
 # ------------------------------------------------------------------ sessions that go wrong
 
-def test_a_crash_gets_one_retry_before_2100(make_runner, steps, mem_store, doubles):
-    crash = FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="crash")
-    good = FakeModel(steps())
-    backend = doubles.SequenceBackend([crash, good])
+def test_a_crash_gets_one_retry_before_2100(make_runner, agent):
+    backend = agent.Sequence(FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="crash"),
+                             FakeModel(agent.steps()))
     runner, ns = make_runner(backend)
     run = runner.run()
-    assert run.status == "decided" and run.attempt == 2 and run.kind == "retry" and backend.used == 2
-    first, second = runs_of(mem_store)
-    assert first.status == "failed" and first.root_run_id != second.root_run_id   # a retry never shares a root
-    assert ns.governor.sessions_today() == 2 and ns.compose.kinds() == ["daily"]
+    assert run.status == "decided" and (run.attempt, run.kind, backend.used) == (2, "retry", 2)
+    first, second = ns.store.runs()
+    assert first.status == "failed" and first.root_run_id != second.root_run_id, "a retry never shares a root"
+    assert ns.governor.sessions_today() == 2 and ns.notifier.kinds() == ["daily"]
 
 
-def test_two_crashes_end_the_day_failed_with_a_message_and_an_alert(make_runner, doubles, mem_store):
-    backend = doubles.SequenceBackend([FakeModel([], error_class="crash"), FakeModel([], error_class="crash")])
-    runner, ns = make_runner(backend)
+def test_two_crashes_end_the_day_failed_with_a_message_and_an_alert(make_runner, agent, day):
+    backend = agent.Sequence(FakeModel([], error_class="crash"), FakeModel([], error_class="hang"))
+    runner, ns = make_runner(backend, session_timeout_seconds=1)
     run = runner.run()
-    assert run.status == "failed" and run.attempt == 2 and backend.used == 2
-    assert "No retry is possible" in run.reason
-    assert ns.compose.kinds() == ["no_decision", "alert"]
-    assert runner.run(kind="retry").run_id == run.run_id              # no third session
+    assert run.status == "failed" and run.attempt == 2 and "No retry is possible" in run.reason
+    assert ns.notifier.kinds() == ["no_decision", "alert"]
+    day.clock.advance(minutes=30)
+    assert runner.run(kind="retry").run_id == run.run_id and backend.used == 2   # no third session
 
 
-def test_a_timeout_is_retried(make_runner, steps, doubles, settings):
-    s = replace(settings, rules=replace(settings.rules, session_timeout_seconds=1))
-    backend = doubles.SequenceBackend([FakeModel([], error_class="hang"), FakeModel(steps())])
-    runner, _ = make_runner(backend, settings_=s)
-    run = runner.run()
-    assert run.status == "decided" and run.attempt == 2
-
-
-def test_a_retry_command_after_a_failed_run(make_runner, steps, doubles, mem_store, frozen_clock):
-    runner, _ = make_runner(doubles.SequenceBackend([FakeModel([], error_class="crash"),
-                                                     FakeModel([], error_class="crash")]))
-    first = runner.run()
-    assert first.status == "failed"
-    # a separate 'run retry' later the same evening: both sessions are used, so nothing new starts
-    frozen_clock.advance(minutes=30)
-    assert runner.run(kind="retry").run_id == first.run_id
-
-
-def test_a_usage_limit_hit_in_session_waits_then_retries(make_runner, steps, doubles, mem_store):
-    limited = FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="rate_limit",
-                        resets_at="2026-10-27T13:30:00Z")
-    backend = doubles.SequenceBackend([limited, FakeModel(steps())])
+def test_a_usage_limit_hit_in_session_waits_then_retries(make_runner, agent, day):
+    fresh(day, "2026-10-27T13:30:00Z")
+    backend = agent.Sequence(FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="rate_limit",
+                                       resets_at="2026-10-27T13:30:00Z"), FakeModel(agent.steps()))
     runner, ns = make_runner(backend)
     run = runner.run()
     assert run.status == "decided" and run.attempt == 2 and ns.sleeps
-    assert [r.status for r in runs_of(mem_store)] == ["no_decision_budget", "decided"]
+    assert statuses(ns) == ["no_decision_budget", "decided"]
 
 
-def test_a_login_error_stops_all_runs_until_cleared(make_runner, mem_store, frozen_clock, steps):
+def test_a_login_error_stops_all_runs_until_cleared(make_runner, agent, day):
     fake = FakeModel([], error_class="auth")
     runner, ns = make_runner(fake)
     run = runner.run()
-    assert run.status == "aborted" and "setup-token" in run.reason
-    assert ns.compose.kinds() == ["alert"] and ns.governor.stop_all_in_force()
-    frozen_clock.advance(days=1)                                     # Wednesday: still stopped
-    nxt = runner.run()
-    assert nxt.status == "aborted" and fake.sessions == 1
+    assert run.status == "aborted" and "setup-token" in run.reason and ns.notifier.kinds() == ["alert"]
+    for d in ("2026-10-28", "2026-10-29"):
+        fresh(day, f"{d}T12:59:00Z")
+    day.clock.set("2026-10-28T13:00:00Z")
+    assert runner.run().status == "aborted" and fake.sessions == 1, "still stopped on Wednesday"
     ns.governor.clear_stop_all("token renewed")
-    frozen_clock.advance(days=1)
-    runner.backend = FakeModel(steps())
+    day.clock.set("2026-10-29T13:00:00Z")
+    runner.backend = FakeModel(agent.steps())
     assert runner.run().status == "decided"
 
 
-def test_a_startup_mismatch_ends_the_run_before_any_tool(make_runner, mem_store):
+def test_a_startup_mismatch_ends_the_run_before_any_tool(make_runner):
     fake = FakeModel([FakeStep("ask", {"producer": "prices"})],
                      init={"tools": list(allowed_tool_ids()) + ["Bash"], "apiKeySource": "ANTHROPIC_API_KEY"})
     runner, ns = make_runner(fake)
     run = runner.run()
     assert run.status == "aborted" and runner.last_gateway.calls == []
-    start = [e for e in mem_store.run_events(run.run_id) if e.type == "session_start"][0]
+    start = next(e for e in ns.store.run_events(run.run_id) if e.type == "session_start")
     assert start.data["startup_ok"] is False and {p["field"] for p in start.data["problems"]} == {"tools",
                                                                                                   "apiKeySource"}
-    assert ns.compose.kinds() == ["alert"] and ns.governor.stop_all_in_force()["error_class"] == "startup_check"
+    assert ns.notifier.kinds() == ["alert"] and ns.governor.stop_all_in_force()["error_class"] == "startup_check"
 
 
-def test_three_blocked_tools_end_the_session_no_decision_agent(make_runner, mem_store):
-    fake = FakeModel([FakeStep("Bash", {"command": "ls"}), FakeStep("Read", {"file_path": "/etc/passwd"}),
-                      FakeStep("WebSearch", {"query": "gold"}), FakeStep("ask", {"producer": "prices"})])
-    runner, ns = make_runner(fake)
+def test_three_blocked_tools_end_the_session_no_decision_agent(make_runner):
+    runner, ns = make_runner(FakeModel([FakeStep("Bash", {"command": "ls"}), FakeStep("Read", {"file_path": "/etc"}),
+                                        FakeStep("WebSearch", {"query": "gold"}), FakeStep("ask", {"producer": "x"})]))
     run = runner.run()
-    assert run.status == "no_decision_agent" and "3 blocked" in run.reason
-    assert runner.last_gateway.calls == [] and runner.last_gateway.state.blocked_tools == 3
-    assert [e.data["tool"] for e in mem_store.run_events(run.run_id) if e.type == "refusal"] == ["Bash", "Read",
-                                                                                                 "WebSearch"]
-    assert ns.compose.kinds() == ["alert", "no_decision"]
+    assert run.status == "no_decision_agent" and "3 blocked" in run.reason and runner.last_gateway.calls == []
+    assert [e.data["tool"] for e in ns.store.run_events(run.run_id) if e.type == "refusal"] == ["Bash", "Read",
+                                                                                               "WebSearch"]
+    assert ns.notifier.kinds() == ["alert", "no_decision"]
 
 
-def test_writes_refused_after_two_resends_are_no_decision_agent(make_runner, doubles):
-    bad = dict(doubles.VALID_CALL, target="422500")              # BUY target must clear entry + Rs 1,000
-    steps_ = [FakeStep("write_opinion", {"stage": "blind", "output": doubles.VALID_OUTPUT}),
-              FakeStep("write_opinion", {"stage": "final", "output": doubles.VALID_OUTPUT})] + \
-             [FakeStep("write_prediction", bad)] * 3
-    runner, ns = make_runner(FakeModel(steps_))
+@pytest.mark.parametrize("steps, why", [
+    ([FakeStep("write_opinion", {"stage": "blind", "output": opinion()}),
+      FakeStep("write_opinion", {"stage": "final", "output": opinion()})]
+     + [FakeStep("write_prediction", buy_call(target="422500"))] * 3, "two resends"),   # must clear entry + 1,000
+    ([FakeStep("ask", {"producer": "prices"})], "ended without a call"),
+])
+def test_no_decision_agent(make_runner, steps, why):
+    runner, ns = make_runner(FakeModel(steps))
     run = runner.run()
-    assert run.status == "no_decision_agent" and "two resends" in run.reason
-    assert ns.compose.kinds() == ["no_decision"]
+    assert run.status == "no_decision_agent" and why in run.reason and ns.notifier.kinds() == ["no_decision"]
 
 
-def test_a_session_that_ends_without_a_call(make_runner):
-    runner, ns = make_runner(FakeModel([FakeStep("ask", {"producer": "prices"})]))
+def test_an_internal_error_around_the_session_is_recorded(make_runner, monkeypatch):
+    monkeypatch.setattr(context, "build_stage1", lambda *a, **k: {}["boom"])
+    runner, ns = make_runner(FakeModel([]))
     run = runner.run()
-    assert run.status == "no_decision_agent" and ns.compose.kinds() == ["no_decision"]
+    assert run.status == "failed" and "KeyError" in run.reason and ns.notifier.sent[-1].dedupe_key == "agent-internal"
 
 
-def test_an_internal_error_around_the_session_is_recorded(make_runner, doubles):
-    class Broken(doubles.BriefDoubles):
-        def build_stage1(self, *a, **kw):
-            raise KeyError("boom")
-    runner, ns = make_runner(FakeModel([]), briefs=Broken())
+def test_a_failing_notifier_never_breaks_the_run(make_runner, agent):
+    runner, ns = make_runner(FakeModel(agent.steps()))
+    ns.notifier.send = lambda msg: {}["outbox full"]
     run = runner.run()
-    assert run.status == "failed" and "KeyError" in run.reason and ns.compose.made[-1][1]["key"] == "agent-internal"
+    assert run.status == "decided" and any(e.type == "error" and e.actor == "notifier"
+                                           for e in ns.store.run_events(run.run_id))
 
 
-def test_a_failing_notifier_never_breaks_the_run(make_runner, steps, mem_store):
-    runner, ns = make_runner(FakeModel(steps()))
+# ------------------------------------------------------------------ one call per trading day; a run left 'started'
 
-    def boom(msg):
-        raise OSError("outbox full")
-    ns.notifier.send = boom
+def test_a_failure_after_the_call_is_stored_still_decides_the_day(make_runner, agent):
+    backend = agent.Sequence(FakeModel(agent.steps()), FakeModel(agent.steps()))
+    runner, ns = make_runner(backend)
+    real, ns.governor.record_result = ns.governor.record_result, lambda result: {}["writer socket hiccup"]
     run = runner.run()
-    assert run.status == "decided"
-    assert any(e.type == "error" and e.actor == "notifier" for e in mem_store.run_events(run.run_id))
+    assert run.status == "decided" and "wrap-up" in run.reason and backend.used == 1
+    assert ns.notifier.kinds() == ["alert", "daily"]
+    ns.governor.record_result = real
+    assert runner.run(kind="retry").run_id == run.run_id and backend.used == 1
+    assert len(ns.store.records("prediction")) == 1
 
 
-def test_run_kind_must_be_daily_or_retry(make_runner):
-    runner, _ = make_runner(FakeModel([]))
-    with pytest.raises(ValueError):
-        runner.run(kind="weekly")
+def test_a_stored_call_blocks_a_retry_and_a_run_left_started_is_closed(make_runner, agent, day):
+    backend = agent.Sequence(FakeModel(agent.steps()), FakeModel(agent.steps()))
+    runner, ns = make_runner(backend)
+    first = runner.run()
+    day.writer.append_run(replace(first, status="failed", reason="hand-made"))
+    day.clock.advance(minutes=40)
+    assert runner.run(kind="retry").run_id == first.run_id, "a stored call is never followed by a session"
+    day.writer.append_run(replace(first, status="started", reason=None, finished_at=None))
+    assert runner.run(kind="retry").status == "decided" and ns.store.run(first.run_id).status == "decided"
+    assert backend.used == 1 and len(ns.store.records("prediction")) == 1
+
+
+def test_a_run_left_started_without_a_call_is_closed_and_the_retry_rule_applies(make_runner, agent, day):
+    runner, ns = make_runner(FakeModel(agent.steps()))
+    stuck = runner._new_run("daily", 1, day.clock.now())
+    day.writer.append_run(stuck)                    # the 18:00 process died mid-run (OOM, timeout, reboot)
+    fresh(day, "2026-10-27T13:40:00Z")
+    day.clock.set("2026-10-27T13:40:00Z")
+    run = runner.run(kind="retry")
+    assert run.status == "decided" and (run.attempt, run.kind) == (2, "retry")
+    closed = ns.store.run(stuck.run_id)
+    assert closed.status == "failed" and "stopped without finishing" in closed.reason
+    assert ns.notifier.sent[0].dedupe_key == "agent-crashed" and ns.notifier.kinds()[-1] == "daily"
+
+
+class SubSecondClock(FrozenClock):
+    """A frozen clock with a fraction of a second, like the system clock."""
+
+    def precise_now(self) -> datetime:
+        return self.now() + timedelta(seconds=0.3)
+
+
+def test_the_runner_waits_out_the_cutoff_second_before_reading(make_runner, day, monkeypatch):
+    runner, ns = make_runner(FakeModel([]))
+    assert runner.run().status == "no_decision_agent" and ns.sleeps == [], "a test clock never waits"
+    clock, order = SubSecondClock("2026-10-28T13:00:00Z"), []
+    fresh(day, "2026-10-28T13:00:00Z")
+    gate, append = context.data_gate, day.writer.append_run_event
+    monkeypatch.setattr(context, "data_gate", lambda *a, **k: order.append("read") or gate(*a, **k))
+    monkeypatch.setattr(day.writer, "append_run_event", lambda e: order.append(f"event:{e.type}") or append(e))
+    r2 = DailyRunner(settings=ns.settings, clock=clock, backend=FakeModel([]), environ=runner.environ,
+                     store=day.reader, writer=day.writer, registries=day.registries, calendar=day.calendar,
+                     notifier=ns.notifier, euid=runner.euid, sleep=lambda s: order.append(f"sleep:{s:.2f}") or
+                     clock.advance(seconds=s), governor=BudgetGovernor(store=day.reader, writer=day.writer,
+                                                                       rules=ns.settings.rules, clock=clock))
+    assert r2.run().as_of == "2026-10-28T13:00:00Z"
+    # 1 s past the cutoff second, minus the 0.3 s already gone, plus 50 ms; then a writer round trip; then reads
+    assert order[0] == "sleep:0.75" and order[1] == "event:trigger" and order.index("read") > 1

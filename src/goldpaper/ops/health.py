@@ -3,9 +3,8 @@
 PHASE1 Logs, health and backups: a health check every 15 min covers data age, disk, clock and backup age; anything
 past its limit → an alert through the notifier (again when cleared); each check pings healthchecks.io (its URL is a
 secret: config.read_secret('healthchecks_ping_url')); if the pings stop, healthchecks.io alerts you. Session runner:
-token expiry alerts 30, 14, 7 and 1 days before (the expiry date is admin-entered state, never the token). DESIGN §8
-alerts: data age per series while its market is open, disk, clock, backup or restore failures, chain-verify failures,
-auth and terminal errors, governor lockouts, an unexpected Claude Code version or policy-file change.
+token expiry alerts 30, 14, 7 and 1 days before (the expiry date is admin-entered state, never the token). Alerts: data
+age per series while its market is open, disk, clock, backup or restore failures, chain-verify failures.
 
 The checks only read: the store (SqliteStoreReader), the backup folder's file names and the disk. Each check returns a
 HealthCheck with a plain-English message; one check that cannot run fails on its own and never hides the others.
@@ -13,8 +12,7 @@ HealthCheck with a plain-English message; one check that cannot run fails on its
 'health:<name>')) and sends it once; a check that passes again clears it and sends the all-clear. The Claude-token
 check moves through bands (30, 14, 7, 1 days, expired), and each new band is sent once. ``relay_state_alerts``
 delivers the alert rows other parts write (a paused source, clock skew seen by a collector, a re-based association
-offset), once when opened and once when cleared.
-(Auth errors, governor lockouts and startup-check mismatches are alerted by the runner when they happen.)
+offset), once when opened and once when cleared; rows the runner already sent (notified_at) are left to it.
 """
 
 from __future__ import annotations
@@ -361,7 +359,7 @@ def run_health(settings: Settings, *, store: Any, clock: Clock, calendar: Any) -
     """Every check, each with value, limit and a plain-English message: tt_bar_age, world_spot_age (market hours
     aware), news_age, disk_free, clock_offset, backup_age, chain_verified, token_expiry_days, writer_alive,
     notify_delivery, stuck_runs (a run 'started' longer than the session timeout + 10 min), agent_egress (the
-    predictor's egress drop-in, live mode only). (A paused source is alerted by the robots guard itself; relay_state_alerts delivers it.)
+    predictor's egress drop-in, live mode only). A paused source is alerted through its alert row (relay_state_alerts).
 
     store: goldpaper.data.db.SqliteStoreReader; calendar: timeutil.MarketCalendar. A check that raises becomes a failing
     check saying so; it never stops the others."""
@@ -451,7 +449,7 @@ def relay_state_alerts(*, store: Any, writer: Any, notifier: Any, clock: Clock,
     covered_keys = set(covered)
     sent = 0
     for key, st in sorted(states.items()):
-        if key.startswith((HEALTH_PREFIX, RELAY_PREFIX)):
+        if key.startswith((HEALTH_PREFIX, RELAY_PREFIX)) or st.get("notified_at"):   # the runner sends its own
             continue
         mine = states.get(RELAY_PREFIX + key) or {}
         now = to_utc_str(clock.now())

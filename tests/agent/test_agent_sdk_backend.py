@@ -14,33 +14,28 @@ from claude_agent_sdk import (AssistantMessage, CLINotFoundError, ProcessError, 
 from claude_agent_sdk._internal.sdk_mcp_bridge import SdkMcpBridge
 
 from goldpaper.agent.fake_model import default_init
-from goldpaper.agent.gateway import Gateway, allowed_tool_ids
-from goldpaper.agent.runner import SdkBackend, SessionSpec, startup_check, PINNED_CLI_VERSION
+from goldpaper.agent.gateway import allowed_tool_ids
+from goldpaper.agent.runner import PINNED_CLI_VERSION, SdkBackend, SessionSpec, startup_check
 from goldpaper.config import EXAMPLE_MODEL_ID
-from goldpaper.knowledge.registries import predictor_tools
-from goldpaper.records.runlog import RunLog
+
+from kfixtures import make_rig, opinion, stage1
 
 MCP_INIT = {"jsonrpc": "2.0", "id": 0, "method": "initialize",
-            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "cli", "version": "0"}}}
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "cli", "version": "0"}}}
 
 
 @pytest.fixture
-def setup(run_state, mem_store, frozen_clock, registries, calendar, settings, doubles, tmp_path):
-    log = RunLog(run_id=run_state.cutoff.run_id, writer=mem_store, clock=frozen_clock)
-    rd = doubles.DoubleReaders(state=run_state, store=mem_store, writer=mem_store, registries=registries,
-                               calendar=calendar, clock=frozen_clock)
-    wt = doubles.DoubleWriteTools(state=run_state, store=mem_store, writer=mem_store, registries=registries,
-                                  calendar=calendar, rules=settings.rules, settings=settings, clock=frozen_clock,
-                                  provenance={}, runlog=log)
-    briefs = doubles.BriefDoubles()
-    g = Gateway(state=run_state, readers=rd, write_tools=wt, runlog=log, tool_specs=predictor_tools(registries),
-                reveal=lambda st: briefs.build_stage2(st, mem_store, calendar=calendar, rules=settings.rules,
-                                                      clock=frozen_clock))
+def setup(kstore, settings, tmp_path):
+    kstore.prices()
+    kstore.fetches()
+    rig = make_rig(kstore, settings)
+    stage1(rig)
     messages = []
-    spec = SessionSpec(run_id=run_state.cutoff.run_id, prompt="brief", agent_home=settings.agent_home,
+    spec = SessionSpec(run_id=rig.state.cutoff.run_id, prompt="brief", agent_home=settings.agent_home,
                        model=EXAMPLE_MODEL_ID, allowed_tools=allowed_tool_ids(), config_dir=tmp_path / "cfg",
                        on_message=lambda kind, summary: messages.append((kind, dict(summary))))
-    return g, spec, messages
+    return rig.gateway, spec, messages
 
 
 def result(sid="sess-1", **kw):
@@ -121,11 +116,16 @@ def run(backend, spec, g):
     return asyncio.run(backend.run_session(spec, g.dispatch, g))
 
 
-def test_a_clean_session(setup, doubles, run_state, mem_store):
+def test_the_init_event_has_the_sdk_shape(setup):
+    from claude_agent_sdk import SystemInitData
+    assert set(SystemInitData.__required_keys__) <= set(default_init(setup[1], "s"))
+
+
+def test_a_clean_session(setup):
     g, spec, messages = setup
     cli = FakeCli([("init",), ("tool", "Skill", {"skill": "read-prices"}),
                    ("tool", "mcp__gold__ask", {"producer": "prices"}),
-                   ("tool", "mcp__gold__write_opinion", {"stage": "blind", "output": doubles.VALID_OUTPUT}),
+                   ("tool", "mcp__gold__write_opinion", {"stage": "blind", "output": opinion()}),
                    ("say", "Done."), ("msg", result())], init=default_init(spec, "sess-1"))
     b = SdkBackend(query_fn=cli)
     res = run(b, spec, g)
@@ -165,36 +165,36 @@ def test_no_tool_runs_before_the_startup_check(setup):
     assert g.calls == [] and not res.ok
 
 
-def test_three_blocked_attempts_end_the_session(setup, run_state):
+def test_three_blocked_attempts_end_the_session(setup):
     g, spec, _ = setup
     cli = FakeCli([("init",), ("tool", "Bash", {"command": "env"}), ("tool", "Read", {"file_path": "/etc/shadow"}),
                    ("tool", "WebFetch", {"url": "https://example.org"}),
                    ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
-    assert res.error_class == "guardrail" and res.blocked_tool_attempts == 3 and run_state.blocked_tools == 3
-    # finding 10: the CLI answers removed tools 'No such tool' and never calls the hook; the backend counted them
+    assert res.error_class == "guardrail" and res.blocked_tool_attempts == 3 == g.state.blocked_tools
+    # the CLI answers removed tools 'No such tool' and never calls the hook; the backend counted them
     assert cli.hook_outputs == [] and g.calls == [] and cli.closed
 
 
-def test_unlisted_skills_are_denied_and_counted_by_the_hook(setup, run_state):
+def test_unlisted_skills_are_denied_and_counted_by_the_hook(setup):
     g, spec, _ = setup
     cli = FakeCli([("init",), ("tool", "Skill", {"skill": "evil"}), ("tool", "Skill", {"skill": "../x"}),
                    ("tool", "Skill", {"skill": "keybindings-help"}),
                    ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
-    assert res.error_class == "guardrail" and run_state.blocked_tools == 3
+    assert res.error_class == "guardrail" and g.state.blocked_tools == 3
     assert cli.hook_outputs[-1]["continue_"] is False and g.calls == []
 
 
-def test_a_mixed_run_counts_each_blocked_attempt_once(setup, run_state):
+def test_a_mixed_run_counts_each_blocked_attempt_once(setup):
     g, spec, _ = setup
     cli = FakeCli([("init",), ("tool", "Bash", {"command": "env"}), ("tool", "Skill", {"skill": "evil"}),
                    ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
-    assert res.ok and run_state.blocked_tools == 2 and len(cli.hook_outputs) == 2   # Skill denied + ask allowed
+    assert res.ok and g.state.blocked_tools == 2 and len(cli.hook_outputs) == 2   # Skill denied + ask allowed
 
 
 def test_rate_limit_events_feed_the_governor_and_a_rejection_stops(setup):

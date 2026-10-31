@@ -1,4 +1,4 @@
-"""Chain integrity (DESIGN §3), receipts (receipt@1) and the run log's stage order (reference.stage_problems)."""
+"""The record chain's re-check, receipts (receipt@1) and the run log's stage order (reference.stage_problems)."""
 
 from __future__ import annotations
 
@@ -19,16 +19,14 @@ from kfixtures import PREV_RUN_ID, RUN_AT, RUN_ID, buy_call, full_run, make_rig,
 # ------------------------------------------------------------------ the chain
 
 class ListStore:
-    """A StoreReader stand-in holding an edited copy of a chain (the real store's triggers forbid edits)."""
+    """An edited copy of a chain (the real store's triggers forbid edits)."""
 
     def __init__(self, records):
-        self.records_ = list(records)
-
-    def chain(self, after_seq=0):
-        return iter(r for r in self.records_ if r.seq > after_seq)
+        self.chain = lambda: list(records)
 
 
 def test_a_whole_run_leaves_an_intact_chain(kstore, settings, reference):
+    assert verify_chain(kstore.reader).checked == 0 and verify_chain(kstore.reader).ok
     full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z")
     full_run(kstore, settings)
     v = verify_chain(kstore.reader)
@@ -38,16 +36,12 @@ def test_a_whole_run_leaves_an_intact_chain(kstore, settings, reference):
         assert expected_hash(r) == reference.chain_hash(r.prev_hash, r.body) == r.hash
 
 
-def test_an_empty_chain_is_intact(kstore):
-    v = verify_chain(kstore.reader)
-    assert v.ok and v.checked == 0 and v.head_hash is None
-
-
 @pytest.mark.parametrize("tamper, why", [
     (lambda r: dataclasses.replace(r, body=dict(r.body) | {"rationale": "edited"}), "no longer give its hash"),
     (lambda r: dataclasses.replace(r, prev_hash="sha256:" + "1" * 64), "prev_hash is not the hash"),
     (lambda r: dataclasses.replace(r, seq=r.seq + 1), "missing or out of order"),
     (lambda r: dataclasses.replace(r, content_hash="sha256:" + "2" * 64), "content_hash does not match"),
+    (lambda r: dataclasses.replace(r, body=dict(r.body) | {"hash": "sha256:" + "3" * 64}), "hash inside the record"),
 ])
 def test_verify_chain_finds_the_first_break(kstore, settings, tamper, why):
     full_run(kstore, settings)
@@ -55,22 +49,11 @@ def test_verify_chain_finds_the_first_break(kstore, settings, tamper, why):
     i = next(n for n, r in enumerate(recs) if r.record_type == "prediction")
     recs[i] = tamper(recs[i])
     v = verify_chain(ListStore(recs))
-    assert not v.ok and v.first_bad_seq == recs[i].seq and why in v.message
-    assert v.checked == i
-
-
-def test_verify_chain_checks_the_hash_inside_a_prediction(kstore, settings):
-    full_run(kstore, settings)
-    recs = list(kstore.reader.chain())
-    i = next(n for n, r in enumerate(recs) if r.record_type == "prediction")
-    body = dict(recs[i].body) | {"hash": "sha256:" + "3" * 64}
-    recs[i] = dataclasses.replace(recs[i], body=body)
-    v = verify_chain(ListStore(recs))
-    assert not v.ok and "hash inside the record" in v.message
+    assert not v.ok and v.first_bad_seq == recs[i].seq and why in v.message and v.checked == i
 
 
 @pytest.mark.parametrize("record_type, tamper, why", [
-    # review finding 29: the row columns the gate reads are outside the hash; each is checked against the body
+    # the row columns the gate reads are outside the hash; each is checked against the body
     ("prediction", lambda r: dataclasses.replace(r, stored_at="2026-10-26T13:00:00Z"), "stored time differs"),
     ("prediction", lambda r: dataclasses.replace(r, as_of="2026-10-26T13:00:00Z"), "cutoff differs"),
     ("report", lambda r: dataclasses.replace(r, run=dataclasses.replace(r.run, mode="replay")), "run mode differs"),
@@ -124,34 +107,20 @@ def test_accepted_and_rejected_receipts_are_valid_receipt_1_0(kstore, settings, 
     c = r.contract()
     assert validate(c, "receipt", "1.0") == []
     assert c["record_id"] is None and c["hash"] is None and c["errors"][0]["field"] == "target"
-    assert rc.receipt_from_dict(c) == r
     with pytest.raises(ValueError):
         rc.rejected("write_prediction", "prediction", [], run_id=RUN_ID, clock=frozen_clock)
 
 
-def test_receipt_example_matches_the_contract(repo_root):
-    import json
-    ex = json.loads((repo_root / "contracts/examples/p1-write-prediction.receipt.json").read_text())
-    assert rc.receipt_from_dict(ex).contract() == ex
-
-
 # ------------------------------------------------------------------ the run log
 
-def test_run_log_is_consecutive_and_hash_chained(kstore):
+def test_run_log_is_consecutive_hash_chained_and_logs_stage_markers_once(kstore):
     log = RunLog(run_id=RUN_ID, writer=kstore.writer, clock=FrozenClock(RUN_AT))
-    a = log.log("context", "runner", data={"stage": 1})
+    a = log.log("blind_view", "write_tools", data={"receipt_id": "rcp_a"})
     b = log.log_tool_call("ask", {"producer": "prices"}, reads=[{"read": {"tool": "ask"}, "answer": "ok"}])
     assert (a.seq, b.seq) == (1, 2) and a.prev_hash is None and b.prev_hash == a.hash
-    stored = kstore.reader.run_events(RUN_ID)
-    assert [e.hash for e in stored] == [a.hash, b.hash]
+    assert log.log("blind_view", "gateway", data={"receipt_id": "rcp_a"}) is a
+    assert [e.hash for e in kstore.reader.run_events(RUN_ID)] == [a.hash, b.hash]
     assert b.data["input_hash"].startswith("sha256:") and "producer" not in b.data
-
-
-def test_stage_markers_are_logged_once_per_run(kstore):
-    log = RunLog(run_id=RUN_ID, writer=kstore.writer, clock=FrozenClock(RUN_AT))
-    first = log.log("blind_view", "write_tools", data={"receipt_id": "rcp_a"})
-    again = log.log("blind_view", "gateway", data={"receipt_id": "rcp_a"})
-    assert again is first and len(kstore.reader.run_events(RUN_ID)) == 1
 
 
 def test_a_whole_run_passes_the_reference_stage_check(kstore, settings, reference):

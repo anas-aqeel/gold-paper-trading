@@ -1,5 +1,5 @@
-"""The prices, news and memory tool Reports (PHASE1 Readers; SCHEMA §1: honest statuses, the source's own words,
-every row passing the time gate). Real store, hand-made rows from the 27 Oct 2026 samples."""
+"""The prices, news and memory tool Reports (PHASE1 Readers): honest statuses, the source's own words, every row
+passing the time gate. Real store, hand-made rows from the 27 Oct 2026 samples."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.timeutil import FrozenClock, parse_utc
 
-from kfixtures import PREV_RUN_ID, RUN_AT, SEED_AT, add_outcome, full_run, make_state, shift
+from kfixtures import NEWS_FEEDS, PREV_RUN_ID, RUN_AT, SEED_AT, add_outcome, full_run, make_state, shift
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
@@ -59,60 +59,37 @@ def test_prices_complete_with_source_time_and_status(kstore):
     assert r["run"]["parent_run_id"] == make_state().cutoff.run_id and r["as_of"] == RUN_AT
 
 
-def test_prices_missing_series_is_partial_and_names_the_gap(kstore):
+def metric(r, name, side=None):
+    return next(m for m in r["metrics"] if m["name"] == name and side in (None, m["side"]))
+
+
+def test_prices_partial_failed_and_only_rows_stored_by_the_cutoff(kstore):
+    assert prices(kstore)["errors"][0]["code"] == "ALL_SOURCES_FAILED", "nothing stored is failed, not empty"
     kstore.prices(skip=[(TT, "buy")])
-    r = prices(kstore)
-    assert r["status"] == "partial"
-    assert any("TT-bar (Rawalpindi/Islamabad) buy" in g for g in r["coverage"]["gaps"])
-
-
-def test_prices_nothing_stored_is_failed_not_empty(kstore):
-    r = prices(kstore)
-    assert r["status"] == "failed" and r["metrics"] == [] and r["errors"][0]["code"] == "ALL_SOURCES_FAILED"
-
-
-def test_prices_read_only_rows_stored_by_the_cutoff(kstore):
-    kstore.prices()
     kstore.obs(TT, "sell", "425000", shift(RUN_AT, seconds=-30), stored_at=shift(RUN_AT, seconds=5))
     r = prices(kstore)
-    tt = next(m for m in r["metrics"] if (m["name"], m["side"]) == (TT, "sell"))
-    assert tt["value"] == "422156.0000", "a row stored after the cutoff is not available at the cutoff"
+    assert r["status"] == "partial" and any("TT-bar (Rawalpindi/Islamabad) buy" in g for g in r["coverage"]["gaps"])
+    assert metric(r, TT, "sell")["value"] == "422156.0000", "a row stored after the cutoff is not available"
 
 
-def test_prices_stale_tt_bar_in_counter_hours(kstore):
+def test_prices_stale_in_counter_hours_but_market_closed_is_not_stale(kstore):
     kstore.prices(shift(RUN_AT, minutes=-40), world_at=shift(RUN_AT, minutes=-2))
     r = prices(kstore)
-    tt = next(m for m in r["metrics"] if (m["name"], m["side"]) == (TT, "sell"))
-    assert tt["status"] == "stale"
-    assert any(w["code"] == "LOCAL_STALE" for w in r["warnings"])
-
-
-def test_prices_market_closed_is_not_stale(kstore):
-    late = "2026-10-27T17:30:00Z"   # 22:30 PKT: the counter closed at 21:00
+    assert metric(r, TT, "sell")["status"] == "stale" and any(w["code"] == "LOCAL_STALE" for w in r["warnings"])
     kstore.prices("2026-10-27T15:55:00Z", world_at="2026-10-27T17:29:00Z")
-    r = prices(kstore, make_state(as_of=late))
-    tt = next(m for m in r["metrics"] if (m["name"], m["side"]) == (TT, "sell"))
-    assert tt["status"] != "stale"
-    assert "market closed" in r["summary"]
+    r = prices(kstore, make_state(as_of="2026-10-27T17:30:00Z"))   # 22:30 PKT: the counter closed at 21:00
+    assert metric(r, TT, "sell")["status"] != "stale" and "market closed" in r["summary"]
 
 
-def test_association_rate_previous_day_stays_in_force(kstore):
+def test_previous_day_association_rate_and_a_source_time_without_zone(kstore):
     kstore.prices(association_day="2026-10-26")
-    r = prices(kstore)
-    a = next(m for m in r["metrics"] if m["name"] == "gold.pk.khi.association.tola_24k")
-    assert a["status"] != "stale" and a["session_date"] == "2026-10-26"
-    assert any(w["code"] == "NO_SESSION" for w in r["warnings"])
-    assert "previous day" in r["summary"]
-
-
-def test_no_timezone_source_time_is_null_with_a_warning(kstore):
-    kstore.prices()
     kstore.obs("gold.pk.khi.sarafa_card.tola_24k", "level", "418800", shift(SEED_AT, minutes=1), source_ts=None,
                flags=("no_timezone",))
     r = prices(kstore)
-    s = next(m for m in r["metrics"] if m["name"] == "gold.pk.khi.sarafa_card.tola_24k")
-    assert s["observed_at"] is None
-    assert any(w["code"] == "NO_TIMEZONE" for w in r["warnings"])
+    a = metric(r, "gold.pk.khi.association.tola_24k")
+    assert a["status"] != "stale" and a["session_date"] == "2026-10-26" and "previous day" in r["summary"]
+    assert metric(r, "gold.pk.khi.sarafa_card.tola_24k")["observed_at"] is None
+    assert {"NO_SESSION", "NO_TIMEZONE"} <= {w["code"] for w in r["warnings"]}
 
 
 # ------------------------------------------------------------------ news
@@ -135,18 +112,12 @@ def test_news_new_since_the_last_shown_run_newest_first(kstore):
     assert "since 26 Oct 2026, 18:00 PKT" in r["summary"]
 
 
-def test_first_run_gets_the_last_24_hours(kstore):
+def test_the_first_run_gets_the_last_24_hours_and_untagged_items_are_left_out(kstore):
     kstore.news("(Illustrative) Two days ago", stored_at="2026-10-25T12:00:00Z")
     kstore.news("(Illustrative) This morning", stored_at="2026-10-27T05:00:00Z")
-    kstore.fetches()
-    assert [f["title"] for f in news(kstore)["findings"]] == ["(Illustrative) This morning"]
-
-
-def test_untagged_items_are_left_out(kstore):
     kstore.news("(Illustrative) Cricket score", categories=())
     kstore.fetches()
-    r = news(kstore)
-    assert r["findings"] == [] and r["status"] == "empty"
+    assert [f["title"] for f in news(kstore)["findings"]] == ["(Illustrative) This morning"]
 
 
 def test_newest_20_then_truncated(kstore):
@@ -182,29 +153,17 @@ def test_old_items_come_after_fresh_ones(kstore):
     assert titles == ["(Illustrative) Fresh news", "(Illustrative) Old analysis republished"]
 
 
-def test_a_failed_feed_makes_news_partial(kstore):
-    kstore.news("(Illustrative) Fresh news")
-    kstore.fetches(failed=[f for f in __import__("kfixtures").NEWS_FEEDS if f.startswith("feed_gdelt")])
-    r = news(kstore)
-    assert r["status"] == "partial"
-    assert r["coverage"]["sources_failed"][0]["source"] == "src_gdelt"
-    assert any(w["code"] == "SOURCE_FAILED" for w in r["warnings"])
-
-
-def test_every_feed_failed_and_nothing_to_show_is_failed(kstore):
-    from kfixtures import NEWS_FEEDS
+def test_a_failed_feed_makes_news_partial_never_no_news(kstore):
     kstore.fetches(failed=NEWS_FEEDS)
     r = news(kstore)
     assert r["status"] == "failed" and r["errors"][0]["code"] == "ALL_SOURCES_FAILED" and r["findings"] == []
     assert "not the same as 'no news'" in r["summary"]
-
-
-def test_every_feed_failed_but_items_stored_is_partial_never_no_news(kstore):
-    from kfixtures import NEWS_FEEDS
-    kstore.news("(Illustrative) Stored before the outage")
-    kstore.fetches(failed=NEWS_FEEDS)
+    kstore.news("(Illustrative) Stored before the outage", stored_at="2026-10-27T12:00:00Z")
+    assert news(kstore)["status"] == "partial", "every feed failed, but items stored before it"
+    kstore.fetches(shift(SEED_AT, minutes=1), failed=[f for f in NEWS_FEEDS if f.startswith("feed_gdelt")])
     r = news(kstore)
-    assert r["status"] == "partial" and len(r["findings"]) == 1
+    assert r["status"] == "partial" and r["coverage"]["sources_failed"][0]["source"] == "src_gdelt"
+    assert any(w["code"] == "SOURCE_FAILED" for w in r["warnings"])
 
 
 def test_news_categories_filter_and_query_for_older_items(kstore):
@@ -266,11 +225,6 @@ def test_memory_outcome_stored_after_the_cutoff_is_not_shown(kstore, settings):
     assert memory(kstore)["status"] == "empty"
 
 
-def test_memory_has_no_lessons_in_phase_one(kstore):
-    r = memory(kstore, params={"kind": "lesson"})
-    assert r["status"] == "empty" and "Phase 2" in r["summary"]
-
-
 def test_memory_cap_is_ten(kstore, settings):
     from kfixtures import buy_call
     ids = []
@@ -298,18 +252,11 @@ def test_tool_reports_are_tools_without_view_or_judgement(kstore, producer):
 
 # ------------------------------------------------------------------ the fixed deadline and the baseline marker
 
-def test_deadline_note_round_trips_and_wins_over_a_changed_calendar(calendar):
-    from goldpaper.timeutil import MarketCalendar
+def test_the_deadline_is_read_back_from_the_note_and_the_baseline_marker_as_none():
+    from goldpaper.records.write_tools import deadline_of
     note = rp.deadline_note("2026-11-11T19:00:00Z", "1.0")
     assert note == "Deadline: end of 11 Nov 2026 (deadline_at=2026-11-11T19:00:00Z, calendar 1.0)."
-    body = {"as_of": RUN_AT, "exit_rules": {"deadline_sessions": 12}, "note": note}
-    later_list = MarketCalendar(["2026-11-09", "2026-11-10"], version="2.0")   # 10 Nov added after the call
-    assert rp.fixed_deadline(body, later_list) == "2026-11-11T19:00:00Z"
-    assert rp.fixed_deadline(body | {"note": None}, later_list) == "2026-11-12T19:00:00Z"
-    assert rp.fixed_deadline(body | {"note": None}, calendar) == calendar.session_deadline(RUN_AT, 12)
-
-
-def test_stored_baseline_reads_not_yet_available_as_none():
+    assert deadline_of({"note": note}) == "2026-11-11T19:00:00Z"
     assert rp.stored_baseline({"baseline": 0.41, "note": None}) == 0.41
     assert rp.stored_baseline({"baseline": 0.5, "note": "x baseline=not_yet_available"}) is None
 

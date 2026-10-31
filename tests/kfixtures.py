@@ -1,12 +1,9 @@
-"""Shared fixtures for the knowledge and records tests: the real store and a run rig. Owner: builder 'knowledge'.
+"""The real-store test rig for the knowledge, records and agent tests. Owner: 'knowledge'.
 
-The store is the real one: goldpaper.data's LocalWriter over a temporary SQLite file and a SqliteStoreReader on the
-same connection, so these tests exercise the same writer rules (stored_at, the chain, links, contract validation,
-append-only triggers) the runner uses. Rows are hand-made from the 27 Oct 2026 sample values (your live_gold_rate
-v3 output and the association rate of that day); invented news says "(Illustrative)" and links to example.org.
-
-Time: the daily run is at 18:00 PKT on Tuesday 27 Oct 2026 (RUN_AT, the counter and the world market are open). The
-writer has its own frozen clock (`kstore.at(...)`), so each row's stored_at is set exactly.
+LocalWriter over a temporary SQLite file and a SqliteStoreReader on the same connection: the same writer rules
+(stored_at, the chain, links, contract validation, append-only triggers) the runner uses. Rows are hand-made from the
+27 Oct 2026 sample values; invented news says "(Illustrative)". The run is at 18:00 PKT on Tue 27 Oct 2026 (RUN_AT);
+the writer has its own frozen clock (`kstore.at(...)`), so each row's stored_at is set exactly.
 """
 
 from __future__ import annotations
@@ -17,13 +14,16 @@ from typing import Any, Sequence
 
 import pytest
 
+from goldpaper.agent.gateway import Gateway
 from goldpaper.config import EXAMPLE_MODEL_ID, RULES, Settings
 from goldpaper.contracts import Registries, bytes_hash
 from goldpaper.data.db import SqliteStoreReader, connect_rw
 from goldpaper.data.dedupe import fingerprint
 from goldpaper.data.writer import LocalWriter, stage_article_text
 from goldpaper.ids import new_id
+from goldpaper.knowledge.context import build_stage1, build_stage2
 from goldpaper.knowledge.readers import Readers
+from goldpaper.knowledge.registries import predictor_tools
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.snapshot import provenance
 from goldpaper.records.write_tools import WriteTools
@@ -191,13 +191,14 @@ def kstate() -> RunState:
 
 @dataclass
 class Rig:
-    """One run's knowledge layer: state, readers, write tools and run log over the same store."""
+    """One run's readers, write tools, run log and gateway over the same store."""
     state: RunState
     store: KStore
     readers: Readers
     tools: WriteTools
     runlog: RunLog
     clock: FrozenClock
+    gateway: Gateway
 
 
 def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = None, clock: FrozenClock | None = None,
@@ -213,13 +214,16 @@ def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = Non
     tools = WriteTools(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries,
                        calendar=kstore.calendar, rules=RULES, settings=settings, clock=clk, provenance=prov,
                        runlog=runlog)
-    return Rig(state=st, store=kstore, readers=readers, tools=tools, runlog=runlog, clock=clk)
+    gateway = Gateway(state=st, readers=readers, write_tools=tools, runlog=runlog,
+                      tool_specs=predictor_tools(kstore.registries),
+                      reveal=lambda s: build_stage2(s, kstore.reader, calendar=kstore.calendar, rules=RULES, clock=clk))
+    return Rig(state=st, store=kstore, readers=readers, tools=tools, runlog=runlog, clock=clk, gateway=gateway)
 
 
 def opinion(*, direction: str = "up", probs: tuple[float, float, float] = (0.45, 0.35, 0.2), low: str = "418000",
             high: str = "432000", p_event: float = 0.48, findings: list | None = None, status: str = "complete",
             gaps: list | None = None, drivers: list | None = None) -> dict:
-    """A schema-valid write_opinion output (contracts/report/1.1/llm-output.schema.json)."""
+    """A schema-valid write_opinion output (the llm-output schema)."""
     fs = findings if findings is not None else [{
         "ref": "f1", "type": "analysis", "category": "gold.world", "also_categories": [],
         "title": "(Illustrative) World up; local rates only partly followed",
@@ -248,18 +252,16 @@ def buy_call(target: str = "430000", stop: str = "415000", **kw: Any) -> dict:
 
 # ------------------------------------------------------------------ whole runs, for tests that need past calls
 
-GOAL = "<!-- admin note: not for the model -->\nGoal: one well-reasoned paper call a day (test goal)."
+GOAL = "Goal: one well-reasoned paper call a day (test goal)."
 
 
 def stage1(rig: Rig, *, article_text: Any = None):
-    from goldpaper.knowledge.context import build_stage1
     s = rig.store
     return build_stage1(rig.state, s.reader, registries=s.registries, calendar=s.calendar, rules=RULES,
                         clock=rig.clock, goal_text=GOAL, article_text=article_text)
 
 
 def stage2(rig: Rig):
-    from goldpaper.knowledge.context import build_stage2
     s = rig.store
     return build_stage2(rig.state, s.reader, calendar=s.calendar, rules=RULES, clock=rig.clock)
 

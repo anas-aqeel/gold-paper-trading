@@ -1,6 +1,6 @@
 """The budget governor: 2 sessions a day, the weekly-use skip (Q9, 80%), usage limits (wait for the reset before 21:00
-PKT, else skip the day), paid extra usage counted as refused, and stop-all on login, billing or unknown errors —
-all stored as state rows so it survives restarts (PHASE1 Session runner and budget governor; ARCHITECTURE X2)."""
+PKT, else skip the day), paid extra usage counted as refused, and stop-all on login, billing or unknown errors, all
+stored as state rows so it survives restarts (PHASE1 Session runner and budget governor)."""
 
 from __future__ import annotations
 
@@ -10,10 +10,22 @@ from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.timeutil import parse_utc
 from goldpaper.types import SessionResult
 
+from kfixtures import RUN_AT
+
 
 @pytest.fixture
-def gov(mem_store, frozen_clock, settings):
-    return BudgetGovernor(store=mem_store, writer=mem_store, rules=settings.rules, clock=frozen_clock)
+def frozen_clock(kstore):
+    return kstore.at(RUN_AT).clock
+
+
+@pytest.fixture
+def mem_store(kstore):
+    return kstore.reader
+
+
+@pytest.fixture
+def gov(kstore, frozen_clock, settings):
+    return BudgetGovernor(store=kstore.reader, writer=kstore.writer, rules=settings.rules, clock=frozen_clock)
 
 
 def unix(utc: str) -> int:
@@ -41,10 +53,10 @@ def test_two_sessions_a_day_then_refused_and_a_new_day_resets(gov, frozen_clock)
     assert gov.allow("daily").allowed and gov.sessions_today() == 0
 
 
-def test_survives_a_restart(gov, mem_store, frozen_clock, settings):
+def test_survives_a_restart(gov, kstore, mem_store, frozen_clock, settings):
     gov.record_start("run_A")
     gov.record_start("run_B")
-    again = BudgetGovernor(store=mem_store, writer=mem_store, rules=settings.rules, clock=frozen_clock)
+    again = BudgetGovernor(store=mem_store, writer=kstore.writer, rules=settings.rules, clock=frozen_clock)
     assert not again.allow().allowed
     assert mem_store.state("budget", "sessions")["run_ids"] == ["run_A", "run_B"]
 
@@ -79,14 +91,12 @@ def test_usage_limit_after_2100_skips_the_day(gov, frozen_clock):
     assert gov.allow().allowed                        # next day the limit has reset
 
 
-def test_paid_extra_usage_counts_as_refused(gov, mem_store):
-    gov.record_rate_limit(info("allowed", "overage", resets="2026-10-27T15:00:00Z"))
-    assert mem_store.state("budget", "limit")["reason"].startswith("extra (paid) usage")
-    assert not gov.allow().allowed
-    gov2_store = mem_store
-    gov2_store.state_rows.clear()
-    gov.record_rate_limit(info("rejected", "five_hour", resets="2026-10-27T15:00:00Z", overage_status="allowed"))
-    assert "extra (paid) usage" in mem_store.state("budget", "limit")["reason"]
+@pytest.mark.parametrize("event", [info("allowed", "overage", resets="2026-10-27T15:00:00Z"),
+                                   info("rejected", "five_hour", resets="2026-10-27T15:00:00Z",
+                                        overage_status="allowed")])
+def test_paid_extra_usage_counts_as_refused(gov, mem_store, event):
+    gov.record_rate_limit(event)
+    assert mem_store.state("budget", "limit")["reason"].startswith("extra (paid) usage") and not gov.allow().allowed
 
 
 def test_rate_limit_info_as_a_raw_dict(gov):
