@@ -1,16 +1,15 @@
 """The time gate and the blind lock equal tests/contract/reference.py's rules: the named cases, every function against
-its twin on generated inputs and on the contract examples, and the gate views of real stored rows."""
+its twin on generated inputs and on every record a run stores, and the gate views of real stored rows."""
 
 from __future__ import annotations
 
-import json
 import random
 
 import pytest
 
 from goldpaper.knowledge import gate
 
-from kfixtures import make_rig
+from kfixtures import add_outcome, full_run, make_rig
 
 T = "2027-03-10T05:30:00Z"
 LIVE = {"root_run_id": "run_live", "mode": "live", "as_of": T}
@@ -35,7 +34,7 @@ def test_the_gate():
     assert not gate.readable(g("run_other", "live", "2027-03-09T05:30:00Z", "2027-03-10T05:30:01Z"), LIVE)
     old_report = {"run": {"root_run_id": "run_old", "mode": "live"}, "as_of": "2027-03-09T05:30:00Z",
                   "created_at": "2027-03-10T06:00:00Z"}
-    assert not gate.readable(gate.gate_view("report", old_report), LIVE), "a 1.0 Report counts from created_at"
+    assert not gate.readable(gate.gate_view("report", old_report), LIVE), "no stored_at: counts from created_at"
 
 
 R5 = {"root_run_id": "run_cycle", "mode": "live", "as_of": T}
@@ -66,8 +65,7 @@ def test_the_gate_answers_before_the_lock():
 
 
 def test_twins_equal_the_reference_on_generated_inputs(reference):
-    assert (gate.BLIND_LOCKED_TOOLS, gate.BLIND_LOCKED_RECORD_TYPES, gate.DECISION_RECORD_TYPES) == \
-        (reference.BLIND_LOCKED_TOOLS, reference.BLIND_LOCKED_RECORD_TYPES, reference.DECISION_RECORD_TYPES)
+    assert gate.DECISION_RECORD_TYPES == reference.DECISION_RECORD_TYPES
     rnd = random.Random(20261031)
     times = ["2027-03-09T05:30:00Z", T, "2027-03-10T05:30:01Z", "2027-03-11T05:30:00Z"]
     modes, roots = ["live", "replay", "backfill", "test"], ["run_a", "run_b", None]
@@ -76,30 +74,21 @@ def test_twins_equal_the_reference_on_generated_inputs(reference):
                    rnd.choice([None] + times))
         run = {"root_run_id": rnd.choice(roots[:2]), "mode": rnd.choice(modes), "as_of": rnd.choice(times),
                "blind_receipt_id": rnd.choice([None, "rcp_x"])}
-        read = {"tool": rnd.choice(["ask", "get_report", "get_prediction", "open_items", "last_run", "prices"]),
-                "record_type": rnd.choice([None, "report", "digest", "prediction", "snapshot", "case", "outcome"]),
-                "producer": rnd.choice([None, "predictor", "news", "memory_analyst"]),
-                "status": rnd.choice([None, "open", "resolved"]), "root_run_id": rnd.choice(roots),
-                "reader": rnd.choice(["predictor", "news"])} | ({"gate": record} if rnd.random() < 0.6 else {})
+        read = {"tool": rnd.choice(["ask", "get_report", "get_prediction", "prices"]),
+                "record_type": rnd.choice([None, "report", "digest", "prediction", "snapshot", "outcome"]),
+                "producer": rnd.choice([None, "predictor", "news"]), "status": rnd.choice([None, "open", "resolved"]),
+                "root_run_id": rnd.choice(roots)} | ({"gate": record} if rnd.random() < 0.6 else {})
         assert gate.readable(record, run) == reference.readable(record, run), (record, run)
         assert gate.gateway(read, run) == reference.gateway(read, run), (read, run)
 
 
-def test_gate_view_equals_the_reference_on_every_contract_example(reference, repo_root):
-    checked = 0
-    for p in sorted((repo_root / "contracts" / "examples").glob("*.json")):
-        doc = json.loads(p.read_text())
-        kind = doc.get("contract")
-        bodies = ([(kind, doc)] if kind in ("report", "prediction", "snapshot", "outcome") else
-                  [(i["record_type"], i["body"]) for i in doc["items"] if i["body"]] if kind == "records" else [])
-        for rt, body in bodies:
-            try:
-                expected = reference.gate_view(rt, body)
-            except KeyError:
-                continue
-            assert gate.gate_view(rt, body) == expected, p.name
-            checked += 1
-    assert checked >= 10
+def test_gate_view_equals_the_reference_on_every_stored_record(kstore, settings, reference):
+    rig = full_run(kstore, settings)
+    add_outcome(kstore, rig.state.prediction_id, stored_at="2026-11-12T13:00:00Z")
+    stored = [r for r in kstore.reader.chain() if r.record_type == "report" or "stored_at" in r.body]
+    assert {r.record_type for r in stored} >= {"report", "prediction", "snapshot", "outcome"}
+    for r in stored:
+        assert gate.gate_view(r.record_type, r.body) == reference.gate_view(r.record_type, r.body), r.record_type
 
 
 def test_answers_logged_as_the_gateway_gives_them_pass_the_stage_check(reference):

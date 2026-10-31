@@ -146,7 +146,7 @@ def cmd_collect(args: argparse.Namespace, settings: Settings) -> int:
         steps = _collectors(args.what, settings)
         if not steps:
             say(f"Unknown source or tool {args.what!r}." if steps is None else
-                f"Source {args.what!r} is not active in contracts/registry/sources.json; nothing fetched.")
+                f"Source {args.what!r} is not active in contracts/sources.json; nothing fetched.")
             return NOT_BUILT if steps is None else SKIPPED
         clock, store, writer = _clock(), _store(settings), _writer(settings)
         ctx, crashed = _collect_context(settings, clock, store, writer), 0

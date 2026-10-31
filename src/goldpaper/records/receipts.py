@@ -21,7 +21,7 @@ def accepted(action: str, stored: StoredRecord, *, run_id: RecordId, clock: Cloc
     r = Receipt(receipt_id=new_id("rcp", now), action=action, record_type=stored.record_type,
                 record_id=stored.record_id, status="accepted", hash=stored.hash, prev_hash=stored.prev_hash,
                 created_at=to_utc_str(now), run_id=run_id, errors=(), warnings=tuple(warnings))
-    assert_valid(r.contract(), "receipt", "1.0")
+    assert_valid(r.contract(), "receipt")
     return r
 
 
@@ -31,7 +31,7 @@ def rejected(action: str, record_type: str, errors: Sequence[Problem], *, run_id
     r = Receipt(receipt_id=new_id("rcp", now), action=action, record_type=record_type, record_id=None,
                 status="rejected", hash=None, prev_hash=None, created_at=to_utc_str(now), run_id=run_id,
                 errors=tuple(errors), warnings=())
-    assert_valid(r.contract(), "receipt", "1.0")
+    assert_valid(r.contract(), "receipt")
     return r
 
 

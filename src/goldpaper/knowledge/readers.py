@@ -245,7 +245,7 @@ class Readers:
                    "run": {"run_id": c.run_id, "root_run_id": c.root_run_id, "mode": c.mode, "as_of": c.as_of},
                    "as_of": c.as_of, "created_at": to_utc_str(self.clock.now()),
                    "blind_receipt_id": self.state.blind_receipt_id, "items": items, "problems": []}
-        if errors := validate(records, "records", "1.0"):
+        if errors := validate(records, "records"):
             raise ContractError(f"get_prediction built an invalid records@1: {errors[:3]}")
         ids = [i["record_id"] for i in items]
         self.state.read_ids.extend(ids)

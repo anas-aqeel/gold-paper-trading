@@ -98,14 +98,14 @@ def test_accepted_and_rejected_receipts_are_valid_receipt_1_0(kstore, settings, 
     rig = full_run(kstore, settings)
     stored = kstore.reader.record(rig.state.prediction_id)
     a = rc.accepted("write_prediction", stored, run_id=RUN_ID, clock=frozen_clock)
-    assert validate(a.contract(), "receipt", "1.0") == []
+    assert validate(a.contract(), "receipt") == []
     assert (a.hash, a.prev_hash, a.record_id) == (stored.hash, stored.prev_hash, stored.record_id)
     assert a.hash == chain_hash(a.prev_hash, stored.body)
     r = rc.rejected("write_prediction", "prediction",
                     [Problem(code="LLM_OUTPUT_INVALID", message="target is missing.", field="target", level="error")],
                     run_id=RUN_ID, clock=frozen_clock)
     c = r.contract()
-    assert validate(c, "receipt", "1.0") == []
+    assert validate(c, "receipt") == []
     assert c["record_id"] is None and c["hash"] is None and c["errors"][0]["field"] == "target"
 
 

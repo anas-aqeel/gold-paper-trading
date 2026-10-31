@@ -5,7 +5,7 @@
 - items published ≥ 48 h before we first saw them are "old";
 - one story at several outlets (≥ 80% shared title words, within 48 h, no conflicting move or amount) is grouped at
   read time under its earliest item, "also reported by N";
-- the keyword lists in keywords.json tag each item; untagged items are stored but left out of the brief.
+- the keyword lists in categories.json tag each item; untagged items are stored but left out of the brief.
 """
 
 from __future__ import annotations
@@ -102,8 +102,8 @@ def _keyword_patterns(items_key: tuple) -> list[tuple[str, re.Pattern]]:
 
 
 def tag(title: str, text: str | None, registries: Registries) -> tuple[str, ...]:
-    """Categories from keywords.json: case-insensitive whole-word (or phrase) matches on title and text, active lists
-    only, most specific category first, no duplicates."""
+    """Categories from the keyword lists in categories.json: case-insensitive whole-word (or phrase) matches on title
+    and text, active lists only, most specific category first, no duplicates."""
     hay = f"{normalise_text(title)} \n {normalise_text(text)}".lower()
     key = tuple((k["category"], tuple(k["any"])) for k in registries.keywords if k.get("status") == "active")
     hits = list(dict.fromkeys(c for c, rx in _keyword_patterns(key) if rx.search(hay)))

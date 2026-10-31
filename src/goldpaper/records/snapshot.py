@@ -66,6 +66,6 @@ def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: Recor
         "blind_view_ref": state.blind_report_id, "market_values": [to_dict(m) for m in market_values],
         "provenance": {k: provenance[k] for k in PROVENANCE_KEYS} | {"file_hashes": named_file_hashes(files)},
     }
-    assert_valid(body, "snapshot", "1.0")
+    assert_valid(body, "snapshot")
     return PendingRecord(record_type="snapshot", record_id=snapshot_id, body=body, run=c.ref(), as_of=c.as_of,
                          links={"decision_hash": (0, "hash")})

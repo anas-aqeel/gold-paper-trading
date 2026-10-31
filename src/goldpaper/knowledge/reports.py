@@ -177,11 +177,10 @@ def _shell(card: Mapping[str, Any], request: Mapping[str, Any], state: RunState,
     now, c = to_utc_str(clock.now()), state.cutoff
     keys = ("request_id", "requested_by", "asset", "question", "categories", "since", "as_of", "depth",
             "horizon_days", "max_findings", "params")
-    hist = card.get("history") or []
     return {
         "contract": "report", "schema_version": "1.1", "report_id": new_id("rpt", clock.now()), "asset": ASSET,
         "producer": {"name": card["name"], "kind": card["kind"], "version": card["version"],
-                     "implementation": hist[-1]["implementation"] if hist else card["name"], "model": None,
+                     "implementation": card["implementation"], "model": None,
                      "prompt_ref": None, "code_ref": None},
         "request": {k: request.get(k, [] if k == "categories" else {} if k == "params" else None) for k in keys},
         "run": {"run_id": new_id("run", clock.now()), "parent_run_id": c.run_id, "root_run_id": c.root_run_id,
@@ -196,7 +195,7 @@ def _shell(card: Mapping[str, Any], request: Mapping[str, Any], state: RunState,
 
 
 def _pending(report: dict) -> PendingRecord:
-    assert_valid(report, "report", "1.1")
+    assert_valid(report, "report")
     r = report["run"]
     return PendingRecord(record_type="report", record_id=report["report_id"], body=report,
                          run=RunRef(run_id=r["run_id"], root_run_id=r["root_run_id"], mode=r["mode"]),

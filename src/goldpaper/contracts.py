@@ -1,11 +1,11 @@
-"""Contracts: registries, schema validation, canonical bytes and hashes, decimal formats. Implemented by the scaffolder.
+"""Contracts: schemas, registries, canonical bytes and hashes, decimals. Implemented by the scaffolder.
 
-Every rule here matches tests/contract/reference.py exactly and is tested against it (tests/test_scaffold.py):
-``canonical_bytes``, ``content_hash``, ``chain_hash``, ``lenient`` and ``render_llm_schema`` must give the same
-bytes as the reference for the same input. Production code imports these, never the reference.
+Every rule here matches tests/contract/reference.py exactly and is tested against it (tests/contract/test_contracts.py):
+``canonical_bytes``, ``content_hash``, ``chain_hash``, ``lenient``, ``Registries.values_for`` and ``render_llm_schema``
+give the same answer as the reference for the same input. Production code imports these, never the reference.
 
-Schemas are the JSON files under contracts/<name>/<major.minor>/. A record says which one it follows with
-``contract`` and ``schema_version``. Producers are strict (``validate``).
+A schema is contracts/<name>.schema.json. A record names its schema with ``contract``; its ``schema_version`` is the
+file's const. Producers are strict (``validate``); readers are lenient (``lenient``).
 """
 
 from __future__ import annotations
@@ -25,8 +25,7 @@ from goldpaper.config import REPO_ROOT
 from goldpaper.types import Problem, RegistryStamp
 
 CONTRACTS_DIR = REPO_ROOT / "contracts"
-REGISTRY_FILES = ("categories", "vocabularies", "metrics", "producers", "resolution_rules", "problems", "sources",
-                  "forecasters", "extensions", "calendar", "feeds", "keywords")
+REGISTRY_FILES = ("calendar", "categories", "feeds", "metrics", "problems", "producers", "sources", "vocabularies")
 
 
 class ContractError(ValueError):
@@ -84,44 +83,33 @@ def q4(x: Any) -> str:
 
 # ------------------------------------------------------------------ schemas
 
-def schema_key(contract: str, version: str, part: str | None = None) -> str:
-    return f"{contract}/{version}/{(part or contract)}.schema.json"
-
-
 @lru_cache(maxsize=None)
-def load_schema(contract: str, version: str, part: str | None = None, contracts_dir: Path = CONTRACTS_DIR) -> dict:
-    """The JSON schema contracts/<contract>/<version>/<part or contract>.schema.json. part: e.g. 'llm-output' or
-    'tool-input'. Raises ContractError for an unknown contract or version."""
-    p = Path(contracts_dir) / schema_key(contract, version, part)
-    if not p.is_file():
-        raise ContractError(f"no schema {p.relative_to(contracts_dir) if p.is_relative_to(contracts_dir) else p}")
+def load_schema(name: str) -> dict:
+    """contracts/<name>.schema.json, e.g. 'report', 'report.llm-output' or 'ask'. ContractError for an unknown name."""
+    p = CONTRACTS_DIR / f"{name}.schema.json"
+    if not re.fullmatch(r"[a-z]+(\.[a-z-]+)?", name) or not p.is_file():
+        raise ContractError(f"no schema {name!r} in contracts/")
     return json.loads(p.read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=None)
-def _validator(contract: str, version: str, part: str | None, contracts_dir: Path) -> Draft7Validator:
-    schema = load_schema(contract, version, part, contracts_dir)
+def _validator(name: str) -> Draft7Validator:
+    schema = load_schema(name)
     Draft7Validator.check_schema(schema)
     return Draft7Validator(schema)
 
 
-def validate(doc: Mapping[str, Any], contract: str | None = None, version: str | None = None, *,
-             part: str | None = None, contracts_dir: Path = CONTRACTS_DIR) -> list[str]:
-    """Strict validation (producers). contract and version default to the record's own `contract` and
-    `schema_version`. Returns error strings ('path: message'), empty when valid."""
-    contract = contract or doc.get("contract")
-    version = version or doc.get("schema_version")
-    if not contract or not version:
-        return ["record has no contract or schema_version"]
-    v = _validator(contract, version, part, Path(contracts_dir))
+def validate(doc: Mapping[str, Any], contract: str | None = None) -> list[str]:
+    """Strict validation (producers) against `contract`, default the record's own. Returns error strings
+    ('path: message'), empty when valid."""
+    if not (contract := contract or doc.get("contract")):
+        return ["record has no contract"]
     return [f"{'/'.join(map(str, e.path)) or '<root>'}: {e.message[:300]}"
-            for e in sorted(v.iter_errors(doc), key=lambda e: list(map(str, e.path)))]
+            for e in sorted(_validator(contract).iter_errors(doc), key=lambda e: list(map(str, e.path)))]
 
 
-def assert_valid(doc: Mapping[str, Any], contract: str | None = None, version: str | None = None, *,
-                 part: str | None = None, contracts_dir: Path = CONTRACTS_DIR) -> None:
-    errors = validate(doc, contract, version, part=part, contracts_dir=contracts_dir)
-    if errors:
+def assert_valid(doc: Mapping[str, Any], contract: str | None = None) -> None:
+    if errors := validate(doc, contract):
         raise ContractError("; ".join(errors[:5]))
 
 
@@ -158,28 +146,27 @@ def _load(path: Path) -> Any:
 
 
 class Registries:
-    """The fixed lists in contracts/registry (read-only on the VPS). Same accessors as reference.Registries, plus the
-    Phase 1 lists: calendar (holidays, counter hours), feeds (the exact endpoints collectors may fetch) and keywords
-    (news tagging). ``stamp()`` is the version record every stored record carries."""
+    """The registry files in contracts/ (read-only on the VPS). Same accessors as reference.Registries, plus the
+    lookups the collectors and readers use. Keyword lists live on their categories. ``stamp()`` is the version record
+    every stored record carries."""
 
     def __init__(self, root: Path | None = None):
-        self.root = Path(root) if root else CONTRACTS_DIR / "registry"
+        self.root = Path(root) if root else CONTRACTS_DIR
         self.raw = {name: _load(self.root / f"{name}.json") for name in REGISTRY_FILES}
-        self.categories = self.raw["categories"]["items"]
-        self.vocab = self.raw["vocabularies"]
-        self.metrics = self.raw["metrics"]["items"]
-        self.producers = self.raw["producers"]
-        self.rules = self.raw["resolution_rules"]["items"]
-        self.problems = self.raw["problems"]
-        self.sources = self.raw["sources"]["items"]
-        self.forecasters = self.raw["forecasters"]["items"]
-        self.extensions = self.raw["extensions"]["items"]
         self.calendar = self.raw["calendar"]
+        self.categories = self.raw["categories"]["items"]
+        self.keywords = [{"category": c["code"], "any": c["keywords"], "status": c["status"]}
+                         for c in self.categories if "keywords" in c]
         self.feeds = self.raw["feeds"]["items"]
-        self.keywords = self.raw["keywords"]["items"]
+        self.metrics = self.raw["metrics"]["items"]
+        self.problems = self.raw["problems"]
+        self.producers = self.raw["producers"]
+        self.sources = self.raw["sources"]["items"]
+        self.vocab = self.raw["vocabularies"]
+        self.rules = self.vocab["resolution_rules"]
 
     # --- reference.Registries parity
-    def active(self, items: Iterable[Mapping[str, Any]], key: str = "value") -> list:
+    def active(self, items: Iterable[Mapping[str, Any]], key: str) -> list:
         return [i[key] for i in items if i.get("status") == "active"]
 
     def card(self, name: str) -> dict | None:
@@ -189,35 +176,28 @@ class Registries:
         return next((a for a in self.vocab["assets"] if a["value"] == code), None)
 
     def values_for(self, binding: str, card: Mapping[str, Any]) -> list:
-        """The active values a '$comment: enum-from-registry:<binding>' node renders to (reference.values_for)."""
+        """The values a '$comment: enum-from-registry:<binding>' node renders to (reference.values_for)."""
         if binding == "categories":
             codes = self.active(self.categories, "code")
-            scope = card.get("categories") or []
-            if scope:
-                codes = [c for c in codes if any(c == s or c.startswith(s + ".") for s in scope)] + ["other"]
+            if scope := card.get("categories"):
+                return [c for c in codes if any(c == s or c.startswith(s + ".") for s in scope)] + ["other"]
             return codes
         if binding == "finding_types":
-            types = self.active(self.vocab["finding_types"])
-            if card["name"] != "memory":
-                types = [t for t in types if t not in ("lesson", "record")]
-            if card["name"] != "memory_analyst":
-                types = [t for t in types if t != "pattern"]
-            return types
+            return [t for t in self.vocab[binding] if t != "record" or card["name"] == "memory"]
         if binding == "metrics":
             return self.active(self.metrics, "name")
         if binding == "resolution_rules.event":
             return [r["code"] for r in self.rules if r["status"] == "active" and r["kind"] == "event"]
-        if binding in ("impact_channels", "evidence_kinds", "forecaster_kinds", "scenario_tags", "units",
-                       "opinion_stage", "view_status", "pass", "change_size", "case_status"):
-            return self.active(self.vocab[binding])
+        if binding in ("impact_channels", "evidence_kinds", "forecaster_kinds", "scenario_tags", "units"):
+            return list(self.vocab[binding])
         raise KeyError(binding)
 
-    # --- Phase 1 accessors
+    # --- lookups
     def source(self, source_id: str) -> dict | None:
         return next((s for s in self.sources if s["source_id"] == source_id), None)
 
     def source_active(self, source_id: str) -> bool:
-        """Collectors refuse any source not marked active (PHASE1 Registries)."""
+        """Collectors refuse any source not marked active."""
         s = self.source(source_id)
         return bool(s and s["status"] == "active")
 
@@ -251,7 +231,7 @@ class Registries:
 
 @lru_cache(maxsize=4)
 def registries(root: str | None = None) -> Registries:
-    """A cached Registries for a registry folder (default contracts/registry). The files are read-only at run time."""
+    """A cached Registries for a registry folder (default contracts/). The files are read-only at run time."""
     return Registries(Path(root) if root else None)
 
 
@@ -265,7 +245,7 @@ def problem(code: str, message: str, *, field: str | None = None, source: str | 
         if source in reg.problems.get("passthrough_sources", []):
             level = "warning"
         else:
-            raise KeyError(f"problem code {code} is not in contracts/registry/problems.json")
+            raise KeyError(f"problem code {code} is not in contracts/problems.json")
     return Problem(code=code, message=message[:500], field=field, source=source, level=level)  # type: ignore[arg-type]
 
 

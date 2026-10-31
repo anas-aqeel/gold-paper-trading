@@ -4,7 +4,7 @@
 - A source time without a zone is null with NO_TIMEZONE, never guessed (``parse_source_time``).
 - A session is a Karachi date, Monday to Saturday, not an active holiday in calendar.json (``MarketCalendar``).
   ``sessions_between``, ``session_deadline``, ``session_index`` and ``count_independent`` are the twins of
-  reference.sessions_between, case_deadline, session_index and count_independent.
+  reference.sessions_between, session_deadline, session_index and count_independent.
 - World gold follows New York: Sunday 18:00 ET to Friday 17:00 ET, a daily break 17:00–18:00 ET.
 - Code takes a ``Clock`` (``SystemClock`` live, ``FrozenClock`` in tests), never ``datetime.now``.
 """
@@ -27,7 +27,7 @@ NEW_YORK = ZoneInfo("America/New_York")
 UTC_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 SESSION_EPOCH = date(2026, 1, 5)  # a Monday; the reference's epoch for session_index
 SESSIONS_PER_BLOCK = 12
-DEADLINE_UTC_TIME = "19:00:00Z"   # midnight in Karachi: the end of a deadline session (reference.case_deadline)
+DEADLINE_UTC_TIME = "19:00:00Z"   # midnight in Karachi: the end of a deadline session (reference.session_deadline)
 
 
 class NaiveTimeError(ValueError):
@@ -221,7 +221,8 @@ class MarketCalendar:
         return d
 
     def session_deadline(self, as_of: str | datetime, n_sessions: int) -> str:
-        """19:00:00Z (midnight in Karachi) on the n-th session after as_of's Karachi date (reference.case_deadline)."""
+        """19:00:00Z (midnight in Karachi) on the n-th session after as_of's Karachi date
+        (reference.session_deadline)."""
         return f"{self.nth_session_after(as_of, n_sessions).isoformat()}T{DEADLINE_UTC_TIME}"
 
     # --- hours

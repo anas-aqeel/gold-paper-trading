@@ -78,7 +78,7 @@ def test_blind_view_is_stored_and_unlocks_stage_two(rig):
     rec = rig.store.reader.record(r["record_id"])
     assert r["hash"] == rec.hash == chain_hash(rec.prev_hash, rec.body) and r["prev_hash"] == rec.prev_hash
     body = rec.body
-    assert validate(body, "report", "1.1") == [] and body["opinion_stage"] == "blind"
+    assert validate(body, "report") == [] and body["opinion_stage"] == "blind"
     assert (body["producer"]["kind"], body["producer"]["model"]) == ("composite", "example-model-id")
     assert body["producer"]["prompt_ref"] == st.stage1_pack_hash
     v = body["view"]
@@ -206,7 +206,7 @@ def test_code_fills_ids_times_prices_and_writes_the_snapshot_in_the_same_batch(r
     r = rig.tools.write_prediction(buy_call(scenario_tags=["scenario.fed_week"]))
     rec = rig.store.reader.record(r.record_id)
     p = rec.body
-    assert r.status == "accepted" and validate(p, "prediction", "1.0") == []
+    assert r.status == "accepted" and validate(p, "prediction") == []
     assert p["hash"] == rec.hash == r.hash and p["prev_hash"] == rec.prev_hash == r.prev_hash
     assert p["as_of"] == RUN_AT and p["written_at"] == shift(RUN_AT, minutes=4)
     assert p["entry"] == {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell", "kind": "market", "limit": None,

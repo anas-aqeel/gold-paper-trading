@@ -173,7 +173,7 @@ class WriteTools:
             return self._refuse(tool, "report", bad_dates[:10])
         report, warnings, errors = self._opinion_report(stage, output)
         if errors := errors or [_fe(f"The Report built from your output is not valid: {b}", None)
-                                for b in validate(report, "report", "1.1")[:5]]:
+                                for b in validate(report, "report")[:5]]:
             return self._refuse(tool, "report", errors)
         c = st.cutoff
         (stored,), receipt = self._accept(tool, [PendingRecord(record_type="report", record_id=report["report_id"],
@@ -272,11 +272,11 @@ class WriteTools:
             warnings.append(self._warn("MODEL_REPORTED_PARTIAL", "The predictor said its work was partial; its gaps "
                                        "are in coverage.gaps.", "status"))
         card = self.registries.card("predictor")
-        hist, prov = card.get("history") or [], self.provenance
+        prov = self.provenance
         report = {
             "contract": "report", "schema_version": "1.1", "report_id": new_id("rpt", now), "asset": rp.ASSET,
             "producer": {"name": "predictor", "kind": "composite", "version": card["version"],
-                         "implementation": hist[-1]["implementation"] if hist else "claude_agent_sdk",
+                         "implementation": card["implementation"],
                          "model": prov["model"], "prompt_ref": st.stage1_pack_hash,
                          "code_ref": rp.cut(str(prov.get("release_tag") or ""), 100) or None},
             "request": {"request_id": new_id("req", now), "requested_by": "scheduler", "asset": rp.ASSET,

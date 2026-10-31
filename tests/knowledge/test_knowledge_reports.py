@@ -26,7 +26,7 @@ def prices(kstore, state=None, **kw):
     state = state or make_state()
     pr = rp.prices_report(state, kstore.reader, registries=kstore.registries, calendar=kstore.calendar,
                           clock=FrozenClock(state.cutoff.as_of), request=request(as_of=state.cutoff.as_of), **kw)
-    assert validate(pr.body, "report", "1.1") == []
+    assert validate(pr.body, "report") == []
     return pr.body
 
 
@@ -35,7 +35,7 @@ def news(kstore, state=None, **kw):
     req = request("news", **{k: v for k, v in kw.items() if k in ("since", "categories", "max_findings", "params")})
     pr = rp.news_report(state, kstore.reader, registries=kstore.registries, clock=FrozenClock(state.cutoff.as_of),
                         request=req, **{k: v for k, v in kw.items() if k == "article_text"})
-    assert validate(pr.body, "report", "1.1") == []
+    assert validate(pr.body, "report") == []
     return pr.body
 
 
@@ -192,7 +192,7 @@ def memory(kstore, state=None, **kw):
     state = state or make_state()
     pr = rp.memory_report(state, kstore.reader, registries=kstore.registries, clock=FrozenClock(state.cutoff.as_of),
                           request=request("memory", **kw))
-    assert validate(pr.body, "report", "1.1") == []
+    assert validate(pr.body, "report") == []
     return pr.body
 
 

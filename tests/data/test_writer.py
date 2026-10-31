@@ -17,7 +17,7 @@ from goldpaper.data.writer import (WRITER_ROLES, WriteRefused, WriterClient, Wri
                                    prune_article_texts, stage_article_text)
 from goldpaper.ids import new_id
 from goldpaper.timeutil import parse_utc
-from goldpaper.types import FetchLog, NewsItem, PendingRecord, Run, RunEvent, RunRef, to_dict
+from goldpaper.types import FetchLog, NewsItem, PendingRecord, Receipt, Run, RunEvent, RunRef, to_dict
 
 TT, WORLD, FX = "gold.pk.rwp.tt_bar.tola_24k", "gold.world.spot.usd_oz", "fx.usdpkr.open_market"
 RUN = "run_01M5Z80K90E4M2JBPP4EF0ZKYE"
@@ -203,8 +203,11 @@ def test_links_pin_a_snapshot_to_its_prediction(writer):
     assert n.body["hash"] == p.hash != n.hash                                # a linked field is never overwritten
 
 
-def test_record_contract_validated_all_or_nothing(writer, reader, repo_root):
-    receipt = json.loads((repo_root / "contracts/examples/p1-write-prediction.receipt.json").read_text())
+def test_record_contract_validated_all_or_nothing(writer, reader):
+    receipt = Receipt(receipt_id="rcp_01M5Z80K90E4M2JBPP4EF0ZKYE", action="write_prediction", record_type="prediction",
+                      record_id="prd_01M5Z80K90E4M2JBPP4EF0ZKYE", status="accepted", hash="sha256:" + "1" * 64,
+                      prev_hash=None, created_at="2026-10-27T13:05:00Z",
+                      run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE").contract()
     ok = pending("note", "rpt_01M5Z80K90E4M2JBPP4EF0ZKYE", {"a": 1})
     bad = pending("receipt", receipt["receipt_id"], {k: v for k, v in receipt.items() if k != "action"})
     with pytest.raises(ContractError):

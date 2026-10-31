@@ -47,13 +47,13 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
 | `src/goldpaper/data/collectors/*` | Your tools, gold-api, news feeds, association-rate reader | data | Price collectors, News collector |
-| `contracts/registry/feeds.json`, `keywords.json` | Feed endpoints, keyword lists | data | Registries |
+| `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | The predictor's tool specs from `producers.json` | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, blind lock, digest (twins of `reference.py`) | knowledge | Readers |
 | `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news/memory Reports; `ask`, `get_report`, `get_finding`, `get_prediction` | knowledge | Readers |
 | `src/goldpaper/knowledge/context.py` | Stage-1 brief, stage-2 reveal, cost line, data gate | knowledge | Context builder |
 | `src/goldpaper/records/*` | Write tools, receipts, chain verify, snapshot, baseline, run log | knowledge | Write tools and record chain |
-| `contracts/registry/producers.json`, `metrics.json` | Producer cards, metrics | knowledge | Registries |
+| `contracts/producers.json`, `metrics.json` | Producer cards and tools, metrics | knowledge | Registries |
 | `src/goldpaper/agent/gateway.py` | SDK MCP server `gold` over readers and write tools | agent | Readers, Guardrails |
 | `src/goldpaper/agent/runner.py`, `fake_model.py` | Session runner, SDK options, guardrail hook, fake model | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor | agent | Session runner and budget governor |
@@ -64,8 +64,8 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/ops/*` | Locks; health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
 | `src/goldpaper/cli.py`, `deploy/` | Job commands; units, templates and the shared hardening drop-in; installer, `set-secret.sh` | ops | Scheduler, Install and updates |
 | `src/tools/*`, `src/prices/*` | Your price tools and samples (rule 11) | you | Price collectors |
-| `contracts/registry/calendar.json` | Holidays and counter hours | you | Q1 |
-| `contracts/` schemas, `registry.schema.json`, `tests/contract/*` | Contracts, their checks, the reference twins | scaffolder | Q19 |
+| `contracts/calendar.json` | Holidays and counter hours | you | Q1 |
+| `contracts/*.schema.json`, `vocabularies.json`, `problems.json`, `tests/contract/*` | Record schemas, vocabularies, problem codes; contract tests and the reference twins | scaffolder | Q19 |
 | `tests/conftest.py`, `tests/fixtures/`, `tests/test_*.py` | Shared fixtures, repo-wide tests | scaffolder | — |
 | `tests/kfixtures.py` | Real-store test rig (`KStore`; `make_rig`: readers, write tools, gateway), fixture `kstore` | knowledge | — |
 | `tests/<area>/` | Each owner's tests | that owner | — |
@@ -134,7 +134,7 @@ its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit h
 - A change to a name another module imports, or to a file you don't own, is one commit: the change, every caller,
   their tests and §3.
 - A private helper inside your own module needs no coordination.
-- Files under `contracts/` change additively: record fields are only added (Q19).
+- `contracts/` holds Phase 1 records only; once Phase 1 is live, record fields are only added, never renamed (Q19).
 
 ## 7. Agent SDK facts
 - `claude-agent-sdk` 0.2.176 bundles CLI 2.1.316 (`claude_agent_sdk/_bundled/claude`); the runner refuses any other.

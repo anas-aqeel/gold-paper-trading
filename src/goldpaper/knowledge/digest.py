@@ -9,10 +9,6 @@ from goldpaper.contracts import ContractError, validate
 
 BUILD_DIGEST_VERSION = "1.2.0"
 STATEMENT_DIGEST_CHARS = 300
-DIGEST_CONTINUITY_FIELDS = ("pass", "pass_reason", "view_status", "change_size", "deep_age_hours", "new_items_seen")
-CASE_SIGNAL_METRICS = ("move.expected_pct", "move.share_done_pct", "move.remaining_pct", "move.remaining_net_pct")
-"""remaining_move_after_costs's specialist-class metrics (metrics.json signal_class): hidden with the other signals
-when the Report answers a case (builder 1.2.0)."""
 
 
 def _cut_statement(st: str) -> str:
@@ -22,13 +18,11 @@ def _cut_statement(st: str) -> str:
     return st
 
 
-def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] = "shown", top_n: int = 12,
-                 schema_version: str = "1.1") -> dict:
+def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] = "shown", top_n: int = 12) -> dict:
     """reference.build_digest: status, summary, view (signals shown only), every metric, the top findings with
-    statements cut to 300 characters at a word boundary, counts, problems, children; Digest 1.1 adds builder_version
-    and the continuity line. Validates against contracts/digest/<schema_version> (ContractError if it doesn't)."""
+    statements cut to 300 characters at a word boundary, counts, problems, children. Validates against
+    contracts/digest.schema.json (ContractError if it doesn't)."""
     show = signals == "shown"
-    hide_case = not show and bool((report["request"].get("params") or {}).get("case_id"))
     evidence = {e["evidence_id"]: e for e in report["evidence"]}
     v = report["view"]
     view = None
@@ -61,22 +55,14 @@ def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] 
         })
     problems = ([{"level": "error", "code": p["code"], "message": p["message"][:200]} for p in report["errors"]]
                 + [{"level": "warning", "code": p["code"], "message": p["message"][:200]} for p in report["warnings"]])
-    head: dict[str, Any] = {"contract": "digest", "schema_version": schema_version}
-    if schema_version != "1.0":
-        head["builder_version"] = BUILD_DIGEST_VERSION
-    body: dict[str, Any] = {
+    digest = {
+        "contract": "digest", "schema_version": "1.1", "builder_version": BUILD_DIGEST_VERSION,
         "report_id": report["report_id"], "asset": report["asset"],
         "producer": {k: report["producer"][k] for k in ("name", "kind", "version")},
         "status": report["status"], "status_reason": report["status_reason"], "as_of": report["as_of"],
-        "signals": signals, "summary": report["summary"], "view": view,
-    }
-    if schema_version != "1.0":
-        c = report.get("continuity")
-        body["continuity"] = {k: c[k] for k in DIGEST_CONTINUITY_FIELDS} if c else None
-    digest = head | body | {
+        "signals": signals, "summary": report["summary"], "view": view, "continuity": None,
         "metrics": [{k: m[k] for k in ("metric_id", "name", "side", "value", "unit", "session_date", "observed_at",
-                                       "status")}
-                    for m in report["metrics"] if not (hide_case and m["name"] in CASE_SIGNAL_METRICS)],
+                                       "status")} for m in report["metrics"]],
         "top": top,
         "counts": {"findings": len(report["findings"]), "metrics": len(report["metrics"]),
                    "evidence": len(report["evidence"])},
@@ -85,7 +71,6 @@ def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] 
         "children": [{"report_id": c["report_id"], "producer": c["producer"], "status": c["status"]}
                      for c in report["children"]],
     }
-    errors = validate(digest, "digest", schema_version)
-    if errors:
-        raise ContractError(f"digest of {report['report_id']} is not valid digest {schema_version}: {errors[:3]}")
+    if errors := validate(digest, "digest"):
+        raise ContractError(f"digest of {report['report_id']} is not a valid digest: {errors[:3]}")
     return digest

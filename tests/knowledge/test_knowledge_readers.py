@@ -126,7 +126,7 @@ def test_an_open_call_is_locked_before_the_blind_view_then_readable(kstore, sett
     rig.state.blind_receipt_id = "rcp_01M5Z87B3890YH3E0HGRJM6BBA"
     out = rig.readers.get_prediction(pid)
     rec = out["records"]
-    assert validate(rec, "records", "1.0") == []
+    assert validate(rec, "records") == []
     assert [(i["part"], i["record_type"], i["status"]) for i in rec["items"]] == \
         [("call", "prediction", "open"), ("snapshot", "snapshot", None)]
     call = rec["items"][0]

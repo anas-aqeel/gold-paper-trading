@@ -158,7 +158,7 @@ def to_news_item(raw: RawItem, feed: Mapping[str, Any], *, fetch_id: RecordId, f
         fixed_id=raw.fixed_id, version=1, fingerprint=fingerprint(raw.title, raw.text), title=title, url=raw.url,
         published_at=raw.published_at, modified_at=raw.modified_at, fetched_at=fetched_at, available_at=fetched_at,
         language=raw.language, text_ref=article_text_ref(sha) if sha else None, text_sha256=sha,
-        categories=tag(title, text, registries), keywords_version=str(registries.raw["keywords"]["version"]),
+        categories=tag(title, text, registries), keywords_version=str(registries.raw["categories"]["version"]),
         late=late, fetch_id=fetch_id, mode=mode)
 
 

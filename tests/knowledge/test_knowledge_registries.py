@@ -39,7 +39,7 @@ def test_write_prediction_takes_judgement_only(registries):
 
 def test_write_opinion_schema_is_the_rendered_llm_output_with_definitions_at_the_root(registries, reference):
     schema = kr.opinion_input_schema(registries)
-    ref = reference.render_llm_schema(load_schema("report", "1.1", "llm-output"), reference.Registries(),
+    ref = reference.render_llm_schema(load_schema("report.llm-output"), reference.Registries(),
                                       reference.Registries().card("predictor"))
     assert schema["properties"]["output"] == {k: v for k, v in ref.items() if k not in ("definitions", "$schema")}
     assert schema["definitions"] == ref["definitions"] and schema["properties"]["stage"]["enum"] == ["blind", "final"]
@@ -47,11 +47,10 @@ def test_write_opinion_schema_is_the_rendered_llm_output_with_definitions_at_the
 
 @pytest.mark.parametrize("mutate, name", [
     (lambda d: d["read_tools"].append({"name": "place_order", "phase": 1, "description": "x"}), "place_order"),
-    (lambda d: [p.update(status="active", phase=1) for p in d["producers"] if p["name"] == "scoreboard"], "scoreboard"),
+    (lambda d: d["producers"].append(dict(d["producers"][1], name="scoreboard")), "scoreboard"),
 ])
 def test_a_live_tool_or_reader_not_on_the_list_fails_the_build(tmp_path, registries, mutate, name):
-    root = tmp_path / "registry"
-    root.mkdir()
+    root = tmp_path
     for file, data in registries.raw.items():
         d = copy.deepcopy(data)
         if file == "producers":

@@ -116,7 +116,7 @@ class Cutoff:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Problem:
-    """A warning or error; code from contracts/registry/problems.json. Readers branch on code, never on message."""
+    """A warning or error; code from contracts/problems.json. Readers branch on code, never on message."""
     code: str
     message: str
     field: str | None = None

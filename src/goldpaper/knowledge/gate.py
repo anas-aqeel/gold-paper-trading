@@ -11,9 +11,7 @@ from goldpaper.types import NewsItem, Observation, StoredRecord
 
 NOT_AVAILABLE = "NOT_AVAILABLE_AT_CUTOFF"
 LOCKED = "RECORD_LOCKED_UNTIL_BLIND"
-BLIND_LOCKED_TOOLS = ("open_items", "remaining_move_after_costs")
-BLIND_LOCKED_RECORD_TYPES = ("account", "position", "exit", "case", "case_event")
-DECISION_RECORD_TYPES = ("prediction", "snapshot", "decision")
+DECISION_RECORD_TYPES = ("prediction", "snapshot")
 
 
 def _utc(s: str) -> datetime:
@@ -22,7 +20,7 @@ def _utc(s: str) -> datetime:
 
 
 def gate_view(record_type: str, body: Mapping[str, Any]) -> dict:
-    """The fields the gate reads from any stored record (reference.gate_view): a 1.0 Report has no stored_at, read it
+    """The fields the gate reads from any stored record (reference.gate_view): a Report without stored_at is read
     as created_at; records without an as_of count from stored_at."""
     if record_type == "report":
         return {"root_run_id": body["run"]["root_run_id"], "mode": body["run"]["mode"], "as_of": body["as_of"],
@@ -49,20 +47,12 @@ def readable(record: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
 
 
 def blind_locked(read: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
-    """reference.blind_locked: nothing is locked once run['blind_receipt_id'] is set; before that, open decisions,
-    the account, positions, exits, cases, open_items, remaining_move_after_costs, memory_analyst and other runs'
-    predictor Reports and Digests are locked. A specialist (reader other than the predictor) reads its own cases
-    through last_run."""
+    """reference.blind_locked: nothing is locked once run['blind_receipt_id'] is set; before that, open calls and
+    their snapshots, and other runs' predictor Reports and Digests, are locked."""
     if run.get("blind_receipt_id"):
         return False
-    if read.get("record_type") in ("case", "case_event") and read.get("tool") == "last_run" \
-            and read.get("reader", "predictor") != "predictor":
-        return False
     rt = read.get("record_type")
-    return (read.get("tool") in BLIND_LOCKED_TOOLS
-            or rt in BLIND_LOCKED_RECORD_TYPES
-            or (rt in DECISION_RECORD_TYPES and read.get("status") == "open")
-            or read.get("producer") == "memory_analyst"
+    return ((rt in DECISION_RECORD_TYPES and read.get("status") == "open")
             or (rt in ("report", "digest") and read.get("producer") == "predictor"
                 and read.get("root_run_id") != run["root_run_id"]))
 

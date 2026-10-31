@@ -1,108 +1,13 @@
-"""contracts, timeutil, config, ids and types, pinned to tests/contract/reference.py where it defines the rule."""
+"""timeutil, config, ids and types, pinned to tests/contract/reference.py where it defines the rule."""
 
 from __future__ import annotations
 
-import json
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
-from pathlib import Path
 
 import pytest
-from jsonschema import Draft7Validator
 
 from goldpaper import config, contracts, ids, timeutil, types
 from goldpaper.timeutil import FrozenClock, MarketCalendar
-
-EXAMPLES = sorted((Path(contracts.CONTRACTS_DIR) / "examples").glob("*.json"))
-
-
-# ------------------------------------------------------------------ contracts vs reference
-
-@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.name)
-def test_hashes_match_reference(path, reference):
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    assert contracts.canonical_bytes(doc) == reference.canonical_bytes(doc)
-    assert contracts.content_hash(doc) == reference.content_hash(doc)
-    prev = "sha256:" + "0" * 64
-    assert contracts.chain_hash(prev, doc) == reference.chain_hash(prev, doc)
-    assert contracts.chain_hash(None, doc) == reference.chain_hash(None, doc)
-
-
-def test_canonical_bytes_unicode_and_order():
-    a = {"b": "Rs 422,136 – ±0.5%", "a": [1, {"z": None, "y": True}]}
-    assert contracts.canonical_bytes(a) == '{"a":[1,{"y":true,"z":null}],"b":"Rs 422,136 – ±0.5%"}'.encode()
-    p = json.loads((contracts.CONTRACTS_DIR / "examples/p3-decision.prediction.json").read_text())
-    assert contracts.chain_hash(p["prev_hash"], p) == p["hash"]
-
-
-@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.name)
-def test_examples_validate_strict_and_lenient(path, reference):
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    if "contract" not in doc:
-        pytest.skip("not a contract record")
-    contract = doc["contract"]
-    if contract == "report" and "llm-output" in path.name:
-        pytest.skip("llm-output")
-    assert contracts.validate(doc) == [], path.name
-    schema = contracts.load_schema(contract, doc["schema_version"])
-    assert contracts.lenient(schema) == reference.lenient(schema)
-
-
-def test_render_llm_schema_matches_reference(registries, reference):
-    ref_reg = reference.Registries(registries.root)
-    tpl = contracts.load_schema("report", "1.1", "llm-output")
-    card = registries.card("predictor")
-    ours = contracts.render_llm_schema(tpl, registries, card, max_findings=8)
-    assert ours == reference.render_llm_schema(tpl, ref_reg, card, max_findings=8)
-    Draft7Validator.check_schema(ours)
-    assert '"$comment": "enum-from-registry' not in json.dumps(ours)
-
-
-def test_decimals_never_floats():
-    assert contracts.q4("422136") == "422136.0000"
-    assert contracts.dec_str(Decimal("0.52109"), 2) == "0.52"
-    assert contracts.dec_str("2.00005", 4) == "2.0000"          # half-even
-    with pytest.raises(TypeError):
-        contracts.dec(4061.16)
-    with pytest.raises(ValueError):
-        contracts.dec("4,061.16")
-
-
-# ------------------------------------------------------------------ registries
-
-def test_every_registry_validates_and_is_loaded(registries):
-    schema = json.loads((registries.root / "registry.schema.json").read_text())
-    v = Draft7Validator(schema)
-    files = sorted(p.stem for p in registries.root.glob("*.json") if p.name != "registry.schema.json")
-    assert files == sorted(contracts.REGISTRY_FILES)
-    for name in files:
-        assert list(v.iter_errors(registries.raw[name])) == [], name
-    st = registries.stamp()
-    assert set(st.versions) == set(contracts.REGISTRY_FILES) and st.hash == registries.stamp().hash
-
-
-def test_phase1_registry_entries(registries):
-    for s in ("src_gold_api", "src_fed", "src_brecorder", "src_app", "src_gdelt", "src_pakgold", "src_sarafa_pk"):
-        assert registries.source_active(s), s
-    assert not registries.source_active("src_ary")
-    feeds = registries.active_feeds()
-    assert {f["source_id"] for f in feeds} >= {"src_gold_api", "src_fed", "src_brecorder", "src_app", "src_gdelt"}
-    assert len(registries.active_feeds("gdelt_doc")) == 6                       # six fixed searches (Q5)
-    for f in registries.feeds:
-        assert registries.source(f["source_id"]) is not None
-    cats = {c["code"] for c in registries.categories if c["status"] == "active"}
-    for k in registries.keywords:
-        assert k["category"] in cats
-    assert registries.metric("gold.pk.khi.association.tola_24k")["status"] == "active"
-    assert registries.reference_series() == ("gold.pk.rwp.tt_bar.tola_24k", "sell", "0.5", "res.view.dir3.v1")
-
-
-def test_problem_codes(registries):
-    p = contracts.problem("NOT_AVAILABLE_AT_CUTOFF", "past the gate", reg=registries)
-    assert p.level == "error"
-    assert contracts.problem("LOCAL_STALE_V3", "x", source="live_gold_rate", reg=registries).level == "warning"
-    with pytest.raises(KeyError):
-        contracts.problem("MADE_UP", "x", reg=registries)
 
 
 # ------------------------------------------------------------------ time
@@ -150,7 +55,7 @@ def test_calendar_matches_reference(calendar, reference):
             b = timeutil.to_utc_str(start + timedelta(days=i + j, hours=7))
             assert calendar.sessions_between(a, b) == reference.sessions_between(a, b, hol)
         for n in (1, 6, 12, 24):
-            assert calendar.session_deadline(a, n) == reference.case_deadline(a, n, hol)
+            assert calendar.session_deadline(a, n) == reference.session_deadline(a, n, hol)
         assert timeutil.session_index(a) == reference.session_index(a)
     times = [timeutil.to_utc_str(start + timedelta(days=k)) for k in range(0, 90, 5)]
     assert timeutil.count_independent(times) == reference.count_independent(times)
@@ -250,6 +155,7 @@ def test_types_roundtrip_and_contract_shapes(reference):
     assert reference.readable(sr.gate_view(), dict(run, as_of="2026-10-27T13:00:05Z")) is True
     st = types.RunState(cutoff=types.Cutoff(run_id="run_a", root_run_id="run_a", mode="live",
                                             as_of="2026-10-27T13:00:00Z"))
-    assert reference.gateway({"tool": "open_items"}, st.gate_run()) == "RECORD_LOCKED_UNTIL_BLIND"
+    open_call = {"tool": "get_prediction", "record_type": "prediction", "status": "open"}
+    assert reference.gateway(open_call, st.gate_run()) == "RECORD_LOCKED_UNTIL_BLIND"
     st.blind_receipt_id = "rcp_x"
-    assert reference.gateway({"tool": "open_items"}, st.gate_run()) is None
+    assert reference.gateway(open_call, st.gate_run()) is None

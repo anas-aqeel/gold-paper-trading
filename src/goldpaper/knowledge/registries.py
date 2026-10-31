@@ -62,7 +62,7 @@ def _tool(reg: Registries, name: str) -> dict:
 def call_input_schema(reg: Registries) -> dict:
     """write_prediction's input: the Call fields only; code fills in every id, time and entry price."""
     dec = {"type": "string", "pattern": DECIMAL_PATTERN}
-    tags = reg.active(reg.vocab["scenario_tags"])
+    tags = list(reg.vocab["scenario_tags"])
     return {
         "type": "object", "additionalProperties": False,
         "required": ["call", "target", "stop", "confidence", "expected_net_return_pct", "p_event", "rationale"],
@@ -95,7 +95,7 @@ def opinion_input_schema(reg: Registries) -> dict:
     card = reg.card("predictor")
     if card is None:
         raise ValueError("producers.json has no predictor card")
-    output = render_llm_schema(load_schema("report", "1.1", "llm-output"), reg, card)
+    output = render_llm_schema(load_schema("report.llm-output"), reg, card)
     output.pop("$schema", None)
     return {"type": "object", "additionalProperties": False, "required": ["stage", "output"],
             "properties": {"stage": {"type": "string", "enum": ["blind", "final"]}, "output": output},
@@ -105,7 +105,7 @@ def opinion_input_schema(reg: Registries) -> dict:
 def _ask_spec(reg: Registries) -> ToolSpec:
     cards = askable_cards(reg)
     props = {"producer": {"type": "string", "enum": [c["name"] for c in cards]}}
-    props |= load_schema("request", "1.0", "tool-input")["properties"]
+    props |= load_schema("ask")["properties"]
     lines = [f"- {c['name']}: {c['description']}" + (f" Options (params): {c['params']}." if c.get("params") else "")
              for c in cards]
     return ToolSpec("ask", "ask", "Ask one of the stored-data readers. Returns {digest, handles}: the Digest of the "

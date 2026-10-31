@@ -96,7 +96,7 @@ def settings(tmp_data_dir: Path, db_path: Path) -> Settings:
 
 @pytest.fixture(scope="session")
 def registries() -> Registries:
-    return Registries(REPO_ROOT / "contracts" / "registry")
+    return Registries()
 
 
 @pytest.fixture(scope="session")

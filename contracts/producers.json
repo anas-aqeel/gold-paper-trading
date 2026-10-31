@@ -1,0 +1,19 @@
+{
+  "version": "1.0",
+  "producers": [
+    {"name": "predictor", "kind": "composite", "version": "1.0.0", "status": "active", "phase": 1, "description": "The main agent. Asks prices, news and memory, writes a blind view before it may see its open calls, then a final view (write_opinion) and the call (write_prediction). Its report lists the reports it read as children.", "categories": [], "metrics": [], "params": {}, "default_max_findings": 25, "implementation": "claude_agent_sdk"},
+    {"name": "prices", "kind": "tool", "version": "1.0.0", "status": "active", "phase": 1, "description": "Latest stored gold and dollar prices with source and time: sarafa.pk Karachi card, TT-bar and Rawa buy/sell, world spot, open-market USD/PKR.", "categories": [], "metrics": ["gold.pk.khi.sarafa_card.tola_24k", "gold.pk.rwp.tt_bar.tola_24k", "gold.pk.rwp.rawa.tola_24k", "gold.world.spot.usd_oz", "fx.usdpkr.open_market"], "params": {}, "default_max_findings": 0, "implementation": "adapters over live_gold_rate v3 and association_rate v2"},
+    {"name": "news", "kind": "tool", "version": "1.0.0", "status": "active", "phase": 1, "description": "Recent news that could matter for gold, each item categorised (geopolitics, US economy, local market...): stored RSS items and GDELT results, categorised by keyword rules, no judgement.", "categories": ["geopolitics", "macro", "markets", "local.pk", "gold", "sentiment"], "metrics": [], "params": {"query": "optional search words"}, "default_max_findings": 20, "implementation": "rss+gdelt+keyword_rules"},
+    {"name": "memory", "kind": "tool", "version": "1.1.0", "status": "active", "phase": 1, "description": "Exact records only: resolved past calls with their outcomes, as known at the cutoff.", "categories": ["memory.past_prediction"], "metrics": [], "params": {"query": "optional search words"}, "default_max_findings": 10, "implementation": "sqlite"}
+  ],
+  "read_tools": [
+    {"name": "get_report", "phase": 1, "description": "Fetch a stored Report, or one section of it, by report_id, as of the run's cutoff. Past the gate: NOT_AVAILABLE_AT_CUTOFF."},
+    {"name": "get_finding", "phase": 1, "description": "Fetch one finding with its evidence and metrics, by finding_id, as of the run's cutoff. Past the gate: NOT_AVAILABLE_AT_CUTOFF."},
+    {"name": "get_prediction", "phase": 1, "description": "One past call by id, with parts: call (record, hash, receipt id, status open, resolved or void), snapshot (its decision snapshot), outcome and score (null while open). An open call is locked until the blind view is stored."}
+  ],
+  "write_tools": [
+    {"name": "write_prediction", "phase": 1, "description": "Validates every prediction field, hashes and stores the call (write-once). It also writes a decision snapshot (snapshot@1) of exactly what the model saw."},
+    {"name": "write_opinion", "phase": 1, "description": "Turns the predictor's model output into its Report (kind composite, children = the reports it read) and stores it, with opinion_stage set from stage. The blind view comes first; its Receipt unlocks stage 2."},
+    {"name": "remember", "phase": 1, "description": "Proposes a lesson for the owner to review."}
+  ]
+}

@@ -229,7 +229,7 @@ def opinion(*, direction: str = "up", probs: tuple[float, float, float] = (0.45,
                      "driver_refs": drivers if drivers is not None else ["f1"], "counter_refs": [],
                      "change_indicators": ["world gold gives back today's rise"], "scenario_tags": [],
                      "rationale": "A catch-up is more likely than not."},
-            "continuity": None, "findings": fs, "new_evidence": [], "gaps": gaps or []}
+            "findings": fs, "new_evidence": [], "gaps": gaps or []}
 
 
 def buy_call(target: str = "430000", stop: str = "415000", **kw: Any) -> dict:

@@ -160,7 +160,7 @@ def test_build_snapshot_needs_the_blind_view_and_both_packs():
     assert pr.links == {"decision_hash": (0, "hash")} and pr.record_type == "snapshot"
     assert pr.body["read_ids"] == ["rpt_01MEM0WHR80F8ASSSYSK9K4Y6Z", "obs_01MEM0WHR80F8ASSSYSK9K4Y6Z"]
     assert len(pr.body["seen"]) == 1 and pr.body["lessons_in_force"] == []
-    assert validate(pr.body, "snapshot", "1.0") == []
+    assert validate(pr.body, "snapshot") == []
 
 
 def test_snapshot_of_a_whole_run_is_complete(kstore, settings):
@@ -168,7 +168,7 @@ def test_snapshot_of_a_whole_run_is_complete(kstore, settings):
     st = rig.state
     pred = kstore.reader.record(st.prediction_id)
     snap = kstore.reader.record(pred.body["snapshot_ref"]).body
-    assert validate(snap, "snapshot", "1.0") == []
+    assert validate(snap, "snapshot") == []
     assert snap["decision_id"] == st.prediction_id and snap["decision_kind"] == "BUY"
     assert snap["decision_hash"] == pred.hash == pred.body["hash"]
     assert snap["packs"] == {"stage1": st.stage1_pack_hash, "stage2": st.stage2_pack_hash}
