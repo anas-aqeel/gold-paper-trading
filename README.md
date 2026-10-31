@@ -1,62 +1,41 @@
-# goldpaper
+# gold-paper-trading
 
-Phase 1 of a **paper-trading research system** for physical 24K gold in Karachi (PKR per tola).
-Paper only: no order tool exists anywhere, and nothing here is advice.
+Paper-trading research system for physical 24K gold in Karachi (PKR per tola, 1–2 week swings).
+Paper only: nothing in it can place a real order. Research, not advice.
 
-Every trading day at 18:00 PKT one locked-down Claude session (Claude Agent SDK, on your own Max plan) does the
-following:
-- reads stored gold prices and news through a gated tool server;
-- writes a blind view, then sees its open calls and writes a final view;
-- makes one BUY or AVOID call on one 2-tola bar.
+## How it works
 
-Code then:
-- checks the call and fills in every id, time and price;
-- chains it into a write-once record;
-- resolves it automatically after 12 trading days;
-- sends you a plain-English message.
+1. Collectors store prices (your two price tools, gold-api.com) and news (Business Recorder, APP, Fed, GDELT) every 15 min: checked, de-duplicated, append-only.
+2. 18:00 PKT Mon–Sat: one Claude session (Agent SDK on your Max plan) reads them through a gated tool server. Nothing stored after the cutoff is visible.
+3. It writes a blind view, then sees its open calls, then writes a final view and one BUY or AVOID call on one 2-tola bar.
+4. Code validates the call, stores it write-once with a snapshot of what it saw, and settles it on the TT-bar price within 12 trading days.
+5. You get an email. A scoreboard compares results with a no-skill baseline.
 
-Messages go through a pluggable notifier: **email through Gmail**. The AI's own Gmail account sends each message as
-plain text to **one** address, your inbox (PHASE1 "posts only to you"; Q4: pakgold's prices are shown only to you, so
-a list, group or channel is refused). Until its app password is entered on the VPS, messages wait in a file outbox.
-WhatsApp may come later.
+## Layout
 
-**Status (31 Oct 2026, after the review fixes):** every Phase 1 part is built and integrated, and the 31 review
-findings are fixed or answered (docs/DEV.md §12). The whole cycle runs end to end in the tests, from recorded fixtures
-to the outbox, with a scripted stand-in for the model; the contract checks pass. Still to do:
-- run the live agent for the first time (it needs your token on the VPS);
-- enter the Gmail sender's app password on the VPS and confirm delivery with `sudo goldpaper notify-test`;
-- approve the agent's egress proxy (a go-live blocker: until its drop-in is installed the installer leaves the run
-  timers off);
-- correct the holiday list.
+| Path | Contents |
+| --- | --- |
+| `src/goldpaper/` | The system: data, knowledge, records, agent, decision, learning, output, ops |
+| `agent_home/` | The predictor's system prompt and its 5 skills |
+| `contracts/` | Record schemas, registries, examples |
+| `deploy/` | VPS install, systemd units, secrets ([deploy/README.md](deploy/README.md)) |
+| `tests/` | Unit, integration, attack and contract tests |
+| `docs/` | [PHASE1.md](docs/PHASE1.md) (plan), [ARCHITECTURE.md](docs/ARCHITECTURE.md), [DEV.md](docs/DEV.md) (developer rules) |
 
-Open items are listed in [docs/DEV.md §11](docs/DEV.md#11-integration-31-oct-2026).
-
-- Plan: [docs/PHASE1.md](docs/PHASE1.md) · Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
-  Contracts: [docs/SCHEMA.md](docs/SCHEMA.md) and [contracts/](contracts/)
-- Developer guide, module map, rules, the full interface listing and the integration notes:
-  [docs/DEV.md](docs/DEV.md)
-- Installing on the VPS (users, timers, secrets, backups): [deploy/README.md](deploy/README.md)
-
-Quick start (development):
+## Develop
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/pip install --require-hashes --no-deps -r requirements-dev.lock
-.venv/bin/python -m pytest                        # all tests; tests/integration runs the whole daily cycle
+.venv/bin/python -m pytest -q
 python3 -I tests/contract/check_contracts.py
-.venv/bin/python -m goldpaper.cli version
 ```
 
-Day-to-day commands on the VPS (as `python -I -m goldpaper.cli …`, or `goldpaper …` once installed):
-- `notify list`: read the messages waiting in the outbox (`notify skip NAME` sets aside one that Gmail keeps refusing);
-- `notify-test`: send one test email (subject `goldpaper test`) and say whether it was delivered;
-- `run daily`: the 18:00 run (systemd starts it);
-- `resolve`: the checks engine;
-- `scoreboard`: the current scoreboard;
-- `verify-chain`: re-check the record chain;
-- `source resume SOURCE_ID`: clear a paused source after you have checked it;
-- `budget show` and `budget clear-stop`: see or clear a stop on all runs after a login or billing problem;
-- `token expires-on YYYY-MM-DD`: record when your Claude login token expires.
+No secrets, email addresses or model names in the repo: they are entered on the VPS.
 
-No secrets, tokens, email addresses, phone numbers or model names belong in this repo. You enter the model name,
-tokens and addresses on the VPS.
+## Status
+
+Phase 1 is built and passes all tests on recorded data. It has not run live yet. Go-live needs:
+- the VPS and your Claude token (`claude setup-token`);
+- approval of the agent's egress proxy;
+- your corrections to the holiday list.
