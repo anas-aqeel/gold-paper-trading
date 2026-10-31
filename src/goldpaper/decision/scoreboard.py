@@ -28,7 +28,6 @@ CALL_KINDS = ("BUY", "AVOID")
 
 @dataclass(frozen=True, slots=True)
 class CallLine:
-    """One call kind: n scored, n_ind, came_true, rate (None below 1), baseline (None while not yet available)."""
     kind: str
     n: int
     n_ind: int
@@ -48,11 +47,10 @@ class Scoreboard:
     avoid: CallLine
     too_few_to_judge: bool
     lines: tuple[str, ...] = field(default_factory=tuple)
-    """Plain-English lines for the messages."""
 
 
 def record(outcomes: Sequence[Mapping[str, Any]], run: Mapping[str, Any]) -> dict:
-    """reference.record(): {n, n_ind, hits, raw, record_ids} of outcomes readable at the run's cutoff."""
+    """reference.record() over outcomes readable at the cutoff."""
     seen = [o for o in outcomes if readable(gate_view("outcome", o), run)]
     hits = sum(1 for o in seen if o["result"] == "came_true")
     return {"n": len(seen), "n_ind": count_independent([o["target_as_of"] for o in seen]), "hits": hits,
@@ -60,7 +58,7 @@ def record(outcomes: Sequence[Mapping[str, Any]], run: Mapping[str, Any]) -> dic
 
 
 def rate(hits: int, n: int) -> str:
-    """reference.rate(): a 4-decimal string, half-even."""
+    """reference.rate(): 4 decimals, half-even."""
     if n < 1:
         raise ValueError("a rate needs at least one result")
     return q4(Decimal(hits) / Decimal(n))
@@ -90,8 +88,7 @@ def _text(line: CallLine, min_ind: int) -> str:
 
 
 def compute(store: Any, cutoff: Cutoff, rules: Rules) -> Scoreboard:
-    """The scoreboard as of the cutoff from the prediction and outcome records readable at it.
-    store: data.db.SqliteStoreReader."""
+    """The scoreboard from the records readable at the cutoff."""
     run = cutoff.gate_run()
     preds = {r.record_id: r.body for r in store.records("prediction") if readable(gate_view("prediction", r.body), run)}
     calls: dict[str, Mapping[str, Any]] = {}

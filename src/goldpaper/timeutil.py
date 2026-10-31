@@ -1,13 +1,4 @@
-"""Time (rule 7; PHASE1 Scheduler, Data checks): UTC storage, Karachi display, sessions, holidays, market hours.
-
-- Stored times are UTC, whole seconds, ending in Z (``to_utc_str``); Karachi time (+05:00) is display only.
-- A source time without a zone is null with NO_TIMEZONE, never guessed (``parse_source_time``).
-- A session is a Karachi date, Monday to Saturday, not an active holiday in calendar.json (``MarketCalendar``).
-  ``sessions_between``, ``session_deadline``, ``session_index`` and ``count_independent`` are the twins of
-  reference.sessions_between, session_deadline, session_index and count_independent.
-- World gold follows New York: Sunday 18:00 ET to Friday 17:00 ET, a daily break 17:00–18:00 ET.
-- Code takes a ``Clock`` (``SystemClock`` live, ``FrozenClock`` in tests), never ``datetime.now``.
-"""
+"""Time: UTC storage, Karachi display, clocks, sessions and holidays (twins of reference.py), world market hours."""
 
 from __future__ import annotations
 
@@ -31,14 +22,11 @@ DEADLINE_UTC_TIME = "19:00:00Z"   # midnight in Karachi: the end of a deadline s
 
 
 class NaiveTimeError(ValueError):
-    """A datetime without a time zone reached code that stores or compares times."""
+    pass
 
-
-# ------------------------------------------------------------------ clocks
 
 class Clock(Protocol):
     def now(self) -> datetime:
-        """The current time, aware, UTC, whole seconds."""
         ...
 
 
@@ -47,12 +35,11 @@ class SystemClock:
         return datetime.now(UTC).replace(microsecond=0)
 
     def precise_now(self) -> datetime:
-        """With its fraction of a second: only for waiting and spacing, never stored."""
+        """Only for waiting and spacing, never stored."""
         return datetime.now(UTC)
 
 
 class FrozenClock:
-    """A clock for tests: stays where it is put. ``FrozenClock("2026-10-27T13:00:00Z")``."""
 
     def __init__(self, at: datetime | str):
         self.set(at)
@@ -64,12 +51,9 @@ class FrozenClock:
         self._at = parse_utc(at).replace(microsecond=0)
 
     def advance(self, **delta: float) -> datetime:
-        """advance(minutes=15) etc.; returns the new time."""
         self._at = self._at + timedelta(**delta)
         return self._at
 
-
-# ------------------------------------------------------------------ UTC strings and Karachi display
 
 def _aware(dt: datetime) -> datetime:
     if dt.tzinfo is None or dt.tzinfo.utcoffset(dt) is None:
@@ -78,7 +62,7 @@ def _aware(dt: datetime) -> datetime:
 
 
 def to_utc_str(dt: datetime) -> str:
-    """'YYYY-MM-DDTHH:MM:SSZ' from an aware datetime; fractions of a second are dropped (floor)."""
+    """Fractions of a second are dropped (floor)."""
     return _aware(dt).astimezone(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -87,7 +71,7 @@ def is_utc_str(value: object) -> bool:
 
 
 def parse_utc(value: str | datetime) -> datetime:
-    """A stored time back to an aware UTC datetime. Only the strict 'YYYY-MM-DDTHH:MM:SSZ' form is accepted."""
+    """Only the strict 'YYYY-MM-DDTHH:MM:SSZ' form."""
     if isinstance(value, datetime):
         return _aware(value).astimezone(UTC)
     if not is_utc_str(value):
@@ -100,14 +84,13 @@ def to_pkt(value: str | datetime) -> datetime:
 
 
 def fmt_pkt(value: str | datetime, *, with_date: bool = True) -> str:
-    """Karachi time for people: '27 Oct 2026, 17:58 PKT' (or '17:58 PKT')."""
     k = to_pkt(value)
     hm = k.strftime("%H:%M")
     return f"{k.day} {k.strftime('%b %Y')}, {hm} PKT" if with_date else f"{hm} PKT"
 
 
 def karachi_date(value: str | datetime | date) -> date:
-    """The Karachi calendar date of a time; a date or 'YYYY-MM-DD' passes through (as reference._kdate)."""
+    """A date or 'YYYY-MM-DD' passes through (reference._kdate)."""
     if isinstance(value, date) and not isinstance(value, datetime):
         return value
     if isinstance(value, str) and len(value) == 10:
@@ -116,7 +99,6 @@ def karachi_date(value: str | datetime | date) -> date:
 
 
 def pkt_at(day: date, hhmm: str) -> datetime:
-    """An aware datetime for a Karachi date and 'HH:MM'."""
     return datetime.combine(day, parse_hhmm(hhmm), tzinfo=PKT)
 
 
@@ -133,9 +115,7 @@ _GDELT = re.compile(r"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$")
 
 def parse_source_time(text: str | None, *, source: str | None = None, field: str | None = None
                       ) -> tuple[str | None, Problem | None]:
-    """A publisher's time (ISO 8601 with a zone, RFC 2822, GDELT's seendate) as UTC, or (None, problem): missing →
-    NO_PUBLISH_TIME; no zone (ISO without offset, RFC 2822 with -0000, '5:37 pm') → NO_TIMEZONE; else UNKNOWN_VALUE.
-    A future time is returned as is (the caller marks the row suspect)."""
+    """A publisher's time as UTC, or (None, problem): a time without a zone is never guessed."""
     def prob(code: str, msg: str) -> Problem:
         return Problem(code=code, message=msg, field=field, source=source, level="warning")
 
@@ -167,15 +147,12 @@ def is_future(ts: str, now: datetime, tolerance_seconds: int = 0) -> bool:
 
 
 def age_seconds(ts: str, now: datetime | str) -> int:
-    """Whole seconds from ts to now (negative when ts is in the future)."""
     n = parse_utc(now) if isinstance(now, str) else _aware(now)
     return int((n - parse_utc(ts)).total_seconds())
 
 
-# ------------------------------------------------------------------ the market calendar
-
 class MarketCalendar:
-    """Sessions of the TT-bar counter. ``version``: the calendar.json version a call's deadline was fixed with."""
+    """Sessions of the TT-bar counter; version is calendar.json's."""
 
     def __init__(self, holidays: Iterable[date | str] = (), *, weekdays: Iterable[int] = range(6),
                  open_hhmm: str = "11:00", close_hhmm: str = "21:00", version: str = "test"):
@@ -187,7 +164,7 @@ class MarketCalendar:
 
     @classmethod
     def from_registry(cls, registry_dir: Path) -> "MarketCalendar":
-        """calendar.json; only 'active' items are holidays ('planned' estimates are not)."""
+        """Only 'active' items are holidays."""
         data = json.loads((Path(registry_dir) / "calendar.json").read_text(encoding="utf-8"))
         ch = data["counter_hours"]
         return cls((i["date"] for i in data["items"] if i["status"] == "active"), weekdays=ch["weekdays"],
@@ -195,13 +172,12 @@ class MarketCalendar:
 
     # --- days
     def is_session(self, day: date | str) -> bool:
-        """A trading session and a daily-run day (Q1, Q2): one of the counter's weekdays (Mon–Sat), not an active
-        holiday."""
+        """Mon–Sat, not an active holiday (Q1, Q2)."""
         d = karachi_date(day)
         return d.weekday() in self.weekdays and d not in self.holidays
 
     def sessions_between(self, start: str | date | datetime, end: str | date | datetime) -> int:
-        """Sessions after start's Karachi date up to and including end's (reference.sessions_between)."""
+        """reference.sessions_between."""
         d, last, n = karachi_date(start), karachi_date(end), 0
         while d < last:
             d += timedelta(days=1)
@@ -210,7 +186,6 @@ class MarketCalendar:
         return n
 
     def nth_session_after(self, start: str | date | datetime, n: int) -> date:
-        """The n-th session after the Karachi date of start (n ≥ 1)."""
         if n < 1:
             raise ValueError("n must be at least 1")
         d, k = karachi_date(start), 0
@@ -221,8 +196,7 @@ class MarketCalendar:
         return d
 
     def session_deadline(self, as_of: str | datetime, n_sessions: int) -> str:
-        """19:00:00Z (midnight in Karachi) on the n-th session after as_of's Karachi date
-        (reference.session_deadline)."""
+        """reference.session_deadline: 19:00:00Z (Karachi midnight) on the n-th session after as_of."""
         return f"{self.nth_session_after(as_of, n_sessions).isoformat()}T{DEADLINE_UTC_TIME}"
 
     # --- hours
@@ -230,7 +204,6 @@ class MarketCalendar:
         return datetime.combine(day, self.close, tzinfo=PKT)
 
     def in_counter_hours(self, ts: str | datetime) -> bool:
-        """Is the TT-bar counter open at ts? A session day and open ≤ Karachi time < close (Q1 default 11:00–21:00)."""
         k = parse_utc(ts).astimezone(PKT)
         return self.is_session(k.date()) and self.open <= k.time().replace(tzinfo=None) < self.close
 
@@ -246,10 +219,8 @@ def count_independent(times: Iterable[str]) -> int:
     return len({session_index(t) // SESSIONS_PER_BLOCK for t in times})
 
 
-# ------------------------------------------------------------------ world gold hours (New York)
-
 def world_market_open(ts: str | datetime) -> bool:
-    """Is the world gold market open? Sunday 18:00 ET to Friday 17:00 ET, closed daily 17:00–18:00 ET."""
+    """Sunday 18:00 ET to Friday 17:00 ET, closed daily 17:00–18:00 ET."""
     ny = parse_utc(ts).astimezone(NEW_YORK)
     wd, t = ny.weekday(), ny.time()
     if wd == 5:                                   # Saturday
@@ -262,7 +233,6 @@ def world_market_open(ts: str | datetime) -> bool:
 
 
 def world_last_close(ts: str | datetime) -> datetime:
-    """The most recent 17:00 ET close at or before ts (UTC). While the market is open this is the previous close."""
     ny = parse_utc(ts).astimezone(NEW_YORK)
     d = ny.date()
     while True:

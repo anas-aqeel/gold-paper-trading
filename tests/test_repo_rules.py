@@ -1,6 +1,3 @@
-"""Repo-wide rules (docs/DEV.md §4): no model ids or secrets, your tools unchanged, no order tool, nothing needed is
-git-ignored, signatures resolve, dev files never ship, agent_home holds only its skills."""
-
 from __future__ import annotations
 
 import hashlib

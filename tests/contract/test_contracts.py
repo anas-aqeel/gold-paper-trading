@@ -1,6 +1,3 @@
-"""contracts/ and goldpaper.contracts against reference.py: every schema and registry file, the records a run stores
-(strict for producers, lenient for readers, a new major refused), hashes, the model-facing schema and the registries."""
-
 from __future__ import annotations
 
 import copy
@@ -93,8 +90,6 @@ def test_decimals_never_floats():
     with pytest.raises(ValueError):
         contracts.dec("4,061.16")
 
-
-# ------------------------------------------------------------------ registries
 
 def test_registries_are_consistent(registries):
     cats = {c["code"]: c["status"] for c in registries.categories}

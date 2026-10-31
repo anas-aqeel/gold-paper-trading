@@ -1,11 +1,4 @@
-"""Health checks, alerts and the heartbeat (PHASE1 Logs, health and backups).
-
-Every 15 minutes: data age (TT-bar in counter hours, world spot while its market is open, news feeds), disk, clock,
-backup age, the record chain, the Claude token's expiry (30, 14, 7, 1 days; the date is admin-entered), the writer,
-message delivery, stuck runs and the predictor's egress drop-in. Each check reads only and gives a plain-English
-message; one that cannot run fails on its own. ``relay`` sends every alert once when it opens (again at a new limit)
-and once when it clears; the heartbeat pings healthchecks.io ('/fail' while a check fails).
-"""
+"""Health checks every 15 minutes, the one alert relay, and the heartbeat ping."""
 
 from __future__ import annotations
 
@@ -38,11 +31,9 @@ STUCK_RUN_GRACE_MINUTES = 10
 HEARTBEAT_TIMEOUT_SECONDS = 10.0
 BACKUP_NAME = re.compile(r"^(\d{8}T\d{6}Z)\.tar\.gz\.age$")
 EGRESS_DROPINS = (Path("/etc/systemd/system/goldpaper-run@.service.d/egress.conf"),)
-"""The predictor's egress allowlist (deploy/agent-egress.conf), installed as a drop-in for both run instances."""
 RELAY = "relay:"
 
 _disk_usage: Callable[[Path], Any] = shutil.disk_usage
-"""Indirection so tests can give a full disk without filling one."""
 
 
 def _minutes(seconds: float) -> str:
@@ -55,10 +46,7 @@ def _check(name: str, ok: bool, value: str, limit: str, message: str, now: datet
     return HealthCheck(name=name, ok=ok, value=value, limit=limit, message=message, checked_at=to_utc_str(now))
 
 
-# ------------------------------------------------------------------ the checks
-
 def _tt_bar_age(settings: Settings, store: Any, now: datetime, calendar: Any) -> HealthCheck:
-    """Fresh if read ≤ 35 min ago in counter hours; outside them the counter is closed (PHASE1 Data checks)."""
     limit_s, open_now = settings.rules.tt_fresh_seconds, calendar.in_counter_hours(now)
     obs = store.latest_observation(*TT_SERIES, stored_by=to_utc_str(now))
     if obs is None:
@@ -76,7 +64,6 @@ def _tt_bar_age(settings: Settings, store: Any, now: datetime, calendar: Any) ->
 
 
 def _world_spot_age(settings: Settings, store: Any, now: datetime, calendar: Any) -> HealthCheck:
-    """Fresh as data.checks.freshness says: ≤ 5 min old while its market is open, else read near its last close."""
     limit_s = settings.rules.world_fresh_seconds
     obs = store.latest_observation(*WORLD_SERIES, stored_by=to_utc_str(now))
     if obs is None:
@@ -91,7 +78,6 @@ def _world_spot_age(settings: Settings, store: Any, now: datetime, calendar: Any
 
 
 def _news_age(settings: Settings, store: Any, now: datetime) -> HealthCheck:
-    """A feed is late after news_late_intervals polling intervals: a reminder; late news never stops a run."""
     feeds = [f for f in registries().active_feeds() if f["kind"] in NEWS_FEED_KINDS]
     late = []
     for f in feeds:
@@ -133,7 +119,6 @@ def _clock_offset(settings: Settings, store: Any, now: datetime) -> HealthCheck:
 
 
 def newest_backup(backups_dir: Path) -> tuple[Path, datetime] | None:
-    """The newest '<UTC stamp>.tar.gz.age' and its time (from its name, not the file's mtime)."""
     found = [(p, datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC))
              for p in Path(backups_dir).glob("*.tar.gz.age") if (m := BACKUP_NAME.match(p.name))]
     return max(found, key=lambda x: x[1], default=None)
@@ -167,12 +152,11 @@ def _chain_verified(store: Any, now: datetime) -> HealthCheck:
 
 
 def token_band(days_left: int, thresholds: Sequence[int]) -> int | None:
-    """The alert band: the smallest threshold ≥ days_left (0 once expired); None when no alert is due."""
+    """The smallest threshold ≥ days_left (0 once expired); None when no alert is due."""
     return 0 if days_left <= 0 else min((t for t in thresholds if days_left <= t), default=None)
 
 
 def _token_expiry(settings: Settings, store: Any, now: datetime) -> HealthCheck:
-    """The token's expiry date is entered by you (`goldpaper token expires-on`); the token itself is never read."""
     st = store.state("token", "claude")
     if not st:
         return _check("token_expiry_days", False, "unknown", "date entered",
@@ -267,8 +251,7 @@ def _writer_alive(settings: Settings, now: datetime) -> HealthCheck:
 
 
 def run_health(settings: Settings, *, store: Any, clock: Clock, calendar: Any) -> list[HealthCheck]:
-    """Every check; one that raises becomes a failing check saying so and never hides the others.
-    store: data.db.SqliteStoreReader; calendar: timeutil.MarketCalendar."""
+    """Every check; one that raises becomes a failing check and never hides the others."""
     now = clock.now()
     plan: list[tuple[str, Callable[[], HealthCheck]]] = [
         ("tt_bar_age", lambda: _tt_bar_age(settings, store, now, calendar)),
@@ -295,15 +278,8 @@ def run_health(settings: Settings, *, store: Any, clock: Clock, calendar: Any) -
     return out
 
 
-# ------------------------------------------------------------------ the one relay
-
 def relay(checks: Sequence[HealthCheck], *, store: Any, writer: Any, notifier: Any, clock: Clock) -> int:
-    """Send every alert once when it opens (again at a new limit, e.g. the token bands) and once when it clears: the
-    health checks ('health:<name>') and the alert rows other parts write with writer.alert_state (a paused source,
-    clock skew seen by a collector, a re-based offset). A row a failing check of the same name already covers is not
-    sent twice. Bookkeeping: ('alert', 'relay:<key>').
-    An alert is queued before it is recorded (the writer may be the thing that is down); an all-clear is recorded
-    first (a writer outage never repeats all-clears). Returns the number of messages queued."""
+    """Send every alert once when it opens (again at a new band) and once when it clears."""
     states = store.states("alert") or {}
     failing = {c.name for c in checks if not c.ok}
     rows = {k: v for k, v in states.items() if not k.startswith(RELAY) and k not in failing}
@@ -339,8 +315,7 @@ def _record(writer: Any, key: str, data: dict) -> bool:
 
 
 def heartbeat(ping_url: str | None, *, ok: bool, transport: Any) -> bool:
-    """GET <ping_url> (or <ping_url>/fail), 10 s timeout; False on any failure (logged, never raised). The URL is a
-    secret: never logged. Only https URLs are pinged."""
+    """GET <ping_url> (or /fail); False on any failure, never raised."""
     if not ping_url or not ping_url.lower().startswith("https://"):
         log.warning("heartbeat: no https ping URL configured (secret healthchecks_ping_url); nothing sent")
         return False

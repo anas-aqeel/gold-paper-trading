@@ -1,5 +1,3 @@
-"""timeutil, config, ids and types, pinned to tests/contract/reference.py where it defines the rule."""
-
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
@@ -9,8 +7,6 @@ import pytest
 from goldpaper import config, contracts, ids, timeutil, types
 from goldpaper.timeutil import FrozenClock, MarketCalendar
 
-
-# ------------------------------------------------------------------ time
 
 def test_utc_strings():
     assert timeutil.to_utc_str(datetime(2026, 10, 27, 18, 41, 6, 999999, tzinfo=timeutil.PKT)) == "2026-10-27T13:41:06Z"
@@ -80,8 +76,6 @@ def test_world_market_hours_follow_new_york():
     assert not timeutil.world_market_open("2026-11-03T22:30:00Z")                        # Tue daily break
     assert timeutil.to_utc_str(timeutil.world_last_close("2026-11-07T10:00:00Z")) == "2026-11-06T22:00:00Z"
 
-
-# ------------------------------------------------------------------ config, ids, types
 
 def test_settings_from_env_and_no_model_default(tmp_path):
     s = config.load_settings({"GOLDPAPER_DATA_DIR": str(tmp_path), "GOLDPAPER_CONFIG": str(tmp_path / "none.toml")})

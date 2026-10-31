@@ -1,5 +1,3 @@
-"""ops tests run on the real store (kfixtures.KStore); this adds a stand-in for the writer's socket."""
-
 from __future__ import annotations
 
 import socket

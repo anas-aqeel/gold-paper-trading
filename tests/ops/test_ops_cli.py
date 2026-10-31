@@ -1,7 +1,3 @@
-"""The command line on the real store (kfixtures.KStore): each job's wiring, its lock and exit codes, and the admin
-entries (token, source, budget, chain). Classes of other areas are replaced at the CLI's seams only where running them
-would need the network or the agent. Frozen clock, temp folder, no network."""
-
 from __future__ import annotations
 
 import json
@@ -9,13 +5,14 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 from goldpaper import cli
 from goldpaper.ops import health
-from goldpaper.ops.locks import job_lock
+from goldpaper.cli import JobBusy, job_lock
 from goldpaper.output.notifier import NotConfigured, OutboxNotifier
 from goldpaper.records.chain import ChainVerdict
 from goldpaper.types import CollectResult, FetchLog, Run
@@ -53,8 +50,6 @@ def test_exit_codes_and_a_busy_job(env, monkeypatch, capsys):
         assert cli.main(["resolve"]) == 3
     assert "already running, so this start was skipped" in capsys.readouterr().err
 
-
-# ------------------------------------------------------------------ collect
 
 @pytest.fixture
 def collected(env, monkeypatch):
@@ -95,8 +90,6 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
 
-
-# ------------------------------------------------------------------ the run, the checks engine, scoreboard, weekly
 
 class FakeRunner:
     made: dict = {}
@@ -144,8 +137,6 @@ def test_resolve_scoreboard_and_weekly_on_a_stored_call(env, settings, capsys):
     assert "- feed_brecorder_latest: 1 failed fetches (http_error 1)" in text
 
 
-# ------------------------------------------------------------------ notify and health
-
 def test_notify_list_retry_and_unit_failed(env, capsys):
     assert cli.main(["notify", "unit-failed", "goldpaper-backup.service"]) == 0
     assert cli.main(["notify", "unit-failed", "goldpaper-backup.service"]) == 0   # once a day
@@ -185,8 +176,6 @@ def test_health_alerts_relays_and_pings(env, monkeypatch, capsys):
     assert cli.main(["health", "--no-alerts"]) == 0 and len(pings) == 3
 
 
-# ------------------------------------------------------------------ chain, token, budget, articles
-
 @pytest.mark.parametrize("ok,code", [(True, 0), (False, 1)])
 def test_verify_chain_records_its_state(env, monkeypatch, capsys, ok, code):
     if ok:
@@ -219,8 +208,6 @@ def test_token_budget_and_articles(env, capsys):
     with job_lock("prune-articles", env.settings.locks_dir):
         assert cli.main(["prune-articles"]) == 0                       # another collector prunes: not a failure
 
-
-# ------------------------------------------------------------------ the writer, the store, backups
 
 def test_writer_serve_wiring(env, monkeypatch):
     made = {}
@@ -260,3 +247,58 @@ def test_backup_and_restore_test_commands(env, monkeypatch, capsys, tmp_path):
     assert cli.main(["restore-test", made, "--identity", str(key)]) == 0
     assert json.loads(capsys.readouterr().out)["newest_price_at"] == "2026-10-27T12:50:28Z"
     assert cli.main(["restore-test", made, "--identity", str(tmp_path / "missing.key")]) == 1
+
+
+def test_second_start_is_refused_and_the_lock_is_released_even_after_a_crash(tmp_path):
+    d = tmp_path / "new" / "locks"                         # the folder is created
+    with job_lock("run", d):
+        with pytest.raises(JobBusy, match="'run' is already running"):
+            with job_lock("run", d):
+                pass
+        with job_lock("backup", d):                        # another job is independent
+            pass
+    with pytest.raises(RuntimeError):
+        with job_lock("run", d):
+            raise RuntimeError("job crashed")
+    with job_lock("run", d):                               # released on exit
+        pass
+
+
+def test_lock_held_by_another_process(settings, tmp_path):
+    script = ("import fcntl, os, sys, time\n"
+              f"fd = os.open({str(settings.locks_dir / 'collect-gold-api.lock')!r}, os.O_RDWR | os.O_CREAT)\n"
+              "fcntl.flock(fd, fcntl.LOCK_EX)\nprint('locked', flush=True)\ntime.sleep(30)\n")
+    p = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+    try:
+        assert p.stdout.readline().strip() == "locked"
+        with pytest.raises(JobBusy):
+            with job_lock("collect-gold-api", settings.locks_dir):
+                pass
+    finally:
+        p.kill()
+        p.wait()
+    with job_lock("collect-gold-api", settings.locks_dir):
+        pass
+
+
+@pytest.mark.parametrize("bad", ["", "../etc/passwd", "Daily", "a/b", "x" * 81, ".hidden"])
+def test_job_names_are_checked(settings, bad):
+    with pytest.raises(ValueError):
+        with job_lock(bad, settings.locks_dir):
+            pass
+
+
+def test_lock_file_of_another_user_is_opened_read_only(settings, monkeypatch):
+    real_open = os.open
+    (settings.locks_dir / "weekly.lock").write_text("123\n")
+
+    def no_write(path, flags, *mode):
+        if flags & os.O_RDWR:
+            raise PermissionError(13, "Permission denied")
+        return real_open(path, flags, *mode)
+    monkeypatch.setattr(cli.os, "open", no_write)
+    with job_lock("weekly", settings.locks_dir):
+        with pytest.raises(JobBusy):
+            with job_lock("weekly", settings.locks_dir):
+                pass
+    assert (settings.locks_dir / "weekly.lock").read_text() == "123\n"

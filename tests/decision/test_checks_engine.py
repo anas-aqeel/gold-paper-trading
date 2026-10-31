@@ -1,6 +1,3 @@
-"""The checks engine (PHASE1 Checks engine): every resolution path, exact costs, deadlines and write-once outcomes, on
-the real store. Counter hours are 11:00-21:00 PKT (06:00-16:00Z)."""
-
 from __future__ import annotations
 
 from decimal import Decimal
@@ -36,8 +33,6 @@ def only(outcomes, component="call", target=None):
     assert len(hits) == 1, outcomes
     return hits[0]
 
-
-# ------------------------------------------------------------------ pure rules
 
 def test_net_pkr_is_exact():
     assert net_pkr(Decimal("422156"), Decimal("430000"), RULES) == Decimal("13688")      # 7,844 × 2 − 2,000
@@ -112,8 +107,6 @@ def test_three_session_window_matches_the_reference(reference, calendar):
     assert exit_fill(Decimal("9"), Decimal("1"), [ob("2026-11-06T08:00:00Z", "5")], D, calendar, now=D)[1] == \
         "unresolved"
 
-
-# ------------------------------------------------------------------ BUY calls through the engine
 
 def test_buy_target_first_came_true(desk):
     p = desk.call("BUY")
@@ -302,8 +295,6 @@ def test_avoid_not_filled_and_unresolved(desk):
     assert only(desk.resolve("2026-11-13T00:00:00Z")).result == "unresolved"
 
 
-# ------------------------------------------------------------------ records and idempotency
-
 def test_outcomes_are_new_chained_records_written_once(desk):
     desk.call("BUY")
     entered(desk)
@@ -319,8 +310,6 @@ def test_outcomes_are_new_chained_records_written_once(desk):
     assert call.body["hash"] == chain_hash(call.prev_hash, call.body)                # the call is untouched
     assert desk.resolve("2026-11-20T14:00:00Z") == [] and len(desk.outcomes()) == 1  # idempotent
 
-
-# ------------------------------------------------------------------ views
 
 def view_prices(desk, end_sell: str = "425000.0000") -> None:
     entered(desk)

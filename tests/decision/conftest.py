@@ -1,7 +1,3 @@
-"""The checks engine and scoreboard on the real store (kfixtures.KStore). The call's cutoff is 18:00 PKT Tue 27 Oct
-2026 and it is written at 18:08 PKT; twelve sessions later, skipping Iqbal Day (Mon 9 Nov), is Wed 11 Nov: the deadline
-2026-11-11T19:00:00Z (midnight in Karachi). Prices after your 27 Oct sample are invented (Illustrative)."""
-
 from __future__ import annotations
 
 from typing import Any

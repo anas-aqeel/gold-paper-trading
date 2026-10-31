@@ -1,12 +1,4 @@
-"""Contracts: schemas, registries, canonical bytes and hashes, decimals. Implemented by the scaffolder.
-
-Every rule here matches tests/contract/reference.py exactly and is tested against it (tests/contract/test_contracts.py):
-``canonical_bytes``, ``content_hash``, ``chain_hash``, ``lenient``, ``Registries.values_for`` and ``render_llm_schema``
-give the same answer as the reference for the same input. Production code imports these, never the reference.
-
-A schema is contracts/<name>.schema.json. A record names its schema with ``contract``; its ``schema_version`` is the
-file's const. Producers are strict (``validate``); readers are lenient (``lenient``).
-"""
+"""Contracts: schemas, registries, canonical bytes and hashes, decimals (twins of reference.py)."""
 
 from __future__ import annotations
 
@@ -29,37 +21,31 @@ REGISTRY_FILES = ("calendar", "categories", "feeds", "metrics", "problems", "pro
 
 
 class ContractError(ValueError):
-    """A record failed its strict schema."""
+    pass
 
-
-# ------------------------------------------------------------------ canonical bytes and hashes (reference.py)
 
 def canonical_bytes(obj: Any) -> bytes:
-    """Sorted keys, no spaces, UTF-8. The bytes that get hashed and chained (reference.canonical_bytes)."""
+    """Sorted keys, no spaces, UTF-8 (reference.canonical_bytes)."""
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
 def content_hash(obj: Any) -> str:
-    """'sha256:' + hex SHA-256 of canonical_bytes (reference.content_hash)."""
+    """reference.content_hash."""
     return "sha256:" + hashlib.sha256(canonical_bytes(obj)).hexdigest()
 
 
 def bytes_hash(data: bytes) -> str:
-    """'sha256:' + hex SHA-256 of raw bytes (a prompt pack, a raw response, an article text)."""
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
 def chain_hash(prev_hash: str | None, record: Mapping[str, Any]) -> str:
-    """SHA-256(prev_hash ‖ canonical bytes of the record without its 'hash' field). prev_hash is its UTF-8
-    text ('' for the first record). Identical to reference.chain_hash."""
+    """reference.chain_hash: SHA-256(prev_hash ‖ canonical bytes without 'hash')."""
     body = {k: v for k, v in record.items() if k != "hash"}
     return "sha256:" + hashlib.sha256((prev_hash or "").encode("utf-8") + canonical_bytes(body)).hexdigest()
 
 
-# ------------------------------------------------------------------ decimals (money is never a float)
-
 def dec(x: Any) -> Decimal:
-    """A Decimal from a decimal string, int or Decimal. Floats are refused: money and prices are never floats."""
+    """Floats are refused: money and prices are never floats (rule 8)."""
     if isinstance(x, Decimal):
         return x
     if isinstance(x, bool) or isinstance(x, float):
@@ -72,7 +58,7 @@ def dec(x: Any) -> Decimal:
 
 
 def dec_str(x: Any, scale: int = 4) -> str:
-    """A decimal string with exactly `scale` places, rounded half-even once (reference._q4 for scale 4)."""
+    """Exactly `scale` places, rounded half-even once (reference._q4)."""
     q = Decimal(1).scaleb(-scale) if scale else Decimal(1)
     return str(dec(x).quantize(q, rounding=ROUND_HALF_EVEN))
 
@@ -81,11 +67,8 @@ def q4(x: Any) -> str:
     return dec_str(x, 4)
 
 
-# ------------------------------------------------------------------ schemas
-
 @lru_cache(maxsize=None)
 def load_schema(name: str) -> dict:
-    """contracts/<name>.schema.json, e.g. 'report', 'report.llm-output' or 'ask'. ContractError for an unknown name."""
     p = CONTRACTS_DIR / f"{name}.schema.json"
     if not re.fullmatch(r"[a-z]+(\.[a-z-]+)?", name) or not p.is_file():
         raise ContractError(f"no schema {name!r} in contracts/")
@@ -100,8 +83,7 @@ def _validator(name: str) -> Draft7Validator:
 
 
 def validate(doc: Mapping[str, Any], contract: str | None = None) -> list[str]:
-    """Strict validation (producers) against `contract`, default the record's own. Returns error strings
-    ('path: message'), empty when valid."""
+    """Strict validation against `contract`, default the record's own; error strings, empty when valid."""
     if not (contract := contract or doc.get("contract")):
         return ["record has no contract"]
     return [f"{'/'.join(map(str, e.path)) or '<root>'}: {e.message[:300]}"
@@ -114,8 +96,7 @@ def assert_valid(doc: Mapping[str, Any], contract: str | None = None) -> None:
 
 
 def lenient(schema: Mapping[str, Any]) -> dict:
-    """The reader's view of a strict schema: unknown fields, longer text, more items and unknown enum values
-    are all readable; a new major is not. Identical to reference.lenient."""
+    """The reader's view of a strict schema (reference.lenient)."""
     s = copy.deepcopy(dict(schema))
 
     def walk(node: Any) -> None:
@@ -139,16 +120,12 @@ def lenient(schema: Mapping[str, Any]) -> dict:
     return s
 
 
-# ------------------------------------------------------------------ registries
-
 def _load(path: Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 class Registries:
-    """The registry files in contracts/ (read-only on the VPS). Same accessors as reference.Registries, plus the
-    lookups the collectors and readers use. Keyword lists live on their categories. ``stamp()`` is the version record
-    every stored record carries."""
+    """The registry files in contracts/; the same accessors as reference.Registries."""
 
     def __init__(self, root: Path | None = None):
         self.root = Path(root) if root else CONTRACTS_DIR
@@ -176,7 +153,7 @@ class Registries:
         return next((a for a in self.vocab["assets"] if a["value"] == code), None)
 
     def values_for(self, binding: str, card: Mapping[str, Any]) -> list:
-        """The values a '$comment: enum-from-registry:<binding>' node renders to (reference.values_for)."""
+        """reference.values_for."""
         if binding == "categories":
             codes = self.active(self.categories, "code")
             if scope := card.get("categories"):
@@ -197,7 +174,6 @@ class Registries:
         return next((s for s in self.sources if s["source_id"] == source_id), None)
 
     def source_active(self, source_id: str) -> bool:
-        """Collectors refuse any source not marked active."""
         s = self.source(source_id)
         return bool(s and s["status"] == "active")
 
@@ -205,7 +181,6 @@ class Registries:
         return next((f for f in self.feeds if f["feed_id"] == feed_id), None)
 
     def active_feeds(self, kind: str | None = None) -> list[dict]:
-        """Feeds whose own status and whose source's status are both active (optionally of one kind)."""
         return [f for f in self.feeds if f["status"] == "active" and self.source_active(f["source_id"])
                 and (kind is None or f["kind"] == kind)]
 
@@ -217,28 +192,26 @@ class Registries:
         return p["level"] if p else None
 
     def reference_series(self, asset: str = "gold.pk.24k") -> tuple[str, str, str, str]:
-        """(series, side, flat_band_pct, resolution rule) of an asset's view reference (vocabularies.assets)."""
+        """(series, side, flat_band_pct, resolution rule) of an asset's view reference."""
         a = self.asset(asset)
         if a is None:
             raise KeyError(asset)
         return a["view_reference"]["series"], a["view_reference"]["side"], a["flat_band_pct"], a["view_resolution_rule"]
 
     def stamp(self) -> RegistryStamp:
-        """Every registry's version and one hash over all their contents: stored with every record."""
+        """Every registry's version and one hash over all of them."""
         versions = {name: str(self.raw[name]["version"]) for name in REGISTRY_FILES}
         return RegistryStamp(versions=versions, hash=content_hash(self.raw))
 
 
 @lru_cache(maxsize=4)
 def registries(root: str | None = None) -> Registries:
-    """A cached Registries for a registry folder (default contracts/). The files are read-only at run time."""
     return Registries(Path(root) if root else None)
 
 
 def problem(code: str, message: str, *, field: str | None = None, source: str | None = None,
             reg: Registries | None = None) -> Problem:
-    """A Problem with its level from problems.json. A code that is not registered is refused (KeyError), unless source
-    names one of problems.passthrough_sources (your price tools' own codes pass through verbatim)."""
+    """A Problem with its registered level; an unregistered code raises KeyError."""
     reg = reg or registries()
     level = reg.problem_level(code)
     if level is None:
@@ -249,13 +222,9 @@ def problem(code: str, message: str, *, field: str | None = None, source: str | 
     return Problem(code=code, message=message[:500], field=field, source=source, level=level)  # type: ignore[arg-type]
 
 
-# ------------------------------------------------------------------ the model-facing schema (reference.py)
-
 def render_llm_schema(template: Mapping[str, Any], reg: Registries, card: Mapping[str, Any],
                       max_findings: int | None = None) -> dict:
-    """The schema handed to the model for one run (reference.render_llm_schema): every node carrying
-    '$comment': 'enum-from-registry:<list>' becomes {type: string, enum: [...]}, nullable if it was; the findings cap
-    is min(max_findings or the card's default_max_findings or 25, 25)."""
+    """reference.render_llm_schema."""
     schema = copy.deepcopy(dict(template))
 
     def walk(node: Any) -> None:

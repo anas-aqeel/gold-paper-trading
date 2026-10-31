@@ -1,6 +1,3 @@
-"""The shared fixtures (tests/conftest.py): no network but Unix sockets, a clean environment, the recorded HTTP
-answers, your tools' samples (exact copies), the frozen clock and test settings."""
-
 from __future__ import annotations
 
 import socket

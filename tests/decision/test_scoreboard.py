@@ -1,6 +1,3 @@
-"""Scoreboard v1 (PHASE1 Scoreboard v1): counts, rates beside baselines, 'too few to judge', recomputed from records
-readable at the cutoff, and record()/rate() equal to tests/contract/reference.py."""
-
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -31,8 +28,6 @@ def call(desk, kind: str, as_of: str, **kw) -> dict:
     return desk.call(kind, as_of=as_of, written_at=shift(as_of, minutes=8), **kw)    # written at 18:08 PKT
 
 
-# ------------------------------------------------------------------ rate and record against the reference
-
 def test_rate_matches_the_reference(reference):
     for n in range(1, 31):
         for hits in range(n + 1):
@@ -57,8 +52,6 @@ def test_record_matches_the_reference(reference):
         run = {"run_id": RUN, "root_run_id": RUN, "mode": mode, "as_of": as_of}
         assert record(outs, run) == reference.record(outs, run), (mode, as_of)
 
-
-# ------------------------------------------------------------------ compute
 
 @pytest.fixture
 def book(desk):

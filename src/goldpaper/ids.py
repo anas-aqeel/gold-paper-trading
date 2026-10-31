@@ -1,5 +1,4 @@
-"""Record ids: '<prefix>_<ULID>' (26 Crockford base-32 characters: 48-bit milliseconds + 80 random bits), the shape
-the contracts require. The model never types an id: it uses short handles, and code maps them."""
+"""Record ids '<prefix>_<ULID>': 48-bit milliseconds + 80 random bits in Crockford base 32."""
 
 from __future__ import annotations
 
@@ -18,8 +17,7 @@ def _encode(n: int, length: int) -> str:
 
 
 def new_id(prefix: str, at: datetime, randomness: bytes | None = None) -> str:
-    """A new id; `at` (an aware datetime from a Clock, never datetime.now: rule 7) sets the time part, so ids sort by
-    creation time. `randomness` (10 bytes) is for deterministic tests only."""
+    """`at` comes from a Clock (rule 7), so ids sort by creation time; `randomness` is for tests."""
     if prefix not in PREFIXES:
         raise ValueError(f"unknown id prefix {prefix!r}; add it to goldpaper.ids.PREFIXES")
     if at.tzinfo is None:
@@ -31,6 +29,5 @@ def new_id(prefix: str, at: datetime, randomness: bytes | None = None) -> str:
 
 
 def is_id(value: object, prefix: str | None = None) -> bool:
-    """True when value is a well-formed id (with the given prefix, if any)."""
     m = ID_PATTERN.match(value) if isinstance(value, str) else None
     return bool(m) and (prefix is None or m.group(1) == prefix)

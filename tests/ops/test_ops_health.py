@@ -1,6 +1,3 @@
-"""Health checks and their limits, the one alert relay (open, new band, clear, the writer down) and the heartbeat, on
-the real store. Frozen clock at 18:00 PKT Tue 27 Oct 2026 unless moved; no network."""
-
 from __future__ import annotations
 
 import dataclasses
@@ -57,8 +54,6 @@ def test_all_checks_pass(settings, healthy, frozen_clock, calendar):
     assert (checks["disk_free"].value, checks["disk_free"].limit) == ("50%", "15%")
 
 
-# ------------------------------------------------------------------ data age
-
 def test_tt_bar_age(settings, healthy, frozen_clock, calendar):
     assert _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:25:28Z")["tt_bar_age"].ok    # 35 min
     c = _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:26:28Z")["tt_bar_age"]           # 36 min
@@ -87,8 +82,6 @@ def test_news_feed_late(settings, healthy, frozen_clock, calendar):
     assert "feed_gdelt_gold" not in c.message                   # GDELT is hourly: 4 h allowed
     assert _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:45:00Z")["news_age"].ok
 
-
-# ------------------------------------------------------------------ disk, clock, backup, chain, writer, token
 
 @pytest.mark.parametrize("free,ok", [(15, True), (14, False)])
 def test_disk_free(settings, healthy, frozen_clock, calendar, monkeypatch, free, ok):
@@ -193,8 +186,6 @@ def test_a_missing_egress_allowlist_fails_health_in_live_mode(settings, healthy,
     assert _run(settings, healthy, frozen_clock, calendar)["agent_egress"].ok      # not the VPS: not checked
 
 
-# ------------------------------------------------------------------ the one relay
-
 def _queue(settings):
     return [p.read_text() for p in sorted((settings.outbox_dir / "queue").glob("*.txt"))]
 
@@ -277,8 +268,6 @@ def test_relay_sends_other_parts_alert_rows_once(settings, healthy, frozen_clock
     assert _relay(settings, healthy, frozen_clock, calendar) == 1
     assert any(t.startswith("Cleared: APP is active again.") for t in _queue(settings))
 
-
-# ------------------------------------------------------------------ heartbeat
 
 class PingTransport:
     def __init__(self, status=200, error=None):

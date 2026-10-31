@@ -1,15 +1,5 @@
-"""The notifier (PHASE1 Notifier): every producer queues messages in a file outbox; only the sender service delivers
-them, by email through Gmail, to exactly one recipient (your inbox).
-
-    producer → compose.*_message() → OutboxNotifier.send() → outbox/queue/<UTC stamp>_<msg_id>.json + .txt
-    sender (`notify retry`) → retry_queued(GmailNotifier) → sent/ (+ .sent.json) | attempts/<name>.jsonl (+ a pause)
-                                                         | refused for good → attempts/held.json: nothing more is sent
-                                                           until you fix the cause and run `goldpaper notify-test`
-
-Outbox folders: queue/ (written atomically, the .json last), sent/, attempts/ (failed tries, held.json, channel.json:
-the sender's failures in a row), alerts/ (one marker per open alert key), keys/ (one marker per daily/weekly key), tmp/.
-The app password is only in the sender's credential (config.read_secret('gmail_app_password')).
-"""
+"""The notifier: every producer queues messages in a file outbox; only the sender service delivers them, by Gmail to
+your one inbox, with retries, a pause after repeated failures and a hold on a refusal for good."""
 
 from __future__ import annotations
 
@@ -38,20 +28,18 @@ log = logging.getLogger("goldpaper.output.notifier")
 QUEUE, SENT, ATTEMPTS, ALERTS, KEYS, TMP = "queue", "sent", "attempts", "alerts", "keys", "tmp"
 HOLD_FILE, CHANNEL_FILE = "held.json", "channel.json"
 NOT_STARTED = "-"
-"""The hold's 'name' when the sender itself could not start: no message was tried; it lifts once the sender starts."""
 SET_SECRET_COMMAND = "sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password"
 RETRY_FIRST_MINUTES, RETRY_MAX_MINUTES = 1, 60
 ALERT_REPEAT_HOURS = 24
-"""An alert nobody cleared (the runner's 'agent-stopped') may be written again after 24 hours."""
 
 
 def retry_pause(failures: int) -> timedelta:
-    """The pause after `failures` failed tries in a row: 1, 2, 4 ... minutes, at most RETRY_MAX_MINUTES."""
+    """1, 2, 4 ... minutes, at most RETRY_MAX_MINUTES."""
     return timedelta(minutes=min(RETRY_FIRST_MINUTES * 2 ** (max(failures, 1) - 1), RETRY_MAX_MINUTES))
 
 
 class NotConfigured(NotImplementedError):
-    """An adapter that needs a setting or credential first; the CLI says so and exits 2; messages stay queued."""
+    """The CLI says so and exits 2; messages stay queued."""
 
 
 class Notifier(Protocol):
@@ -62,10 +50,7 @@ class Notifier(Protocol):
         ...
 
 
-# ------------------------------------------------------------------ files (atomic, durable)
-
 def queue_name(message: Notification) -> str:
-    """'<UTC stamp>_<msg_id>': the message's file name stem in queue/, sent/ and attempts/."""
     return f"{to_utc_str(parse_utc(message.created_at)).replace('-', '').replace(':', '')}_{message.msg_id}"
 
 
@@ -82,7 +67,6 @@ def _fsync_dir(folder: Path) -> None:
 
 
 def _write_atomic(tmp_dir: Path, dest: Path, data: bytes) -> None:
-    """Temp file in tmp_dir, fsync, rename onto dest (same file system)."""
     tmp = tmp_dir / f".{dest.name}.{os.getpid()}.tmp"
     with open(tmp, "wb") as fh:
         fh.write(data)
@@ -111,7 +95,6 @@ class QueuedMessage:
 
 
 class Outbox:
-    """The outbox folders: OutboxNotifier queues here, retry_queued (the sender) delivers from here."""
 
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -130,7 +113,6 @@ class Outbox:
         return name
 
     def waiting(self) -> list[QueuedMessage]:
-        """Waiting messages, oldest first; an unreadable file is skipped (and stays for you to look at)."""
         out = []
         for p in sorted(self.dir(QUEUE).glob("[!.]*.json")):
             data = _read_json(p)
@@ -141,7 +123,6 @@ class Outbox:
         return out
 
     def close_alert(self, key: str) -> None:
-        """Remove the open-alert markers of key and of every '<key>#<band>' (the token-expiry bands)."""
         for p in self.dir(ALERTS).glob("*.json"):
             k = (_read_json(p) or {}).get("key", "")
             if k == key or k.startswith(key + "#"):
@@ -153,18 +134,15 @@ class Outbox:
         return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line] if p.is_file() else []
 
     def due(self, name: str, now: datetime) -> bool:
-        """No failed try yet, or the pause since this message's last one is over."""
         rows = self.attempts(name)
         return not rows or now >= parse_utc(rows[-1]["at"]) + retry_pause(len(rows))
 
     def latest_attempt(self, since: str) -> tuple[str, dict] | None:
-        """The newest failed try of any message at or after `since`: (name, row), or None."""
         rows = [(p.stem, r[-1]) for p in self.dir(ATTEMPTS).glob("*.jsonl") if (r := self.attempts(p.stem))]
         rows = [x for x in rows if x[1]["at"] >= since]
         return max(rows, key=lambda x: x[1]["at"], default=None)
 
     def channel(self) -> dict | None:
-        """{'failures': k, 'at': UTC text} while the sender pauses after k failed tries in a row, else None."""
         return _read_json(self.dir(ATTEMPTS) / CHANNEL_FILE)
 
     def channel_next_try(self) -> datetime | None:
@@ -189,7 +167,6 @@ class Outbox:
 
     # --- the hold: a refusal that retrying cannot fix stops all delivery until you fix the cause
     def held(self) -> dict | None:
-        """The hold ({'at', 'adapter', 'name', 'detail'}) while delivery is on hold, else None."""
         path = self.dir(ATTEMPTS) / HOLD_FILE
         if not path.exists():
             return None
@@ -202,22 +179,19 @@ class Outbox:
                       _json_bytes({"at": at, "adapter": result.adapter, "name": name, "detail": result.detail}))
 
     def hold_not_started(self, adapter: str, detail: str, at: str) -> None:
-        """The sender could not start: hold delivery so health fails with the reason."""
         self.hold(NOT_STARTED, SendResult(msg_id=NOT_STARTED, ok=False, adapter=adapter, detail=detail), at)
 
     def release_hold(self) -> dict | None:
-        """Lift the hold; returns the hold that was lifted, or None."""
         held = self.held()
         (self.dir(ATTEMPTS) / HOLD_FILE).unlink(missing_ok=True)
         return held
 
     def skip(self, name: str, at: str) -> None:
-        """Set one waiting message aside (`notify skip NAME`): moved to sent/, marked skipped, never deleted."""
+        """Moved to sent/, marked skipped, never deleted."""
         self.mark_sent(name, SendResult(msg_id=name.split("_", 1)[-1], ok=False, adapter="skipped by admin",
                                         detail="set aside by the admin; never delivered"), at)
 
     def mark_sent(self, name: str, result: SendResult, at: str) -> None:
-        """Write the receipt, then move .json (no longer waiting) and .txt to sent/."""
         sent, q = self.dir(SENT), self.dir(QUEUE)
         _write_atomic(self.dir(TMP), sent / f"{name}.sent.json",
                       _json_bytes({"msg_id": result.msg_id, "sent_at": result.sent_at or at, "adapter": result.adapter,
@@ -230,8 +204,7 @@ class Outbox:
 
 
 class OutboxNotifier:
-    """Queues each message. A repeated dedupe_key is not written again (detail 'duplicate'): an alert while it is open
-    (or for ALERT_REPEAT_HOURS), any other key once; an all-clear is always written and closes its alert."""
+    """Queues each message; a repeated dedupe_key is not written again."""
     name = "outbox"
 
     def __init__(self, outbox_dir: Path, clock: Clock):
@@ -275,10 +248,7 @@ class OutboxNotifier:
         return True
 
 
-# ------------------------------------------------------------------ email through Gmail (the sender's adapter)
-
 GMAIL_HOST, GMAIL_PORT = "smtp.gmail.com", 465
-"""Implicit TLS, fixed here: the app password only ever goes to Gmail over a verified connection."""
 SMTP_TIMEOUT_SECONDS = 30.0
 APP_PASSWORD_SECRET = "gmail_app_password"
 APP_PASSWORD = re.compile(r"[A-Za-z]{16}")
@@ -288,13 +258,11 @@ SUBJECTS = {"daily": "goldpaper daily call", "weekly": "goldpaper weekly summary
 SUBJECT_MAX_CHARS, EMAIL_MAX_CHARS = 120, 254
 EMAIL_ADDRESS = re.compile(
     r"[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
-"""One plain address: ASCII only, no display name, comment, quotes or list (the same rule as deploy/set-secret.sh)."""
 _CONTROL = re.compile(r"[\x00-\x1f\x7f\x85  ]")
 LOGIN_MECHANISMS = ("PLAIN", "LOGIN")
 
 
 def email_problem(value: Any) -> str | None:
-    """Why value is not exactly one plain email address, or None."""
     if not isinstance(value, str):
         return "it is not text"
     if re.search(r"[\r\n\x00]", value):
@@ -312,7 +280,7 @@ def email_problem(value: Any) -> str | None:
 
 
 def check_email_recipient(to: str | None) -> str:
-    """The one recipient Phase 1 allows (your inbox), or NotConfigured. The address itself is never echoed."""
+    """The one recipient Phase 1 allows; the address is never echoed."""
     if not (to or "").strip():
         raise NotConfigured("The email recipient is not set: put your own address in [notifier] to in "
                             "/etc/goldpaper/config.toml (exactly one plain address).")
@@ -329,7 +297,6 @@ def _one_line(text: str, limit: int) -> str:
 
 
 def email_subject(message: Notification) -> str:
-    """'goldpaper daily call, Tue 27 Oct 2026: AVOID', 'goldpaper ALERT: <what>', exactly 'goldpaper test', ..."""
     base = SUBJECTS.get(message.kind, "goldpaper message")
     if message.kind == "test":
         return base
@@ -343,15 +310,13 @@ def email_subject(message: Notification) -> str:
 
 
 def email_message_id(msg_id: str, sender: str) -> str:
-    """'<goldpaper.<msg_id>@<sender's domain>>': the same for every try, so a retry is the same email."""
+    """The same for every try, so a retry is the same email."""
     token = msg_id if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", msg_id or "") else \
         hashlib.sha256(str(msg_id).encode("utf-8")).hexdigest()[:32]
     return f"<goldpaper.{token}@{sender.rsplit('@', 1)[-1].lower()}>"
 
 
 def build_email(message: Notification, *, sender: str, recipient: str) -> EmailMessage:
-    """The plain-text UTF-8 email: From the sender ('goldpaper'), To the one recipient (both checked when the sender
-    was built); no Cc, Bcc, HTML or file."""
     em = EmailMessage(policy=email.policy.SMTP)
     em["From"] = formataddr(("goldpaper", sender.strip()))
     em["To"] = recipient
@@ -386,11 +351,7 @@ REFUSED_FIX = {
 
 
 class GmailNotifier:
-    """One plain-text email per message through smtp.gmail.com:465 (verified TLS 1.2+, 30 s), logged in with the
-    sender's app password (kept in this object only; every detail is scrubbed of it and of the two addresses).
-    Answers → SendResult: sent → ok; "not now" (4xx, no connection, a timeout, a dropped connection) → queued, retried;
-    refused for good (535/534 login, other 5xx, a certificate that does not verify, no AUTH) → ok=False, queued=False:
-    retry_queued holds all delivery. Missing settings or password → NotConfigured when it is built."""
+    """One plain-text email per message via smtp.gmail.com:465 (verified TLS 1.2+), app password login."""
     name = "gmail_smtp"
     secret_name = APP_PASSWORD_SECRET
 
@@ -534,8 +495,6 @@ ADAPTERS = {"outbox": OutboxNotifier, "gmail_smtp": GmailNotifier}
 
 
 def get_notifier(settings: Settings, clock: Clock) -> Notifier:
-    """The adapter named by settings.notifier. Unknown → ValueError. A recipient that is not one plain address (a list,
-    a channel, a group) → NotConfigured, for the outbox too, so it is caught before a sender is switched on."""
     name = settings.notifier or "outbox"
     if name not in ADAPTERS:
         raise ValueError(f"Unknown notifier {name!r}. Choose one of: {', '.join(sorted(ADAPTERS))}.")
@@ -547,16 +506,13 @@ def get_notifier(settings: Settings, clock: Clock) -> Notifier:
 
 
 def delivery_adapter(environ: Mapping[str, str] | None = None) -> str:
-    """The sender's adapter ([notifier] adapter in the admin config), read past the producers' outbox pin."""
     from goldpaper.config import load_settings
     env = {k: v for k, v in (os.environ if environ is None else environ).items() if k != "GOLDPAPER_NOTIFIER"}
     return load_settings(env).notifier or OutboxNotifier.name
 
 
 def retry_queued(notifier: Notifier, queue_dir: Path, clock: Clock) -> list[SendResult]:
-    """The sender's pass: deliver waiting messages oldest first. Nothing while held, while the sender pauses, or when
-    the adapter is the outbox itself. The first failure ends the pass (the next would most likely fail the same way),
-    records the try and pauses the sender; a refusal for good also holds delivery. Messages are never deleted."""
+    """The sender's pass: deliver waiting messages oldest first, unless held or paused."""
     outbox = Outbox(Path(queue_dir))
     outbox.ensure()
     if notifier.name == OutboxNotifier.name or outbox.held() is not None or not outbox.channel_due(clock.now()):

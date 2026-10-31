@@ -1,11 +1,4 @@
-"""Encrypted backups and the restore test (PHASE1 Logs, health and backups; Q6, Q8, Q16).
-
-Hourly, encrypted with age (an external binary, run with an argument list, never a shell) to a PUBLIC key
-(config.read_secret('backup_age_recipient')); the private key never is on the VPS. backups_dir/<UTC stamp>.tar.gz.age
-holds goldpaper-backup/store.sqlite3 (online backup API, quick_check passed), raw/, packs/, runs/ (never articles/)
-and MANIFEST.json (SHA-256 of every file). latest.tar.gz.age is a hard link to the newest (what the GitHub job pulls);
-the newest LOCAL_KEEP stay on the VPS. The restore test runs where the private key is (the GitHub job).
-"""
+"""Encrypted (age) backups and the restore test (Q6, Q8, Q16): never written unencrypted."""
 
 from __future__ import annotations
 
@@ -29,7 +22,6 @@ from goldpaper.timeutil import Clock, to_utc_str
 ARCHIVE_ROOT = "goldpaper-backup"
 LATEST = "latest.tar.gz.age"
 LOCAL_KEEP = 48
-"""Two days of hourly backups stay on the VPS."""
 AGE_TIMEOUT_SECONDS = 900
 RECIPIENT = re.compile(r"^(age1[02-9ac-hj-np-z]{58}|ssh-ed25519 [A-Za-z0-9+/=]{20,}( \S+)?|ssh-rsa [A-Za-z0-9+/=]{100,}"
                        r"( \S+)?)$")
@@ -37,7 +29,7 @@ STAMPED = re.compile(r"^\d{8}T\d{6}Z\.tar\.gz\.age$")
 
 
 class BackupError(RuntimeError):
-    """A backup could not be made; nothing unencrypted was left behind."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +54,7 @@ def _sha256(path: Path) -> str:
 
 
 def snapshot_database(src: Path, dest: Path) -> None:
-    """A consistent copy with the SQLite online backup API from a read-only source; checked with quick_check."""
+    """A consistent copy with the SQLite online backup API, checked with quick_check."""
     src, dest = Path(src), Path(dest)
     if not src.is_file():
         raise BackupError(f"There is no store at {src} to back up.")
@@ -104,7 +96,6 @@ def _plain_member(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
 
 
 def _add_tree(tf: tarfile.TarFile, folder: Path, arcname: str, articles_dir: Path, files: list[dict]) -> None:
-    """Add a folder file by file (sorted, so the archive is reproducible), skipping links and articles_dir."""
     if not folder.is_dir():
         return
     art = articles_dir.resolve()
@@ -120,8 +111,6 @@ def _add_tree(tf: tarfile.TarFile, folder: Path, arcname: str, articles_dir: Pat
 
 
 def make_backup(settings: Settings, clock: Clock, *, age_binary: str = "age") -> Path:
-    """Build, encrypt and link the backup; never written unencrypted (no key → BackupError). The plain tar only exists
-    in a private (0700) temp folder in backups_dir, removed whatever happens."""
     recipient = read_secret("backup_age_recipient")
     if not recipient:
         raise BackupError("No backup key is configured (secret backup_age_recipient, an age public key); a backup is "
@@ -172,10 +161,7 @@ def make_backup(settings: Settings, clock: Clock, *, age_binary: str = "age") ->
     return final
 
 
-# ------------------------------------------------------------------ the restore test
-
 def _verify_chain(conn: sqlite3.Connection) -> tuple[bool, str | None, str]:
-    """(ok, head_hash, message) from records.chain over the restored store."""
     from goldpaper.data.db import SqliteStoreReader
     from goldpaper.records.chain import verify_chain
     v = verify_chain(SqliteStoreReader(conn))
@@ -183,8 +169,7 @@ def _verify_chain(conn: sqlite3.Connection) -> tuple[bool, str | None, str]:
 
 
 def restore_test(backup: Path, identity_file: Path, work_dir: Path, *, age_binary: str = "age") -> RestoreReport:
-    """Decrypt into work_dir (tar 'data' filter: no absolute paths, '..' or links out), check every file against
-    MANIFEST.json, PRAGMA integrity_check, re-verify the record chain, count rows. Never raises for a bad backup."""
+    """Decrypt with the 'data' filter, check every file against the manifest, reopen the store, verify the chain."""
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
 

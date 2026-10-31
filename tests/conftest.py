@@ -1,12 +1,3 @@
-"""Shared fixtures for every builder's tests. Owner: scaffolder (builders add their own conftest.py in their folder).
-
-Rules enforced here for every test:
-- no network: any socket connect other than a Unix socket raises (``_no_network``, autouse);
-- no credentials or model names leak in from the developer's shell: GOLDPAPER_*, CLAUDE_CODE_OAUTH_TOKEN and the
-  forbidden agent variables are removed from the environment (``_clean_env``, autouse);
-- time is frozen: use ``frozen_clock`` (or ``FrozenClock``), never datetime.now().
-"""
-
 from __future__ import annotations
 
 import json
@@ -31,8 +22,6 @@ RUN_AT = "2026-10-27T13:00:00Z"
 """18:00 PKT on Tuesday 27 Oct 2026, the day of the sample outputs: the default frozen time (the daily run time)."""
 
 
-# ------------------------------------------------------------------ guards (autouse)
-
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     real_connect = socket.socket.connect
@@ -55,8 +44,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
                                                                             "CREDENTIALS_DIRECTORY"):
             monkeypatch.delenv(k, raising=False)
 
-
-# ------------------------------------------------------------------ paths, settings, registries, clock
 
 @pytest.fixture
 def repo_root() -> Path:
@@ -118,8 +105,6 @@ def reference():
     import reference as ref  # noqa: PLC0415
     return ref
 
-
-# ------------------------------------------------------------------ recorded inputs
 
 def load_fixture_json(rel: str) -> Any:
     return json.loads((FIXTURES / rel).read_text(encoding="utf-8"))

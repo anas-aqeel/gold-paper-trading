@@ -1,6 +1,3 @@
-"""The notifier: the file outbox, dedupe of alerts and daily messages, the sender's retries (and its hold) and the
-recipient rule. The Gmail adapter is tested in test_output_gmail.py."""
-
 from __future__ import annotations
 
 import dataclasses
@@ -45,8 +42,6 @@ def _msg(clock, text="Hello", kind="test", key=None) -> Notification:
 def _names(folder: Path, pattern="*.json") -> list[str]:
     return sorted(p.name for p in folder.glob(pattern))
 
-
-# ------------------------------------------------------------------ queueing
 
 def test_outbox_writes_json_and_text(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
@@ -142,8 +137,6 @@ def test_unwritable_outbox_reports_failure_without_raising(settings, frozen_cloc
     assert ob.send(a).queued, "a failed write must not leave the alert marked as open"
 
 
-# ------------------------------------------------------------------ the sender: retry_queued
-
 def test_retry_with_the_outbox_adapter_moves_nothing(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
     ob.send(_msg(frozen_clock))
@@ -226,8 +219,6 @@ def test_pause_is_capped_at_an_hour(settings, frozen_clock):
     frozen_clock.advance(minutes=1)
     assert outbox.due("x", frozen_clock.now())
 
-
-# ------------------------------------------------------------------ adapters and the recipient rule
 
 def test_get_notifier_outbox_by_default_and_unknown_names(settings, frozen_clock):
     n = get_notifier(settings, frozen_clock)

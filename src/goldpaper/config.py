@@ -1,12 +1,4 @@
-"""Rules, settings and secrets, kept apart:
-
-1. ``Rules``: the Phase 1 numbers (docs/PHASE1.md), versioned and hashed so every record says which rules it ran under.
-   Changing one is a reviewed release, never a runtime setting.
-2. ``Settings``: paths and run options from GOLDPAPER_* variables, then the admin TOML (GOLDPAPER_CONFIG, default
-   /etc/goldpaper/config.toml), then defaults. The model name comes only from there: never from the repo.
-3. Secrets: never in the repo or Settings. ``read_secret(name)`` reads the systemd credential
-   ($CREDENTIALS_DIRECTORY/<name>, LoadCredential=) or its one environment variable; each service loads only its own.
-"""
+"""Rules (the Phase 1 numbers), Settings (paths and options) and secrets (systemd credentials), kept apart."""
 
 from __future__ import annotations
 
@@ -20,7 +12,6 @@ from typing import Any, Mapping
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ADMIN_CONFIG = Path("/etc/goldpaper/config.toml")
 EXAMPLE_MODEL_ID = "example-model-id"
-"""The only model string allowed in the repo: a placeholder for examples and tests."""
 
 AGENT_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 FORBIDDEN_AGENT_ENV_PREFIXES = (
@@ -41,7 +32,6 @@ RULES_VERSION = "p1.3"
 
 @dataclass(frozen=True, slots=True)
 class Rules:
-    """The Phase 1 numbers, each from a PHASE1.md bullet or question default."""
     # Costs and sizes (Q14)
     packing_per_bar_pkr: Decimal = Decimal("2000")          # Rs 2,000 packing per 2-tola bar
     bar_tola: Decimal = Decimal("2")                        # one 2-tola bar per BUY
@@ -96,7 +86,6 @@ class Rules:
     backup_max_age_minutes: int = 90
 
     def as_dict(self) -> dict[str, Any]:
-        """Plain JSON form: Decimals as strings, tuples as lists."""
         return {k: str(v) if isinstance(v, Decimal) else list(v) if isinstance(v, tuple) else v
                 for k, v in asdict(self).items()}
 
@@ -105,14 +94,12 @@ RULES = Rules()
 
 
 def rules_hash(rules: Rules = RULES) -> str:
-    """content_hash of the rules with their version; stored in every run record and decision snapshot."""
     from goldpaper.contracts import content_hash  # local import: contracts imports config
     return content_hash({"rules_version": RULES_VERSION, "rules": rules.as_dict()})
 
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """Paths and run options (``load_settings()``; tests: the ``settings`` fixture, mode 'test')."""
     repo_root: Path
     tools_dir: Path                 # your price tools (src/tools), wrapped, never rewritten
     agent_home: Path                # the agent's read-only home: CLAUDE.md and .claude/skills/*
@@ -136,9 +123,7 @@ class Settings:
 
 
 def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path | None = None) -> Settings:
-    """Environment (GOLDPAPER_DATA_DIR, _DB, _MODE, _MODEL, _NOTIFIER, _NOTIFY_TO, _NOTIFY_FROM, _AGENT_HOME,
-    _TOOLS_DIR, _WRITER_SOCKET, _CONFIG), then the admin TOML ([paths], [agent], [notifier], [run]), then defaults
-    (data_dir <repo>/var; the installer sets /var/lib/goldpaper)."""
+    """Environment, then the admin TOML, then defaults."""
     env = os.environ if environ is None else environ
     root = (repo_root or REPO_ROOT).resolve()
     path = Path(env.get("GOLDPAPER_CONFIG") or DEFAULT_ADMIN_CONFIG)
@@ -172,8 +157,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
 
 
 def read_secret(name: str, environ: Mapping[str, str] | None = None) -> str | None:
-    """The systemd credential $CREDENTIALS_DIRECTORY/<name>, else its environment variable; None when absent. Never
-    log or store the value."""
+    """The systemd credential $CREDENTIALS_DIRECTORY/<name>, else its environment variable."""
     if name not in SECRET_ENV:
         raise KeyError(f"unknown secret {name!r}; add it to goldpaper.config.SECRET_ENV")
     env = os.environ if environ is None else environ
@@ -184,12 +168,10 @@ def read_secret(name: str, environ: Mapping[str, str] | None = None) -> str | No
 
 
 def is_forbidden_agent_env(name: str) -> bool:
-    """True when this variable may route the agent to an API key, another provider, a gateway or another host (any
-    CLAUDE_* name ending in _BASE_URL too)."""
+    """A variable that may route the agent to an API key, another provider or host."""
     return name != AGENT_TOKEN_ENV and (name.startswith(FORBIDDEN_AGENT_ENV_PREFIXES)
                                         or (name.startswith("CLAUDE_") and name.endswith("_BASE_URL")))
 
 
 def forbidden_agent_env(environ: Mapping[str, str] | None = None) -> list[str]:
-    """The forbidden names that are set (non-empty), sorted. The runner refuses to start when this is not empty."""
     return sorted(k for k, v in (os.environ if environ is None else environ).items() if v and is_forbidden_agent_env(k))

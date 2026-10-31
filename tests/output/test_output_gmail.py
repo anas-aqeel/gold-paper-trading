@@ -1,8 +1,3 @@
-"""The Gmail sender (adapter 'gmail_smtp'): the email it builds, how Gmail's answers map to retry or hold, the
-one-recipient rule, that the app password never shows up anywhere, and `notify retry|skip` / `notify-test`.
-No network: smtplib.SMTP_SSL is replaced by a recording fake, or real smtplib talks to a tiny fake server over a
-socket pair. Addresses are example.com / example.org; the password is a made-up 16-letter string."""
-
 from __future__ import annotations
 
 import base64
@@ -165,8 +160,6 @@ def _alert(clock, key="disk_free", text="Disk space is low · 9% free.") -> Noti
     return compose.alert_message(key=key, text=text, cleared=False, clock=clock)
 
 
-# ------------------------------------------------------------------ the email
-
 def test_sends_one_plain_text_email_over_verified_implicit_tls(gmail_settings, frozen_clock, fake_smtp):
     msg = _alert(frozen_clock)
     assert _gmail(gmail_settings, frozen_clock).send(msg) == SendResult(msg_id=msg.msg_id, ok=True, adapter="gmail_smtp",
@@ -261,8 +254,6 @@ def test_password_in_an_error_text_is_scrubbed(gmail_settings, frozen_clock, fak
     assert not any(f in res.detail + caplog.text for f in _secret_forms() + [RECIPIENT])
 
 
-# ------------------------------------------------------------------ answers → retry or hold
-
 TEMPORARY = {
     "dropped": {"send": smtplib.SMTPServerDisconnected("Connection unexpectedly closed")},
     "timeout": {"connect": TimeoutError("timed out")},
@@ -342,8 +333,6 @@ def test_gmail_saying_too_many_logins_gets_fewer_logins(settings, gmail_settings
     assert Outbox(settings.outbox_dir).channel() is None
 
 
-# ------------------------------------------------------------------ the one recipient and the settings
-
 @pytest.mark.parametrize("to, why", [
     ("you@example.org, me@example.org", "more than one address"),
     ("Me <you@example.org>", "display name"), ("you@example.org (me)", "display name"),
@@ -393,8 +382,6 @@ def test_no_real_email_address_in_the_repo():
             if not allowed.search(m)] == []
     assert SET_SECRET_COMMAND == "sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password"
 
-
-# ------------------------------------------------------------------ notify retry, skip and notify-test
 
 @pytest.fixture
 def cli_env(settings, monkeypatch, frozen_clock):

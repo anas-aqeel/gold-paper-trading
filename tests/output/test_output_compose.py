@@ -1,5 +1,3 @@
-"""The message composer: daily BUY and AVOID days, a no-decision day, the weekly summary, alerts and the sanitiser."""
-
 from __future__ import annotations
 
 import re
@@ -82,8 +80,6 @@ def _common_checks(text: str) -> None:
     assert not re.search(r"[*_`~]{2}|^#", text, re.M), "plain text: no markdown"
 
 
-# ------------------------------------------------------------------ the daily message
-
 def test_daily_buy_day(msg_clock):
     n = compose.daily_message(prediction=_prediction("BUY"), prices=_quotes(),
                               resolved=_resolved(),
@@ -162,8 +158,6 @@ def test_daily_long_message_is_shortened_but_keeps_disclaimer(msg_clock):
     _common_checks(t)
 
 
-# ------------------------------------------------------------------ no-decision days
-
 def test_no_decision_data_day(msg_clock):
     n = compose.no_decision_message(reason="No decision today (data): The price data was missing, stale or failed "
                                            "its checks, so no session was started.",
@@ -193,8 +187,6 @@ def test_no_decision_reasons(msg_clock, reason, label, why):
     assert why in t and "Data that failed" not in t
     _common_checks(t)
 
-
-# ------------------------------------------------------------------ the weekly summary
 
 def test_weekly_summary(msg_clock):
     sunday = FrozenClock("2026-11-01T14:00:00Z")   # Sunday 19:00 PKT
@@ -229,8 +221,6 @@ def test_weekly_summary_empty_week():
     _common_checks(t)
 
 
-# ------------------------------------------------------------------ alerts
-
 def test_alert_and_all_clear_share_the_key(msg_clock):
     a = compose.alert_message(key="tt_bar_age", text="TT-bar price is 50 minutes old (limit 35 minutes).",
                               cleared=False, clock=msg_clock)
@@ -250,8 +240,6 @@ def test_alert_text_from_a_source_is_cleaned(msg_clock):
                               clock=msg_clock)
     assert not LINK.search(a.text)
 
-
-# ------------------------------------------------------------------ the sanitiser
 
 def test_sanitise_cuts_the_fixture_injection(fixtures_dir):
     """tests/fixtures/news/brecorder-latest-news.xml carries one item with instructions hidden in its text."""

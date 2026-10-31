@@ -1,9 +1,4 @@
-"""Messages in plain English (PHASE1 Notifier): daily (about 18:30), no decision, weekly (Sunday 19:00) and alerts.
-
-Times in Karachi time; money as 'Rs 422,136'; no links or markup. Text written by code is used as is; text from
-outside (the model's reason, lesson proposals, alert text quoting a source) always goes through ``sanitise``. A
-message never exceeds MAX_CHARS: a long one is cut in the middle and keeps the disclaimer.
-"""
+"""Messages in plain English: daily, no decision, weekly, alerts. Quoted text is sanitised."""
 
 from __future__ import annotations
 
@@ -26,11 +21,9 @@ from goldpaper.types import Cutoff, Notification, NotificationKind, PriceQuote, 
 DISCLAIMER = "Paper test, not advice."
 MAX_CHARS = 4000
 REMOVED = "[text removed]"
-"""What replaces a sentence that sanitise cut, so you can see something was left out."""
 LIST_MAX_ITEMS = 15
 FAILED_FETCH = ("http_error", "network_error", "bad_content", "robots_disallowed", "source_paused", "rate_limited")
 
-# ------------------------------------------------------------------ sanitising untrusted text
 
 _SCRIPT = re.compile(r"(?is)<(script|style)\b.*?</\1\s*>")
 _TAG = re.compile(r"(?s)<[^<>]{0,500}>")
@@ -75,7 +68,6 @@ _INSTRUCTION = re.compile("|".join(f"(?:{p})" for p in (
 
 
 def _clean(text: str) -> str:
-    """Links, markup and invisible characters out; whitespace collapsed (lines kept). For text written by code."""
     t = "".join(ch for ch in html.unescape(str(text))
                 if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf", "Co", "Cs"))
     for pattern, repl in ((_SCRIPT, " "), (_TAG, " "), (_MD_IMAGE, r"\1"), (_MD_LINK, r"\1"), (_URL, " "),
@@ -86,8 +78,7 @@ def _clean(text: str) -> str:
 
 
 def sanitise(text: str) -> str:
-    """Links and markup out, and every sentence that addresses an AI or gives orders replaced by '[text removed]'
-    (one marker for a run of them), so nothing hidden in a news item or the model's reason reaches you as an order."""
+    """Links and markup out; a sentence that addresses an AI or gives orders → '[text removed]'."""
     out: list[str] = []
     for line in _clean(text or "").splitlines():
         kept: list[str] = []
@@ -106,8 +97,6 @@ def sanitise(text: str) -> str:
 def _one_line(text: str, limit: int) -> str:
     return cut(" ".join(sanitise(text).split()), limit) or ""
 
-
-# ------------------------------------------------------------------ numbers, prices and times
 
 _UNIT_WORDS = {"PKR/tola": " a tola", "PKR/10g": " per 10 g", "PKR/USD": " a dollar", "USD/oz": ""}
 _STATUS_WORD = {"verified": "verified", "unverified": "one source", "stale": "STALE", "suspect": "SUSPECT"}
@@ -133,7 +122,6 @@ def _day(value: str | datetime | date, year: bool = True) -> str:
 
 
 def _when(ts: str, today: date) -> str:
-    """'17:50 PKT' on the message's own Karachi date, else '26 Oct 2026, 21:00 PKT'."""
     return fmt_pkt(ts, with_date=karachi_date(ts) != today)
 
 
@@ -167,12 +155,8 @@ def _scoreboard(lines: Sequence[str]) -> list[str]:
     return ["Scoreboard:"] + (_bullets(kept, "") if kept else ["- No resolved calls yet."])
 
 
-# ------------------------------------------------------------------ the daily message
-
 def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote], resolved: Sequence[Mapping[str, Any]],
                   scoreboard_lines: Sequence[str], clock: Clock) -> Notification:
-    """The day's call (a stored prediction@1 body), the prices it used with source and time, the calls resolved
-    (call outcome dicts, each with its 'call'), the scoreboard. dedupe_key 'daily:<Karachi date of the cutoff>'."""
     p, today = prediction, karachi_date(prediction["as_of"])
     exits, bar = p["exit_rules"], f"one {p['size']['tola']}-tola bar"
     sessions = exits["deadline_sessions"]
@@ -208,15 +192,11 @@ def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote]
     return _notification("daily", lines, clock, dedupe_key=f"daily:{today.isoformat()}")
 
 
-# ------------------------------------------------------------------ the no-decision message
-
 _SAID = re.compile(r"^\s*no decision today(?:\s*\(([^)]{1,40})\))?\s*[:.]?\s*(.*)$", re.I | re.S)
 
 
 def no_decision_message(*, reason: str, failed_data: Sequence[str], scoreboard_lines: Sequence[str],
                         clock: Clock) -> Notification:
-    """'No decision today, <day> (<label>).' from the runner's 'No decision today (<label>): <detail>' (or any plain
-    sentence: label 'other'), the data that failed, the scoreboard. dedupe_key 'no_decision:<Karachi date>'."""
     today = karachi_date(clock.now())
     said = _SAID.match(reason or "")
     label = _one_line(said.group(1) or "other", 40) if said else "other"
@@ -229,17 +209,13 @@ def no_decision_message(*, reason: str, failed_data: Sequence[str], scoreboard_l
     return _notification("no_decision", lines, clock, dedupe_key=f"no_decision:{today.isoformat()}")
 
 
-# ------------------------------------------------------------------ the weekly summary
-
 def week_start(now: datetime) -> datetime:
-    """Monday 00:00 Karachi time of the week that `now` (a Sunday evening, normally) closes, as UTC."""
+    """Monday 00:00 Karachi time of the week `now` closes, as UTC."""
     monday = now.astimezone(PKT).date() - timedelta(days=now.astimezone(PKT).weekday())
     return datetime(monday.year, monday.month, monday.day, tzinfo=PKT).astimezone(UTC)
 
 
 def weekly_inputs(store: Any, now: datetime, rules: Rules) -> dict:
-    """What weekly_message needs, from the store as of now: the week's calls with their result, the scoreboard lines,
-    data gaps (failed fetches per feed, runs without a decision) and the week's lesson proposals."""
     from goldpaper.decision.scoreboard import compute
     since, until = to_utc_str(week_start(now)), to_utc_str(now)
     rid = new_id("run", now)
@@ -263,8 +239,6 @@ def weekly_inputs(store: Any, now: datetime, rules: Rules) -> dict:
 
 def weekly_message(*, calls: Sequence[Mapping[str, Any]], scoreboard_lines: Sequence[str], data_gaps: Sequence[str],
                    lesson_proposals: Sequence[str], clock: Clock) -> Notification:
-    """Sunday 19:00 (kind 'weekly'): the week's calls (prediction@1 bodies, each with its 'result' or None while open),
-    the came-true rates, data gaps and lesson proposals (model-written: sanitised). dedupe_key 'weekly:<Saturday>'."""
     today = karachi_date(clock.now())
     start = today - timedelta(days=today.weekday())
     end = start + timedelta(days=5) if today.weekday() == 6 else today
@@ -282,10 +256,8 @@ def weekly_message(*, calls: Sequence[Mapping[str, Any]], scoreboard_lines: Sequ
     return _notification("weekly", lines, clock, dedupe_key=f"weekly:{end.isoformat()}")
 
 
-# ------------------------------------------------------------------ alerts
-
 def alert_message(*, key: str, text: str, cleared: bool, clock: Clock) -> Notification:
-    """An alert (kind 'alert', priority high) or its all-clear (kind 'alert_cleared'), sharing dedupe_key = key."""
+    """An alert or its all-clear, sharing dedupe_key."""
     body, now = _one_line(text, 600) or "No details were recorded.", fmt_pkt(clock.now())
     if cleared:
         return _notification("alert_cleared", [f"Cleared: {body}", f"At {now}."], clock, dedupe_key=key)

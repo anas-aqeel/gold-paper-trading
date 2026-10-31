@@ -1,7 +1,3 @@
-"""deploy/: the units (merged with the shared hardening drop-in) verify and follow the rules (one user per role, own
-secret only, minimal writable paths, PHASE1 schedules, real CLI commands); the scripts parse; set-secret.sh and the
-installer's helpers and clean-up behave."""
-
 from __future__ import annotations
 
 import os
@@ -145,8 +141,6 @@ def test_each_service_loads_only_its_own_secret_and_only_the_sender_delivers():
     assert egress["Service"]["IPAddressDeny"] == ["any"] and egress["Service"]["IPAddressAllow"] == ["localhost"]
 
 
-# ------------------------------------------------------------------ timers and PHASE1 schedules
-
 def _next(spec: str, base: str, n: int) -> list[str]:
     r = subprocess.run([ANALYZE, "calendar", f"--iterations={n}", f"--base-time={base}", spec], capture_output=True,
                        text=True, timeout=30, check=True, env={"TZ": "UTC", "LANG": "C"})
@@ -201,8 +195,6 @@ def test_no_model_names_in_deploy():
             assert not re.search(r"^\s*model\s*=\s*\"[^\"]+\"", t, re.M), f"{p.name}: no model name"
     assert tomllib.loads((DEPLOY / "config.example.toml").read_text())["notifier"] == {"adapter": "outbox"}
 
-
-# ------------------------------------------------------------------ scripts
 
 @pytest.mark.parametrize("script", sorted(DEPLOY.glob("*.sh")), ids=lambda p: p.name)
 def test_scripts_are_valid_shell(script):
@@ -305,8 +297,6 @@ ask_address to "your inbox"
     _helpers(cfg, "set_notifier_key from ai-sender@example.com")
     assert tomllib.loads(cfg.read_text())["notifier"] == {"from": "ai-sender@example.com"}
 
-
-# ------------------------------------------------------------------ the installer stops and cleans up once
 
 def _installer(tmp_path: Path, body: str) -> str:
     """install.sh's own state, say/die, clean_up and traps, the helpers against a temp admin config, systemctl

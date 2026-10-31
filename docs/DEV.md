@@ -61,8 +61,8 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/decision/checks_engine.py` | Resolves calls and views at their fixed deadlines | decision | Checks engine |
 | `src/goldpaper/decision/scoreboard.py` | Scoreboard v1 (`record`, `rate`: reference twins) | decision | Scoreboard v1 |
 | `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages, `weekly_inputs` | ops | Notifier |
-| `src/goldpaper/ops/*` | Locks; health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
-| `src/goldpaper/cli.py`, `deploy/` | Job commands; units, templates and the shared hardening drop-in; installer, `set-secret.sh` | ops | Scheduler, Install and updates |
+| `src/goldpaper/ops/*` | Health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
+| `src/goldpaper/cli.py`, `deploy/` | Job commands and their locks; units, templates and the shared hardening drop-in; installer, `set-secret.sh` | ops | Scheduler, Install and updates |
 | `src/tools/*`, `src/prices/*` | Your price tools and samples (rule 11) | you | Price collectors |
 | `contracts/calendar.json` | Holidays and counter hours | you | Q1 |
 | `contracts/*.schema.json`, `vocabularies.json`, `problems.json`, `tests/contract/*` | Record schemas, vocabularies, problem codes; contract tests and the reference twins | scaffolder | Q19 |

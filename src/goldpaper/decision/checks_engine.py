@@ -48,16 +48,13 @@ class Fill:
         return cls(observation_id=obs.observation_id, value=dec(obs.value), observed_at=obs.observed_at)
 
 
-# ------------------------------------------------------------------ pure rules
-
 def _key(obs: Observation) -> tuple[str, str, str]:
-    """reference.latest_observation's order (stored times are canonical UTC text, so they sort as text)."""
     return obs.observed_at, obs.stored_at or "", obs.observation_id
 
 
 def entry_fill(called_price: Decimal, sells_after_call: Sequence[Observation], rules: Rules
                ) -> tuple[Fill | None, Literal["filled", "not_filled", "pending"]]:
-    """The first fillable sell after the call: filled, or not_filled when > fill_guard_pct above the called price."""
+    """The first fillable sell after the call; not_filled when > fill_guard_pct above the called price."""
     if not sells_after_call:
         return None, "pending"
     fill = Fill.of(min(sells_after_call, key=_key))
@@ -76,8 +73,7 @@ def _deadline_exit(readings: Sequence[Observation], deadline_at: str, calendar: 
 def exit_fill(target: Decimal, stop: Decimal, buys_after_entry: Sequence[Observation], deadline_at: str,
               calendar: MarketCalendar, *, now: datetime | str | None = None,
               window_sessions: int = RULES.unresolved_window_sessions) -> tuple[Fill | None, ExitHow]:
-    """The first buy in counter hours at or past the target (≥) or the stop (≤); else, once the deadline has passed
-    (at `now`, or a reading after it was passed in), the time exit or unresolved."""
+    """The first buy in counter hours at or past the target or stop; else the deadline's last reading."""
     in_hours = sorted((o for o in buys_after_entry
                        if o.observed_at <= deadline_at and calendar.in_counter_hours(o.observed_at)), key=_key)
     for o in in_hours:
@@ -91,12 +87,12 @@ def exit_fill(target: Decimal, stop: Decimal, buys_after_entry: Sequence[Observa
 
 
 def net_pkr(entry_sell: Decimal, exit_buy: Decimal, rules: Rules) -> Decimal:
-    """(exit_buy − entry_sell) × 2 tola − Rs 2,000 packing, for one 2-tola bar."""
+    """(exit_buy − entry_sell) × 2 tola − Rs 2,000 packing."""
     return (dec(exit_buy) - dec(entry_sell)) * rules.bar_tola - rules.packing_per_bar_pkr
 
 
 def classify_dir3(start: Decimal, end: Decimal, flat_band_pct: Decimal) -> Literal["up", "flat", "down"]:
-    """res.view.dir3.v1: up above start × (1 + band/100), down below start × (1 − band/100), else flat."""
+    """res.view.dir3.v1."""
     s, e, band = dec(start), dec(end), dec(flat_band_pct) / 100
     return "up" if e > s * (1 + band) else "down" if e < s * (1 - band) else "flat"
 
@@ -110,8 +106,6 @@ def _day(ts: str) -> str:
     return f"{d.day} {d:%b %Y}"
 
 
-# ------------------------------------------------------------------ the engine
-
 class ChecksEngine:
     def __init__(self, *, store: Any, writer: Any, calendar: MarketCalendar, rules: Rules, clock: Clock):
         """store: data.db.SqliteStoreReader; writer: data.writer.StoreWriter."""
@@ -119,7 +113,7 @@ class ChecksEngine:
         self.calendar, self.rules, self.clock = calendar, rules, clock
 
     def resolve(self, now: datetime | None = None) -> list[Outcome]:
-        """Resolve every due call and view with the rows stored by now; write the new Outcomes in one batch."""
+        """Resolve every due call and view; write new Outcomes in one batch."""
         at = parse_utc(now) if now is not None else self.clock.now()
         cap = to_utc_str(at)
         done = {(r.body["target_id"], r.body["component"]) for r in self.store.records("outcome")}
@@ -138,7 +132,6 @@ class ChecksEngine:
 
     # --- calls
     def resolve_call(self, p: Mapping[str, Any], at: datetime) -> Outcome | None:
-        """One prediction@1 body → its call Outcome, or None while it is still open."""
         deadline = deadline_of(p)
         out = dict(target_id=p["prediction_id"], target_as_of=p["as_of"], component="call", rule=CALL_RULES[p["call"]],
                    resolves_at=deadline, at=at, run=p["run"], baseline=stored_baseline(p),
@@ -175,7 +168,6 @@ class ChecksEngine:
                                                                f"never guessed.")
 
     def _settle(self, p: Mapping[str, Any], out: dict, fill: Fill, at: datetime, deadline: str) -> Outcome | None:
-        """The exit of a filled call: target, stop or time exit for a BUY; the deadline for an AVOID."""
         exits, window = p["exit_rules"], self.rules.unresolved_window_sessions
         buys = self._readings(exits["series"], exits["side"], fill.observed_at, deadline,
                               min(to_utc_str(at), deadline), p["run"]["mode"])
@@ -208,8 +200,7 @@ class ChecksEngine:
                              realized=exit_.value, notes=notes)
 
     def entry_valid_until(self, written_at: str, valid_for: Mapping[str, Any]) -> str:
-        """The counter's close on the last of the order's valid_for sessions; the session in progress when the call
-        was written (in counter hours) counts as the first."""
+        """The counter's close on the last valid_for session."""
         n = max(1, int(valid_for["value"]))
         k = parse_utc(written_at).astimezone(self.calendar.counter_close_at(karachi_date(written_at)).tzinfo)
         first = k.date() if self.calendar.is_session(k.date()) and k < self.calendar.counter_close_at(k.date()) \
@@ -219,7 +210,6 @@ class ChecksEngine:
 
     # --- views
     def resolve_view(self, rec: StoredRecord, at: datetime, skip: set[str] = frozenset()) -> list[Outcome]:
-        """One stored predictor Report (blind or final) → its due view_dir3, view_range and p_event Outcomes."""
         body, v = rec.body, rec.body["view"]
         base = dict(target_id=rec.record_id, target_as_of=body["as_of"], at=at, run=body["run"], baseline=None,
                     tags=(), rule=v["resolution_rule"])
@@ -293,14 +283,12 @@ class ChecksEngine:
 
     # --- records and readings
     def outcome_record(self, outcome: Outcome) -> PendingRecord:
-        """The Outcome as a record; the single writer fills stored_at, prev_hash and hash."""
         body = to_dict(outcome) | {"stored_at": None, "prev_hash": None, "hash": None}
         return PendingRecord(record_type="outcome", record_id=outcome.outcome_id, body=body, run=outcome.run,
                              as_of=None)
 
     def _readings(self, name: str, side: str, after: str, until: str, stored_by: str, mode: str
                   ) -> list[Observation]:
-        """Fillable readings observed in (after, until] and stored by stored_by, oldest first."""
         rows = self.store.observations(name, side, observed_from=after, observed_to=until, stored_by=stored_by,
                                        mode=mode)
         return sorted((o for o in rows if o.observed_at > after and o.status in USABLE_STATUSES

@@ -1,6 +1,3 @@
-"""Encrypted backups and the restore test (goldpaper.ops.backup). Uses the real `age` program when it is installed
-(the OS package; never vendored); those tests are skipped without it. No network."""
-
 from __future__ import annotations
 
 import os
@@ -64,8 +61,6 @@ def _members(path):
         return sorted(m.name for m in tf.getmembers())
 
 
-# ------------------------------------------------------------------ snapshot
-
 def test_snapshot_copies_a_store_in_use(settings, tmp_path):
     conn = _make_store(settings.db_path, rows=5)
     try:
@@ -84,8 +79,6 @@ def test_snapshot_missing_store(tmp_path):
     with pytest.raises(BackupError, match="no store"):
         snapshot_database(tmp_path / "none.sqlite3", tmp_path / "copy.sqlite3")
 
-
-# ------------------------------------------------------------------ make_backup
 
 def test_backup_refuses_without_a_key(populated, frozen_clock):
     with pytest.raises(BackupError, match="never written unencrypted"):
@@ -137,8 +130,6 @@ def test_backup_prunes_old_local_copies(populated, frozen_clock, monkeypatch, ag
     with pytest.raises(BackupError, match="already exists"):
         make_backup(populated, frozen_clock, age_binary=AGE)            # same second: never overwritten
 
-
-# ------------------------------------------------------------------ restore_test
 
 @pytest.fixture
 def made(populated, frozen_clock, monkeypatch, age_keys):
