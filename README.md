@@ -15,16 +15,16 @@ Code then:
 - resolves it automatically after 12 trading days;
 - sends you a plain-English message.
 
-Messages go through a pluggable notifier. Today that is a file outbox on the VPS; the WhatsApp sender comes once you
-choose it. Only a second WhatsApp account sending to **your own number in a private chat** meets PHASE1 ("posts only
-to you") and Q4 (pakgold's prices are shown only to you): a WhatsApp Channel can be followed by anyone and would
-republish pakgold-derived prices, so the notifier refuses a channel or group recipient.
+Messages go through a pluggable notifier: **email through Gmail**. The AI's own Gmail account sends each message as
+plain text to **one** address, your inbox (PHASE1 "posts only to you"; Q4: pakgold's prices are shown only to you, so
+a list, group or channel is refused). Until its app password is entered on the VPS, messages wait in a file outbox.
+WhatsApp may come later.
 
 **Status (31 Oct 2026, after the review fixes):** every Phase 1 part is built and integrated, and the 31 review
 findings are fixed or answered (docs/DEV.md §12). The whole cycle runs end to end in the tests, from recorded fixtures
 to the outbox, with a scripted stand-in for the model; the contract checks pass. Still to do:
 - run the live agent for the first time (it needs your token on the VPS);
-- choose the WhatsApp sender (your own number, private chat);
+- enter the Gmail sender's app password on the VPS and confirm delivery with `sudo goldpaper notify-test`;
 - approve the agent's egress proxy (a go-live blocker: until its drop-in is installed the installer leaves the run
   timers off);
 - correct the holiday list.
@@ -48,7 +48,8 @@ python3 -I tests/contract/check_contracts.py
 ```
 
 Day-to-day commands on the VPS (as `python -I -m goldpaper.cli …`, or `goldpaper …` once installed):
-- `notify list`: read the messages waiting in the outbox;
+- `notify list`: read the messages waiting in the outbox (`notify skip NAME` sets aside one that Gmail keeps refusing);
+- `notify-test`: send one test email (subject `goldpaper test`) and say whether it was delivered;
 - `run daily`: the 18:00 run (systemd starts it);
 - `resolve`: the checks engine;
 - `scoreboard`: the current scoreboard;
@@ -57,4 +58,5 @@ Day-to-day commands on the VPS (as `python -I -m goldpaper.cli …`, or `goldpap
 - `budget show` and `budget clear-stop`: see or clear a stop on all runs after a login or billing problem;
 - `token expires-on YYYY-MM-DD`: record when your Claude login token expires.
 
-No secrets, tokens, phone numbers or model names belong in this repo. You enter the model name and tokens on the VPS.
+No secrets, tokens, email addresses, phone numbers or model names belong in this repo. You enter the model name,
+tokens and addresses on the VPS.

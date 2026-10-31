@@ -559,8 +559,8 @@ Until a signal passes, it's hidden from the lead (§5). **Realistic earliest pas
 - Key expiry is disabled for that node.
 - The dashboard binds to `127.0.0.1` and is published with `tailscale serve`.
 
-**Notifier** *(D26; WhatsApp replaced Telegram on 31 Oct 2026)*
-- Your own number only, in a private chat (never a channel or group); commands (later) are taken only from that chat; forwarded content ignored.
+**Notifier** *(D26; email through Gmail replaced Telegram on 31 Oct 2026; WhatsApp possibly later)*
+- Your own inbox only, one address (never a list, group or channel), sent from the AI's own Gmail account; commands (later) are taken only from you; forwarded content ignored.
 - Commands: `status`, `pause`, `resume`, `veto <change id>` (lessons and playbooks, D16) and `start season` (D18).
 - Any number you send is stored as `user-supplied` and never used for fills.
 

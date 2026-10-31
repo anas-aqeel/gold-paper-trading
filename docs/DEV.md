@@ -29,10 +29,19 @@ Pinned (31 Oct 2026):
 Transitive dependencies of the SDK (mcp, pydantic, anyio, httpx2, starlette, uvicorn, cryptography, …) are pinned with
 their licences and hashes in `requirements.lock`. All are MIT, BSD, Apache-2.0 or PSF.
 
+### 1.1 Dev tooling: ponytail (development only, 31 Oct 2026)
+
+Coding agents may use three instruction files from ponytail (github.com/dietrichgebert/ponytail, MIT, free, commit 96608e0, v5.3.3), copied into `.claude/skills/` with the licence in `.claude/PONYTAIL-LICENSE`.
+- Use `/ponytail` (full or lite, never ultra) while building, `/ponytail-review` on every change before commit, and `/ponytail-audit` before each release tag.
+- They are plain text: no ponytail code, plugin, hook, status line, ledger or webhook is installed, and the plugin must not be.
+- This guide wins over ponytail wherever they differ; `CLAUDE.md` lists the exceptions (rules 7, 8, 10, 11, 13 and §6).
+- `.gitattributes` keeps `.claude/` and `CLAUDE.md` out of every release, and nothing ponytail goes in `agent_home/`; both are checked in `tests/test_repo_rules.py`.
+- To update: read the upstream diff, get approval, re-copy from the new commit. To remove: delete the three skill folders and the licence file.
+
 ## 2. Run the tests
 
 ```sh
-.venv/bin/python -m pytest                       # everything (31 Oct 2026: 1053 passed, 5 skipped)
+.venv/bin/python -m pytest                       # everything (31 Oct 2026: 1260 passed, 5 skipped)
 .venv/bin/python -m pytest tests/data            # one builder's tests
 .venv/bin/python -m pytest tests/integration     # the whole cycle, end to end (below)
 python3 -I tests/contract/check_contracts.py     # the contract checks (must keep passing; also run by pytest)
@@ -84,7 +93,7 @@ Layers as in ARCHITECTURE §1. **Owner** = the only builder who edits the file.
 | `agent_home/CLAUDE.md`, `GOAL.md`, `.claude/skills/*/SKILL.md` | System prompt, goal, 5 skills | **agent** | Predictor v1 |
 | `src/goldpaper/decision/checks_engine.py` | Resolve calls and views | **decision** | Checks engine |
 | `src/goldpaper/learning/scoreboard.py` | Scoreboard v1 | **decision** | Scoreboard v1 |
-| `src/goldpaper/output/notifier.py`, `compose.py` | Notifier interface, outbox adapter, messages, recipient check | **ops** | Notifier (was Telegram) |
+| `src/goldpaper/output/notifier.py`, `compose.py` | Notifier interface, outbox, Gmail sender (`gmail_smtp`), messages, recipient check | **ops** | Notifier (was Telegram) |
 | `src/goldpaper/ops/*` | Locks, health/heartbeat, backup + restore test | **ops** | Scheduler, Logs/health/backups |
 | `src/goldpaper/cli.py`, `deploy/` | Job commands, systemd units and timers, installer | **ops** | Scheduler, Install and updates |
 | `contracts/registry/calendar.json` | Holidays and counter hours | **you** (scaffolder seeded it) | Q1 |
@@ -165,7 +174,8 @@ ID|source SOURCE_ID|association` → `LiveGoldRateCollector`, `SarafaCardCollect
 GDELT's 5 s spacing holds across separately started collectors; `writer serve` → `WriterServer`; `init-db [--replay]`
 → `db.connect_rw` / `store_schema.migrate`; `run daily|retry` → `DailyRunner(..., backend=SdkBackend()).run(kind=…)`;
 `resolve` → `ChecksEngine.resolve`; `scoreboard` → `scoreboard.compute`; `weekly` → `compose.weekly_message`;
-`notify retry|list|test|unit-failed` → `notifier.retry_queued` and the outbox; `health` → `health.run_health` +
+`notify retry|list|test|unit-failed|skip` → `notifier.retry_queued` and the outbox; `notify-test` → one test email (queued for
+the sender, or sent directly where the adapter's secret is at hand); `health` → `health.run_health` +
 `alerts_for` + `relay_state_alerts`; `heartbeat` → `health.heartbeat`; `backup` → `backup.make_backup`;
 `restore-test` → `backup.restore_test`; `verify-chain` → `records.chain.verify_chain`; `prune-articles` →
 `writer.prune_article_texts`; `token expires-on` → state `('token','claude')`; `source resume` → clears a source's
@@ -278,7 +288,7 @@ at integration; long constants are cut with `...`.
 RULES = Rules(packing_per_bar_pkr=Decimal('2000'), bar_tola=Decimal('2'), buy_min_target_margin_per_tola=Decimal('...
 RULES_VERSION = 'p1.2'
 def rules_hash(rules: Rules = RULES) -> str
-@dataclass Settings(repo_root, contracts_dir, registry_dir, tools_dir, agent_home, data_dir, db_path, replay_db_path, raw_dir, articles_dir, packs_dir, runs_dir, outbox_dir, locks_dir, backups_dir, writer_socket, mode, model, claude_cli_path, notifier, notify_to, user_agent, rules)
+@dataclass Settings(repo_root, contracts_dir, registry_dir, tools_dir, agent_home, data_dir, db_path, replay_db_path, raw_dir, articles_dir, packs_dir, runs_dir, outbox_dir, locks_dir, backups_dir, writer_socket, mode, model, claude_cli_path, notifier, notify_to, notify_from, user_agent, rules)
     def ensure_dirs(self) -> None
     def for_replay(self) -> 'Settings'
 def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path | None = None) -> Settings
@@ -1091,6 +1101,7 @@ def weekly_inputs(store: Any, now: datetime, rules: Any) -> dict
 def cmd_weekly(args: argparse.Namespace, settings: Settings) -> int
 UNIT_NAME = re.compile('^[A-Za-z0-9@._:-]{1,200}$')
 def cmd_notify(args: argparse.Namespace, settings: Settings) -> int
+def cmd_notify_test(args: argparse.Namespace, settings: Settings) -> int
 def cmd_health(args: argparse.Namespace, settings: Settings) -> int
 def cmd_heartbeat(args: argparse.Namespace, settings: Settings) -> int
 def cmd_backup(args: argparse.Namespace, settings: Settings) -> int
@@ -1173,7 +1184,7 @@ class WhatsAppCloudNotifier:
     name = 'whatsapp_cloud'
     def __init__(self, *args, **kwargs)
     def send(self, message: Notification) -> SendResult
-ADAPTERS = {'outbox', 'whatsapp_cloud'}   # keys
+ADAPTERS = {'outbox', 'gmail_smtp', 'whatsapp_cloud'}   # keys
 def get_notifier(settings: Settings, clock: Clock) -> Notifier
 def retry_queued(notifier: Notifier, queue_dir: Path, clock: Clock) -> list[SendResult]
 class Outbox:
@@ -1187,12 +1198,49 @@ class Outbox:
     def due(self, name: str, now: datetime) -> bool
     def record_attempt(self, name: str, result: SendResult, at: str) -> None
     def mark_sent(self, name: str, result: SendResult, at: str) -> None
+    def held(self) -> dict | None
+    def hold(self, name: str, result: SendResult, at: str) -> None
+    def release_hold(self) -> dict | None
+    # additive (review fixes, 31 Oct 2026): the sender's pause, the not-started hold, skip
+    def latest_attempt(self, since: str) -> tuple[str, dict] | None
+    def channel(self) -> dict | None
+    def channel_next_try(self) -> datetime | None
+    def channel_due(self, now: datetime) -> bool
+    def channel_failed(self, at: str) -> int
+    def channel_ok(self) -> None
+    def hold_not_started(self, adapter: str, detail: str, at: str) -> None
+    def skip(self, name: str, at: str) -> None
 class NotConfigured(NotImplementedError)
+def check_recipient(to: str | None, adapter: str = 'outbox') -> None
+def recipient_kind(to: str | None) -> str
 # additive (not pinned):
 RETRY_FIRST_MINUTES = 1
 RETRY_MAX_MINUTES = 60
 ALERT_REPEAT_HOURS = 24
+HOLD_FILE = 'held.json'
+CHANNEL_FILE = 'channel.json'
+NOT_STARTED = '-'
+SET_SECRET_COMMAND = 'sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password'
+def retry_pause(failures: int) -> timedelta
+def delivery_adapter(environ: Mapping[str, str] | None = None) -> str
 @dataclass QueuedMessage(name, message, queued_at)
+def queue_name(message: Notification) -> str
+class GmailNotifier:
+    name = 'gmail_smtp'
+    secret_name = 'gmail_app_password'
+    def __init__(self, *, settings: Settings, clock: Clock, environ: Mapping[str, str] | None = None, smtp_factory: Callable[..., Any] | None = None, timeout: float = SMTP_TIMEOUT_SECONDS)
+    def send(self, message: Notification) -> SendResult
+GMAIL_HOST = 'smtp.gmail.com'
+GMAIL_PORT = 465
+SMTP_TIMEOUT_SECONDS = 30.0
+APP_PASSWORD_SECRET = 'gmail_app_password'
+SUBJECTS = {'daily': 'goldpaper daily call', 'weekly': 'goldpaper weekly summary', 'alert': 'goldpaper ALERT', ...
+def email_problem(value: Any) -> str | None
+def check_email_recipient(to: str | Sequence[str] | None, configured: str | None = None) -> str
+def normalise_app_password(value: str) -> str
+def email_subject(message: Notification) -> str
+def email_message_id(msg_id: str, sender: str) -> str
+def build_email(message: Notification, *, sender: str, recipient: str) -> EmailMessage
 ```
 
 ## 11. Integration (31 Oct 2026)
@@ -1262,9 +1310,7 @@ change (Q19):
    view's event would be the clean form.
 
 **Your decisions:**
-- **The WhatsApp sender:** a second account sending to your own number in a private chat (a channel or group is
-  refused: it would republish pakgold's prices, PHASE1 Q4). Until you choose, `WhatsAppCloudNotifier` says "not
-  configured" and messages wait in the outbox (`goldpaper notify list`).
+- **Messages:** decided 31 Oct 2026: email through Gmail (§13). WhatsApp is skipped for now; its stub stays.
 - **The holiday list:** especially the estimated religious dates.
 - **Approvals:** the agent's egress proxy, and setuptools (for `pip install .`).
 - **A tolerance:** whether a source time 60 s ahead of our clock is the right cut-off for "in the future"
@@ -1328,9 +1374,58 @@ test that fails without the fix (each was also run against the reverted code), o
   names (`name`, `side`, `source_id`, `raw_sha256`, `fingerprint`); the plan documents name the notifier, not
   Telegram (tests pin both).
 
-**Still open after the fixes** (also in §11): the WhatsApp sender (your own number); the live Claude run with your
-token on the VPS (confirm 7 gold tools plus `Skill`, the model, un-deferred tools, the skill listing); the agent's
-egress proxy (go-live blocker); a week of real tool outputs to learn pakgold's confirmation times; the holiday list;
-`install.sh` end to end on Ubuntu 24.04; the contract items in §11; whether the 60 s "in the future" tolerance is
-right.
+**Still open after the fixes** (also in §11): the first real email (`notify-test` on the VPS, §13); the live Claude
+run with your token on the VPS (confirm 7 gold tools plus `Skill`, the model, un-deferred tools, the skill listing);
+the agent's egress proxy (go-live blocker); a week of real tool outputs to learn pakgold's confirmation times; the
+holiday list; `install.sh` end to end on Ubuntu 24.04; the contract items in §11; whether the 60 s "in the future"
+tolerance is right.
 
+## 13. Email through Gmail (31 Oct 2026)
+
+Your decision: WhatsApp is skipped for now; messages go by email. `goldpaper.output.notifier.GmailNotifier`
+(adapter `gmail_smtp`, standard library only) is the sender service's delivery adapter:
+- SMTP over implicit TLS to `smtp.gmail.com:465` (fixed in code), verified certificate, 30 s timeout; login with
+  `[notifier] from` (the AI's own Gmail) and `read_secret('gmail_app_password')`, loaded only by
+  `goldpaper-notify.service`. Plain-text UTF-8 email to exactly one address, `[notifier] to`; a subject per kind
+  (`goldpaper test` for the test); Message-ID from the message id, so a retry is the same email.
+- Answers: 4xx and network failures stay queued and are retried; a refusal for good (535 login, other 5xx, a bad
+  certificate) holds all delivery (`outbox/attempts/held.json`, health `notify_delivery` fails) until
+  `notify-test` or a new password lifts it. A retry pass now ends at its first failure.
+- The password and both addresses never appear in a result, log or file (scrubbed); the addresses live only in the
+  VPS admin config (tests use example.com/example.org; `tests/output/test_output_gmail.py` checks the repo).
+- Deploy: `set-secret.sh gmail_app_password` (16 letters, spaces dropped, API keys refused) also switches the adapter
+  from `outbox` to `gmail_smtp` once both addresses are set; `install.sh` asks for the addresses and never turns email
+  on itself. Check delivery with `sudo goldpaper notify-test`.
+
+**Review fixes (31 Oct 2026, same day).** Seven findings on the Gmail sender, all fixed with tests (each test was
+checked to fail with its fix taken out):
+1. *A sender that never starts was invisible.* `notify retry` that cannot build its adapter (adapter not `outbox`;
+   `NotConfigured`/`ValueError`, e.g. no app password, or `[notifier] to` still a WhatsApp number) now writes a hold
+   with the reason (`name` `-`, `notifier.NOT_STARTED`) before exiting 2, so `notify_delivery` fails; the hold keeps
+   its first time, takes the latest reason, and lifts itself on the first run that starts (a refusal hold is never
+   replaced or lifted that way). `notify_delivery` also fails when, with a sender set up (read past the unit's
+   `GOLDPAPER_NOTIFIER=outbox` pin in live mode, `notifier.delivery_adapter`), a message has waited more than 30
+   minutes (`health.NOTIFY_WAITING_MAX_MINUTES`): this catches a unit that never runs.
+2. *Per-message pauses never slowed the logins.* The sender now pauses as a whole (`attempts/channel.json`, failures
+   in a row and when): after k failures nothing is tried for 1, 2, 4 ... 60 minutes, whatever is waiting or arrives; a
+   delivery ends it; `notify-test` and `set-secret.sh` reset it; `notify retry` says when the next try is. With Gmail
+   answering 454 to every login, 6 waiting messages, one new one an hour and the 5-minute timer, logins per hour went
+   from 12 to 6, 1, 1, 1 (test).
+3. *Two failed logins per try.* smtplib's `login()` tries each offered mechanism in turn (PLAIN, then LOGIN with the
+   same password). The sender now leaves exactly one (`_one_login_mechanism`: PLAIN, else LOGIN; neither → a hold);
+   the real-smtplib test counts one `AUTH` line for a wrong password.
+4. *Addresses were not checked by the scripts.* `deploy/notifier-config.sh` (sourced by `install.sh` and
+   `set-secret.sh`; one copy of the email rule, tested equal to `notifier.EMAIL_ADDRESS`) reads only `[notifier]`.
+   `install.sh` asks again for a value that is set but not one plain address and replaces that line where it stands
+   (never a second `to =`, which would break the TOML); `set-secret.sh` switches the adapter on only when both are
+   plain addresses, else says which key to fix.
+5. *One refused message stopped everything.* Refusals now say what was refused: the recipient (`to`), the sender
+   (`from`), the connection, or this message (5xx on DATA), whose hold names it. `goldpaper notify skip NAME` (NAME
+   or msg_id; `notify list` shows names) moves it to `sent/` with a "skipped by admin" receipt and lifts the hold it
+   caused.
+6. *notify-test could time out without a reason.* It now reports the newest failed try of an older message made
+   since the test started (a pass ends at its first failure).
+7. *Recovery texts* name `sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password`
+   (`notifier.SET_SECRET_COMMAND`); `deploy/README.md` "Messages" links https://myaccount.google.com/apppasswords and
+   says that changing the AI account's Google password revokes its app passwords (a hold: make a new one, run
+   set-secret again).

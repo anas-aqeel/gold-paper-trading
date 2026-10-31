@@ -7,14 +7,14 @@ PHASE1 (Telegram section, now the notifier):
 - Sunday 19:00: the week's calls, came-true rates, data gaps and lesson proposals;
 - alerts go out at once, and again when cleared.
 Times shown in Karachi time (timeutil.fmt_pkt); money as 'Rs 422,136'; no links; quoted news never carries
-instructions (sanitise). Messages are plain text that reads well on WhatsApp (no markdown tables).
+instructions (sanitise). Messages are plain text that reads well in an email on a phone (no markdown tables).
 
 What the composer trusts:
 - Text written by code (levels, prices, times, counts, scoreboard lines) is used as is.
 - Text that came from outside code (the model's reason, lesson proposals, data-gap and alert text that may quote a
   source) always goes through ``sanitise`` first: links, markup and anything that reads like an instruction are cut.
-- A message never exceeds ``MAX_CHARS`` (WhatsApp's text limit is 4,096 characters); a long one is shortened in the
-  middle and keeps its first lines and the disclaimer.
+- A message never exceeds ``MAX_CHARS`` (short for a phone; also under WhatsApp's 4,096, should it come later); a
+  long one is shortened in the middle and keeps its first lines and the disclaimer.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from goldpaper.types import Notification, NotificationKind, PriceQuote
 
 DISCLAIMER = "Paper test, not advice."
 MAX_CHARS = 4000
-"""WhatsApp's text message body allows 4,096 characters; keep a margin."""
+"""Short enough to read on a phone; also under WhatsApp's 4,096-character limit, should it come later."""
 REMOVED = "[text removed]"
 """What replaces a sentence that sanitise cut, so you can see something was left out."""
 RATIONALE_MAX_CHARS = 600

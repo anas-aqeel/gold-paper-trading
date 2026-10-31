@@ -1,5 +1,6 @@
 """The notifier (goldpaper.output.notifier): the file outbox, dedupe of alerts and daily messages, the sender's
-retry of queued messages, adapter selection and the WhatsApp stub. Frozen clock, temp folders, no network."""
+retry of queued messages (and its hold), adapter selection and the WhatsApp stub. The Gmail adapter is tested in
+test_output_gmail.py. Frozen clock, temp folders, no network."""
 
 from __future__ import annotations
 
@@ -17,7 +18,8 @@ from goldpaper.types import Notification, SendResult
 
 
 class FakeSender:
-    """A delivery adapter for tests: answers from a script of outcomes ('ok', 'fail', 'raise'), records what it got."""
+    """A delivery adapter for tests: answers from a script of outcomes ('ok', 'fail' = not now, retried, 'refuse' =
+    refused for good, not retried, 'raise'), records what it got."""
 
     name = "fake_sender"
 
@@ -30,7 +32,10 @@ class FakeSender:
         if outcome == "raise":
             raise RuntimeError("adapter blew up")
         if outcome == "fail":
-            return SendResult(msg_id=message.msg_id, ok=False, adapter=self.name, detail="HTTP 503")
+            return SendResult(msg_id=message.msg_id, ok=False, adapter=self.name, queued=True, detail="HTTP 503")
+        if outcome == "refuse":
+            return SendResult(msg_id=message.msg_id, ok=False, adapter=self.name, queued=False,
+                              detail="login refused")
         return SendResult(msg_id=message.msg_id, ok=True, adapter=self.name,
                           sent_at=self.clock.now().strftime("%Y-%m-%dT%H:%M:%SZ"), detail="delivered")
 
@@ -192,6 +197,29 @@ def test_failed_send_stays_queued_and_is_retried_with_a_pause(settings, frozen_c
     assert sender.got == [m.msg_id] * 3
 
 
+def test_a_pass_ends_at_the_first_failure_and_a_refusal_holds_delivery(settings, frozen_clock):
+    """The next message would most likely fail the same way, so the pass stops; a refusal (ok=False, queued=False:
+    not to be retried) also holds all delivery until it is lifted. Nothing is ever lost."""
+    ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
+    for i in range(3):
+        ob.send(_msg(frozen_clock, text=f"message {i}"))
+        frozen_clock.advance(seconds=1)
+    sender = FakeSender(frozen_clock, ["ok", "fail"])
+    assert [r.ok for r in retry_queued(sender, settings.outbox_dir, frozen_clock)] == [True, False]
+    assert len(sender.got) == 2 and len(_names(settings.outbox_dir / "queue")) == 2
+    frozen_clock.advance(minutes=1)
+    refusing = FakeSender(frozen_clock, ["refuse"])
+    (r,) = retry_queued(refusing, settings.outbox_dir, frozen_clock)
+    assert not r.ok and r.queued and r.detail == "login refused"
+    outbox = Outbox(settings.outbox_dir)
+    assert outbox.held()["detail"] == "login refused" and outbox.held()["adapter"] == "fake_sender"
+    frozen_clock.advance(hours=5)
+    assert retry_queued(FakeSender(frozen_clock), settings.outbox_dir, frozen_clock) == []   # held: nothing tried
+    assert outbox.release_hold()["detail"] == "login refused" and outbox.held() is None
+    assert [x.ok for x in retry_queued(FakeSender(frozen_clock), settings.outbox_dir, frozen_clock)] == [True, True]
+    assert _names(settings.outbox_dir / "queue") == []
+
+
 def test_pause_is_capped_at_an_hour(settings, frozen_clock):
     outbox = Outbox(settings.outbox_dir)
     outbox.ensure()
@@ -208,7 +236,7 @@ def test_pause_is_capped_at_an_hour(settings, frozen_clock):
 def test_get_notifier_outbox_by_default(settings, frozen_clock):
     n = get_notifier(settings, frozen_clock)
     assert isinstance(n, OutboxNotifier) and n.name == "outbox"
-    assert set(ADAPTERS) == {"outbox", "whatsapp_cloud"}
+    assert set(ADAPTERS) == {"outbox", "gmail_smtp", "whatsapp_cloud"}
 
 
 def test_get_notifier_unknown_name(settings, frozen_clock):

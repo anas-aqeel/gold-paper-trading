@@ -26,7 +26,7 @@ A rebuild happens when later features need data that was never recorded, or when
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────────┐
-│ 6. INTERFACES        Notifier (WhatsApp) · Dashboard · Reports                 │
+│ 6. INTERFACES        Notifier (email) · Dashboard · Reports                    │
 ├───────────────────────────────────────────────────────────────────────────────┤
 │ 5. LEARNING          Evaluator · Scoreboard · Scenario weights · Calibration · │
 │                      Lessons · Training-data export                            │
@@ -94,7 +94,7 @@ Each component has one job and one interface. "First version" is what gets built
 | L3 | **Memory and lessons** | Memory lives in the store, write-once (§4.5): the orchestrator's exact past records, each specialist's carry-forward block, and lessons with evidence and expiry | `memory`, `get_prediction`, `store_as_of`, `open_items`, `last_run`, `remember`; `memory_analyst` through Request → Report | Memory 1, continuity 3, analyst 4 | `memory` 1.1.0, `get_prediction`, decision snapshots → `store_as_of`, `open_items`, lesson records (2) → specialists' continuity blocks and `last_run` (3) → `memory_analyst` (4) → keep or retire the analyst (5) |
 | L4 | **Knowledge graph** | Entities and relations: countries, conflicts, central banks, drivers → gold | `graph.query/update` | 5 | — → maintained by agents, queried by the orchestrator |
 | L5 | **Harness** | Replay past cycles, regression-test agents, compare variants, export training data | `replay(run_id, variant)` | 5 | — → evaluation harness for every change |
-| I1 | **Notifier** (WhatsApp; replaced Telegram on 31 Oct 2026) | Daily and weekly messages and alerts to your own number only; commands later | `send(Notification)` (`goldpaper.output.notifier`: an outbox adapter now, the WhatsApp sender once you choose it) | 1 | Daily prediction message → reports, alerts, vetoes |
+| I1 | **Notifier** (email through Gmail; replaced Telegram on 31 Oct 2026; WhatsApp possibly later) | Daily and weekly messages and alerts to your own inbox only; commands later | `send(Notification)` (`goldpaper.output.notifier`: the outbox, and the `gmail_smtp` sender once its app password is entered) | 1 | Daily prediction message → reports, alerts, vetoes |
 | I2 | **Dashboard** | Private phone page | Read-only over the store | 2 | Prediction log and scores → full R§6 dashboard |
 | X1 | **Guardrails** | Paper only; prices only from tools; write-once records; agent sandbox | Policy and enforcement | 1 | Grows with agent powers |
 | X2 | **Budget governor** | Keep Claude usage within your Max plan | `allow(session_kind) → yes/no` | 1 | Daily cap → per-agent and per-conversation budgets |
@@ -223,7 +223,7 @@ Full design: [research 10](research/10-idea8-memory.md).
 | Storage | SQLite with a single-writer service, raw files on disk, everything append-only | Simple now; same repository interface if it grows to Postgres |
 | Scheduling | systemd timers, plus a trigger queue | Reliable, catches up after reboots |
 | Decision model | HTTP adapter to Jev (route and key from you, phase 5) | Interface already fixed in phase 1 |
-| Messages | The notifier: WhatsApp to your own number in a private chat (the sender adapter waits for your choice; until then messages wait in the outbox) | Phone-first |
+| Messages | The notifier: plain-text email through Gmail (the AI's own account, an app password over SMTP/TLS) to your one inbox; WhatsApp possibly later | Reaches your phone; standard library only |
 | Backups and watchdog | GitHub pull of encrypted backups + healthchecks.io (D28) | Survives a VPS failure |
 | Code home | Private GitHub repo (to be attached) | History, review, deploy |
 
@@ -241,7 +241,7 @@ Each phase:
 | Build | Notes |
 | --- | --- |
 | 1.1 **Skeleton and contracts** | Repo layout; the §3 contracts in code with validation ([`contracts/`](../contracts/) is drafted, with tests); config |
-| 1.2 **Platform minimum** | Store, run log, scheduler, notifier send (outbox, then WhatsApp), backup, heartbeat |
+| 1.2 **Platform minimum** | Store, run log, scheduler, notifier send (outbox, then email through Gmail), backup, heartbeat |
 | 1.3 **Collectors** | Your `live_gold_rate` and `association_rate` (every 15–30 min); news feeds and news search (every 15–60 min) |
 | 1.4 **Predictor v1** | One Claude agent, once a day after the association rate: reads a context pack (prices + news), writes its own **Report** (a scored view) and a **Prediction** (R§6 fields) |
 | 1.5 **Prediction registry + checks** | Write-once, hash-chained; resolves came-true when the horizon ends |
@@ -338,4 +338,4 @@ Each phase:
 | 4 | News sources for phase 1 | Business Recorder and APP RSS, plus GDELT search |
 | 5 | Storage | SQLite + raw files (from PLAN D7/D24) |
 | 6 | Packages | Standard library to start; any package listed with its licence for your yes |
-| 7 | Messages (WhatsApp; it replaced Telegram) | You choose the sender: a second WhatsApp account that sends to your main number (a channel would republish pakgold's prices, so it is refused) |
+| 7 | Messages (email through Gmail; it replaced Telegram) | Decided 31 Oct 2026: the AI's own Gmail account emails your one inbox (a list, group or channel would republish pakgold's prices, so it is refused); WhatsApp possibly later |

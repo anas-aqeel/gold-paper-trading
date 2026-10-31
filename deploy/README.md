@@ -2,13 +2,14 @@
 
 Owner: builder 'ops'. How goldpaper runs on the VPS (Ubuntu 24.04, PHASE1 Q10): systemd units and timers, one Linux
 user per role, an installer that also updates, and the backup, restore and secret helpers. Nothing in this folder
-holds a secret, a phone number or a model name: you enter those on the VPS.
+holds a secret, an email address, a phone number or a model name: you enter those on the VPS.
 
 | File | What it is |
 | --- | --- |
 | `systemd/` | One `.service` per job plus its `.timer` (or `.path`), `goldpaper.target` (all timers) and `goldpaper.slice` (shared memory and CPU limits) |
 | `install.sh` | Installs or updates to the reviewed tag checked out here; stops at the first failure |
 | `set-secret.sh` | Enter one secret on the VPS, root-only, never echoed |
+| `notifier-config.sh` | Reads and edits `[notifier]` in the admin config (sourced by `install.sh` and `set-secret.sh`) |
 | `goldpaper-admin.sh` | Installed as `/usr/local/sbin/goldpaper`: the CLI for you, run as a service user (never root) |
 | `restore-test.sh` | The restore test, run where the age private key is (the GitHub job or your computer) |
 | `config.example.toml` | The admin config, copied once to `/etc/goldpaper/config.toml` |
@@ -24,7 +25,7 @@ Four system users, no login shell, all in group `goldpaper` (PHASE1 Install: col
 | `goldpaper-collector` | price and news collectors, the checks engine, article pruning | `raw/`, `articles/` | none |
 | `goldpaper-writer` | the single store writer, backups, the daily chain check, migrations | `store/`, `backups/` | `backup_age_recipient` (backup only) |
 | `goldpaper-agent` | the daily predictor run and its retry | `packs/`, `runs/`, `agent/`, the outbox queue | `claude_oauth_token` |
-| `goldpaper-sender` | the sender, health and heartbeat, the weekly summary, failure alerts | `outbox/` | `healthchecks_ping_url`, `whatsapp_token` |
+| `goldpaper-sender` | the sender, health and heartbeat, the weekly summary, failure alerts | `outbox/` | `gmail_app_password` (the sender only), `healthchecks_ping_url` (health only) |
 
 Folders under `/var/lib/goldpaper` (created by the installer; `2xxx` = new files keep the group):
 
@@ -62,7 +63,7 @@ running one. The admin config is `/etc/goldpaper/config.toml` (root:goldpaper 06
 | `goldpaper-health` | sender | every 15 min | `health` (checks, alerts, heartbeat ping) |
 | `goldpaper-backup` | writer | hourly at :07 | `backup` |
 | `goldpaper-prune-articles` | collector | 03:30 daily | `prune-articles` |
-| `goldpaper-notify.path` + `.timer` | sender | when a message is queued, and every 5 min | `notify retry` |
+| `goldpaper-notify.path` + `.timer` | sender | when a message is queued, and every 5 min | `notify retry` (email through Gmail) |
 | `goldpaper-alert@<unit>` | sender | when any unit fails (`OnFailure=`) | `notify unit-failed <unit>` |
 
 Each job takes its own lock (`goldpaper.ops.locks`): a start that overlaps a running copy exits 3 ("skipped"), which
@@ -84,11 +85,15 @@ never caught up after downtime, so nothing is backdated.
      release;
    - makes the release root-owned and read-only, installs the units, migrates the store forward, starts the writer,
      checks the chain, enables and starts the timers.
-4. Enter the secrets: `sudo deploy/set-secret.sh claude_oauth_token` (from `claude setup-token` on your own device),
-   `healthchecks_ping_url`, `backup_age_recipient` (the age **public** key; keep the private key off the VPS).
+   It asks for the two email addresses when the admin config lacks them (below, "Messages").
+4. Enter the secrets: `sudo /opt/goldpaper/current/deploy/set-secret.sh claude_oauth_token` (from `claude
+   setup-token` on your own device),
+   `healthchecks_ping_url`, `backup_age_recipient` (the age **public** key; keep the private key off the VPS),
+   `gmail_app_password` (the AI's Gmail account; this turns email on).
 5. Set `[agent] model` in `/etc/goldpaper/config.toml`, and record the token's expiry:
    `sudo goldpaper token expires-on YYYY-MM-DD` (alerts come 30, 14, 7 and 1 days before).
-6. Check: `sudo goldpaper health --no-alerts`, `systemctl list-timers 'goldpaper-*'`, `sudo goldpaper notify test`.
+6. Check: `sudo goldpaper health --no-alerts`, `systemctl list-timers 'goldpaper-*'`, and `sudo goldpaper notify-test`
+   (one email with the subject `goldpaper test` should reach your inbox).
 
 ## Update procedure
 
@@ -112,35 +117,71 @@ is never undone in place: if the new release can't run, restore the backup taken
 
 ## Secrets
 
-`sudo deploy/set-secret.sh NAME` writes `/etc/goldpaper/credentials/NAME` (0600 root). Each unit loads only its own
+`sudo /opt/goldpaper/current/deploy/set-secret.sh NAME` (from any folder; `deploy/set-secret.sh` in the checkout is
+the same script) writes `/etc/goldpaper/credentials/NAME` (0600 root). Each unit loads only its own
 with `LoadCredential=`, and the code reads it with `goldpaper.config.read_secret`. Empty placeholder files are created
 for the ones not entered yet (an empty file means "not set"). No secret goes in the repo, the config file, a command
 line, a URL that is logged, or a backup.
 
-## Messages (WhatsApp replaces Telegram)
+## Messages (email through Gmail; WhatsApp possibly later)
 
 Every producer (the runner, health, the weekly job, failure alerts) writes each message as a file in
 `/var/lib/goldpaper/outbox/queue`. The sender service (`goldpaper-notify`, user `goldpaper-sender`) is the only part
-that may deliver them, and the only one that will hold the WhatsApp token.
+that delivers them, and the only one that holds the Gmail app password.
 
-Only a private 1:1 chat to your own number meets PHASE1 (the notifier "posts only to you") and the accepted Q4
-default (pakgold's numbers are "shown only to you": its footer forbids copying or republishing). A WhatsApp Channel can
-be followed by anyone, and the daily message carries pakgold-derived TT-bar prices, so the notifier refuses a channel
-or group recipient (`goldpaper.output.notifier.check_recipient`). If a channel is ever chosen, it must carry no
-pakgold-derived prices or other restricted figures.
+It sends each message as one plain-text email from the AI's own Gmail account (`[notifier] from`) to **one** address,
+your inbox (`[notifier] to`), over SMTP with implicit TLS to `smtp.gmail.com:465` (certificate verified). The subject
+says what it is (`goldpaper daily call, Tue 27 Oct 2026: AVOID`, `goldpaper ALERT: ...`, `goldpaper test`), and the
+Message-ID comes from the message id, so a retry is the same email. Only one plain address is accepted: a list, a
+display name, a line break or a channel is refused (`goldpaper.output.notifier.check_recipient`), because the
+messages carry pakgold's TT-bar prices, which may be shown only to you (PHASE1 Q4). The two addresses are personal
+data: they live only in `/etc/goldpaper/config.toml`, never in the repo.
 
-Until you choose the WhatsApp sender (a second account sending to your main number), the admin config
-says `adapter = "outbox"`: nothing leaves the VPS, and you read the messages with `sudo goldpaper notify list`. When
-the WhatsApp adapter is built: `sudo deploy/set-secret.sh whatsapp_token`, set `[notifier] adapter = "whatsapp_cloud"`
-and `to = ...`, and allow the sender's outbound traffic to `graph.facebook.com` only. Messages are plain text, links
-and instructions inside quoted text are removed, and each stays under WhatsApp's 4,096-character limit.
+Turning it on:
+1. In the AI's Gmail account: 2-Step Verification on, then an app password at
+   https://myaccount.google.com/apppasswords (Google often hides "App passwords" from the Security page; this direct
+   page works while 2-Step Verification is on).
+2. `sudo deploy/install.sh` asks for the two addresses when they are missing or are not one plain address each (a
+   WhatsApp number left from before, say), and replaces such a line where it stands; or set `from` and `to` under
+   `[notifier]` yourself. It leaves `adapter = "outbox"`.
+3. `sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password` (16 letters; spaces are dropped). When
+   `[notifier] from` and `to` are each one plain address it switches `[notifier] adapter` to `"gmail_smtp"`;
+   otherwise it saves the password, leaves email off and says which of the two to fix.
+4. `sudo goldpaper notify-test`: queues one email with the subject `goldpaper test`, waits for the sender and says
+   whether Gmail took it (or why not). The first one may land in spam: mark it "not spam".
+
+Until then nothing leaves the VPS; read the waiting messages with `sudo goldpaper notify list`.
+
+When it fails:
+- **Not now** (a 4xx answer such as "454 too many login attempts", no network, a timeout): the message stays queued
+  and the sender pauses 1, 2, 4 ... up to 60 minutes after each failure in a row, whichever message it was trying,
+  so new messages do not bring the next login forward. One delivered message ends the pause. Each try is one login:
+  the sender offers Gmail one sign-in method (PLAIN), so a wrong password is never tried twice on one connection.
+- **Refused for good** (a wrong or revoked app password, an address Gmail refuses, a certificate that does not
+  verify): delivery goes **on hold**. Nothing more is tried, every message stays queued, and the `notify_delivery`
+  health check fails, so healthchecks.io tells you by its own route. Fix the cause, then run `sudo goldpaper
+  notify-test` (it lifts the hold); a new password through set-secret.sh also lifts it.
+- **A new app password.** Changing the AI account's Google password revokes all its app passwords: the next login is
+  refused and delivery goes on hold. Make a new app password (link above) and run `sudo
+  /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password` again, then `sudo goldpaper notify-test`.
+- **One message Gmail refuses** (a 5xx answer to that message's content): the hold names it. Run `sudo goldpaper
+  notify-test`; if Gmail refuses the same message again, set it aside with `sudo goldpaper notify skip NAME` (NAME as
+  the hold and `sudo goldpaper notify list` show it). It moves to `outbox/sent` with a receipt marked "skipped by
+  admin", is never deleted, and the hold it caused is lifted.
+- **The sender cannot start** (the adapter is `gmail_smtp` but the app password is missing or not 16 letters, or
+  `from` or `to` is not one plain address): delivery goes on hold with the reason, so health fails; the hold lifts
+  itself on the first run after you fix it.
+- **The sender never runs** (its unit fails before it starts, or its path unit and timer are off): with a sender set
+  up, any message still waiting 30 minutes after it was queued fails `notify_delivery`.
+
+The password is never logged or printed, and no result, log line or outbox file names either address.
 
 ## Health and heartbeat
 
 `goldpaper-health` (every 15 min) checks: TT-bar age in counter hours (35 min), world spot age while its market is
 open (5 min; otherwise the last close), news feeds (late after 4 polling intervals), disk free (15%), clock offset
 (2 s), newest backup (90 min), the daily chain check (26 h), the Claude token's expiry (30/14/7/1 days), the writer's
-socket, stuck messages, a run left 'started' (session timeout + 10 min) and, on the VPS, the agent's egress
+socket, stuck, held or late messages (30 min), a run left 'started' (session timeout + 10 min) and, on the VPS, the agent's egress
 drop-in. A failing check sends one alert, and one all-clear when it passes again. It also delivers the alerts other
 parts record (a source paused by robots.txt, a robots.txt that can't be read 3 times in a row, clock skew seen by a
 collector, a re-based association rate). Then it pings healthchecks.io (`/fail` when any check fails); if the pings stop, healthchecks.io tells you by
@@ -193,7 +234,10 @@ The off-site copy (PHASE1, Q16, DESIGN §8) lives in your separate private backu
 - **Collectors** fetch only `feeds.json` endpoints of active sources, after robots.txt (code-enforced).
 - **Writer, backup, chain check, checks engine, alerts**: `PrivateNetwork=yes` and `IPAddressDeny=any`; Unix sockets
   only.
-- **Sender and health**: healthchecks.io now; the WhatsApp API host later.
+- **Sender** (`goldpaper-notify`): `smtp.gmail.com:465` only. Host and port are fixed in the code
+  (`goldpaper.output.notifier.GMAIL_HOST`, `GMAIL_PORT`), not in the config, so the app password can go nowhere else;
+  a firewall rule by host name needs the same local filtering proxy as the agent.
+- **Health**: healthchecks.io only.
 
 ## Hardening (every service)
 

@@ -49,6 +49,9 @@ CHAIN_CHECK_MAX_HOURS = 26
 """verify-chain runs daily; a result older than 26 hours means the daily re-check did not run."""
 NOTIFY_FAILED_ATTEMPTS = 3
 """A queued message with 3 or more failed delivery attempts counts as stuck."""
+NOTIFY_WAITING_MAX_MINUTES = 30
+"""With a sender set up (adapter not 'outbox'), a message still waiting 30 minutes after it was queued means email is
+not going out, whether or not the sender recorded a try (a sender unit that never starts records nothing)."""
 WRITER_CONNECT_SECONDS = 2.0
 HEARTBEAT_TIMEOUT_SECONDS = 10.0
 BACKUP_NAME = re.compile(r"^(\d{8}T\d{6}Z)\.tar\.gz\.age$")
@@ -235,20 +238,66 @@ def _token_expiry(settings: Settings, store: Any, now: datetime) -> HealthCheck:
     return _check("token_expiry_days", False, f"{days} days", f"{band} days", msg, now)
 
 
-def _notify_delivery(settings: Settings, now: datetime) -> HealthCheck:
-    """Messages the sender has failed to deliver NOTIFY_FAILED_ATTEMPTS times or more. While the sender is the outbox
-    itself (no WhatsApp adapter yet) nothing is attempted and this passes. A failing check makes the heartbeat ping
-    '/fail', so healthchecks.io tells you by its own route even when WhatsApp is the thing that is broken."""
+def _sender_adapter(settings: Settings) -> str:
+    """The sender's adapter. The health unit pins GOLDPAPER_NOTIFIER=outbox (it only queues), so in live mode the admin
+    config is read past that pin (notifier.delivery_adapter, as the CLI does); in test and replay modes, or when no pin
+    is in effect, settings.notifier."""
+    from goldpaper.output.notifier import delivery_adapter
+    if settings.mode != "live" or (settings.notifier or "outbox") != "outbox":
+        return settings.notifier or "outbox"
+    return delivery_adapter()
+
+
+def _notify_delivery(settings: Settings, now: datetime, adapter: str | None = None) -> HealthCheck:
+    """Delivery on hold (the sender's adapter was refused for good, e.g. Gmail refused the app password, or the sender
+    could not start), messages the sender has failed to deliver NOTIFY_FAILED_ATTEMPTS times or more, or, with a
+    sender set up, a message still waiting NOTIFY_WAITING_MAX_MINUTES after it was queued (the sender unit never ran,
+    or keeps failing before it tries). While the sender is the outbox itself (no app password entered yet) nothing is
+    attempted and only a hold fails it. A failing check makes the heartbeat ping '/fail', so healthchecks.io tells
+    you by its own route even when email is the thing that is broken. adapter: the sender's (default: read past the
+    unit's pin, _sender_adapter)."""
     from goldpaper.output.notifier import Outbox  # local: output imports nothing from ops, keep it that way
     ob = Outbox(settings.outbox_dir)
+    held = ob.held()
+    if held is not None:
+        try:
+            since = fmt_pkt(held.get("at"))
+        except (TypeError, ValueError):
+            since = "an unknown time"
+        return _check("notify_delivery", False, "on hold", "delivering",
+                      f"Message delivery is on hold since {since}: {held.get('detail') or 'no details'} Fix the "
+                      "cause, then run sudo goldpaper notify-test (it lifts the hold and sends a test email).", now)
     if not ob.dir("queue").is_dir():
         return _check("notify_delivery", True, "0 stuck", "0 stuck", "No messages are waiting.", now)
-    stuck = [w for w in ob.waiting() if len(ob.attempts(w.name)) >= NOTIFY_FAILED_ATTEMPTS]
-    ok = not stuck
-    msg = ("Messages are being delivered." if ok else
-           f"{len(stuck)} message(s) could not be delivered after {NOTIFY_FAILED_ATTEMPTS} tries; the oldest is from "
-           f"{fmt_pkt(stuck[0].message.created_at)}. They stay queued and are retried.")
-    return _check("notify_delivery", ok, f"{len(stuck)} stuck", "0 stuck", msg, now)
+    waiting = ob.waiting()
+    stuck = [w for w in waiting if len(ob.attempts(w.name)) >= NOTIFY_FAILED_ATTEMPTS]
+    if adapter is None:
+        adapter = _sender_adapter(settings)
+    late = []
+    if adapter != "outbox":
+        limit = timedelta(minutes=NOTIFY_WAITING_MAX_MINUTES)
+        for w in waiting:
+            try:
+                if now - parse_utc(w.queued_at or w.message.created_at) > limit:
+                    late.append(w)
+            except (TypeError, ValueError):
+                continue
+    ok = not stuck and not late
+    parts = []
+    if stuck:
+        parts.append(f"{len(stuck)} message(s) could not be delivered after {NOTIFY_FAILED_ATTEMPTS} tries; the "
+                     f"oldest is from {fmt_pkt(stuck[0].message.created_at)}. They stay queued and are retried.")
+    if late:
+        oldest = late[0]
+        tries = len(ob.attempts(oldest.name))
+        since = fmt_pkt(oldest.queued_at or oldest.message.created_at)
+        parts.append(f"{len(late)} message(s) have waited more than {NOTIFY_WAITING_MAX_MINUTES} minutes; the oldest "
+                     f"since {since}, " + (f"with {tries} failed tr{'y' if tries == 1 else 'ies'}." if tries else
+                                           "and the sender has not tried it: is goldpaper-notify running? Look at: "
+                                           "journalctl -u goldpaper-notify, then run sudo goldpaper notify-test."))
+    msg = " ".join(parts) or "Messages are being delivered."
+    value = f"{len(stuck)} stuck" + (f", {len(late)} waiting > {NOTIFY_WAITING_MAX_MINUTES} min" if late else "")
+    return _check("notify_delivery", ok, value, "0 stuck", msg, now)
 
 
 EGRESS_DROPINS = (Path("/etc/systemd/system/goldpaper-run-daily.service.d/egress.conf"),

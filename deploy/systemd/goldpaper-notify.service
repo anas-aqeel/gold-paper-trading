@@ -1,4 +1,6 @@
-# The only service that may hold the WhatsApp token; its adapter comes from the admin config ([notifier] adapter). Until you choose a sender it is 'outbox' and this does nothing.
+# The sender: the only service that holds the Gmail app password. It delivers queued messages by email through Gmail
+# (adapter 'gmail_smtp' in the admin config [notifier]); while the adapter is 'outbox' it does nothing.
+# Egress: smtp.gmail.com:465 only (fixed in goldpaper.output.notifier; deploy/README.md "Egress").
 [Unit]
 Description=goldpaper: deliver queued messages (the sender)
 Documentation=file:///opt/goldpaper/current/deploy/README.md
@@ -13,7 +15,7 @@ Group=goldpaper
 Slice=goldpaper.slice
 WorkingDirectory=/opt/goldpaper/current
 Environment=GOLDPAPER_CONFIG=/etc/goldpaper/config.toml
-LoadCredential=whatsapp_token:/etc/goldpaper/credentials/whatsapp_token
+LoadCredential=gmail_app_password:/etc/goldpaper/credentials/gmail_app_password
 ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli notify retry
 TimeoutStartSec=5min
 # exit 3 = skipped (lock busy, holiday, budget): not a failure

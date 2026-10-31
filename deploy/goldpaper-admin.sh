@@ -2,6 +2,8 @@
 # `goldpaper` for you on the VPS (installed as /usr/local/sbin/goldpaper by deploy/install.sh).
 #
 #   sudo goldpaper notify list                 read the messages waiting in the outbox
+#   sudo goldpaper notify-test                 send one test email (subject 'goldpaper test') and wait for it
+#   sudo goldpaper notify skip NAME            set aside one waiting message Gmail keeps refusing (kept in sent/)
 #   sudo goldpaper health --no-alerts          print the health checks (JSON)
 #   sudo goldpaper token expires-on 2027-10-31 record when the Claude login token expires
 #   sudo goldpaper source resume src_app       clear a paused source after you have checked it

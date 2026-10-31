@@ -15,8 +15,11 @@
 #
 # An update (an install when /opt/goldpaper/current exists) also: refuses while a predictor run is in progress, stops
 # the timers, takes a backup, verifies the record chain, switches to the new release, migrates the store forward only,
-# verifies the chain again and restarts the timers. Nothing here contains a secret, a phone number or a model name:
-# you enter those on the VPS (deploy/set-secret.sh, /etc/goldpaper/config.toml).
+# verifies the chain again and restarts the timers. Nothing here contains a secret, an email address, a phone number
+# or a model name: you enter those on the VPS (deploy/set-secret.sh, /etc/goldpaper/config.toml). It asks for the two
+# email addresses (the AI's Gmail sender and your inbox) when they are missing or not one plain address, and leaves
+# [notifier] adapter on "outbox": email starts when you enter the Gmail app password
+# (sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password).
 set -Eeuo pipefail
 umask 022
 
@@ -28,7 +31,7 @@ UNIT_DIR=/etc/systemd/system
 PYTHON=${GOLDPAPER_PYTHON:-python3.12}
 GROUP=goldpaper
 USERS=(goldpaper-collector goldpaper-writer goldpaper-agent goldpaper-sender)
-SECRETS=(claude_oauth_token healthchecks_ping_url backup_age_recipient whatsapp_token)
+SECRETS=(claude_oauth_token healthchecks_ping_url backup_age_recipient gmail_app_password)
 NEWS_SOURCES=(src_brecorder src_app src_fed)
 KEEP_RELEASES=3
 MIN_SYSTEMD=249   # OnSuccess= in units
@@ -71,10 +74,15 @@ for arg in "$@"; do
     case $arg in
         --check) CHECK_ONLY=1 ;;
         --allow-open-egress) ALLOW_OPEN_EGRESS=1 ;;
-        -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "unknown option $arg" ;;
     esac
 done
+
+# The [notifier] helpers (is_email, notifier_value, set_notifier_key, ask_address) act on CONFIG.
+CONFIG=$ETC/config.toml
+# shellcheck source=deploy/notifier-config.sh
+source "$SRC/deploy/notifier-config.sh"
 
 as_user() {  # run the goldpaper CLI of the new release as one service user, with the admin config
     local user=$1; shift
@@ -182,6 +190,11 @@ if [[ ! -f $ETC/config.toml ]]; then
     install -o root -g "$GROUP" -m 0640 "$REL/deploy/config.example.toml" "$ETC/config.toml"
     say "Wrote $ETC/config.toml from the example: set [agent] model before the first run."
 fi
+# Email through Gmail: the two addresses go only into the admin config. The adapter stays "outbox" until the app
+# password is entered (set-secret.sh gmail_app_password switches it on and lifts any hold). An address that is set but
+# is not one plain address (a WhatsApp number from the old design, say) is asked for again and replaced in place.
+ask_address from "the AI's own Gmail address, the sender (its app password is entered with set-secret.sh)"
+ask_address to "your own inbox, where the messages go (exactly one address)"
 missing=()
 for s in "${SECRETS[@]}"; do
     [[ -f $CRED/$s ]] || install -o root -g root -m 0600 /dev/null "$CRED/$s"   # empty = not set (read_secret)
@@ -271,8 +284,18 @@ install -o root -g root -m 0755 "$REL/deploy/goldpaper-admin.sh" /usr/local/sbin
 
 say "Installed goldpaper $TAG. Timers: $(systemctl list-timers --no-legend 'goldpaper-*' | wc -l) active."
 if [[ ${#missing[@]} -gt 0 ]]; then
-    say "Still to enter on the VPS (sudo deploy/set-secret.sh NAME): ${missing[*]}"
+    say "Still to enter on the VPS (sudo $PREFIX/current/deploy/set-secret.sh NAME): ${missing[*]}"
 fi
+if [[ ! -s $CRED/gmail_app_password ]]; then
+    say "Email: messages wait in the outbox until you enter the Gmail app password of the AI's account:"
+    say "  sudo $PREFIX/current/deploy/set-secret.sh gmail_app_password"
+    say "  (with [notifier] from and to set, [notifier] adapter then becomes \"gmail_smtp\")"
+    if [[ $(notifier_value adapter) == gmail_smtp ]]; then
+        say "WARNING: [notifier] adapter is already \"gmail_smtp\" without the app password: the sender stops with"
+        say "'not configured' and every message stays queued until you enter it."
+    fi
+fi
+say "Check email delivery: sudo goldpaper notify-test   (one email with the subject \"goldpaper test\")"
 grep -Eq '^[[:space:]]*model[[:space:]]*=' "$ETC/config.toml" \
     || say "Set [agent] model in $ETC/config.toml (the most capable model on your plan); runs refuse to start without it."
 say "Enter the Claude token's expiry date: sudo goldpaper token expires-on YYYY-MM-DD"

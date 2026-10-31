@@ -148,7 +148,7 @@ def test_each_service_loads_only_its_own_secret():
         "claude_oauth_token": {"goldpaper-run-daily.service", "goldpaper-run-retry.service"},
         "healthchecks_ping_url": {"goldpaper-health.service"},
         "backup_age_recipient": {"goldpaper-backup.service"},
-        "whatsapp_token": {"goldpaper-notify.service"},
+        "gmail_app_password": {"goldpaper-notify.service"},     # the sender, and only it (email through Gmail)
     }
     for n, u in SERVICES.items():
         for c in u["Service"].get("LoadCredential", []):
@@ -270,15 +270,218 @@ def test_scripts_are_valid_shell(script):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def _set_secret(tmp_path, name: str, value: str) -> subprocess.CompletedProcess:
+    """deploy/set-secret.sh against a temp credentials folder, admin config and data folder (never /etc)."""
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "GOLDPAPER_CREDENTIALS_DIR": str(tmp_path / "cred"),
+           "GOLDPAPER_CONFIG": str(tmp_path / "config.toml"), "GOLDPAPER_DATA_DIR": str(tmp_path / "data")}
+    return subprocess.run(["bash", str(DEPLOY / "set-secret.sh"), name], input=value + "\n", env=env,
+                          capture_output=True, text=True, timeout=30)
+
+
+IS_ROOT = subprocess.run(["id", "-u"], capture_output=True, text=True).stdout.strip() == "0"
+
+
 def test_set_secret_refuses_bad_input(tmp_path):
     """Run without root it stops before reading anything (and never echoes a value)."""
-    r = subprocess.run(["bash", str(DEPLOY / "set-secret.sh"), "claude_oauth_token"], input="x\n",
-                       capture_output=True, text=True, timeout=30)
-    if subprocess.run(["id", "-u"], capture_output=True, text=True).stdout.strip() != "0":
+    r = _set_secret(tmp_path, "claude_oauth_token", "x")
+    if not IS_ROOT:
         assert r.returncode == 1 and "run as root" in r.stderr
-    r = subprocess.run(["bash", str(DEPLOY / "set-secret.sh"), "telegram_token"], input="x\n",
-                       capture_output=True, text=True, timeout=30)
+    r = _set_secret(tmp_path, "telegram_token", "x")
     assert r.returncode == 1 and "x\n" not in r.stdout
+    r = _set_secret(tmp_path, "whatsapp_token", "x")                    # WhatsApp was skipped: not a secret here
+    assert r.returncode == 1 and not (tmp_path / "cred" / "whatsapp_token").exists()
+
+
+@pytest.mark.skipif(not IS_ROOT, reason="set-secret.sh runs as root only")
+@pytest.mark.parametrize("value, says", [
+    ("abcd efgh ijkl mno", "16 letters"),
+    ("abcd efgh ijkl mnopq", "16 letters"),
+    ("abcd 3fgh ijkl mnop", "16 letters"),
+    ("sk-" + "ant-api03-" + "Q" * 30, "looks like an API key"),
+    ("AIza" + "SyA0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q", "looks like an API key"),
+    ("ghp_" + "a1" * 18, "looks like an API key"),
+    ("ya29.a0AfH6SMB" + "x" * 20, "looks like an API key"),
+])
+def test_set_secret_refuses_anything_but_a_gmail_app_password(tmp_path, value, says):
+    r = _set_secret(tmp_path, "gmail_app_password", value)
+    assert r.returncode == 1 and says in r.stderr and "nothing changed" in r.stderr
+    assert not (tmp_path / "cred" / "gmail_app_password").exists()
+    assert value not in r.stdout + r.stderr and value.replace(" ", "") not in r.stdout + r.stderr
+
+
+@pytest.mark.skipif(not IS_ROOT, reason="set-secret.sh runs as root only")
+def test_set_secret_saves_the_gmail_app_password_and_turns_email_on(tmp_path):
+    """Spaces are dropped; the file is 0600; the value is never shown; a hold on delivery is lifted; with both
+    addresses set, [notifier] adapter goes from "outbox" to "gmail_smtp" in place (owner and mode kept)."""
+    held = tmp_path / "data" / "outbox" / "attempts" / "held.json"
+    held.parent.mkdir(parents=True)
+    held.write_text('{"detail": "Gmail refused the login."}')
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[notifier]\nadapter = "outbox"\nfrom = "ai-sender@example.com"\nto = "you@example.org"\n\n'
+                   '[run]\nmode = "live"\n')
+    cfg.chmod(0o640)
+    r = _set_secret(tmp_path, "gmail_app_password", "abcd efgh ijkl mnop")
+    assert r.returncode == 0, r.stderr
+    saved = tmp_path / "cred" / "gmail_app_password"
+    assert saved.read_text() == "abcdefghijklmnop\n" and (saved.stat().st_mode & 0o777) == 0o600
+    assert "abcd" not in r.stdout + r.stderr and not held.exists()
+    assert 'adapter = "gmail_smtp"' in cfg.read_text() and (cfg.stat().st_mode & 0o777) == 0o640
+    assert "sudo goldpaper notify-test" in r.stderr
+    import tomllib
+    assert tomllib.loads(cfg.read_text())["notifier"]["adapter"] == "gmail_smtp"
+    # without the two addresses it saves the password but leaves the adapter on "outbox"
+    cfg.write_text('[notifier]\nadapter = "outbox"\n')
+    r = _set_secret(tmp_path, "gmail_app_password", "ABCDEFGHIJKLMNOP")
+    assert r.returncode == 0 and 'adapter = "outbox"' in cfg.read_text()
+    assert "Email stays off: [notifier] from is not set" in r.stderr and "[notifier] to is not set" in r.stderr
+
+
+def _helpers(cfg: Path, body: str, *, answers: str | None = None) -> subprocess.CompletedProcess:
+    """Run `body` in bash with deploy/notifier-config.sh sourced against the admin config `cfg` (as install.sh and
+    set-secret.sh use it). With `answers`, ask_address reads them as typed at a terminal (the test has none)."""
+    script = f"""set -Eeuo pipefail
+CONFIG={cfg}
+say() {{ printf '%s\\n' "$*" >&2; }}
+source {DEPLOY / "notifier-config.sh"}
+{"interactive() { return 0; }" if answers is not None else ""}
+{body}
+"""
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, input=answers or "")
+
+
+def test_installer_asks_for_both_addresses_and_leaves_the_outbox_on(tmp_path):
+    """install.sh: the two addresses go only into the admin config ([notifier] from, to, added in place when missing;
+    one plain address each); it never switches the adapter on itself (that happens when the app password is set)."""
+    text = (DEPLOY / "install.sh").read_text()
+    assert 'ask_address from "' in text and 'ask_address to "' in text
+    assert text.index("ask_address from") < text.index("missing=()") < text.index('systemctl enable "${timers[@]}"')
+    assert 'source "$SRC/deploy/notifier-config.sh"' in text and "CONFIG=$ETC/config.toml" in text
+    assert "gmail_app_password" in text.split("SECRETS=(")[1].split(")")[0]
+    assert "whatsapp_token" not in text
+    assert not re.search(r"sed[^\n]*gmail_smtp", text) and "set_notifier_key adapter" not in text  # never email on
+    cfg = tmp_path / "config.toml"
+    cfg.write_text((DEPLOY / "config.example.toml").read_text())
+    cfg.chmod(0o640)
+    r = _helpers(cfg, """
+for a in 'you@example.org' 'a.b+c@mail.example.org' 'Me <you@example.org>' 'a@example.org,b@example.org' \
+         'you@example' 'you@example.org evil' "$(printf 'you@example.org\nBcc: x@example.net')" '+923001234567'; do
+    if is_email "$a"; then echo "ok $a"; else echo "no"; fi
+done
+ask_address from "the sender"
+is_email "$(notifier_value from)" || set_notifier_key from ai-sender@example.com
+set_notifier_key to you@example.org
+is_email "$(notifier_value to)" && echo has-to
+""")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines() == ["ok you@example.org", "ok a.b+c@mail.example.org", "no", "no", "no", "no",
+                                     "no", "no", "has-to"]
+    assert "Set [notifier] from in" in r.stderr                         # no terminal: it says what to set
+    import tomllib
+    assert tomllib.loads(cfg.read_text())["notifier"] == {"adapter": "outbox", "from": "ai-sender@example.com",
+                                                          "to": "you@example.org"}
+    assert (cfg.stat().st_mode & 0o777) == 0o640
+
+
+def test_the_email_rule_is_the_same_in_the_scripts_and_the_code():
+    from goldpaper.output.notifier import EMAIL_ADDRESS
+    lib = (DEPLOY / "notifier-config.sh").read_text()
+    (bash_re,) = re.findall(r"^EMAIL_RE='([^']*)'$", lib, re.M)
+    assert bash_re == "^" + EMAIL_ADDRESS.pattern.replace("(?:", "(") + "$"
+    for script in ("install.sh", "set-secret.sh"):
+        text = (DEPLOY / script).read_text()
+        assert "notifier-config.sh" in text and "EMAIL_RE=" not in text      # one copy of the rule
+
+
+OLD_CONFIG = """[paths]
+data_dir = "/var/lib/goldpaper"
+
+[notifier]
+adapter = "outbox"
+to = "+923001234567"
+from = ""
+
+[run]
+mode = "live"
+"""
+
+
+def test_an_address_left_from_before_is_asked_again_and_replaced_in_place(tmp_path):
+    """Review finding 4: `to = "+92..."` (a WhatsApp number from the old design) is not taken as set, and an empty
+    `from = ""` is replaced where it stands: never a second `from =` (a duplicate key would stop every service)."""
+    import tomllib
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(OLD_CONFIG)
+    cfg.chmod(0o640)
+    r = _helpers(cfg, 'echo "[$(notifier_value to)] [$(notifier_value from)] [$(notifier_line from)] '
+                      '[$(notifier_value data_dir)]"; ask_address to "your inbox"; ask_address from "the sender"')
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "[+923001234567] [] [7] []"           # [notifier] only: data_dir is in [paths]
+    assert "[notifier] to in" in r.stderr and "a WhatsApp number left from before?" in r.stderr
+    assert "Set [notifier] to in" in r.stderr and "Set [notifier] from in" in r.stderr
+    assert "+923001234567" not in r.stderr                             # the old value is not echoed
+    r = _helpers(cfg, 'ask_address to "your inbox"; ask_address from "the sender"; ask_address to "your inbox"',
+                 answers="Me <you@example.org>\nyou@example.org\n  ai-sender@example.com  \n")
+    assert r.returncode == 0, r.stderr
+    assert r.stderr.count("not one plain email address (like name@example.com") == 1   # asked again once
+    text = cfg.read_text()
+    assert text.count("to = ") == 1 and text.count("from = ") == 1
+    parsed = tomllib.loads(text)
+    assert parsed["notifier"] == {"adapter": "outbox", "to": "you@example.org", "from": "ai-sender@example.com"}
+    assert parsed["paths"] == {"data_dir": "/var/lib/goldpaper"} and parsed["run"] == {"mode": "live"}
+    assert text.index("[notifier]") < text.index('to = "you@example.org"') < text.index("[run]")
+    assert (cfg.stat().st_mode & 0o777) == 0o640
+    # a key in another section is not the recipient: [notifier] gets its own
+    cfg.write_text('[other]\nto = "you@example.org"\n\n[notifier]\nadapter = "outbox"\n')
+    r = _helpers(cfg, 'echo "[$(notifier_value to)]"; set_notifier_key to me@example.org')
+    assert r.stdout.strip() == "[]"
+    assert tomllib.loads(cfg.read_text()) == {"other": {"to": "you@example.org"},
+                                              "notifier": {"adapter": "outbox", "to": "me@example.org"}}
+    # no [notifier] section at all: one is added
+    cfg.write_text('[run]\nmode = "live"\n')
+    _helpers(cfg, "set_notifier_key from ai-sender@example.com")
+    assert tomllib.loads(cfg.read_text())["notifier"] == {"from": "ai-sender@example.com"}
+
+
+@pytest.mark.skipif(not IS_ROOT, reason="set-secret.sh runs as root only")
+def test_set_secret_turns_email_on_only_with_two_plain_addresses(tmp_path):
+    """Review finding 4: an address left from before (or one in another section) keeps email off and says which key
+    is wrong; the password is still saved and the hold and the sender's pause are lifted."""
+    import tomllib
+    attempts = tmp_path / "data" / "outbox" / "attempts"
+    attempts.mkdir(parents=True)
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(OLD_CONFIG)
+    for f in ("held.json", "channel.json"):
+        (attempts / f).write_text("{}")
+    r = _set_secret(tmp_path, "gmail_app_password", "abcd efgh ijkl mnop")
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "cred" / "gmail_app_password").read_text() == "abcdefghijklmnop\n"
+    assert not (attempts / "held.json").exists() and not (attempts / "channel.json").exists()
+    assert tomllib.loads(cfg.read_text())["notifier"]["adapter"] == "outbox"
+    assert "Email stays off: [notifier] from in" in r.stderr and "Email stays off: [notifier] to in" in r.stderr
+    assert "a WhatsApp number left" in r.stderr
+    assert "+923001234567" not in r.stderr
+    cfg.write_text('[elsewhere]\nfrom = "ai-sender@example.com"\nto = "you@example.org"\n\n[notifier]\n'
+                   'adapter = "outbox"\n')
+    r = _set_secret(tmp_path, "gmail_app_password", "abcdefghijklmnop")
+    assert r.returncode == 0 and tomllib.loads(cfg.read_text())["notifier"]["adapter"] == "outbox"
+    # both set, no adapter line yet: it is added under [notifier]
+    cfg.write_text('[notifier]\nfrom = "ai-sender@example.com"\nto = "you@example.org"\n\n[run]\nmode = "live"\n')
+    r = _set_secret(tmp_path, "gmail_app_password", "abcdefghijklmnop")
+    assert r.returncode == 0, r.stderr
+    assert tomllib.loads(cfg.read_text()) == {"notifier": {"adapter": "gmail_smtp", "from": "ai-sender@example.com",
+                                                           "to": "you@example.org"}, "run": {"mode": "live"}}
+    assert "Email is on" in r.stderr
+
+
+def test_egress_notes_allow_the_sender_only_gmail_smtp():
+    readme = (DEPLOY / "README.md").read_text()
+    egress = readme[readme.index("## Egress"):readme.index("## Hardening")]
+    assert "smtp.gmail.com:465" in egress and "graph.facebook.com" not in egress
+    unit = (UNITS / "goldpaper-notify.service").read_text()
+    assert "smtp.gmail.com:465 only" in unit
+    from goldpaper.output.notifier import GMAIL_HOST, GMAIL_PORT
+    assert (GMAIL_HOST, GMAIL_PORT) == ("smtp.gmail.com", 465)
 
 
 def test_installer_check_mode_refuses_an_untagged_checkout_and_changes_nothing():
@@ -296,6 +499,8 @@ def test_no_secrets_numbers_or_model_names_in_deploy():
         if p.is_file():
             t = p.read_text(encoding="utf-8")
             assert not re.search(r"\+?92\d{10}|\b03\d{9}\b", t), f"{p.name}: no phone numbers"
+            emails = re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", t)
+            assert all(re.search(r"@example\.(com|org|net)$", e) for e in emails), f"{p.name}: example addresses only"
             assert not re.search(r"^\s*model\s*=\s*\"[^\"]+\"", t, re.M), f"{p.name}: no model name"
 
 

@@ -75,7 +75,8 @@ SECRET_ENV = {
     # secret name (systemd credential file name) -> the one environment variable that may carry it instead
     "claude_oauth_token": AGENT_TOKEN_ENV,      # from `claude setup-token` on your device; claude service only
     "healthchecks_ping_url": "GOLDPAPER_HEALTHCHECKS_URL",  # treat check UUIDs as secrets (research 07)
-    "whatsapp_token": "GOLDPAPER_WHATSAPP_TOKEN",           # later: the WhatsApp Cloud API adapter; sender only
+    "gmail_app_password": "GOLDPAPER_GMAIL_APP_PASSWORD",   # the sender's Google app password; sender only
+    "whatsapp_token": "GOLDPAPER_WHATSAPP_TOKEN",           # maybe later: a WhatsApp adapter; sender only
     "backup_age_recipient": "GOLDPAPER_BACKUP_RECIPIENT",   # an age PUBLIC key; the VPS never holds the private one
 }
 
@@ -178,7 +179,7 @@ class Settings:
     articles_dir: Path              # article text, kept 90 days, left out of backups and run archives (Q6)
     packs_dir: Path                 # prompt packs by hash (packs/<hash>)
     runs_dir: Path                  # one archive folder per run, kept forever
-    outbox_dir: Path                # the file outbox the notifier writes (the WhatsApp adapter comes later)
+    outbox_dir: Path                # the file outbox every producer writes; the sender delivers it by email
     locks_dir: Path
     backups_dir: Path
     writer_socket: Path             # the single writer's Unix socket
@@ -186,8 +187,10 @@ class Settings:
     model: str | None = None        # from GOLDPAPER_MODEL or the admin config; None → the runner refuses to start
     claude_cli_path: Path | None = None  # a pinned Claude Code binary; None → the SDK's bundled CLI
     notifier: str = "outbox"        # notifier adapter name (goldpaper.output.notifier.ADAPTERS)
-    notify_to: str | None = None    # the recipient: your main WhatsApp number (a private chat; a channel or
-                                    # group is refused by notifier.check_recipient); admin config only
+    notify_to: str | None = None    # the recipient: your own inbox, exactly one plain address (a list, a display
+                                    # name or a channel is refused by notifier.check_recipient); admin config only
+    notify_from: str | None = None  # the sender: the AI's own Gmail address (its app password is the secret
+                                    # 'gmail_app_password'); admin config only. Neither address is ever in the repo
     user_agent: str = "goldpaper/0.1 (personal non-commercial research; paper trading only)"
     rules: Rules = field(default_factory=Rules)
 
@@ -220,10 +223,10 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
     """Settings from the environment, then the admin TOML file, then defaults.
 
     Environment: GOLDPAPER_DATA_DIR, GOLDPAPER_DB, GOLDPAPER_REPLAY_DB, GOLDPAPER_MODE, GOLDPAPER_MODEL,
-    GOLDPAPER_CLAUDE_CLI, GOLDPAPER_NOTIFIER, GOLDPAPER_NOTIFY_TO, GOLDPAPER_AGENT_HOME, GOLDPAPER_TOOLS_DIR,
-    GOLDPAPER_WRITER_SOCKET, GOLDPAPER_CONFIG (the TOML path).
+    GOLDPAPER_CLAUDE_CLI, GOLDPAPER_NOTIFIER, GOLDPAPER_NOTIFY_TO, GOLDPAPER_NOTIFY_FROM, GOLDPAPER_AGENT_HOME,
+    GOLDPAPER_TOOLS_DIR, GOLDPAPER_WRITER_SOCKET, GOLDPAPER_CONFIG (the TOML path).
     TOML: [paths] data_dir, db, replay_db, agent_home, tools_dir, writer_socket; [agent] model, claude_cli;
-    [notifier] adapter, to; [run] mode.
+    [notifier] adapter, from, to; [run] mode.
     Default data_dir is <repo>/var (git-ignored) for development; the installer sets /var/lib/goldpaper."""
     env = os.environ if environ is None else environ
     root = (repo_root or REPO_ROOT).resolve()
@@ -262,8 +265,14 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
         model=str(model) if model else None,
         claude_cli_path=Path(cli) if cli else None,
         notifier=str(pick("GOLDPAPER_NOTIFIER", notif, "adapter", "outbox")),
-        notify_to=pick("GOLDPAPER_NOTIFY_TO", notif, "to", None),
+        notify_to=_text_or_none(pick("GOLDPAPER_NOTIFY_TO", notif, "to", None)),
+        notify_from=_text_or_none(pick("GOLDPAPER_NOTIFY_FROM", notif, "from", None)),
     )
+
+
+def _text_or_none(value: Any) -> str | None:
+    """A recipient or sender as text (TOML could hold a bare number); None when unset."""
+    return None if value is None else str(value)
 
 
 def read_secret(name: str, environ: Mapping[str, str] | None = None) -> str | None:

@@ -623,7 +623,7 @@ class BudgetDecision:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Notification:
-    """One plain-text message for the notifier (WhatsApp replaces Telegram; 31 Oct 2026). text is already sanitised by
+    """One plain-text message for the notifier (email through Gmail replaced Telegram; 31 Oct 2026). text is already sanitised by
     goldpaper.output.compose (links and instructions inside quoted news removed). dedupe_key stops a repeated alert;
     an 'alert_cleared' message carries the same key as the alert it clears."""
     msg_id: RecordId

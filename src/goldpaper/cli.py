@@ -17,9 +17,12 @@ Commands (PHASE1 Scheduler, flow 1–15):
   resolve                              the checks engine after a TT-bar reading (JSON: outcomes written)
   scoreboard [--json]                  print the scoreboard as of now
   weekly                               the Sunday 19:00 summary
-  notify retry | list | test | unit-failed UNIT
+  notify retry | list | test | unit-failed UNIT | skip NAME
                                        the sender's delivery run; read waiting messages; queue a test message;
-                                       the OnFailure= alert of every unit
+                                       the OnFailure= alert of every unit; set aside one waiting message that Gmail
+                                       keeps refusing (it moves to outbox/sent, marked skipped)
+  notify-test [--wait SECONDS]         send one short test email (subject 'goldpaper test') and say whether Gmail
+                                       took it: run it after install, and after fixing a hold (it lifts the hold)
   health [--no-alerts]                 every 15 min: checks (JSON), alerts, heartbeat ping
   heartbeat                            ping healthchecks.io once (a manual test)
   backup | restore-test BACKUP --identity FILE [--work-dir DIR]
@@ -33,7 +36,8 @@ Commands (PHASE1 Scheduler, flow 1–15):
   version                              print the package and pinned SDK versions (JSON)
 
 Who calls what (deploy/systemd): producers (collectors, the runner, health, weekly) always queue messages in the
-file outbox; only `notify retry`, run by the sender service, uses the delivery adapter from the admin config.
+file outbox; only `notify retry`, run by the sender service, uses the delivery adapter from the admin config (email
+through Gmail, 'gmail_smtp', once its app password is entered).
 Dependencies are built by the small factory functions below (_clock, _store, _writer, ...), so tests replace them.
 """
 
@@ -49,6 +53,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -120,6 +125,17 @@ def _outbox(settings: Settings, clock):
     """Producers always queue in the file outbox; they never hold a delivery credential."""
     from goldpaper.output.notifier import OutboxNotifier
     return OutboxNotifier(settings.outbox_dir, clock)
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _delivery_adapter() -> str:
+    """The sender service's adapter: [notifier] adapter in the admin config. The admin wrapper and the producers pin
+    GOLDPAPER_NOTIFIER=outbox for themselves, so this reads past that pin."""
+    from goldpaper.output.notifier import delivery_adapter
+    return delivery_adapter()
 
 
 def _locked(job: str, settings: Settings, body: Callable[[], int]) -> int:
@@ -432,17 +448,30 @@ def cmd_weekly(args: argparse.Namespace, settings: Settings) -> int:
 UNIT_NAME = re.compile(r"^[A-Za-z0-9@._:-]{1,200}$")
 
 
+def _not_started_detail(e: Exception, settings: Settings) -> str:
+    """Why the sender could not start, for the hold: never an address (the messages never echo one; scrubbed here
+    anyway, in case)."""
+    text = f"The sender ({settings.notifier}) cannot start: {e}"
+    for value, label in ((settings.notify_to, "[your address]"), (settings.notify_from, "[sender address]")):
+        if value and str(value).strip():
+            text = re.sub(re.escape(str(value).strip()), label, text, flags=re.I)
+    return text
+
+
 def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
     from goldpaper.output.compose import alert_message
-    from goldpaper.output.notifier import Outbox, OutboxNotifier, get_notifier, retry_queued
-    from goldpaper.timeutil import fmt_pkt, karachi_date
+    from goldpaper.output.notifier import (NOT_STARTED, NotConfigured, Outbox, OutboxNotifier, get_notifier,
+                                           retry_queued)
+    from goldpaper.timeutil import fmt_pkt, karachi_date, to_utc_str
     clock = _clock()
     if args.action == "list":
         waiting = Outbox(settings.outbox_dir).waiting() if (settings.outbox_dir / "queue").is_dir() else []
         for w in waiting[-args.limit:] if args.limit else waiting:
-            print(f"--- {fmt_pkt(w.message.created_at)} · {w.message.kind} · {w.message.msg_id}\n{w.message.text}\n")
+            print(f"--- {fmt_pkt(w.message.created_at)} · {w.message.kind} · {w.name}\n{w.message.text}\n")
         say(f"{len(waiting)} message(s) waiting in the outbox.")
         return OK
+    if args.action == "skip":
+        return _locked("notify", settings, lambda: _notify_skip(args.unit or "", settings, clock))
     if args.action == "test":
         from goldpaper.ids import new_id
         from goldpaper.timeutil import to_utc_str
@@ -466,11 +495,40 @@ def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
         return OK if res.ok else FAILED
 
     def body() -> int:   # retry: the sender's delivery run
-        notifier = get_notifier(settings, clock)
+        outbox = Outbox(settings.outbox_dir)
+        try:
+            notifier = get_notifier(settings, clock)
+        except (NotConfigured, ValueError) as e:
+            # A sender that cannot start delivers nothing and records no attempt: hold delivery with the reason, so
+            # the notify_delivery health check (and through it healthchecks.io) fails instead of staying green.
+            held = outbox.held()
+            if (settings.notifier or OutboxNotifier.name) != OutboxNotifier.name and \
+                    (held is None or held.get("name") == NOT_STARTED):
+                outbox.ensure()
+                outbox.hold_not_started(str(settings.notifier), _not_started_detail(e, settings),
+                                        (held or {}).get("at") or to_utc_str(clock.now()))
+            raise
         if isinstance(notifier, OutboxNotifier):
-            n = len(Outbox(settings.outbox_dir).waiting())
+            n = len(outbox.waiting())
             say(f"No sender is configured yet (notifier 'outbox'): the outbox is the destination and {n} message(s) "
                 f"are waiting. Read them with: goldpaper notify list")
+            return OK
+        held = outbox.held()
+        if held is not None and held.get("name") == NOT_STARTED:
+            outbox.release_hold()                    # it starts again: the cause was fixed
+            say(f"The sender starts again; lifted the hold of {_pkt_or_unknown(held.get('at'))} "
+                f"({held.get('detail')}).")
+            held = None
+        if held is not None:
+            n = len(outbox.waiting())
+            say(f"Delivery is on hold since {_pkt_or_unknown(held.get('at'))}: {held.get('detail')} {n} message(s) "
+                "wait in the outbox. After fixing the cause run: goldpaper notify-test (it lifts the hold).")
+            return SKIPPED
+        nxt = outbox.channel_next_try()
+        if nxt is not None and clock.now() < nxt:
+            failures = (outbox.channel() or {}).get("failures")
+            say(f"The sender pauses after {failures} failed tr{'y' if failures == 1 else 'ies'} in a row; the next "
+                f"try is after {fmt_pkt(nxt)}. {len(outbox.waiting())} message(s) wait in the outbox.")
             return OK
         results = retry_queued(notifier, settings.outbox_dir, clock)
         sent = sum(r.ok and not r.queued for r in results)
@@ -478,6 +536,129 @@ def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
         return OK
 
     return _locked("notify", settings, body)
+
+
+def _notify_skip(target: str, settings: Settings, clock: Any) -> int:
+    """`notify skip NAME`: set aside one waiting message (NAME as `notify list` and the hold show it, or its msg_id).
+    It moves to outbox/sent with a receipt saying it was skipped; if it caused the hold, the hold is lifted."""
+    from goldpaper.output.notifier import Outbox
+    from goldpaper.timeutil import to_utc_str
+    outbox = Outbox(settings.outbox_dir)
+    waiting = outbox.waiting() if outbox.dir("queue").is_dir() else []
+    found = [w for w in waiting if target and target in (w.name, w.message.msg_id)]
+    if not found:
+        say(f"No waiting message is called {target!r}. The names are in: sudo goldpaper notify list")
+        return NOT_BUILT
+    item = found[0]
+    outbox.ensure()
+    outbox.skip(item.name, to_utc_str(clock.now()))
+    say(f"Set aside {item.name} ({item.message.kind}); it is kept in the outbox's sent/ folder, marked skipped.")
+    held = outbox.held()
+    if held is not None and held.get("name") == item.name:
+        outbox.release_hold()
+        outbox.channel_ok()
+        say("Lifted the hold on delivery (this message caused it); the rest go out with the sender's next run. "
+            "Check with: sudo goldpaper notify-test")
+    return OK
+
+
+def _pkt_or_unknown(ts: Any) -> str:
+    from goldpaper.timeutil import fmt_pkt
+    try:
+        return fmt_pkt(ts)
+    except (TypeError, ValueError):
+        return "an unknown time"
+
+
+NOTIFY_TEST_SUBJECT = "goldpaper test"
+NOTIFY_TEST_POLL_SECONDS = 2
+
+
+def cmd_notify_test(args: argparse.Namespace, settings: Settings) -> int:
+    """Send one short test email (subject 'goldpaper test') so you can confirm delivery after install.
+
+    Run as the admin wrapper (`sudo goldpaper notify-test`, user goldpaper-sender, no credential): it lifts a hold on
+    delivery if there is one (you have fixed the cause), queues the test message in the outbox, where the sender
+    service picks it up at once (goldpaper-notify.path), and waits up to --wait seconds for the sender's receipt
+    (outbox/sent/<name>.sent.json) or its failed try (outbox/attempts/<name>.jsonl). The app password never enters
+    this process. Where this process holds a delivery adapter itself (GOLDPAPER_NOTIFIER names one and its secret is
+    at hand: the sender's own context, or development) it sends directly instead; without the secret it queues.
+    Exit 0 delivered; 1 not delivered (the reason is printed); 2 no sender set up yet ([notifier] adapter 'outbox')."""
+    from goldpaper.ids import new_id
+    from goldpaper.output.notifier import (ADAPTERS, ATTEMPTS, SENT, SET_SECRET_COMMAND, Outbox, OutboxNotifier,
+                                           get_notifier, queue_name)
+    from goldpaper.timeutil import fmt_pkt, to_utc_str
+    from goldpaper.types import Notification
+    clock = _clock()
+    now = clock.now()
+    msg = Notification(msg_id=new_id("msg", now), kind="test", created_at=to_utc_str(now),
+                       text=f"Test message from goldpaper, {fmt_pkt(now)}. If you can read this, email delivery "
+                            "works. Paper test, not advice.")
+    outbox = Outbox(settings.outbox_dir)
+    inbox_hint = (f"Look for an email with the subject '{NOTIFY_TEST_SUBJECT}' in your inbox (the first one may land "
+                  "in spam: mark it 'not spam').")
+    name = settings.notifier or OutboxNotifier.name
+    secret = getattr(ADAPTERS.get(name), "secret_name", None)
+    if name != OutboxNotifier.name and (secret is None or read_secret(secret) is not None):
+        res = get_notifier(settings, clock).send(msg)         # not configured → NotConfigured → exit 2
+        if res.ok and not res.queued:
+            if outbox.dir(ATTEMPTS).is_dir():
+                outbox.release_hold()                          # it works again: queued messages may go out
+                outbox.channel_ok()
+            say(f"Sent the test email through {res.adapter}. {inbox_hint}")
+            return OK
+        say(f"Not sent: {res.detail}")
+        return FAILED
+    if _delivery_adapter() == OutboxNotifier.name:
+        say("No sender is set up yet ([notifier] adapter is 'outbox' in /etc/goldpaper/config.toml), so nothing can "
+            "be delivered; messages wait in the outbox (sudo goldpaper notify list). To send email through Gmail: "
+            f"{SET_SECRET_COMMAND} (with [notifier] from and to set, it switches the adapter to 'gmail_smtp'), then "
+            "run this again.")
+        return NOT_BUILT
+    lifted = paused = None
+    if outbox.dir(ATTEMPTS).is_dir():
+        lifted, paused = outbox.release_hold(), outbox.channel()
+        outbox.channel_ok()                                    # you asked for a try now: no pause before this one
+    if lifted is not None:
+        say(f"Lifted the hold on delivery (since {_pkt_or_unknown(lifted.get('at'))}: {lifted.get('detail')})")
+    elif paused is not None:
+        say(f"The sender was pausing after {paused.get('failures')} failed tries in a row; it tries again now.")
+    res = _outbox(settings, clock).send(msg)
+    if not res.ok:
+        say(f"Could not queue the test message: {res.detail}")
+        return FAILED
+    queued = queue_name(msg)
+    say(f"Queued the test message; waiting up to {args.wait} s for the sender (goldpaper-notify) to deliver it...")
+    waited = 0.0
+    while True:
+        receipt = outbox.dir(SENT) / f"{queued}.sent.json"
+        if receipt.is_file():
+            try:
+                data = json.loads(receipt.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            say(f"Delivered by {data.get('adapter') or 'the sender'} at {_pkt_or_unknown(data.get('sent_at'))}. "
+                f"{inbox_hint}")
+            return OK
+        tries = outbox.attempts(queued)
+        if tries:
+            say(f"Not delivered: {tries[-1].get('detail')}")
+            return FAILED
+        held = outbox.held()
+        if held is not None:
+            say(f"Not delivered: delivery went on hold: {held.get('detail')}")
+            return FAILED
+        other = outbox.latest_attempt(msg.created_at)       # an older message goes first and failed: a pass ends there
+        if other is not None:
+            say(f"Not delivered: the sender's last try (an older message, {other[0]}, goes first) failed: "
+                f"{other[1].get('detail')} The test message stays queued and goes out after it.")
+            return FAILED
+        if waited >= args.wait:
+            say(f"Not delivered within {args.wait} s; the test message stays queued and the sender tries again "
+                "within 5 minutes. Look at: journalctl -u goldpaper-notify, and goldpaper notify list.")
+            return FAILED
+        _sleep(NOTIFY_TEST_POLL_SECONDS)
+        waited += NOTIFY_TEST_POLL_SECONDS
 
 
 # ------------------------------------------------------------------ health, heartbeat, backups, chain
@@ -662,6 +843,7 @@ COMMANDS: dict[str, Handler] = {
     "scoreboard": cmd_scoreboard,
     "weekly": cmd_weekly,
     "notify": cmd_notify,
+    "notify-test": cmd_notify_test,
     "health": cmd_health,
     "heartbeat": cmd_heartbeat,
     "backup": cmd_backup,
@@ -694,9 +876,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     sub.add_parser("weekly", help="the Sunday summary")
     n = sub.add_parser("notify", help="the notifier queue")
-    n.add_argument("action", choices=["retry", "list", "test", "unit-failed"])
-    n.add_argument("unit", nargs="?", help="the failed unit (with 'unit-failed')")
+    n.add_argument("action", choices=["retry", "list", "test", "unit-failed", "skip"])
+    n.add_argument("unit", nargs="?", metavar="UNIT_OR_NAME",
+                   help="the failed unit (with 'unit-failed'); the waiting message's name (with 'skip')")
     n.add_argument("--limit", type=int, default=0, help="with 'list': only the newest N")
+    nt = sub.add_parser("notify-test", help="send one test email (subject 'goldpaper test') and say if it arrived "
+                                            "at Gmail")
+    nt.add_argument("--wait", type=int, default=120, help="seconds to wait for the sender (default 120)")
     h = sub.add_parser("health", help="health checks and alerts")
     h.add_argument("--no-alerts", action="store_true", help="print the checks only: no alerts, no heartbeat")
     sub.add_parser("heartbeat", help="ping the heartbeat")
@@ -728,7 +914,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return COMMANDS[args.command](args, settings)
     except NotImplementedError as e:
-        print(f"Not built yet: {e}", file=sys.stderr)
+        label = "Not configured" if type(e).__name__ == "NotConfigured" else "Not built yet"
+        print(f"{label}: {e}", file=sys.stderr)
         return NOT_BUILT
     except KeyboardInterrupt:
         return FAILED

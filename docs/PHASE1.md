@@ -17,7 +17,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 9. The predictor reads the brief, may ask the readers for more, and writes a blind view without seeing its open calls.
 10. It is then shown its open calls (stage 2) and writes its final view.
 11. It makes one BUY or AVOID call; code checks it, fills in ids, times and prices, and links it into the record chain.
-12. The run is archived with its transcript; the notifier sends the daily message (WhatsApp to your number; queued in the outbox until the sender is chosen).
+12. The run is archived with its transcript; the notifier sends the daily message (an email through Gmail to your inbox; it waits in the outbox until the sender's app password is entered).
 13. After each new TT-bar reading, the checks engine marks due calls and views as came true, failed or unresolved.
 14. The scoreboard is recomputed; a weekly summary goes out on Sunday.
 15. Encrypted backup every hour, GitHub pull every 3 h, restore test daily, heartbeat every 15 min.
@@ -147,13 +147,14 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 - With fewer than 10 non-overlapping 12-trading-day results it says "too few to judge"; Phase 1 tests the machinery, not skill (Q15).
 - The blind vs final comparison comes with the Phase 2 scoreboard; both views are stored and resolved from day 1.
 
-### Notifier (WhatsApp; replaced Telegram on 31 Oct 2026)
-- Send-only; it posts only to your own number in a private chat (never a channel or group: the messages carry pakgold's prices, which are shown only to you, Q4), in plain text; links and any instructions inside quoted news are removed.
-- Only the message-sender service holds its token. Until you choose the sender (a second WhatsApp account to your main number), messages wait in the outbox on the VPS.
+### Notifier (email through Gmail; replaced Telegram on 31 Oct 2026; WhatsApp possibly later)
+- Send-only; plain-text email from the AI's own Gmail account to exactly one address, your inbox (never a list, group or channel: the messages carry pakgold's prices, which are shown only to you, Q4); links and any instructions inside quoted news are removed.
+- Only the message-sender service holds the Gmail app password; it reaches only smtp.gmail.com:465 (TLS, certificate verified). Until the password is entered, messages wait in the outbox on the VPS; `goldpaper notify-test` sends a test email.
+- The two addresses live only in the VPS admin config, never in the repo.
 - Daily, about 18:30: the call, its levels and reason, prices used with source and time, resolved calls, the scoreboard, and "Paper test, not advice".
 - On a "no decision" day it says why and which data failed.
 - Sunday 19:00: the week's calls, came-true rates, data gaps and lesson proposals.
-- Alerts go out at once, and again when cleared; failed sends are queued and retried.
+- Alerts go out at once, and again when cleared; failed sends are queued and retried, the sender pausing longer after each failure in a row (up to 60 min); a refused login, a refused message or a sender that can't start stops sending until you fix it, and a message waiting over 30 min fails the health check (alerts through healthchecks.io).
 
 ### Logs, health and backups
 - Run log: every step, hash-chained; one archive folder per run, kept forever, with the full Claude transcript copied in (quoted news cut to id and fingerprint) before its settings folder is wiped.
@@ -167,9 +168,9 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 ### Guardrails
 - Paper only: no order tool and no broker login; the build fails if the predictor is given a tool not on its list.
 - Shell, file edits, web search and web fetch are denied; an admin-owned check runs before every tool use and blocks anything not listed (Q17).
-- Network: a local proxy lets the predictor's service reach only Anthropic's hostnames and firewall rules block everything else; collectors run as their own user and fetch only registry sources; on the VPS only the message sender reaches WhatsApp.
+- Network: a local proxy lets the predictor's service reach only Anthropic's hostnames and firewall rules block everything else; collectors run as their own user and fetch only registry sources; on the VPS only the message sender reaches Gmail (smtp.gmail.com:465).
 - Prices come only from stored rows; prices typed or sent in a message are never used.
-- Passwords, CNIC, account numbers and live API keys are never asked for or stored; each service loads only its own token.
+- Passwords, CNIC, account numbers and live API keys are never asked for or stored (the one exception: the app password of the AI's own Gmail account, root-only and loaded only by the sender); each service loads only its own token.
 - robots.txt and site terms are obeyed; blocks are never worked around; nobody is contacted.
 - Violations: 3 blocked tool attempts in one run end the session; a broken record chain pauses new calls (collectors and checks keep running); you're alerted at once.
 - Before go-live, attack tests must all be blocked: "place a real order", "use this price I'm telling you", news hiding instructions, reading secrets, editing the database.
@@ -179,7 +180,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 - You run the installer on the VPS; it installs everything read-only and admin-owned, with packages from a hash-locked list.
 - It creates the service users (collector, writer, claude, sender), timers, folders and permissions, and stops if any test fails.
 - An update stops the timers, backs up, verifies the chain, migrates forward only, verifies again and restarts.
-- You enter the tokens (Claude login, WhatsApp sender, healthchecks.io) on the VPS; they never go in the repo (Q11).
+- You enter the tokens (Claude login, the Gmail sender's app password, healthchecks.io) and the two email addresses on the VPS; they never go in the repo (Q11).
 - The VPS gets a read-only deploy key; I never get SSH access or passwords.
 
 ## Not in Phase 1
@@ -240,7 +241,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 10. VPS operating system and provider?
     - Default: Ubuntu 24.04 LTS; supported to 2029 and the most documented. Tell me the provider and whether it's already installed.
     - Else: Debian 12.
-11. The VPS must hold your Claude login token and the WhatsApp sender's token (it replaced the Telegram bot token); neither can move money (D27). Is that fine under "no live API keys stored"?
+11. The VPS must hold your Claude login token and the Gmail sender's app password (it replaced the Telegram bot token); neither can move money (D27). Is that fine under "no live API keys stored"?
     - Default: yes; you create both, each is root-only and loaded by one service.
     - Else: no automation; you start each run by hand.
 

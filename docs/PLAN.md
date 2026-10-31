@@ -809,7 +809,7 @@ Each decision gives **what exists now**, the **options** (and other possibilitie
 | D23 | Code home | One private repo; you review and install | |
 | D24 | Packages and dashboard | Approve list; FastAPI + htmx | |
 | D25 | Access | Tailscale | |
-| D26 | Messages | Telegram, your chat only. **Replaced on 31 Oct 2026 by WhatsApp to your own number** (the notifier; see PHASE1 "Notifier"); the other Telegram mentions in this plan are history | |
+| D26 | Messages | Telegram, your chat only. **Replaced on 31 Oct 2026 by email through Gmail to your own inbox** (the notifier; see PHASE1 "Notifier"; WhatsApp possibly later); the other Telegram mentions in this plan are history | |
 | D27 | Credentials | You create them; none can move money | |
 | D28 | Off-box | GitHub pulls encrypted backups via Tailscale + healthchecks.io heartbeat; $0, one new account | |
 

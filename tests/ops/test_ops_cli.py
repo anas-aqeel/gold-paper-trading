@@ -52,7 +52,7 @@ def test_every_command_has_a_parser_and_handler():
                  ["health", "--no-alerts"], ["heartbeat"], ["backup"], ["restore-test", "b.age", "--identity", "k"],
                  ["verify-chain"], ["prune-articles"], ["token", "expires-on", "2027-10-31"],
                  ["source", "resume", "src_app"], ["budget", "show"], ["budget", "clear-stop", "--note", "x"],
-                 ["registries"], ["version"]):
+                 ["registries"], ["version"], ["notify-test"], ["notify-test", "--wait", "5"]):
         assert p.parse_args(argv).command == argv[0]
 
 

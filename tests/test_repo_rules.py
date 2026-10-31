@@ -7,8 +7,13 @@ import io
 import re
 import subprocess
 import sys
+import tarfile
 import tokenize
 from pathlib import Path
+
+import pytest
+
+from goldpaper.agent.runner import SKILL_NAMES
 
 REPO = Path(__file__).resolve().parents[1]
 SKIP_DIRS = {".venv", ".git", "var", "__pycache__", ".pytest_cache", "node_modules"}
@@ -134,3 +139,19 @@ def test_plan_documents_name_the_notifier_not_telegram():
     bad = [f"{d}:{n}" for d in docs for n, line in enumerate((REPO / d).read_text(encoding="utf-8").splitlines(), 1)
            if "telegram" in line.lower() and not any(k in line.lower() for k in ok)]
     assert bad == []
+
+
+def test_dev_only_files_never_ship():
+    """Dev tooling (CLAUDE.md, .claude/ with the ponytail skills) is kept out of every release by .gitattributes."""
+    if not (REPO / ".git").exists():
+        pytest.skip("not a git checkout")
+    tar = subprocess.run(["git", "-C", str(REPO), "archive", "HEAD"], capture_output=True, check=True).stdout
+    names = tarfile.open(fileobj=io.BytesIO(tar)).getnames()
+    assert [n for n in names if n == "CLAUDE.md" or n.startswith(".claude/")] == []
+
+
+def test_agent_home_has_only_production_skills():
+    """The predictor's home holds exactly its own skills; nothing from dev tooling (ponytail) leaks in."""
+    home = REPO / "agent_home"
+    assert sorted(p.name for p in (home / ".claude" / "skills").iterdir()) == sorted(SKILL_NAMES)
+    assert [p for p in home.rglob("*") if p.is_file() and "ponytail" in p.read_text(errors="ignore").lower()] == []

@@ -103,7 +103,7 @@ These are the only actions Claude can take. Each is a thin request to the ledger
 
 | # | Tool | What it does | Phase | Status |
 | --- | --- | --- | --- | --- |
-| E1 | `notifier.send(Notification)` (was `telegram_send`) | Sends daily and weekly reports, alerts and charts to your own WhatsApp number (outbox until the sender is chosen) | 1 | 🟦 |
+| E1 | `notifier.send(Notification)` (was `telegram_send`) | Sends daily and weekly reports and alerts by email through Gmail to your own inbox (outbox until the app password is entered) | 1 | 🟦 |
 | E2 | Notifier commands (named Telegram commands in frozen contracts) | `status`, `pause`, `resume`, `veto <id>`, `start season`; your chat only, read-only otherwise | 5 | 🟦 |
 | E3 | Dashboard | Private phone page (D24, D25) | 5 | 🟦 / 🟧 |
 | E4 | Backup and restore check | Hourly encrypted snapshot on the VPS; GitHub job pulls it and verifies it restores (D28) | 1 | 🟧 |

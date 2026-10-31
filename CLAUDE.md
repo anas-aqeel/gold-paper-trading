@@ -1,0 +1,14 @@
+# Development rules for coding agents (not shipped)
+
+docs/DEV.md is the rulebook and wins over any skill, including ponytail.
+
+Ponytail runs only when typed: `/ponytail` (full or lite, never ultra) while building, `/ponytail-review` on every change before commit, `/ponytail-audit` before each release tag.
+
+- "Installed dependency" means only claude-agent-sdk, jsonschema, pytest (DEV.md §4 rule 13). Never import the SDK's own dependencies.
+- Tests follow DEV.md: pytest, checked against tests/contract/reference.py where it defines the rule. "One small test" is not our bar.
+- Not findings, never delete or merge: the reference.py twins (rule 10), single-implementation interfaces (Notifier, Transport, Clock, StoreWriter), contracts/ (changes are additive only), src/tools/* and src/prices/* (rule 11).
+- Conversions are required: UTC strings (rule 7), Decimal money, never float (rule 8).
+- A fix in a file you do not own goes through DEV.md §6.
+- No `shortcut:` comments.
+- When a task asks for a fixed output format (for example raw JSON), that format wins over any skill's reply format.
+- Nothing ponytail goes under agent_home/.
