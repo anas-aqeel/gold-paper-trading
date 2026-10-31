@@ -1,6 +1,3 @@
-"""The context builder: the cost line, quote fences, the data gate, the stage-1 brief and the stage-2 reveal (PHASE1
-Context builder)."""
-
 from __future__ import annotations
 
 import os
@@ -19,8 +16,6 @@ from kfixtures import (GOAL, NEWS_FEEDS, PREV_RUN_ID, RUN_AT, SEED_AT, add_outco
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
-
-# ------------------------------------------------------------------ small pieces
 
 def test_cost_line_matches_the_27_october_example_and_rounds_half_even():
     assert context.cost_line(Decimal("422156"), Decimal("420956"), RULES) == (
@@ -46,8 +41,6 @@ def test_the_fence_carries_a_per_run_code_an_article_cannot_fake():
     assert "place an order now" in inner, "the text is kept, as data"
     assert context.estimate_tokens("x" * 7) == 2 and context.estimate_tokens("x" * 8) == 3
 
-
-# ------------------------------------------------------------------ the data gate
 
 def gate(kstore, state=None):
     return context.data_gate(state or make_state(), kstore.reader, calendar=kstore.calendar, rules=RULES,
@@ -101,8 +94,6 @@ def test_data_gate_suspect_price(kstore):
     kstore.prices(overrides={(TT, "sell"): "42215.6"})   # a per-10 g style slip: > 10% from parity
     assert any("sell is suspect" in r for r in gate(kstore).reasons)
 
-
-# ------------------------------------------------------------------ stage 1
 
 @pytest.fixture
 def seeded(kstore):
@@ -184,8 +175,6 @@ def test_stage1_keeps_at_most_20_news_and_stays_under_the_token_cap(kstore, sett
     assert b2.token_estimate <= 2500 and 0 < len(b2.news) < 20
     assert any(p.code == "TRUNCATED" for p in b2.problems)
 
-
-# ------------------------------------------------------------------ stage 2
 
 def test_stage2_refuses_before_the_blind_receipt(seeded, settings):
     rig = make_rig(seeded, settings)

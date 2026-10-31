@@ -238,8 +238,6 @@ def buy_call(target: str = "430000", stop: str = "415000", **kw: Any) -> dict:
                                           "stop sits below last week's low."} | kw
 
 
-# ------------------------------------------------------------------ whole runs, for tests that need past calls
-
 GOAL = "Goal: one well-reasoned paper call a day (test goal)."
 
 

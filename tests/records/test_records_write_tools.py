@@ -1,6 +1,3 @@
-"""The write tools through the gateway: every refusal rule of PHASE1 Write tools and record chain, the two resends,
-handles, and what code fills in (ids, times, prices, baseline, snapshot)."""
-
 from __future__ import annotations
 
 from decimal import Decimal
@@ -44,8 +41,6 @@ def ready(rig):
     return rig
 
 
-# ------------------------------------------------------------------ the call's rules (pure)
-
 def test_parse_call_refuses_what_the_schema_cannot_see():
     assert wt.parse_call(buy_call()).target == "430000"
     for bad, field in (({"stop": "0"}, "stop"), ({"rationale": "One. Two. Three."}, "rationale"),
@@ -67,8 +62,6 @@ def test_check_call_levels(kind, target, stop, field):
     if field == "stop":
         assert "TT-bar buy" in errors[0].message and "Rs 420,956" in errors[0].message
 
-
-# ------------------------------------------------------------------ write_opinion
 
 def test_blind_view_is_stored_and_unlocks_stage_two(rig):
     a = rig.gateway.dispatch("write_opinion", {"stage": "blind", "output": opinion()})
@@ -181,8 +174,6 @@ def test_two_resends_then_no_decision_agent(rig):
     assert "Resends left for write_prediction: 2." in bad["problems"][-1]["message"]
     assert len(rig.store.reader.records("receipt", where={"status": "rejected"})) == 3, "every refused write is stored"
 
-
-# ------------------------------------------------------------------ write_prediction
 
 def test_the_call_comes_after_the_final_view_and_once_per_day(rig, kstore, settings):
     assert "final view first" in rig.tools.write_prediction(buy_call()).errors[0].message

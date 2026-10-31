@@ -1,16 +1,7 @@
-"""The write tools: write_opinion (blind, then final), write_prediction, remember (PHASE1 Write tools and record
-chain, Predictor v1). Owner: 'knowledge'.
-
-The model writes only judgement; code fills in every id, time and price. Inputs were checked against the tool schema
-by the gateway, which also counts refusals (two resends). A write is refused, with the field to fix, for a final view
-before the blind view or the reveal, a second view or call, a call before the final view or on a day that already has
-one (Q13), a stop at or above today's TT-bar buy, a target at or below entry, or a BUY target ≤ entry + Rs 1,000 a
-tola. Every Receipt is stored. The model cites what it was shown by handle; code copies the cited evidence and metrics
-into the predictor's Report, so it stands alone. A blind view rests on today's prices and news only, so a reference to
-a past call is dropped. prediction@1 has no deadline field: write_prediction fixes it in the call's note
-(deadline_at=..., read back by deadline_of) and marks a baseline that is not yet available with
-'baseline=not_yet_available' (the field then holds the gambler's-ruin share for a BUY, 0.5 for an AVOID).
-"""
+"""The write tools: write_opinion (blind, then final), write_prediction, remember; their Receipts and the decision
+snapshot. The model writes only judgement; code fills every id, time and price. prediction@1 has no deadline field: it
+is fixed in the call's note (deadline_at=..., read by deadline_of); a baseline not yet available is marked
+'baseline=not_yet_available' (the field then holds the gambler's-ruin share for a BUY, 0.5 for an AVOID)."""
 
 from __future__ import annotations
 
@@ -18,21 +9,21 @@ import math
 import re
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any, Callable, Mapping, Sequence
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Literal, Mapping, Sequence
 
 from goldpaper.config import Rules, Settings
-from goldpaper.contracts import Registries, dec_str, problem, validate
+from goldpaper.contracts import Registries, assert_valid, bytes_hash, content_hash, dec_str, problem, validate
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.readers import Handle, HandleTable, model_time
-from goldpaper.records import receipts as rc
 from goldpaper.records.baseline import BASELINE_METHOD, avoid_baseline, buy_baseline
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.snapshot import PLACEHOLDER_HASH, PROVENANCE_KEYS, agent_file_paths, build_snapshot, file_hashes
 from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
-from goldpaper.types import Call, MarketValue, Observation, PendingRecord, Problem, Receipt, RunState, StoredRecord
+from goldpaper.types import (Call, MarketValue, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef, RunState,
+                             StoredRecord, to_dict)
 
 INVALID = "LLM_OUTPUT_INVALID"
 PREDICTOR_QUESTION = "Daily review: should we buy, and what do we expect over 14 days?"
@@ -40,7 +31,8 @@ STD_EVENT = "res.std_e12.v1"
 MARKET_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES, "spot"), (rp.FX_SERIES, "buy"),
                  (rp.FX_SERIES, "sell"), (rp.ASSOCIATION_METRICS[0], "level"))
 RANGE_FAR = Decimal("0.5")
-"""expected_low/high further than 50% from the reference value is implausible (a lakh or per-10 g slip): set null."""
+PLACEHOLDER_HASH = "sha256:" + "0" * 64   # a hash the writer fills (a link or the chain)
+PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", "release_tag")
 _DATE_LIKE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:[0-9]{2}))?$")
 
 
@@ -49,26 +41,21 @@ def _fe(message: str, field: str | None) -> Problem:
 
 
 def deadline_of(prediction: Mapping[str, Any]) -> str:
-    """The deadline write_prediction fixed in the call's note when it was written."""
     return rp.DEADLINE_TAG.search(prediction["note"]).group(1)
 
 
 def calls_on(store: SqliteStoreReader, as_of: str) -> list[StoredRecord]:
-    """The calls whose cutoff falls on as_of's Karachi date: one call per trading day (Q13), whatever the run."""
+    """One call per Karachi day (Q13), whatever the run."""
     day = karachi_date(as_of)
     return [p for p in store.records("prediction") if karachi_date(p.as_of) == day]
 
 
-# ------------------------------------------------------------------ the call (pure)
-
 def count_sentences(text: str) -> int:
-    """Pieces ending in . ! or ? followed by a space (a decimal point is not an end)."""
     return len([p for p in re.split(r"(?<=[.!?])\s+", text.strip()) if p.strip()])
 
 
 def parse_call(tool_input: Mapping[str, Any]) -> Call | list[Problem]:
-    """The schema-valid input → Call, or what is wrong beyond the schema: a level of zero, or a rationale that is not
-    one or two sentences."""
+    """The schema-valid input → Call, or problems: a level of zero, a rationale not one or two sentences."""
     errors = [_fe(f"{k} must be above zero.", k) for k in ("target", "stop") if Decimal(tool_input[k]) <= 0]
     n = count_sentences(tool_input["rationale"])
     if not 1 <= n <= 2:
@@ -82,9 +69,7 @@ def parse_call(tool_input: Mapping[str, Any]) -> Call | list[Problem]:
 
 
 def check_call(call: Call, *, entry_tt_sell: Decimal, entry_tt_buy: Decimal, rules: Rules) -> list[Problem]:
-    """The stop is judged on the TT-bar buy, so it must be below today's TT-bar buy (inside the buy–sell gap it would
-    fire at the next reading). A BUY target must clear entry + Rs 1,000 a tola; an AVOID's target must be above entry
-    (its levels define the hypothetical buy)."""
+    """Stop below today's TT-bar buy; a BUY target above entry + Rs 1,000 a tola; an AVOID's above entry."""
     entry, buy, target, stop = Decimal(entry_tt_sell), Decimal(entry_tt_buy), Decimal(call.target), Decimal(call.stop)
     fmt = (lambda d: rp.fmt_amount(d, "PKR/tola"))
     errors = []
@@ -104,7 +89,7 @@ def check_call(call: Call, *, entry_tt_sell: Decimal, entry_tt_buy: Decimal, rul
 
 
 def impossible_dates(output: Any, path: str = "") -> list[Problem]:
-    """Strings shaped like a date that are not real dates or times ('2026-02-30', 'T25:00'): each is refused."""
+    """Date-shaped strings that are not real dates or times are refused."""
     if isinstance(output, Mapping):
         return [e for k, v in output.items() for e in impossible_dates(v, f"{path}.{k}" if path else str(k))]
     if isinstance(output, list):
@@ -118,15 +103,85 @@ def impossible_dates(output: Any, path: str = "") -> list[Problem]:
     return []
 
 
-# ------------------------------------------------------------------ the write tools
+def accepted(action: str, stored: StoredRecord, *, run_id: RecordId, clock: Clock,
+             warnings: Sequence[Problem] = ()) -> Receipt:
+    now = clock.now()
+    r = Receipt(receipt_id=new_id("rcp", now), action=action, record_type=stored.record_type,
+                record_id=stored.record_id, status="accepted", hash=stored.hash, prev_hash=stored.prev_hash,
+                created_at=to_utc_str(now), run_id=run_id, errors=(), warnings=tuple(warnings))
+    assert_valid(r.contract(), "receipt")
+    return r
+
+
+def rejected(action: str, record_type: str, errors: Sequence[Problem], *, run_id: RecordId, clock: Clock) -> Receipt:
+    now = clock.now()
+    r = Receipt(receipt_id=new_id("rcp", now), action=action, record_type=record_type, record_id=None,
+                status="rejected", hash=None, prev_hash=None, created_at=to_utc_str(now), run_id=run_id,
+                errors=tuple(errors), warnings=())
+    assert_valid(r.contract(), "receipt")
+    return r
+
+
+def receipt_record(receipt: Receipt, run: RunRef, as_of: str | None) -> PendingRecord:
+    body = {"receipt": receipt.contract(), "receipt_id": receipt.receipt_id, "record_id": receipt.record_id,
+            "action": receipt.action, "status": receipt.status}
+    return PendingRecord(record_type="receipt", record_id=receipt.receipt_id, body=body, run=run, as_of=as_of)
+
+
+def agent_file_paths(agent_home: Path) -> list[str]:
+    home = Path(agent_home)
+    return [str(p) for p in [home / "CLAUDE.md", home / "GOAL.md", *sorted((home / ".claude" / "skills").rglob("*"))]
+            if p.is_file()]
+
+
+def file_hashes(paths: Sequence[str], root: str) -> list[dict]:
+    base = Path(root).resolve()
+    out = [{"path": (base / p).resolve().relative_to(base).as_posix(), "hash": bytes_hash((base / p).read_bytes())}
+           for p in paths]
+    return sorted(out, key=lambda d: d["path"])
+
+
+def named_file_hashes(files: Sequence[Mapping[str, str]]) -> dict:
+    entries = sorted(({"path": f["path"], "hash": f["hash"]} for f in files), key=lambda d: d["path"])
+    skills = [e for e in entries if ".claude" in PurePosixPath(e["path"]).parts]
+    top = {PurePosixPath(e["path"]).name: e["hash"] for e in entries if e not in skills}
+    if "CLAUDE.md" not in top or "GOAL.md" not in top:
+        raise ValueError("a decision snapshot needs the hashes of CLAUDE.md and GOAL.md")
+    return {"prompt": top["CLAUDE.md"], "agent_files": content_hash(entries), "goal": top["GOAL.md"],
+            "lessons": bytes_hash(b""), "playbooks": content_hash(skills)}
+
+
+def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: RecordId,
+                   decision_kind: Literal["BUY", "AVOID"], market_values: Sequence[MarketValue],
+                   provenance: Mapping[str, Any], files: Sequence[Mapping[str, str]]) -> PendingRecord:
+    """What the model saw, from the run state; decision_hash is linked to the prediction in the batch."""
+    c = state.cutoff
+    if state.blind_report_id is None:
+        raise ValueError("no blind view in this run: a decision snapshot needs blind_view_ref")
+    if not state.stage1_pack_hash or not state.stage2_pack_hash:
+        raise ValueError("a decision snapshot needs both pack hashes (stage 1 and the stage-2 reveal)")
+    seen = [{k: s[k] for k in ("report_id", "content_hash", "signals", "digest_builder_version")} for s in state.seen]
+    body = {
+        "contract": "snapshot", "schema_version": "1.0", "snapshot_id": snapshot_id, "decision_id": decision_id,
+        "decision_kind": decision_kind, "decision_hash": PLACEHOLDER_HASH,
+        "run": {"run_id": c.run_id, "root_run_id": c.root_run_id, "mode": c.mode},
+        "as_of": c.as_of, "stored_at": c.as_of, "signals": c.signals,
+        "packs": {"stage1": state.stage1_pack_hash, "stage2": state.stage2_pack_hash},
+        "seen": [s for i, s in enumerate(seen) if s not in seen[:i]],
+        "read_ids": list(dict.fromkeys(state.read_ids))[:500], "lessons_in_force": [],
+        "blind_view_ref": state.blind_report_id, "market_values": [to_dict(m) for m in market_values],
+        "provenance": {k: provenance[k] for k in PROVENANCE_KEYS} | {"file_hashes": named_file_hashes(files)},
+    }
+    assert_valid(body, "snapshot")
+    return PendingRecord(record_type="snapshot", record_id=snapshot_id, body=body, run=c.ref(), as_of=c.as_of,
+                         links={"decision_hash": (0, "hash")})
+
 
 class WriteTools:
-    """One per run. Every method returns a Receipt (also stored) and logs a run event."""
 
     def __init__(self, *, state: RunState, store: SqliteStoreReader, writer: StoreWriter, registries: Registries,
                  calendar: MarketCalendar, rules: Rules, settings: Settings, clock: Clock,
                  provenance: Mapping[str, Any], runlog: RunLog):
-        """provenance is read at write time, so the runner fills in the session id once the session has started."""
         self.state, self.store, self.writer, self.registries = state, store, writer, registries
         self.calendar, self.rules, self.settings, self.clock = calendar, rules, settings, clock
         self.provenance, self.runlog = provenance, runlog
@@ -136,11 +191,11 @@ class WriteTools:
 
     def _store_receipt(self, receipt: Receipt) -> Receipt:
         c = self.state.cutoff
-        self.writer.append_records([rc.receipt_record(receipt, c.ref(), c.as_of)])
+        self.writer.append_records([receipt_record(receipt, c.ref(), c.as_of)])
         return receipt
 
     def _refuse(self, tool: str, record_type: str, errors: Sequence[Problem]) -> Receipt:
-        receipt = rc.rejected(tool, record_type, errors, run_id=self.state.cutoff.run_id, clock=self.clock)
+        receipt = rejected(tool, record_type, errors, run_id=self.state.cutoff.run_id, clock=self.clock)
         self._log("refusal", {"tool": tool, "receipt_id": receipt.receipt_id,
                               "errors": [p.contract() for p in receipt.errors]}, [receipt.receipt_id])
         return self._store_receipt(receipt)
@@ -148,16 +203,14 @@ class WriteTools:
     def _accept(self, tool: str, pending: Sequence[PendingRecord], warnings: Sequence[Problem] = ()
                 ) -> tuple[list[StoredRecord], Receipt]:
         stored = self.writer.append_records(pending)
-        receipt = rc.accepted(tool, stored[0], run_id=self.state.cutoff.run_id, clock=self.clock, warnings=warnings)
+        receipt = accepted(tool, stored[0], run_id=self.state.cutoff.run_id, clock=self.clock, warnings=warnings)
         return stored, self._store_receipt(receipt)
 
     def _warn(self, code: str, message: str, field: str | None = None) -> Problem:
         return problem(code, message, field=field, reg=self.registries)
 
-    # ------------------------------------------------------------------ write_opinion
     def write_opinion(self, stage: str, output: Mapping[str, Any]) -> Receipt:
-        """The predictor's Report (report@1.1, kind composite, children pinned by hash). An accepted blind view sets
-        state.blind_receipt_id (unlocking stage 2) and logs 'blind_view'."""
+        """The predictor's Report; an accepted blind view sets state.blind_receipt_id."""
         st, tool = self.state, "write_opinion"
         order = ("Your blind view is already stored. Read your open calls, then write stage 'final'."
                  if stage == "blind" and st.blind_receipt_id else
@@ -256,7 +309,6 @@ class WriteTools:
         }
 
     def _opinion_report(self, stage: str, out: Mapping[str, Any]) -> tuple[dict, list[Problem], list[Problem]]:
-        """(report, warnings, errors) from the model's output: handles mapped to ids, every fixed field by code."""
         st, c, now = self.state, self.state.cutoff, self.clock.now()
         ref_obs = rp.readable_latest(self.store, st, rp.TT_SERIES, "sell")
         warnings: list[Problem] = []
@@ -302,9 +354,8 @@ class WriteTools:
         }
         return report, warnings, []
 
-    # ------------------------------------------------------------------ write_prediction
     def write_prediction(self, tool_input: Mapping[str, Any]) -> Receipt:
-        """Exactly one call per trading day, after the final view: prediction@1 and its snapshot in one batch."""
+        """One call per trading day, after the final view: prediction and snapshot in one batch."""
         st, tool = self.state, "write_prediction"
         if st.prediction_id or calls_on(self.store, st.cutoff.as_of):
             return self._refuse(tool, "prediction", [_fe("Today's call is already stored, and there is one call per "
@@ -326,7 +377,6 @@ class WriteTools:
         return self._store_prediction(call, Decimal(sell.value), rows)
 
     def _baseline(self, call: Call, entry: Decimal) -> tuple[float, bool]:
-        """(baseline, available); not available → the fixed fallback (module doc)."""
         kw = {"store": self.store, "cutoff": self.state.cutoff, "calendar": self.calendar, "rules": self.rules}
         target, stop = Decimal(call.target), Decimal(call.stop)
         b = buy_baseline(entry, target, stop, **kw) if call.call == "BUY" else avoid_baseline(**kw)
@@ -396,10 +446,8 @@ class WriteTools:
                   [ids[0], ids[1], receipt.receipt_id])
         return receipt
 
-    # ------------------------------------------------------------------ remember
     def remember(self, text: str, evidence_ids: Sequence[str] = ()) -> Receipt:
-        """A lesson proposal (lesson_proposal, prp_), stored and listed weekly, never shown back in Phase 1. A handle
-        the model wasn't given is dropped with LLM_REF_UNKNOWN."""
+        """A lesson_proposal, listed weekly, never shown back in Phase 1."""
         c = self.state.cutoff
         if not text.strip():
             return self._refuse("remember", "lesson_proposal", [_fe("text is missing: one plain sentence or two.",
@@ -421,8 +469,6 @@ class WriteTools:
                   [pid, receipt.receipt_id])
         return receipt
 
-
-# ------------------------------------------------------------------ handles → Report pieces
 
 class _OpinionBuilder:
     """Maps the model's handles to the Report's findings, metrics, evidence and children."""
@@ -457,7 +503,6 @@ class _OpinionBuilder:
                     and run["parent_run_id"] == c.run_id and run["root_run_id"] == c.root_run_id)
 
     def _past_call(self, h: Handle) -> bool:
-        """Does this handle stand for, or rest on, one of our own past calls?"""
         if h.kind == "record":
             return True
         rec = self.report(h.report_id)
@@ -468,7 +513,6 @@ class _OpinionBuilder:
         return ev.get(h.ref_id) == "memory_record"
 
     def _copy(self, report_id: str, key: str, item_id: str) -> str | None:
-        """Copy one evidence entry or metric (with its evidence) of a Report; a blind view copies no past call."""
         rec = self.report(report_id)
         x = next((x for x in (rec.body[key] if rec else []) if x[f"{key.rstrip('s')}_id"] == item_id), None)
         if x is None or (key == "evidence" and self.stage == "blind" and x["kind"] == "memory_record") or \
@@ -513,8 +557,6 @@ class _OpinionBuilder:
         return self._made.get(h.ref_id)
 
     def _carry(self, h: Handle, ev: list[str], mets: list[str], ext: dict) -> bool | None:
-        """Carry a read finding's evidence, metrics and extensions forward. True: derived_from may name it (a child of
-        this run); False: carried, not named; None: refused."""
         rec = self.report(h.report_id)
         f = next(x for x in rec.body["findings"] if x["finding_id"] == h.ref_id)
         if any(self._copy(rec.record_id, "evidence", e) is None for e in f["evidence_ids"]) or \
@@ -585,7 +627,6 @@ class _OpinionBuilder:
         return list(dict.fromkeys(self.own[r] for r in refs if r in self.own))
 
     def children(self) -> list[dict]:
-        """child_ref for every Report this run asked for, in the order read, pinned by hash."""
         st = self.t.state
         recs = [self.report(r) for r in dict.fromkeys([i for i in st.read_ids if i.startswith("rpt_")]
                                                        + [s["report_id"] for s in st.seen])]

@@ -1,6 +1,3 @@
-"""The prices, news and memory tool Reports (PHASE1 Readers): honest statuses, the source's own words, every row
-passing the time gate. Real store, hand-made rows from the 27 Oct 2026 samples."""
-
 from __future__ import annotations
 
 import pytest
@@ -38,8 +35,6 @@ def news(kstore, state=None, **kw):
     assert validate(pr.body, "report") == []
     return pr.body
 
-
-# ------------------------------------------------------------------ prices
 
 def test_prices_complete_with_source_time_and_status(kstore):
     kstore.prices()
@@ -91,8 +86,6 @@ def test_previous_day_association_rate_and_a_source_time_without_zone(kstore):
     assert metric(r, "gold.pk.khi.sarafa_card.tola_24k")["observed_at"] is None
     assert {"NO_SESSION", "NO_TIMEZONE"} <= {w["code"] for w in r["warnings"]}
 
-
-# ------------------------------------------------------------------ news
 
 def test_news_new_since_the_last_shown_run_newest_first(kstore):
     kstore.shown_run(PREV_RUN_ID, "2026-10-26T13:00:00Z")
@@ -186,8 +179,6 @@ def test_statement_is_the_source_text_when_stored(kstore):
     assert r["evidence"][0]["document_ref"] == item.item_id
 
 
-# ------------------------------------------------------------------ memory
-
 def memory(kstore, state=None, **kw):
     state = state or make_state()
     pr = rp.memory_report(state, kstore.reader, registries=kstore.registries, clock=FrozenClock(state.cutoff.as_of),
@@ -249,8 +240,6 @@ def test_tool_reports_are_tools_without_view_or_judgement(kstore, producer):
     assert body["producer"]["kind"] == "tool" and body["producer"]["model"] is None
     assert body["view"] is None and body["opinion_stage"] == "final" and body["continuity"] is None
 
-
-# ------------------------------------------------------------------ the fixed deadline and the baseline marker
 
 def test_the_deadline_is_read_back_from_the_note_and_the_baseline_marker_as_none():
     from goldpaper.records.write_tools import deadline_of

@@ -1,5 +1,3 @@
-"""The record chain's re-check, receipts (receipt@1) and the run log's stage order (reference.stage_problems)."""
-
 from __future__ import annotations
 
 import dataclasses
@@ -7,7 +5,7 @@ import dataclasses
 import pytest
 
 from goldpaper.contracts import chain_hash, validate
-from goldpaper.records import receipts as rc
+from goldpaper.records import write_tools as rc
 from goldpaper.records.chain import expected_hash, verify_chain
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
@@ -15,8 +13,6 @@ from goldpaper.types import Problem
 
 from kfixtures import PREV_RUN_ID, RUN_AT, RUN_ID, buy_call, full_run, make_rig, opinion, stage1, stage2
 
-
-# ------------------------------------------------------------------ the chain
 
 class ListStore:
     """An edited copy of a chain (the real store's triggers forbid edits)."""
@@ -92,8 +88,6 @@ def test_a_deleted_record_breaks_the_chain(kstore, settings):
     assert not v.ok and v.first_bad_seq == 5
 
 
-# ------------------------------------------------------------------ receipts
-
 def test_accepted_and_rejected_receipts_are_valid_receipt_1_0(kstore, settings, frozen_clock):
     rig = full_run(kstore, settings)
     stored = kstore.reader.record(rig.state.prediction_id)
@@ -108,8 +102,6 @@ def test_accepted_and_rejected_receipts_are_valid_receipt_1_0(kstore, settings, 
     assert validate(c, "receipt") == []
     assert c["record_id"] is None and c["hash"] is None and c["errors"][0]["field"] == "target"
 
-
-# ------------------------------------------------------------------ the run log
 
 def test_run_log_is_consecutive_hash_chained_and_logs_stage_markers_once(kstore):
     log = RunLog(run_id=RUN_ID, writer=kstore.writer, clock=FrozenClock(RUN_AT))

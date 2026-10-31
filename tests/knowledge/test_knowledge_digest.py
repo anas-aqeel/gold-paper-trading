@@ -1,6 +1,3 @@
-"""build_digest equals reference.build_digest byte for byte for every Report a run stores, in both signal settings;
-BUILD_DIGEST_VERSION equals the reference's."""
-
 from __future__ import annotations
 
 import copy

@@ -1,15 +1,8 @@
-"""The no-skill baseline attached to each call, fixed before the first call (method p1.random_walk_barrier.v1 +
-avoid_share.v1); 'not yet available' until 20 trading days are stored (PHASE1 Write tools). Owner: 'knowledge'.
-
-- Daily closes: one TT-bar value per session, the last non-suspect reading in counter hours, readable at the cutoff.
-- Volatility: driftless, sigma² = Σ r² / Σ k over consecutive closes (r the log change, k the sessions between them).
-- BUY: P(target before stop within H = 12 sessions) for a driftless Brownian motion in log price starting at the
-  latest TT-bar buy, absorbed at ln(stop) and ln(target); with w = ln(target/stop) and x = ln(start/stop),
-      P = x/w − Σ_{n≥1} 2(−1)^{n+1}/(nπ) · sin(nπx/w) · exp(−n²π²σ²H / (2w²)),
-  summed until a term's factor drops below 1e-15 (at most 10,000 terms).
-- AVOID: the share of stored sessions d whose round trip (TT-bar sell at d, TT-bar buy 12 sessions later, packing)
-  netted ≤ 0. Probabilities are rounded to 4 decimals.
-"""
+"""The no-skill baseline of each call (p1.random_walk_barrier.v1 + avoid_share.v1); None until 20 sessions.
+BUY: P(target before stop within H = 12 sessions) for driftless Brownian motion in log price from the TT-bar buy,
+absorbed at ln(stop) and ln(target), sigma² = Σ r² / Σ k over daily closes; with w = ln(target/stop), x = ln(start/stop):
+    P = x/w − Σ_{n≥1} 2(−1)^{n+1}/(nπ) · sin(nπx/w) · exp(−n²π²σ²H / (2w²)).
+AVOID: the share of stored sessions whose 12-session round trip netted ≤ 0. Probabilities rounded to 4 decimals."""
 
 from __future__ import annotations
 

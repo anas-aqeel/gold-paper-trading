@@ -1,8 +1,5 @@
-"""The context builder: the stage-1 brief, the stage-2 reveal, the cost line and the data gate (PHASE1 Context
-builder). Owner: 'knowledge'. The brief is a pure function of the store, the cutoff and the goal text; every price, news
-item and open call shown carries the handle the model cites and goes into state.read_ids in the order shown. Quoted
-news sits in a fence that carries this run's code, so an article cannot close it.
-"""
+"""The context builder: the stage-1 brief, the stage-2 reveal, the cost line and the data gate. Quoted news sits in a
+fence carrying this run's code, so an article cannot close it."""
 
 from __future__ import annotations
 
@@ -41,7 +38,7 @@ _MARKER_WORDS = re.compile(r"(?i)\b(?:end\s+)?quoted\s+news\b")
 
 
 def cost_line(tt_sell: Decimal, tt_buy: Decimal, rules: Rules) -> str:
-    """Round trip for one 2-tola bar = packing + 2 × today's TT-bar gap, with its share of the outlay (Q14)."""
+    """Round trip for one 2-tola bar = packing + 2 × today's TT-bar gap (Q14)."""
     gap = Decimal(tt_sell) - Decimal(tt_buy)
     total = rules.packing_per_bar_pkr + rules.bar_tola * gap
     pct = (total / (rules.bar_tola * Decimal(tt_sell)) * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
@@ -52,7 +49,6 @@ def cost_line(tt_sell: Decimal, tt_buy: Decimal, rules: Rules) -> str:
 
 
 def fence_nonce(run_id: str) -> str:
-    """The run's fence code: an article written before the run can't know it; the same run gives the same code."""
     return bytes_hash(f"quote-fence:{run_id}".encode("utf-8"))[7:19]
 
 
@@ -61,14 +57,12 @@ def quote_markers(nonce: str) -> tuple[str, str]:
 
 
 def quote_block(text: str, nonce: str) -> str:
-    """Fence quoted news; runs of 3+ angle brackets or guillemets and the words 'QUOTED NEWS' are neutralised first."""
     opener, closer = quote_markers(nonce)
     safe = _MARKER_WORDS.sub("", _FENCE.sub(lambda m: "‹" if m.group(0)[0] in "<‹«" else "›", text))
     return f"{opener}\n{safe}\n{closer}"
 
 
 def estimate_tokens(text: str) -> int:
-    """A conservative estimate (characters / 3.5, rounded up)."""
     return math.ceil(len(text) / 3.5)
 
 
@@ -76,18 +70,13 @@ def _label(name: str, side: str) -> str:
     return f"{rp.SERIES_LABELS.get(name, name)} {rp.side_word(side)}".strip()
 
 
-# ------------------------------------------------------------------ the data gate
-
 def clock_offset_at_cutoff(store: SqliteStoreReader, as_of: str) -> float | None:
-    """The clock offset stored by the cutoff and measured at most an hour before it; None otherwise (the health check
-    alerts when the clock goes unmeasured)."""
     return clock_offset(store.state_as_of("clock", "offset", as_of), parse_utc(as_of))
 
 
 def data_gate(state: RunState, store: SqliteStoreReader, *, calendar: MarketCalendar, rules: Rules,
               registries: Registries) -> DataGate:
-    """No session when the TT-bar (buy, sell) or world spot is missing, stale or suspect at the cutoff (market closed is
-    fresh), or the clock is 2 s or more off. news_failed when every news source failed; the run continues."""
+    """No session when TT-bar buy/sell or world spot is missing, stale or suspect, or the clock is 2 s off."""
     reasons, quotes = [], []
     for name, side in GATE_SERIES:
         label, obs = _label(name, side), rp.readable_latest(store, state, name, side)
@@ -111,11 +100,8 @@ def data_gate(state: RunState, store: SqliteStoreReader, *, calendar: MarketCale
     return DataGate(ok=not reasons, reasons=tuple(reasons), news_failed=not ok_sources, quotes=tuple(quotes))
 
 
-# ------------------------------------------------------------------ stage 1
-
 def _news_blocks(state: RunState, store: SqliteStoreReader, registries: Registries, rules: Rules,
                  article_text: rp.ArticleText | None, nonce: str) -> tuple[list[tuple[BriefNewsLine, str]], str]:
-    """The candidate news lines, each with its fenced text block, and the window start."""
     since = rp.default_news_since(store, state.cutoff.as_of, rules)
     out = []
     for lead, _, also in rp.ordered_story_leads(rp.readable_news(store, state, since=since, categories=None), rules):
@@ -136,7 +122,6 @@ def _news_blocks(state: RunState, store: SqliteStoreReader, registries: Registri
 
 def _prices_part(state: RunState, store: SqliteStoreReader, table: HandleTable, registries: Registries,
                  calendar: MarketCalendar, rules: Rules) -> tuple[list[str], list, str | None, str]:
-    """(price lines, quotes shown, cost line, the view text)."""
     c, lines, shown = state.cutoff, [], []
     for name, side, obs, q in rp.readable_quotes(state, store, registries=registries, calendar=calendar, rules=rules):
         if obs is None or q is None:
@@ -164,8 +149,7 @@ def _prices_part(state: RunState, store: SqliteStoreReader, table: HandleTable, 
 
 def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
                  rules: Rules, clock: Clock, goal_text: str, article_text: rp.ArticleText | None = None) -> Brief:
-    """The stage-1 brief: rules, goal, cutoff, prices, cost line, view terms, then fenced news (at most 20, within the
-    token cap). Sets state.stage1_pack_hash and appends what it shows to state.read_ids."""
+    """Rules, goal, cutoff, prices, cost line, view terms, then fenced news within the caps."""
     c, nonce, problems = state.cutoff, fence_nonce(state.cutoff.run_id), []
     table = HandleTable.build(state, store)
     price_lines, quotes, cost, view = _prices_part(state, store, table, registries, calendar, rules)
@@ -212,10 +196,7 @@ def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Regis
                  token_estimate=estimate_tokens(text), problems=tuple(problems), quote_nonce=nonce)
 
 
-# ------------------------------------------------------------------ stage 2
-
 def open_calls(state: RunState, store: SqliteStoreReader) -> list[StoredRecord]:
-    """Other runs' calls readable at the cutoff that have no call outcome readable at it, oldest first."""
     c, run = state.cutoff, state.cutoff.gate_run()
     done = {p.record_id for p, _ in rp.resolved_calls(store, state)}
     return [p for p in store.records("prediction", stored_by=c.as_of) if readable(record_gate(p), run)
@@ -224,8 +205,7 @@ def open_calls(state: RunState, store: SqliteStoreReader) -> list[StoredRecord]:
 
 def build_stage2(state: RunState, store: SqliteStoreReader, *, calendar: MarketCalendar, rules: Rules,
                  clock: Clock) -> Brief:
-    """The still-open calls as facts ('Call of <date>', never 'your view'), only after the blind view's Receipt.
-    Sets state.revealed and stage2_pack_hash; each call shown goes into state.read_ids."""
+    """The still-open calls as facts, only after the blind view's Receipt."""
     if not state.blind_receipt_id:
         raise RuntimeError("stage 2 is shown only after the blind view's Receipt exists (RECORD_LOCKED_UNTIL_BLIND)")
     c, table = state.cutoff, HandleTable.build(state, store)
@@ -256,7 +236,7 @@ def build_stage2(state: RunState, store: SqliteStoreReader, *, calendar: MarketC
 
 
 def store_pack(brief: Brief, settings: Settings) -> Path:
-    """Write brief.text to settings.packs_dir/<hex of pack_hash> (its content's hash), once, read-only."""
+    """brief.text written once, read-only, under its own hash."""
     path = Path(settings.packs_dir) / brief.pack_hash.split(":", 1)[1]
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)

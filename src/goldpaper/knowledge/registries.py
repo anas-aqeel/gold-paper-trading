@@ -1,8 +1,4 @@
-"""The predictor's Phase 1 toolbox, built from producers.json (PHASE1 Registries, Guardrails). Owner: 'knowledge'.
-
-The build fails if producers.json makes a tool or reader live that is not on the lists below. The model cites what it
-read by short handle (m1.. prices and metrics, e1.. news and evidence, c1.. findings); code maps them back to ids.
-"""
+"""The predictor's Phase 1 toolbox from producers.json; the build fails if another tool or producer is live."""
 
 from __future__ import annotations
 
@@ -13,7 +9,6 @@ from goldpaper.contracts import Registries, load_schema, render_llm_schema
 
 PREDICTOR_TOOLS = ("ask", "get_report", "get_finding", "get_prediction", "write_opinion", "write_prediction",
                    "remember")
-"""The predictor's whole toolbox. No order tool exists anywhere."""
 ASKABLE = ("prices", "news", "memory")
 REPORT_SECTIONS = ("summary", "view", "findings", "metrics", "evidence", "children")
 PREDICTION_PARTS = ("call", "snapshot", "outcome")
@@ -25,7 +20,6 @@ _ID = "[0-9A-HJKMNP-TV-Z]{26}$"
 
 @dataclass(frozen=True, slots=True)
 class ToolSpec:
-    """One tool the gateway serves as mcp__gold__<name>; input_schema is draft 7."""
     name: str
     kind: Literal["ask", "read", "write"]
     description: str
@@ -33,7 +27,7 @@ class ToolSpec:
 
 
 def covers(scope: str, code: str) -> bool:
-    """Category matching (reference.covers): code == scope or code starts with scope + '.'."""
+    """reference.covers: code == scope or code starts with scope + '.'."""
     return code == scope or code.startswith(scope + ".")
 
 
@@ -42,7 +36,6 @@ def _live(item: Mapping[str, Any]) -> bool:
 
 
 def askable_cards(reg: Registries) -> list[dict]:
-    """The live producer cards in ASKABLE order; ValueError when another producer is live."""
     live = {p["name"]: p for p in reg.producers["producers"] if _live(p) and p["name"] != "predictor"}
     if extra := sorted(set(live) - set(ASKABLE)):
         raise ValueError(f"producers.json makes {extra} live in phase 1, but the predictor may only ask {ASKABLE}")
@@ -60,7 +53,7 @@ def _tool(reg: Registries, name: str) -> dict:
 
 
 def call_input_schema(reg: Registries) -> dict:
-    """write_prediction's input: the Call fields only; code fills in every id, time and entry price."""
+    """write_prediction's input: the Call fields only; code fills every id, time and price."""
     dec = {"type": "string", "pattern": DECIMAL_PATTERN}
     tags = list(reg.vocab["scenario_tags"])
     return {
@@ -90,8 +83,7 @@ def call_input_schema(reg: Registries) -> dict:
 
 
 def opinion_input_schema(reg: Registries) -> dict:
-    """write_opinion's input {stage, output}: output is the llm-output schema rendered for the predictor card, its
-    'definitions' hoisted to the root (a '$ref' resolves against the root of the tool's schema)."""
+    """write_opinion's input {stage, output}; output's 'definitions' hoisted to the root."""
     card = reg.card("predictor")
     if card is None:
         raise ValueError("producers.json has no predictor card")
@@ -116,8 +108,6 @@ def _ask_spec(reg: Registries) -> ToolSpec:
 
 
 def predictor_tools(reg: Registries) -> list[ToolSpec]:
-    """The Phase 1 ToolSpecs in PREDICTOR_TOOLS order (cards prices, news, memory; read tools get_report,
-    get_finding, get_prediction; write tools write_opinion, write_prediction, remember)."""
     d = {n: _tool(reg, n)["description"] for n in PREDICTOR_TOOLS[1:]}
 
     def obj(required: str, **props: Any) -> dict:

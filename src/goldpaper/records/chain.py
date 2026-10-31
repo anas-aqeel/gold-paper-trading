@@ -1,7 +1,4 @@
-"""The record chain's daily re-check (PHASE1 Write tools and record chain: a failed check pauses new calls). Owner:
-'knowledge'. hash = contracts.chain_hash(prev_hash, body), applied by the writer on append; this re-hashes what is
-stored.
-"""
+"""The record chain's daily re-check; a failed check pauses new calls."""
 
 from __future__ import annotations
 
@@ -27,8 +24,7 @@ def expected_hash(record: StoredRecord) -> str:
 
 
 def metadata_problem(rec: StoredRecord) -> str | None:
-    """The row columns the gate reads are outside the hash, so each is checked against the hashed body where the body
-    carries it: the record's own id (which pins record_type), stored_at, as_of and the run."""
+    """Row columns outside the hash must match the body where it carries them."""
     body = rec.body
     field = RECORD_ID_FIELDS.get(rec.record_type)
     if field is not None and body.get(field) != rec.record_id:
@@ -49,9 +45,7 @@ def metadata_problem(rec: StoredRecord) -> str | None:
 
 
 def verify_chain(store: SqliteStoreReader) -> ChainVerdict:
-    """Walk the chain in seq order and stop at the first break: a gap in seq, a prev_hash or hash that doesn't match,
-    a content_hash that doesn't match the body, a body's own prev_hash/hash (prediction@1) that differs from the row's,
-    or a gate column that differs from the body. Messages are plain English (they go into the alert)."""
+    """Walk the chain in seq order; stop at the first break, in plain English."""
     prev: StoredRecord | None = None
     checked = 0
     for rec in store.chain():

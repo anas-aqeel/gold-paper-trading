@@ -1,6 +1,3 @@
-"""The predictor's Phase 1 toolbox from producers.json (PHASE1 Registries, Guardrails: the build fails if the predictor
-is given a tool not on its list)."""
-
 from __future__ import annotations
 
 import copy

@@ -1,5 +1,4 @@
-"""The one Digest builder: what ask() returns instead of a full Report. Owner: 'knowledge'. Twin of
-tests/contract/reference.py's build_digest (canonical bytes equal); BUILD_DIGEST_VERSION equals the reference's."""
+"""The Digest ask() returns instead of a full Report: twin of reference.build_digest."""
 
 from __future__ import annotations
 
@@ -12,16 +11,13 @@ STATEMENT_DIGEST_CHARS = 300
 
 
 def _cut_statement(st: str) -> str:
-    """A statement cut to 300 characters at a word boundary, marked with an ellipsis (reference rule)."""
     if len(st) > STATEMENT_DIGEST_CHARS:
         st = st[:STATEMENT_DIGEST_CHARS].rsplit(" ", 1)[0] + "…"
     return st
 
 
 def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] = "shown", top_n: int = 12) -> dict:
-    """reference.build_digest: status, summary, view (signals shown only), every metric, the top findings with
-    statements cut to 300 characters at a word boundary, counts, problems, children. Validates against
-    contracts/digest.schema.json (ContractError if it doesn't)."""
+    """reference.build_digest; validated against digest.schema.json."""
     show = signals == "shown"
     evidence = {e["evidence_id"]: e for e in report["evidence"]}
     v = report["view"]

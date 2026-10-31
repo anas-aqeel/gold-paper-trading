@@ -1,6 +1,3 @@
-"""The no-skill baseline (PHASE1: fixed before the first call; 'not yet available' until 20 trading days) and the
-decision snapshot (snapshot@1: everything the model saw, complete)."""
-
 from __future__ import annotations
 
 import math
@@ -13,15 +10,13 @@ import pytest
 from goldpaper.config import RULES
 from goldpaper.contracts import bytes_hash, content_hash, validate
 from goldpaper.records import baseline as bl
-from goldpaper.records import snapshot as sn
+from goldpaper.records import write_tools as sn
 from goldpaper.types import Cutoff
 
 from kfixtures import RUN_AT, full_run, make_state
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
-
-# ------------------------------------------------------------------ the barrier probability (pure)
 
 def test_infinite_horizon_is_the_gamblers_ruin_share():
     p = bl.barrier_probability(Decimal(420000), Decimal(430000), Decimal(410000), 0.01, 100_000)
@@ -52,8 +47,6 @@ def test_up_and_down_exits_never_exceed_one():
     down = bl.barrier_probability(Decimal(1) / s, Decimal(1) / l, Decimal(1) / t, 0.007, 12)   # mirror the walk
     assert 0 < up + down <= 1 + 1e-9
 
-
-# ------------------------------------------------------------------ daily closes and the stored baselines
 
 def sessions_from(cal, start: date, n: int) -> list[date]:
     out, d = [], start
@@ -118,8 +111,6 @@ def test_avoid_baseline_is_the_share_of_losing_round_trips(kstore, calendar, ste
     seed_closes(kstore, days, [400000 + step * i for i in range(30)])
     assert bl.avoid_baseline(store=kstore.reader, cutoff=cutoff_after(days), calendar=calendar, rules=RULES) == share
 
-
-# ------------------------------------------------------------------ snapshot pieces
 
 def test_file_hashes_of_the_agent_home(repo_root):
     home = repo_root / "agent_home"

@@ -1,7 +1,5 @@
-"""The prices, news and memory tool Reports (report@1.1, stored through the writer) and the helpers the brief, the
-readers and the write tools share. Owner: 'knowledge'. PHASE1 Readers: tools with no view or judgement, the source's own
-words quoted, honest statuses ('failed' is never 'nothing found'); every row passes the time gate at the cutoff.
-"""
+"""The prices, news and memory tool Reports and the helpers the brief, readers and write tools share. Tools give no
+view; 'failed' is never 'nothing found'; every row passes the gate at the cutoff."""
 
 from __future__ import annotations
 
@@ -38,20 +36,15 @@ SERIES_LABELS = {
     FX_SERIES: "Open-market dollar",
 }
 DISPLAY_ORDER = (TT_SERIES, WORLD_SERIES, FX_SERIES, RAWA, *ASSOCIATION_METRICS, SARAFA)
-"""The TT-bar (the paper fill price) first, the rest as context."""
 RESULT_WORDS = {"came_true": "came true", "false": "did not come true", "not_filled": "not filled",
                 "unresolved": "unresolved", "void": "void"}
 DEADLINE_TAG = re.compile(r"deadline_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)")
 BASELINE_NOT_YET = "baseline=not_yet_available"
 
 ArticleText = Callable[[NewsItem], "str | None"]
-"""A news item's stored article text (kept 90 days), or None."""
 
-
-# ------------------------------------------------------------------ small helpers
 
 def cut(text: str | None, limit: int) -> str | None:
-    """Text cut to `limit` characters at a word boundary, with an ellipsis (None stays None)."""
     if text is None or len(text) <= limit:
         return text
     head = text[: limit - 1]
@@ -59,7 +52,6 @@ def cut(text: str | None, limit: int) -> str | None:
 
 
 def fmt_amount(value: Decimal | str, unit: str) -> str:
-    """'Rs 422,156' (decimals only when there are some), '$4,061.16/oz', 'Rs 277.50' (PKR/USD)."""
     d = Decimal(value)
     if unit == "USD/oz":
         return f"${d:,.2f}/oz"
@@ -67,13 +59,11 @@ def fmt_amount(value: Decimal | str, unit: str) -> str:
 
 
 def fmt_rs(value: Any, signed: bool = False) -> str:
-    """'Rs 422,136', '-Rs 2,000' (or '+Rs 6,200' when signed); floats are refused (contracts.dec)."""
     d = dec(value)
     return ("-" if d < 0 else "+" if signed and d > 0 else "") + fmt_amount(abs(d), "PKR")
 
 
 def fmt_pct(p: Any) -> str:
-    """A probability or rate as a whole percent: '0.42' → '42%'."""
     return f"{(Decimal(str(p)) * 100).quantize(Decimal(1))}%"
 
 
@@ -82,7 +72,6 @@ def article_text_loader(articles_dir: Path) -> ArticleText:
 
 
 def body_hash(stored: StoredRecord) -> str:
-    """The content hash of a body exactly as stored (records@1 items, child_ref, seen[] and report_refs pin by it)."""
     return content_hash(stored.body)
 
 
@@ -91,7 +80,6 @@ def side_word(side: str) -> str:
 
 
 def quote_words(q: PriceQuote) -> str:
-    """'Rs 422,156, read 27 Oct 2026, 22:50 PKT, unverified, market closed'."""
     extra = [f.replace("_", " ") for f in q.flags if f in ("market_closed", "previous_day", "not_confirmed_today",
                                                            "no_timezone", "wide_bound", "change_mismatch")]
     return ", ".join([fmt_amount(q.value, q.unit), f"read {fmt_pkt(q.observed_at)}", q.status] + extra)
@@ -105,10 +93,7 @@ def _p(code: str, message: str, registries: Registries, **kw: Any) -> dict:
     return problem(code, message, reg=registries, **kw).contract()
 
 
-# ------------------------------------------------------------------ prices
-
 def price_series(registries: Registries) -> list[tuple[str, str]]:
-    """(name, side) of every price shown: the prices card's metrics plus the association rate, in DISPLAY_ORDER."""
     card = registries.card("prices") or {"metrics": []}
     names = list(card["metrics"]) + [n for n in ASSOCIATION_METRICS if n not in card["metrics"]]
     names.sort(key=lambda n: DISPLAY_ORDER.index(n) if n in DISPLAY_ORDER else len(DISPLAY_ORDER))
@@ -116,7 +101,6 @@ def price_series(registries: Registries) -> list[tuple[str, str]]:
 
 
 def readable_latest(store: SqliteStoreReader, state: RunState, name: str, side: str) -> Observation | None:
-    """The latest row of (name, side) stored and observed by the cutoff."""
     c = state.cutoff
     o = store.latest_observation(name, side, stored_by=c.as_of, observed_by=c.as_of, mode="live")
     return o if o is not None and readable(observation_gate(o), c.gate_run()) else None
@@ -124,8 +108,7 @@ def readable_latest(store: SqliteStoreReader, state: RunState, name: str, side: 
 
 def price_quote(obs: Observation, *, at: str, calendar: MarketCalendar, rules: Rules,
                 registries: Registries) -> PriceQuote:
-    """The quote for one row at the cutoff: stale unless suspect; market closed is a flag, not stale. A daily fixing
-    (the association rate) is never stale by the clock: an earlier Karachi date is flagged 'previous_day'."""
+    """Stale unless suspect; market closed is a flag; the association rate is flagged previous_day."""
     q = PriceQuote(observation_id=obs.observation_id, name=obs.name, side=obs.side, value=obs.value, unit=obs.unit,
                    source_id=obs.source_id, observed_at=obs.observed_at, stored_at=obs.stored_at, status=obs.status,
                    flags=tuple(obs.flags), age_seconds=age_seconds(obs.observed_at, at))
@@ -151,7 +134,6 @@ def readable_quotes(state: RunState, store: SqliteStoreReader, *, registries: Re
 
 
 def evidence_from_observation(obs: Observation, *, evidence_id: str, registries: Registries) -> dict:
-    """A data_feed evidence entry for the fetch that produced a row (available_at = fetched_at)."""
     s = registries.source(obs.source_id) or {}
     return {"evidence_id": evidence_id, "kind": "data_feed", "source_id": obs.source_id,
             "source_name": s.get("name", obs.source_id), "url": s.get("url"), "title": None, "author": None,
@@ -162,7 +144,6 @@ def evidence_from_observation(obs: Observation, *, evidence_id: str, registries:
 
 def metric_from_observation(obs: Observation, quote: PriceQuote | None, *, metric_id: str, evidence_id: str,
                             registries: Registries) -> dict:
-    """A Report metric: registry scale and unit; observed_at only when the source gave a zoned time."""
     m = registries.metric(obs.name) or {"scale": 4, "unit": obs.unit}
     return {"metric_id": metric_id, "name": obs.name, "side": obs.side,
             "value": dec_str(obs.value, int(m.get("scale", 4))), "unit": m.get("unit", obs.unit),
@@ -173,7 +154,6 @@ def metric_from_observation(obs: Observation, quote: PriceQuote | None, *, metri
 
 
 def _shell(card: Mapping[str, Any], request: Mapping[str, Any], state: RunState, clock: Clock) -> dict:
-    """The fields every tool Report shares: a child run of this cycle, as of the cutoff (the writer sets stored_at)."""
     now, c = to_utc_str(clock.now()), state.cutoff
     keys = ("request_id", "requested_by", "asset", "question", "categories", "since", "as_of", "depth",
             "horizon_days", "max_findings", "params")
@@ -223,7 +203,6 @@ def _price_warnings(label: str, side: str, obs: Observation, quote: PriceQuote, 
 
 def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
                   clock: Clock, request: Mapping[str, Any], rules: Rules = RULES) -> PendingRecord:
-    """The latest readable value of every price, per side. A missing card series → partial; nothing → failed."""
     card = registries.card("prices")
     r = _shell(card, request, state, clock)
     evidence: dict[tuple[str, str | None], dict] = {}
@@ -253,12 +232,9 @@ def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
     return _pending(r)
 
 
-# ------------------------------------------------------------------ news
-
 def news_coverage(store: SqliteStoreReader, registries: Registries, as_of: str
                   ) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
-    """Which news sources worked at their last fetch stored by the cutoff: (sources_ok, sources_failed [{source,
-    error}], partly_failed [(source_id, message)]). A source fails when every one of its feeds' last fetch failed."""
+    """(sources_ok, sources_failed, partly_failed) at the cutoff: a source fails when all its feeds did."""
     by_source: dict[str, list[tuple[str, FetchLog | None]]] = {}
     for feed in registries.active_feeds():
         if feed["kind"] in NEWS_FEED_KINDS:
@@ -282,13 +258,12 @@ def news_coverage(store: SqliteStoreReader, registries: Registries, as_of: str
 
 
 def default_news_since(store: SqliteStoreReader, as_of: str, rules: Rules) -> str:
-    """'New' = first stored after the cutoff of the last run whose brief was shown; the first run gets the last 24 h."""
+    """First stored after the last shown cutoff; the first run gets the last 24 h."""
     return store.last_shown_cutoff(as_of) or to_utc_str(parse_utc(as_of) - timedelta(hours=rules.first_run_news_hours))
 
 
 def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | None, categories: Sequence[str] | None,
                   query: str | None = None, limit: int = 200) -> list[NewsItem]:
-    """Tagged news readable at the cutoff: every item first stored after `since`, or with a query older ones too."""
     c = state.cutoff
     items = (store.news_search(query, stored_by=c.as_of, since=since, limit=limit) if query else
              store.news_first_stored_between(since, c.as_of, mode="live"))
@@ -297,7 +272,7 @@ def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | Non
 
 
 def ordered_story_leads(items: Sequence[NewsItem], rules: Rules) -> list[tuple[NewsItem, tuple[NewsItem, ...], int]]:
-    """Story groups (lead, others, also reported by N): fresh ones first, then old ones, each newest first."""
+    """(lead, others, also reported by N): fresh first, then old, each newest first."""
     groups = group_stories(sorted(items, key=lambda i: (i.first_stored_at, i.item_id), reverse=True), rules)
     leads = sorted(((g.lead, tuple(g.others), g.also_reported_by) for g in groups),
                    key=lambda x: (x[0].first_stored_at, x[0].item_id), reverse=True)
@@ -305,7 +280,7 @@ def ordered_story_leads(items: Sequence[NewsItem], rules: Rules) -> list[tuple[N
 
 
 def evidence_from_news(item: NewsItem, *, evidence_id: str, registries: Registries, text: str | None) -> dict:
-    """An article evidence entry. GDELT results are attributed to their publisher (the link's host), never GDELT."""
+    """GDELT results are attributed to their publisher, never GDELT."""
     gdelt = item.source_id == "src_gdelt"
     host = (item.url or "").split("//", 1)[-1].split("/", 1)[0] or "unknown publisher"
     return {"evidence_id": evidence_id, "kind": "article", "source_id": None if gdelt else item.source_id,
@@ -352,8 +327,7 @@ def _news_coverage_into(r: dict, store: SqliteStoreReader, registries: Registrie
 def news_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
                 request: Mapping[str, Any], rules: Rules = RULES,
                 article_text: ArticleText | None = None) -> PendingRecord:
-    """Findings of type event in the source's own words, newest first (old items last), at most max_findings
-    (default 20) then TRUNCATED. A failed feed → partial; every feed failed and nothing to show → failed."""
+    """Event findings in the source's words, newest first, at most max_findings; failed feeds → partial."""
     card = registries.card("news")
     r = _shell(card, request, state, clock)
     query = (request.get("params") or {}).get("query")
@@ -395,11 +369,8 @@ def news_report(state: RunState, store: SqliteStoreReader, *, registries: Regist
     return _pending(r)
 
 
-# ------------------------------------------------------------------ past calls and memory
-
 def resolved_calls(store: SqliteStoreReader, state: RunState) -> list[tuple[StoredRecord, StoredRecord]]:
-    """(call, its call outcome) for every other run's call whose outcome is readable at the cutoff, newest outcome
-    first: the one rule for 'resolved at the cutoff' (memory, get_prediction, stage 2, the daily message)."""
+    """(call, outcome) for other runs' calls whose outcome is readable at the cutoff, newest first."""
     c, run = state.cutoff, state.cutoff.gate_run()
     out, seen = [], set()
     for o in reversed(store.records("outcome", stored_by=c.as_of, where={"component": "call"})):
@@ -411,33 +382,28 @@ def resolved_calls(store: SqliteStoreReader, state: RunState) -> list[tuple[Stor
 
 
 def call_label(body: Mapping[str, Any]) -> str:
-    """'prd_… (cutoff 20 Oct 2026, 18:00 PKT)': how a past call is named to the model, never 'your view'."""
     return f"{body['prediction_id']} (cutoff {fmt_pkt(body['as_of'])})"
 
 
 def called_price(body: Mapping[str, Any]) -> str | None:
-    """The TT-bar sell the call saw."""
     return next((m["value"] for m in body["market_conditions"] if (m["name"], m["side"]) == (TT_SERIES, "sell")), None)
 
 
 def deadline_day(deadline_at: str):
-    """The Karachi date of a deadline session (19:00Z is midnight in Karachi at the session's end)."""
+    """The Karachi date of a deadline session (19:00Z is midnight in Karachi)."""
     return (parse_utc(deadline_at) - timedelta(seconds=1)).astimezone(PKT).date()
 
 
 def deadline_note(deadline_at: str, calendar_version: str) -> str:
-    """The deadline sentence write_prediction puts in a call's note (prediction@1 has no deadline field)."""
     d = deadline_day(deadline_at)
     return f"Deadline: end of {d.day} {d.strftime('%b %Y')} (deadline_at={deadline_at}, calendar {calendar_version})."
 
 
 def stored_baseline(body: Mapping[str, Any]) -> float | None:
-    """A call's baseline as the scoreboard reads it: None while it was 'not yet available' (the note says so)."""
     return None if BASELINE_NOT_YET in (body.get("note") or "") else body.get("baseline")
 
 
 def evidence_from_record(stored: StoredRecord, *, evidence_id: str) -> dict:
-    """A memory_record evidence entry for one of our own records (a past call or its outcome)."""
     names = {"prediction": "prediction registry", "outcome": "outcomes", "snapshot": "decision snapshots"}
     return {"evidence_id": evidence_id, "kind": "memory_record", "source_id": None,
             "source_name": names.get(stored.record_type, stored.record_type), "url": None, "title": None,
@@ -468,8 +434,7 @@ def _memory_finding(p: StoredRecord, o: StoredRecord, clock: Clock) -> tuple[dic
 
 def memory_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
                   request: Mapping[str, Any], rules: Rules = RULES) -> PendingRecord:
-    """Resolved past calls with their outcomes, newest first, up to 10; empty until the first one resolves.
-    params.query: words that must all appear in the call's rationale; since: outcomes stored after it."""
+    """Resolved past calls with outcomes, newest first, up to 10."""
     card = registries.card("memory")
     r = _shell(card, request, state, clock)
     cap = min(request.get("max_findings") or card.get("default_max_findings") or rules.memory_max_items,

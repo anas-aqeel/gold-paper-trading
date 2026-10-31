@@ -1,6 +1,3 @@
-"""The predictor's read tools: every read passes the gate, then the blind lock (PHASE1 Readers). Every answer is
-checked against reference.gateway."""
-
 from __future__ import annotations
 
 import pytest
@@ -28,8 +25,6 @@ def rig(kstore, settings):
     kstore.at(shift(RUN_AT, seconds=2))   # the cycle's children are stored a second or two after the cutoff
     return r
 
-
-# ------------------------------------------------------------------ ask
 
 def test_ask_returns_the_digest_and_handles_and_records_what_was_seen(rig, reference):
     out = rig.readers.ask("prices", {})
@@ -61,8 +56,6 @@ def test_ask_drops_unknown_categories_and_reads_since_as_karachi_midnight(rig):
     assert request["categories"] == ["local.pk"] and request["since"] == "2026-10-26T19:00:00Z"
     assert rig.readers.ask("news", {"since": "2026-13-45"})["problems"][0]["code"] == "LLM_OUTPUT_INVALID"
 
-
-# ------------------------------------------------------------------ get_report and get_finding
 
 def test_get_report_of_its_own_child_and_one_section(rig, reference):
     rid = rig.readers.ask("news", {})["digest"]["report_id"]
@@ -114,8 +107,6 @@ def test_get_finding_with_its_evidence_and_handles(rig, reference):
     assert_answers_match_reference(rig, reference)
 
 
-# ------------------------------------------------------------------ get_prediction (records@1)
-
 def test_an_open_call_is_locked_before_the_blind_view_then_readable(kstore, settings, reference):
     prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=YESTERDAY)
     pid = prev.state.prediction_id
@@ -166,8 +157,6 @@ def test_a_call_from_a_later_cycle_is_not_available_even_before_the_blind_view(k
     assert out["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF", "the gate comes before the lock"
     assert_answers_match_reference(rig, reference)
 
-
-# ------------------------------------------------------------------ handles
 
 def test_handles_are_stable_and_rebuilt_from_state(rig):
     from kfixtures import stage1

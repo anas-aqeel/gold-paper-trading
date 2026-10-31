@@ -1,10 +1,5 @@
-"""The predictor's read tools, its only view of data (PHASE1 Readers). Owner: 'knowledge'.
-
-Every read passes gate.gateway() (the gate, then the blind lock); a refused read returns {'problems': [...]} only, and a
-record that does not exist answers NOT_AVAILABLE_AT_CUTOFF like one past the gate. Inputs were checked against the tool
-schema by the gateway. Every id returned goes into state.read_ids; every Digest into state.seen. `last_reads` holds the
-gateway descriptors checked and their answers for the run log.
-"""
+"""The predictor's read tools. Every read passes gate.gateway(); a record that does not exist answers like one past the
+gate. Ids returned go into state.read_ids, Digests into state.seen."""
 
 from __future__ import annotations
 
@@ -33,7 +28,7 @@ PROBLEM_TEXT = {
 
 
 def model_time(value: str | None) -> str | None:
-    """The model's date (YYYY-MM-DD, Karachi time) or zoned date-time as a stored UTC time; ValueError if not real."""
+    """A model date (YYYY-MM-DD, Karachi) or zoned date-time as stored UTC; ValueError if not real."""
     if not value:
         return None
     if len(value) == 10:
@@ -43,12 +38,8 @@ def model_time(value: str | None) -> str | None:
     return to_utc_str(datetime.fromisoformat(value.replace("Z", "+00:00")))
 
 
-# ------------------------------------------------------------------ handles
-
 @dataclass(frozen=True, slots=True)
 class Handle:
-    """What the model cites and what it stands for: observation (a price row of the brief), news (a news item),
-    metric / evidence / finding (inside Report report_id), record (a past call, its snapshot or outcome)."""
     handle: str
     kind: Literal["observation", "news", "metric", "evidence", "finding", "record"]
     ref_id: str
@@ -56,9 +47,8 @@ class Handle:
 
 
 class HandleTable:
-    """The run's handles, a pure function of state.read_ids in order, so the brief, the readers and the write tools
-    agree and an earlier handle never changes: obs_ → m; nws_ → e; another producer's Report → c per finding, m per
-    metric, e per evidence entry; prd_/snp_/out_ → e."""
+    """Handles as a pure function of state.read_ids, so the brief, readers and write tools agree: obs_ → m; nws_, prd_,
+    snp_, out_ → e; another producer's Report → c per finding, m per metric, e per evidence."""
 
     LETTER = {"observation": "m", "metric": "m", "news": "e", "evidence": "e", "record": "e", "finding": "c"}
 
@@ -84,7 +74,6 @@ class HandleTable:
         return self.by_ref[(kind, ref_id)]
 
     def add_id(self, rid: str, store: SqliteStoreReader) -> str | None:
-        """Add one read id; return the handle it stands for (None for a Report or an unknown prefix)."""
         if rid in self.seen_ids:
             return self.handle_of(rid)
         self.seen_ids.add(rid)
@@ -111,10 +100,7 @@ class HandleTable:
         return {h.handle: h.ref_id for h in self.by_handle.values() if h.ref_id in set(ids)}
 
 
-# ------------------------------------------------------------------ the readers
-
 class Readers:
-    """One per run. Each method returns a JSON-ready dict: a Digest, a Report (section), records@1, or problems."""
 
     def __init__(self, *, state: RunState, store: SqliteStoreReader, writer: StoreWriter, registries: Registries,
                  calendar: MarketCalendar, clock: Clock, rules: Rules = RULES,
@@ -145,8 +131,7 @@ class Readers:
 
     # --- ask
     def ask(self, producer: str, tool_input: Mapping[str, Any]) -> dict:
-        """Run the prices, news or memory producer as of the cutoff (code stamps ids, cutoff and run), store its
-        Report, return its Digest and handles. Unknown categories are dropped with a warning."""
+        """Run a producer as of the cutoff, store its Report, return its Digest and handles."""
         self.last_reads = []
         c = self.state.cutoff
         if code := self._check({"tool": "ask", "record_type": "digest", "producer": producer,
@@ -180,7 +165,6 @@ class Readers:
 
     # --- get_report and get_finding
     def get_report(self, report_id: str, section: str | None = None) -> dict:
-        """A stored Report or one section, through the gate and the lock."""
         self.last_reads = []
         stored = self.store.record(report_id)
         if stored is None or stored.record_type != "report":
@@ -194,7 +178,6 @@ class Readers:
         return {"report_id": stored.record_id, "section": section, section: stored.body[section], "handles": handles}
 
     def get_finding(self, finding_id: str) -> dict:
-        """One finding of a Report this run has read, with its evidence and metrics."""
         self.last_reads = []
         reports = (self.store.record(i) for i in reversed(self.state.read_ids) if i.startswith("rpt_"))
         found = next(((r, f) for r in reports for f in r.body["findings"] if f["finding_id"] == finding_id), None)
@@ -211,7 +194,6 @@ class Readers:
 
     # --- get_prediction
     def call_status(self, prediction_id: str) -> tuple[str, list[StoredRecord]]:
-        """('open' | 'resolved' | 'void', the call outcome readable at the cutoff)."""
         o = next((o for p, o in rp.resolved_calls(self.store, self.state) if p.record_id == prediction_id), None)
         return ("open", []) if o is None else ("void" if o.body["result"] == "void" else "resolved", [o])
 
@@ -220,8 +202,7 @@ class Readers:
         return rs[0].body["receipt_id"] if rs else None
 
     def get_prediction(self, decision_id: str, parts: Sequence[str] = ("call", "snapshot", "outcome")) -> dict:
-        """records@1 for one past call: the call (with its status and receipt id), its snapshot, its outcome. An open
-        call before the blind view → RECORD_LOCKED_UNTIL_BLIND."""
+        """records@1 for one past call: the call, its snapshot, its outcome."""
         self.last_reads = []
         c = self.state.cutoff
         stored = self.store.record(decision_id)

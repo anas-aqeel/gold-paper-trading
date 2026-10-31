@@ -1,6 +1,3 @@
-"""The time gate and the blind lock equal tests/contract/reference.py's rules: the named cases, every function against
-its twin on generated inputs and on every record a run stores, and the gate views of real stored rows."""
-
 from __future__ import annotations
 
 import random
