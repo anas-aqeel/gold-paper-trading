@@ -73,8 +73,7 @@ def normalise_text(text: str | None) -> str:
 
 
 def fingerprint(title: str, text: str | None) -> str:
-    return content_hash({"title": normalise_text(title),
-                         "text": _WP_FOOTER.sub("", normalise_text(text)).strip()})
+    return content_hash({"title": normalise_text(title), "text": _WP_FOOTER.sub("", normalise_text(text)).strip()})
 
 
 @lru_cache(maxsize=8)

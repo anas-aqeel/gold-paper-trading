@@ -135,10 +135,10 @@ def _locked(job: str, settings: Settings, body: Callable[[], int]) -> int:
 
 def _collect_context(settings: Settings, clock, store, writer):
     reg, transport = Registries(), _transport()
-    return base.CollectContext(settings=settings, registries=reg, calendar=_calendar(), clock=clock,
-                          transport=transport, store=store, throttle=HostThrottle(clock, state_dir=settings.locks_dir),
-                          robots=RobotsGuard(settings=settings, registries=reg, transport=transport, clock=clock,
-                                             store=store, writer=writer))
+    return base.CollectContext(
+        settings=settings, registries=reg, calendar=_calendar(), clock=clock, transport=transport, store=store,
+        throttle=HostThrottle(clock, state_dir=settings.locks_dir),
+        robots=RobotsGuard(settings=settings, registries=reg, transport=transport, clock=clock, store=store, writer=writer))
 
 
 def _collectors(what: str, settings: Settings) -> list[Any] | None:
@@ -201,8 +201,8 @@ def cmd_writer(args: argparse.Namespace, settings: Settings) -> int:
     def body() -> int:
         settings.writer_socket.parent.mkdir(parents=True, exist_ok=True)
         local = wr.LocalWriter(db.connect_rw(settings.db_path), clock=_clock(), registries=Registries(),
-                            rules=settings.rules, calendar=_calendar(), articles_dir=settings.articles_dir,
-                            live_store=settings.mode == "live")
+                               rules=settings.rules, calendar=_calendar(), articles_dir=settings.articles_dir,
+                               live_store=settings.mode == "live")
         roles = _writer_roles()
         say(f"Store writer serving {settings.writer_socket} for "
             f"{', '.join(f'uid {u} ({r.name})' for u, r in sorted(roles.items()))}.")
@@ -243,11 +243,10 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
 
     def body() -> int:
         clock, store, writer = _clock(), _store(settings), _writer(settings)
-        run = runner.DailyRunner(settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store,
-                          writer=writer, registries=Registries(), calendar=_calendar(),
-                          notifier=_outbox(settings, clock),
-                          governor=BudgetGovernor(store=store, writer=writer, rules=settings.rules, clock=clock)
-                          ).run(kind=args.kind)
+        run = runner.DailyRunner(
+            settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store, writer=writer,
+            registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
+            governor=BudgetGovernor(store=store, writer=writer, rules=settings.rules, clock=clock)).run(kind=args.kind)
         emit({"run_id": run.run_id, "kind": run.kind, "status": run.status, "reason": run.reason,
               "attempt": run.attempt})
         say(f"Run {run.run_id}: {run.status}" + (f" ({run.reason})" if run.reason else ""))
@@ -525,7 +524,7 @@ def cmd_source(args: argparse.Namespace, settings: Settings) -> int:
     writer.append_state("source", args.source_id, {"paused": False, "reason": "resumed by you", "since": now,
                                                    "resumed_at": now})
     if row := wr.alert_state(store, f"source_paused:{args.source_id}", f"{args.source_id} is resumed; robots.txt is "
-                          "checked again before the next fetch.", is_open=False, at=now):
+                             "checked again before the next fetch.", is_open=False, at=now):
         writer.append_state(*row)
     say(f"Source {args.source_id} resumed. robots.txt and the site's terms are still checked before every fetch.")
     return OK

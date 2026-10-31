@@ -287,8 +287,7 @@ class ChecksEngine:
         return PendingRecord(record_type="outcome", record_id=outcome.outcome_id, body=body, run=outcome.run,
                              as_of=None)
 
-    def _readings(self, name: str, side: str, after: str, until: str, stored_by: str, mode: str
-                  ) -> list[Observation]:
+    def _readings(self, name: str, side: str, after: str, until: str, stored_by: str, mode: str) -> list[Observation]:
         rows = self.store.observations(name, side, observed_from=after, observed_to=until, stored_by=stored_by,
                                        mode=mode)
         return sorted((o for o in rows if o.observed_at > after and o.status in USABLE_STATUSES

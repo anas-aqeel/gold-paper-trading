@@ -87,8 +87,7 @@ class BudgetGovernor:
         if lim.get("active"):
             if lim.get("until") and parse_utc(lim["until"]) > now:
                 until.append(lim["until"])
-            elif not lim.get("until") and lim.get("set_at") and \
-                    karachi_date(lim["set_at"]) == karachi_date(now):
+            elif not lim.get("until") and lim.get("set_at") and karachi_date(lim["set_at"]) == karachi_date(now):
                 unknown = True  # no reset time given: it holds for the rest of that Karachi day only
         for w in (self._state("usage").get("windows") or {}).values():
             if w.get("status") == "rejected" and w.get("resets_at") and parse_utc(w["resets_at"]) > now:

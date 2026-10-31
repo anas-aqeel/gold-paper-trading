@@ -1,4 +1,4 @@
-"""The time gate and the blind lock: twins of tests/contract/reference.py (readable, gate_view, blind_locked, gateway)."""
+"""The time gate and the blind lock: twins of reference.py (readable, gate_view, blind_locked, gateway)."""
 
 from __future__ import annotations
 

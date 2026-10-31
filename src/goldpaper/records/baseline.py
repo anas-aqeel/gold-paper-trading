@@ -1,6 +1,6 @@
 """The no-skill baseline of each call (p1.random_walk_barrier.v1 + avoid_share.v1); None until 20 sessions.
 BUY: P(target before stop within H = 12 sessions) for driftless Brownian motion in log price from the TT-bar buy,
-absorbed at ln(stop) and ln(target), sigma² = Σ r² / Σ k over daily closes; with w = ln(target/stop), x = ln(start/stop):
+absorbed at ln(stop) and ln(target), sigma² = Σ r² / Σ k over daily closes; w = ln(target/stop), x = ln(start/stop):
     P = x/w − Σ_{n≥1} 2(−1)^{n+1}/(nπ) · sin(nπx/w) · exp(−n²π²σ²H / (2w²)).
 AVOID: the share of stored sessions whose 12-session round trip netted ≤ 0. Probabilities rounded to 4 decimals."""
 

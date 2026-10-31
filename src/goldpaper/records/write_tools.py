@@ -22,8 +22,8 @@ from goldpaper.knowledge.readers import Handle, HandleTable, model_time
 from goldpaper.records.baseline import BASELINE_METHOD, avoid_baseline, buy_baseline
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
-from goldpaper.types import (Call, MarketValue, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef, RunState,
-                             StoredRecord, to_dict)
+from goldpaper.types import (Call, MarketValue, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef,
+                             RunState, StoredRecord, to_dict)
 
 INVALID = "LLM_OUTPUT_INVALID"
 PREDICTOR_QUESTION = "Daily review: should we buy, and what do we expect over 14 days?"

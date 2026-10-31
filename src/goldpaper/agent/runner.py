@@ -534,8 +534,7 @@ class DailyRunner:
         return out.run
 
     def _log_of(self, run_id: str) -> RunLog:
-        return RunLog(run_id=run_id, writer=self.writer, clock=self.clock,
-                      start_seq=len(self.store.run_events(run_id)))
+        return RunLog(run_id=run_id, writer=self.writer, clock=self.clock, start_seq=len(self.store.run_events(run_id)))
 
     def _recover_stuck(self, run: Run) -> Run:
         shutil.rmtree(Path(self.settings.data_dir) / "agent" / run.run_id, ignore_errors=True)

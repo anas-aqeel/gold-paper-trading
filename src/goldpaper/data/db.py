@@ -214,8 +214,7 @@ class SqliteStoreReader:
         return self._one(NewsItem, "news_item", [("item_id = ?", item_id)], "item_id")
 
     def news_versions(self, source_id: str, fixed_id: str) -> list[NewsItem]:
-        return self.select(NewsItem, "news_item", [("source_id = ?", source_id), ("fixed_id = ?", fixed_id)],
-                           "version")
+        return self.select(NewsItem, "news_item", [("source_id = ?", source_id), ("fixed_id = ?", fixed_id)], "version")
 
     def news_search(self, query: str | None, *, stored_by: UtcStr, since: UtcStr | None = None,
                     limit: int = 20) -> list[NewsItem]:
