@@ -384,29 +384,45 @@ is_email "$(notifier_value to)" && echo has-to
     assert (cfg.stat().st_mode & 0o777) == 0o640
 
 
-@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM], ids=["ctrl-c", "term"])
-def test_an_interrupted_install_removes_its_half_built_release(tmp_path, sig):
-    """Review finding 2 (31 Oct 2026): Ctrl-C at the email prompt (step 5, after the release folder was built) killed
-    the installer without its clean-up, and the next run stopped with 'release ... is already installed'. Now an
-    interrupt runs on_error like a failure: the half-built release is removed. Runs install.sh's own state, say/die,
-    on_error and traps, then waits at ask_address as at a terminal."""
+def _installer(tmp_path: Path, body: str) -> str:
+    """A bash script with install.sh's own state, say/die, clean_up, on_error and traps (the [notifier] helpers
+    sourced against a temp admin config, and systemctl replaced by a line in tmp_path/systemctl.log), then `body`.
+    The release is tmp_path/releases/v0.1."""
     text = (DEPLOY / "install.sh").read_text()
     head = text[text.index('REL=""'):text.index('for arg in "$@"')]
-    rel = tmp_path / "releases" / "v0.1"
     cfg = tmp_path / "config.toml"
     cfg.write_text('[notifier]\nadapter = "outbox"\n')
-    script = f"""set -Eeuo pipefail
+    return f"""set -Eeuo pipefail
 {head}
 CONFIG={cfg}
 source {DEPLOY / "notifier-config.sh"}
-interactive() {{ return 0; }}
-REL={rel}
+SYSTEMCTL_LOG={tmp_path / "systemctl.log"}
+systemctl() {{ printf '%s\\n' "$*" >> "$SYSTEMCTL_LOG"; }}
+REL={tmp_path / "releases" / "v0.1"}
+{body}
+say "NOT REACHED"
+"""
+
+
+def _systemctl_calls(tmp_path: Path) -> list[str]:
+    log = tmp_path / "systemctl.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP], ids=["ctrl-c", "term", "hup"])
+def test_an_interrupted_install_removes_its_half_built_release(tmp_path, sig):
+    """Review finding 2 (31 Oct 2026): Ctrl-C at the email prompt (step 5, after the release folder was built) killed
+    the installer without its clean-up, and the next run stopped with 'release ... is already installed'. Now an
+    interrupt (Ctrl-C, TERM, or HUP when the SSH connection drops) cleans up like a failure: the half-built release
+    is removed. It says 'STOPPED: interrupted.' (no line number: inside a trap $LINENO is 1). Waits at ask_address as
+    at a terminal."""
+    rel = tmp_path / "releases" / "v0.1"
+    script = _installer(tmp_path, """interactive() { return 0; }
 CREATED_REL=1
 install -d "$REL/src"
 say READY
 ask_address from "the sender"
-say "NOT REACHED"
-"""
+""")
     typed_r, typed_w = os.pipe()                                        # a terminal no one types into
     try:
         p = subprocess.Popen(["bash", "-c", script], stdin=typed_r, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -420,8 +436,117 @@ say "NOT REACHED"
         os.close(typed_r)
         os.close(typed_w)
     assert rc == 1, err
-    assert "interrupted" in err and "Removing the half-installed release" in err and "NOT REACHED" not in err
+    assert "STOPPED: interrupted.\n" in err and "line" not in err and "NOT REACHED" not in err
+    assert err.count("Removing the half-installed release") == 1
     assert not rel.exists() and rel.parent.is_dir()
+
+
+def test_an_ssh_drop_at_the_email_prompt_still_cleans_up(tmp_path):
+    """Review (31 Oct 2026): an SSH drop at the email prompt hangs up the terminal, so the installer gets SIGHUP and
+    every write to the terminal fails. HUP was not trapped (killed with no clean-up), and a failed write in say would
+    have stopped the clean-up at its first line. Now the half-built release is still removed and it exits 1."""
+    import pty
+    rel = tmp_path / "releases" / "v0.1"
+    script = _installer(tmp_path, """interactive() { return 0; }
+CREATED_REL=1
+install -d "$REL/src"
+say READY
+ask_address from "the sender"
+while :; do sleep 0.1; done     # read may see the hang-up before the signal: wait here for it
+""")
+    master, slave = pty.openpty()
+    try:
+        p = subprocess.Popen(["bash", "-c", script], stdin=slave, stdout=slave, stderr=slave)
+    finally:
+        os.close(slave)
+    seen = b""
+    while b"Email address" not in seen:                                 # at the prompt
+        seen += os.read(master, 1024)
+    assert b"READY" in seen and rel.is_dir()
+    os.close(master)                                                    # the connection drops...
+    p.send_signal(signal.SIGHUP)                                        # ...and the hang-up reaches the installer
+    assert p.wait(timeout=30) == 1
+    assert not rel.exists() and rel.parent.is_dir()
+
+
+REMOVED = "Removing the half-installed release"
+RESTARTED = "Restarting the timers of the running release."
+STAY_STOPPED = "timers stay stopped"
+
+
+@pytest.mark.parametrize("state, stop, says", [
+    # step 4, the tests failed: the release was built here, nothing was running (first install)
+    ("CREATED_REL=1", 'die "the tests failed; nothing was switched. The release folder is removed."', {REMOVED}),
+    # step 6 of an update, the backup or the chain check failed: the timers were stopped, nothing switched
+    ("CREATED_REL=1 TIMERS_STOPPED=1", 'die "the backup before the update failed (is backup_age_recipient set?)."',
+     {REMOVED, RESTARTED}),
+    ("CREATED_REL=1 TIMERS_STOPPED=1", 'die "the record chain check failed; not updating. Look at it first."',
+     {REMOVED, RESTARTED}),
+    # step 7, after the switch: the new release stays, the timers stay stopped, and it says so
+    ("CREATED_REL=1 TIMERS_STOPPED=1 SWITCHED=1",
+     'die "the store writer did not start (journalctl -u goldpaper-writer)."', {STAY_STOPPED}),
+    # step 1, this tag is already installed: that release is not this run's to remove
+    ("CREATED_REL=0", 'die "release v0.1 is already installed at $REL."', set()),
+    # a failed command (the ERR trap) runs the same clean-up
+    ("CREATED_REL=1 TIMERS_STOPPED=1", "false", {REMOVED, RESTARTED}),
+], ids=["tests-failed", "backup-failed", "chain-failed", "after-switch", "already-installed", "command-failed"])
+def test_every_stop_runs_the_clean_up_once(tmp_path, state, stop, says):
+    """Review (31 Oct 2026): die() only exited, so every stop after the release folder was made (step 3 on) left the
+    half-built release (the next install stopped with 'already installed'), a failed backup or chain check during an
+    update never restarted the running release's timers, and after the switch the 'timers stay stopped' warning was
+    never printed. die, a failed command and an interrupt now run one clean_up, once, and exit 1."""
+    rel = tmp_path / "releases" / "v0.1"
+    (rel / "src").mkdir(parents=True)
+    body = state.replace(" ", "\n") + "\n" + stop + "\n"
+    r = subprocess.run(["bash", "-c", _installer(tmp_path, body)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1, r.stderr
+    assert r.stderr.count("STOPPED") == 1 and "NOT REACHED" not in r.stderr
+    for line in (REMOVED, RESTARTED, STAY_STOPPED):
+        assert r.stderr.count(line) == (line in says), (line, r.stderr)
+    assert rel.exists() is (REMOVED not in says) and rel.parent.is_dir()
+    assert _systemctl_calls(tmp_path) == (["start goldpaper.target"] if RESTARTED in says else [])
+
+
+def test_a_second_interrupt_does_not_cut_the_clean_up_short(tmp_path):
+    """Ctrl-C pressed again while the clean-up restarts the running release's timers: the clean-up finishes, once."""
+    rel = tmp_path / "releases" / "v0.1"
+    script = _installer(tmp_path, """systemctl() { printf '%s\\n' "$*" >> "$SYSTEMCTL_LOG"; kill -INT $$; sleep 0.2; }
+CREATED_REL=1
+TIMERS_STOPPED=1
+install -d "$REL/src"
+die "the backup before the update failed (is backup_age_recipient set?)."
+""")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1, r.stderr
+    assert r.stderr.count("STOPPED") == 1 and "interrupted" not in r.stderr
+    assert _systemctl_calls(tmp_path) == ["start goldpaper.target"] and not rel.exists()
+
+
+def test_a_failure_after_the_clean_up_does_not_repeat_it(tmp_path):
+    """The exit after a stop runs the EXIT trap (it removes the test folder); a command failing there fires the ERR
+    trap: the clean-up has run and does not run again (the timers are restarted once)."""
+    script = _installer(tmp_path, """cleanup_tests() { false; }
+trap cleanup_tests EXIT
+CREATED_REL=1
+TIMERS_STOPPED=1
+die "the backup before the update failed (is backup_age_recipient set?)."
+""")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1, r.stderr
+    assert r.stderr.count(RESTARTED) == 1 and _systemctl_calls(tmp_path) == ["start goldpaper.target"]
+
+
+def test_a_release_that_cannot_be_removed_still_restarts_the_timers(tmp_path):
+    """A failed removal says so and the clean-up goes on: the running release's timers are restarted."""
+    script = _installer(tmp_path, """rm() { return 1; }
+CREATED_REL=1
+TIMERS_STOPPED=1
+die "the backup before the update failed (is backup_age_recipient set?)."
+""")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1, r.stderr
+    assert "Could not remove" in r.stderr and r.stderr.count("STOPPED") == 1
+    assert _systemctl_calls(tmp_path) == ["start goldpaper.target"]
 
 
 def test_the_email_rule_is_the_same_in_the_scripts_and_the_code():

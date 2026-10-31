@@ -46,21 +46,18 @@ REL=""
 CREATED_REL=0
 TIMERS_STOPPED=0
 SWITCHED=0
+CLEANED_UP=0
 
-say() { printf '%s\n' "$*" >&2; }
-die() { say "STOPPED: $*"; exit 1; }
+say() { printf '%s\n' "$*" >&2 || true; }   # never fails: after an SSH drop the terminal is gone; clean up anyway
 
-on_error() {
-    local line=$1 cmd=$2
-    if [[ $cmd == interrupted ]]; then
-        say "STOPPED at line $line: interrupted."
-    else
-        say "STOPPED at line $line: '$cmd' failed."
-    fi
+clean_up() {  # every stop (die, a failed command, an interrupt) runs this once, before exit 1
+    trap '' INT TERM HUP                        # a second Ctrl-C does not cut the clean-up short
+    [[ $CLEANED_UP -eq 0 ]] || return 0         # once: a failure after it (in the EXIT trap, say) does not repeat it
+    CLEANED_UP=1
     if [[ $SWITCHED -eq 0 && $CREATED_REL -eq 1 && -n $REL ]]; then
         say "Removing the half-installed release $REL; the running release is unchanged."
         chmod -R u+w "$REL" 2>/dev/null || true
-        rm -rf -- "$REL"
+        rm -rf -- "$REL" || say "Could not remove $REL: remove it before installing again."
     fi
     if [[ $TIMERS_STOPPED -eq 1 && $SWITCHED -eq 0 ]]; then
         say "Restarting the timers of the running release."
@@ -70,10 +67,11 @@ on_error() {
         say "The new release is in place but did not finish its checks: timers stay stopped. Read deploy/README.md"
         say "\"When an update stops\" before starting them again."
     fi
-    exit 1
 }
+die() { say "STOPPED: $*"; clean_up; exit 1; }
+on_error() { say "STOPPED at line $1: '$2' failed."; clean_up; exit 1; }
 trap 'on_error $LINENO "$BASH_COMMAND"' ERR
-trap 'on_error $LINENO "interrupted"' INT TERM   # Ctrl-C (at the email prompt, say) cleans up like a failure
+trap 'die "interrupted."' INT TERM HUP   # Ctrl-C or an SSH drop (at the email prompt, say) cleans up like a failure
 
 for arg in "$@"; do
     case $arg in

@@ -85,7 +85,8 @@ never caught up after downtime, so nothing is backdated.
      release;
    - makes the release root-owned and read-only, installs the units, migrates the store forward, starts the writer,
      checks the chain, enables and starts the timers.
-   It asks for the two email addresses when the admin config lacks them (below, "Messages").
+   It asks for the two email addresses when the admin config lacks them (below, "Messages"). Ctrl-C, or a dropped
+   SSH connection, stops it like a failure (`STOPPED: interrupted.`) and cleans up the same way.
 4. Enter the secrets: `sudo /opt/goldpaper/current/deploy/set-secret.sh claude_oauth_token` (from `claude
    setup-token` on your own device),
    `healthchecks_ping_url`, `backup_age_recipient` (the age **public** key; keep the private key off the VPS),
@@ -171,6 +172,10 @@ When it fails:
 - **The sender cannot start** (the adapter is `gmail_smtp` but the app password is missing or not 16 letters, or
   `from` or `to` is not one plain address): delivery goes on hold with the reason, so health fails; the hold lifts
   itself on the first run after you fix it.
+- **Email turned off** (`[notifier] adapter = "outbox"` in `/etc/goldpaper/config.toml`): there is nothing left to
+  hold, so any hold is lifted, whatever caused it (a refusal too): by the sender's next run, or at once by `sudo
+  goldpaper notify-test`, which with email off lifts the hold and says no sender is set up. Messages then wait in
+  the outbox (`sudo goldpaper notify list`).
 - **The sender never runs** (its unit fails before it starts, or its path unit and timer are off): with a sender set
   up, any message still waiting 30 minutes after it was queued fails `notify_delivery`.
 

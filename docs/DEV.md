@@ -41,7 +41,7 @@ Coding agents may use three instruction files from ponytail (github.com/dietrich
 ## 2. Run the tests
 
 ```sh
-.venv/bin/python -m pytest                       # everything (31 Oct 2026: 1265 passed, 5 skipped)
+.venv/bin/python -m pytest                       # everything (31 Oct 2026: 1276 passed, 5 skipped)
 .venv/bin/python -m pytest tests/data            # one builder's tests
 .venv/bin/python -m pytest tests/integration     # the whole cycle, end to end (below)
 python3 -I tests/contract/check_contracts.py     # the contract checks (must keep passing; also run by pytest)
@@ -1390,7 +1390,8 @@ Your decision: WhatsApp is skipped for now; messages go by email. `goldpaper.out
   (`goldpaper test` for the test); Message-ID from the message id, so a retry is the same email.
 - Answers: 4xx and network failures stay queued and are retried; a refusal for good (535 login, other 5xx, a bad
   certificate) holds all delivery (`outbox/attempts/held.json`, health `notify_delivery` fails) until
-  `notify-test` or a new password lifts it. A retry pass now ends at its first failure.
+  `notify-test` or a new password lifts it, or email is turned off (`[notifier] adapter = "outbox"`: the sender's
+  next run, or `notify-test`, lifts any hold). A retry pass now ends at its first failure.
 - The password and both addresses never appear in a result, log or file (scrubbed); the addresses live only in the
   VPS admin config (tests use example.com/example.org; `tests/output/test_output_gmail.py` checks the repo).
 - Deploy: `set-secret.sh gmail_app_password` (16 letters, spaces dropped, API keys refused) also switches the adapter
@@ -1403,7 +1404,9 @@ checked to fail with its fix taken out):
    `NotConfigured`/`ValueError`, e.g. no app password, or `[notifier] to` still a WhatsApp number) now writes a hold
    with the reason (`name` `-`, `notifier.NOT_STARTED`) before exiting 2, so `notify_delivery` fails; the hold keeps
    its first time, takes the latest reason, and lifts itself on the first run that starts (a refusal hold is never
-   replaced or lifted that way). `notify_delivery` also fails when, with a sender set up (read past the unit's
+   replaced or lifted by a sender that starts). Turning email off (`[notifier] adapter` back to `outbox` in the admin
+   config) lifts any hold, a refusal hold included: on the sender's next `notify retry`, and on `notify-test`, which
+   with email off lifts it and exits 2. `notify_delivery` also fails when, with a sender set up (read past the unit's
    `GOLDPAPER_NOTIFIER=outbox` pin in live mode, `notifier.delivery_adapter`), a message has waited more than 30
    minutes (`health.NOTIFY_WAITING_MAX_MINUTES`): this catches a unit that never runs.
 2. *Per-message pauses never slowed the logins.* The sender now pauses as a whole (`attempts/channel.json`, failures
