@@ -52,7 +52,11 @@ die() { say "STOPPED: $*"; exit 1; }
 
 on_error() {
     local line=$1 cmd=$2
-    say "STOPPED at line $line: '$cmd' failed."
+    if [[ $cmd == interrupted ]]; then
+        say "STOPPED at line $line: interrupted."
+    else
+        say "STOPPED at line $line: '$cmd' failed."
+    fi
     if [[ $SWITCHED -eq 0 && $CREATED_REL -eq 1 && -n $REL ]]; then
         say "Removing the half-installed release $REL; the running release is unchanged."
         chmod -R u+w "$REL" 2>/dev/null || true
@@ -69,6 +73,7 @@ on_error() {
     exit 1
 }
 trap 'on_error $LINENO "$BASH_COMMAND"' ERR
+trap 'on_error $LINENO "interrupted"' INT TERM   # Ctrl-C (at the email prompt, say) cleans up like a failure
 
 for arg in "$@"; do
     case $arg in

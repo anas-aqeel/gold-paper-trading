@@ -516,15 +516,6 @@ def test_the_recipient_must_be_the_configured_one():
         check_email_recipient([RECIPIENT, RECIPIENT], configured=RECIPIENT)
 
 
-def test_send_refuses_an_envelope_other_than_the_configured_recipient(gmail_settings, frozen_clock, env_password,
-                                                                      fake_smtp):
-    n = _notifier(gmail_settings, frozen_clock, env_password)
-    n.recipient = "someone@example.net"                                          # a bug elsewhere, say
-    res = n.send(_daily(frozen_clock))
-    assert not res.ok and not res.queued and "other than the configured recipient" in res.detail
-    assert fake_smtp.made == []                                                  # nothing was even connected
-
-
 @pytest.mark.parametrize("to", ["you@example.org, me@example.org", "Me <you@example.org>", "+923001234567",
                                 "120363012345678901@newsletter", "1203630@g.us",
                                 "you@example.org\r\nBcc: x@example.net", None])
@@ -757,6 +748,47 @@ def test_a_refusal_hold_is_not_replaced_or_lifted_by_the_start_check(cli_env, mo
     assert outbox.held()["name"] == "x"
     monkeypatch.setenv("GOLDPAPER_GMAIL_APP_PASSWORD", TYPED_PASSWORD)
     assert cli.main(["notify", "retry"]) == 3 and outbox.held()["name"] == "x"   # only you lift a refusal hold
+
+
+def test_turning_email_off_lifts_a_cannot_start_hold(cli_env, monkeypatch, frozen_clock, capsys):
+    """Review finding 1 (second review, 31 Oct 2026): the sender could not start (gmail_smtp, no app password) and held
+    delivery; you then turned email off ([notifier] adapter 'outbox'). The sender's runs said 'no sender' and kept
+    the hold, so notify_delivery (and healthchecks.io) failed for good. Now its next run lifts the hold. Under the
+    admin wrapper's pin, with email still on in the admin config, the hold stays."""
+    monkeypatch.setenv("GOLDPAPER_CONFIG", str(_admin_config(cli_env)))
+    OutboxNotifier(cli_env.outbox_dir, frozen_clock).send(_daily(frozen_clock))
+    outbox = Outbox(cli_env.outbox_dir)
+    assert cli.main(["notify", "retry"]) == 2                                    # gmail_smtp, no password: held
+    assert outbox.held()["name"] == "-"
+    monkeypatch.setenv("GOLDPAPER_NOTIFIER", "outbox")                           # the wrapper's pin: email still on
+    assert cli.main(["notify", "retry"]) == 0 and outbox.held()["name"] == "-"
+    monkeypatch.delenv("GOLDPAPER_NOTIFIER")
+    monkeypatch.setenv("GOLDPAPER_CONFIG", str(_admin_config(cli_env, adapter="outbox")))   # email turned off
+    capsys.readouterr()
+    assert cli.main(["notify", "retry"]) == 0
+    err = capsys.readouterr().err
+    assert "Email is off ([notifier] adapter 'outbox'): lifted the hold of 27 Oct 2026, 18:00 PKT" in err
+    assert "No sender is configured yet" in err
+    assert outbox.held() is None and len(outbox.waiting()) == 1                  # the message still waits
+    assert health._notify_delivery(cli_env, frozen_clock.now()).ok
+    assert health._notify_delivery(cli_env, frozen_clock.now(), adapter="outbox").ok
+
+
+def test_notify_test_with_email_off_lifts_a_hold(cli_env, monkeypatch, frozen_clock, capsys):
+    """The same, through `sudo goldpaper notify-test` (the wrapper's pin): with email off it lifts the hold, then
+    says no sender is set up (exit 2)."""
+    monkeypatch.setenv("GOLDPAPER_CONFIG", str(_admin_config(cli_env)))
+    outbox = Outbox(cli_env.outbox_dir)
+    assert cli.main(["notify", "retry"]) == 2 and outbox.held()["name"] == "-"
+    monkeypatch.setenv("GOLDPAPER_CONFIG", str(_admin_config(cli_env, adapter="outbox")))
+    monkeypatch.setenv("GOLDPAPER_NOTIFIER", "outbox")
+    capsys.readouterr()
+    assert cli.main(["notify-test"]) == 2
+    err = capsys.readouterr().err
+    assert "Email is off: lifted the hold on delivery (since 27 Oct 2026, 18:00 PKT: The sender (gmail_smtp)" in err
+    assert "No sender is set up yet" in err
+    assert outbox.held() is None and outbox.waiting() == []                      # nothing queued for nobody
+    assert health._notify_delivery(cli_env, frozen_clock.now()).ok
 
 
 def test_health_fails_when_a_message_waits_too_long_with_a_sender(settings, frozen_clock):

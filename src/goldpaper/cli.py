@@ -17,10 +17,10 @@ Commands (PHASE1 Scheduler, flow 1–15):
   resolve                              the checks engine after a TT-bar reading (JSON: outcomes written)
   scoreboard [--json]                  print the scoreboard as of now
   weekly                               the Sunday 19:00 summary
-  notify retry | list | test | unit-failed UNIT | skip NAME
-                                       the sender's delivery run; read waiting messages; queue a test message;
-                                       the OnFailure= alert of every unit; set aside one waiting message that Gmail
-                                       keeps refusing (it moves to outbox/sent, marked skipped)
+  notify retry | list | unit-failed UNIT | skip NAME
+                                       the sender's delivery run; read waiting messages; the OnFailure= alert of
+                                       every unit; set aside one waiting message that Gmail keeps refusing (it moves
+                                       to outbox/sent, marked skipped)
   notify-test [--wait SECONDS]         send one short test email (subject 'goldpaper test') and say whether Gmail
                                        took it: run it after install, and after fixing a hold (it lifts the hold)
   health [--no-alerts]                 every 15 min: checks (JSON), alerts, heartbeat ping
@@ -129,13 +129,6 @@ def _outbox(settings: Settings, clock):
 
 def _sleep(seconds: float) -> None:
     time.sleep(seconds)
-
-
-def _delivery_adapter() -> str:
-    """The sender service's adapter: [notifier] adapter in the admin config. The admin wrapper and the producers pin
-    GOLDPAPER_NOTIFIER=outbox for themselves, so this reads past that pin."""
-    from goldpaper.output.notifier import delivery_adapter
-    return delivery_adapter()
 
 
 def _locked(job: str, settings: Settings, body: Callable[[], int]) -> int:
@@ -460,8 +453,8 @@ def _not_started_detail(e: Exception, settings: Settings) -> str:
 
 def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
     from goldpaper.output.compose import alert_message
-    from goldpaper.output.notifier import (NOT_STARTED, NotConfigured, Outbox, OutboxNotifier, get_notifier,
-                                           retry_queued)
+    from goldpaper.output.notifier import (NOT_STARTED, NotConfigured, Outbox, OutboxNotifier, delivery_adapter,
+                                           get_notifier, retry_queued)
     from goldpaper.timeutil import fmt_pkt, karachi_date, to_utc_str
     clock = _clock()
     if args.action == "list":
@@ -472,16 +465,6 @@ def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
         return OK
     if args.action == "skip":
         return _locked("notify", settings, lambda: _notify_skip(args.unit or "", settings, clock))
-    if args.action == "test":
-        from goldpaper.ids import new_id
-        from goldpaper.timeutil import to_utc_str
-        from goldpaper.types import Notification
-        now = clock.now()
-        msg = Notification(msg_id=new_id("msg", now), kind="test", created_at=to_utc_str(now),
-                           text=f"Test message from goldpaper, {fmt_pkt(now)}. Paper test, not advice.")
-        res = _outbox(settings, clock).send(msg)
-        say(f"Test message {msg.msg_id}: {res.detail}")
-        return OK if res.ok else FAILED
     if args.action == "unit-failed":
         unit = args.unit or ""
         if not UNIT_NAME.match(unit):
@@ -509,6 +492,12 @@ def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
                                         (held or {}).get("at") or to_utc_str(clock.now()))
             raise
         if isinstance(notifier, OutboxNotifier):
+            # Email is off ([notifier] adapter 'outbox', read past the admin wrapper's pin): a hold on delivery has
+            # nothing left to hold, and only a hold fails notify_delivery now, so lift it.
+            lifted = outbox.release_hold() if delivery_adapter() == OutboxNotifier.name else None
+            if lifted is not None:
+                say(f"Email is off ([notifier] adapter 'outbox'): lifted the hold of "
+                    f"{_pkt_or_unknown(lifted.get('at'))} ({lifted.get('detail')}).")
             n = len(outbox.waiting())
             say(f"No sender is configured yet (notifier 'outbox'): the outbox is the destination and {n} message(s) "
                 f"are waiting. Read them with: goldpaper notify list")
@@ -583,10 +572,11 @@ def cmd_notify_test(args: argparse.Namespace, settings: Settings) -> int:
     (outbox/sent/<name>.sent.json) or its failed try (outbox/attempts/<name>.jsonl). The app password never enters
     this process. Where this process holds a delivery adapter itself (GOLDPAPER_NOTIFIER names one and its secret is
     at hand: the sender's own context, or development) it sends directly instead; without the secret it queues.
-    Exit 0 delivered; 1 not delivered (the reason is printed); 2 no sender set up yet ([notifier] adapter 'outbox')."""
+    Exit 0 delivered; 1 not delivered (the reason is printed); 2 no sender set up yet ([notifier] adapter 'outbox':
+    email is off, so a hold on delivery is lifted, as `notify retry` does)."""
     from goldpaper.ids import new_id
     from goldpaper.output.notifier import (ADAPTERS, ATTEMPTS, SENT, SET_SECRET_COMMAND, Outbox, OutboxNotifier,
-                                           get_notifier, queue_name)
+                                           delivery_adapter, get_notifier, queue_name)
     from goldpaper.timeutil import fmt_pkt, to_utc_str
     from goldpaper.types import Notification
     clock = _clock()
@@ -609,7 +599,11 @@ def cmd_notify_test(args: argparse.Namespace, settings: Settings) -> int:
             return OK
         say(f"Not sent: {res.detail}")
         return FAILED
-    if _delivery_adapter() == OutboxNotifier.name:
+    if delivery_adapter() == OutboxNotifier.name:
+        lifted = outbox.release_hold()                         # email is off: nothing is left to hold
+        if lifted is not None:
+            say(f"Email is off: lifted the hold on delivery (since {_pkt_or_unknown(lifted.get('at'))}: "
+                f"{lifted.get('detail')})")
         say("No sender is set up yet ([notifier] adapter is 'outbox' in /etc/goldpaper/config.toml), so nothing can "
             "be delivered; messages wait in the outbox (sudo goldpaper notify list). To send email through Gmail: "
             f"{SET_SECRET_COMMAND} (with [notifier] from and to set, it switches the adapter to 'gmail_smtp'), then "
@@ -876,7 +870,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     sub.add_parser("weekly", help="the Sunday summary")
     n = sub.add_parser("notify", help="the notifier queue")
-    n.add_argument("action", choices=["retry", "list", "test", "unit-failed", "skip"])
+    n.add_argument("action", choices=["retry", "list", "unit-failed", "skip"])
     n.add_argument("unit", nargs="?", metavar="UNIT_OR_NAME",
                    help="the failed unit (with 'unit-failed'); the waiting message's name (with 'skip')")
     n.add_argument("--limit", type=int, default=0, help="with 'list': only the newest N")

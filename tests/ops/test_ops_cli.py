@@ -54,6 +54,8 @@ def test_every_command_has_a_parser_and_handler():
                  ["source", "resume", "src_app"], ["budget", "show"], ["budget", "clear-stop", "--note", "x"],
                  ["registries"], ["version"], ["notify-test"], ["notify-test", "--wait", "5"]):
         assert p.parse_args(argv).command == argv[0]
+    with pytest.raises(SystemExit):                    # one test command only: notify-test (not `notify test`)
+        p.parse_args(["notify", "test"])
 
 
 def test_main_exit_codes(env, monkeypatch, capsys):
@@ -235,8 +237,19 @@ def test_weekly_reads_the_store_and_queues_one_summary(env, monkeypatch, capsys)
 
 # ------------------------------------------------------------------ notify
 
-def test_notify_test_list_and_retry_with_the_outbox(env, capsys):
-    assert cli.main(["notify", "test"]) == 0
+def _queue_one(env) -> None:
+    """One message waiting in the outbox, queued as every producer queues (the CLI's test message is notify-test)."""
+    from goldpaper.ids import new_id
+    from goldpaper.timeutil import to_utc_str
+    from goldpaper.types import Notification
+    now = env.clock.now()
+    msg = Notification(msg_id=new_id("msg", now), kind="test", created_at=to_utc_str(now),
+                       text="Test message from goldpaper, 27 Oct 2026, 18:00 PKT. Paper test, not advice.")
+    assert OutboxNotifier(env.settings.outbox_dir, env.clock).send(msg).ok
+
+
+def test_notify_list_and_retry_with_the_outbox(env, capsys):
+    _queue_one(env)
     assert cli.main(["notify", "list"]) == 0
     out = capsys.readouterr()
     assert "Test message from goldpaper, 27 Oct 2026, 18:00 PKT. Paper test, not advice." in out.out
@@ -247,7 +260,7 @@ def test_notify_test_list_and_retry_with_the_outbox(env, capsys):
 
 
 def test_notify_retry_with_whatsapp_is_not_configured(env, monkeypatch, capsys):
-    cli.main(["notify", "test"])
+    _queue_one(env)
     monkeypatch.setenv("GOLDPAPER_NOTIFIER", "whatsapp_cloud")
     assert cli.main(["notify", "retry"]) == 2
     assert "WhatsApp sender is not configured yet" in capsys.readouterr().err
@@ -263,7 +276,7 @@ def test_notify_retry_delivers_with_a_sender(env, monkeypatch, capsys):
 
         def send(self, m):
             return SendResult(msg_id=m.msg_id, ok=True, adapter="fake", sent_at="2026-10-27T13:00:00Z")
-    cli.main(["notify", "test"])
+    _queue_one(env)
     monkeypatch.setattr(nt, "get_notifier", lambda settings, clock: Sender())
     assert cli.main(["notify", "retry"]) == 0
     assert "Delivered 1 of 1 message(s) via fake" in capsys.readouterr().err

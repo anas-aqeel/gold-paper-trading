@@ -4,8 +4,10 @@ bash -n when shellcheck is not installed)."""
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from collections import defaultdict
@@ -297,10 +299,10 @@ def test_set_secret_refuses_bad_input(tmp_path):
     ("abcd efgh ijkl mno", "16 letters"),
     ("abcd efgh ijkl mnopq", "16 letters"),
     ("abcd 3fgh ijkl mnop", "16 letters"),
-    ("sk-" + "ant-api03-" + "Q" * 30, "looks like an API key"),
-    ("AIza" + "SyA0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q", "looks like an API key"),
-    ("ghp_" + "a1" * 18, "looks like an API key"),
-    ("ya29.a0AfH6SMB" + "x" * 20, "looks like an API key"),
+    ("sk-" + "ant-api03-" + "Q" * 30, "16 letters"),                   # an API key or token is never 16 letters
+    ("AIza" + "SyA0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q", "16 letters"),
+    ("ghp_" + "a1" * 18, "16 letters"),
+    ("ya29.a0AfH6SMB" + "x" * 20, "16 letters"),
 ])
 def test_set_secret_refuses_anything_but_a_gmail_app_password(tmp_path, value, says):
     r = _set_secret(tmp_path, "gmail_app_password", value)
@@ -380,6 +382,46 @@ is_email "$(notifier_value to)" && echo has-to
     assert tomllib.loads(cfg.read_text())["notifier"] == {"adapter": "outbox", "from": "ai-sender@example.com",
                                                           "to": "you@example.org"}
     assert (cfg.stat().st_mode & 0o777) == 0o640
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM], ids=["ctrl-c", "term"])
+def test_an_interrupted_install_removes_its_half_built_release(tmp_path, sig):
+    """Review finding 2 (31 Oct 2026): Ctrl-C at the email prompt (step 5, after the release folder was built) killed
+    the installer without its clean-up, and the next run stopped with 'release ... is already installed'. Now an
+    interrupt runs on_error like a failure: the half-built release is removed. Runs install.sh's own state, say/die,
+    on_error and traps, then waits at ask_address as at a terminal."""
+    text = (DEPLOY / "install.sh").read_text()
+    head = text[text.index('REL=""'):text.index('for arg in "$@"')]
+    rel = tmp_path / "releases" / "v0.1"
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[notifier]\nadapter = "outbox"\n')
+    script = f"""set -Eeuo pipefail
+{head}
+CONFIG={cfg}
+source {DEPLOY / "notifier-config.sh"}
+interactive() {{ return 0; }}
+REL={rel}
+CREATED_REL=1
+install -d "$REL/src"
+say READY
+ask_address from "the sender"
+say "NOT REACHED"
+"""
+    typed_r, typed_w = os.pipe()                                        # a terminal no one types into
+    try:
+        p = subprocess.Popen(["bash", "-c", script], stdin=typed_r, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             text=True)
+        assert p.stderr.readline().strip() == "READY"
+        assert rel.is_dir()
+        p.send_signal(sig)
+        rc = p.wait(timeout=30)
+        err = p.stderr.read()
+    finally:
+        os.close(typed_r)
+        os.close(typed_w)
+    assert rc == 1, err
+    assert "interrupted" in err and "Removing the half-installed release" in err and "NOT REACHED" not in err
+    assert not rel.exists() and rel.parent.is_dir()
 
 
 def test_the_email_rule_is_the_same_in_the_scripts_and_the_code():

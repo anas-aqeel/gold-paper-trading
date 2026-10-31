@@ -453,8 +453,7 @@ def email_problem(value: Any) -> str | None:
 
 def check_email_recipient(to: str | Sequence[str] | None, configured: str | None = None) -> str:
     """The one email recipient Phase 1 allows, or NotConfigured. `to` must be exactly one plain address; with
-    `configured` it must also be that address (the sender re-checks every envelope against [notifier] to). The
-    address itself is never echoed (it is personal data)."""
+    `configured` it must also be that address. The address itself is never echoed (it is personal data)."""
     if isinstance(to, (list, tuple, set, frozenset)):
         if len(to) != 1:
             raise NotConfigured(f"An email may go to exactly one recipient, your own inbox; {len(to)} were given. "
@@ -559,7 +558,8 @@ class GmailNotifier:
       config.read_secret('gmail_app_password'), which only the sender service loads (LoadCredential=). The password is
       kept in this object only, never logged, printed or written; every detail text is scrubbed of it (and of its
       base64 forms) before it leaves this class.
-    - Recipient: exactly one address, [notifier] to; every envelope is re-checked against it (check_email_recipient).
+    - Recipient: exactly one address, [notifier] to (check_email_recipient, when it is built and in build_email);
+      the envelope goes to that address only.
     - Message: build_email (subject per kind, Message-ID from msg_id, so retries are the same email).
     - Answers → SendResult:
       - sent → ok=True, sent_at.
@@ -577,7 +577,6 @@ class GmailNotifier:
     def __init__(self, *, settings: Settings, clock: Clock, environ: Mapping[str, str] | None = None,
                  smtp_factory: Callable[..., Any] | None = None, timeout: float = SMTP_TIMEOUT_SECONDS):
         self.clock = clock
-        self._configured = settings.notify_to          # every envelope is checked against this, at every send
         self.recipient = check_email_recipient(settings.notify_to)
         sender = settings.notify_from
         if sender is None or not str(sender).strip():
@@ -629,10 +628,6 @@ class GmailNotifier:
     def send(self, message: Notification) -> SendResult:
         try:
             em = build_email(message, sender=self.sender, recipient=self.recipient)
-            to_addrs = [check_email_recipient(self.recipient, configured=self._configured)]
-            check_email_recipient(str(em["To"]), configured=self._configured)
-            if em["Cc"] is not None or em["Bcc"] is not None:
-                raise NotConfigured("An email may go to exactly one recipient; it had Cc or Bcc.")
         except NotConfigured as e:                      # an address is refused: never send, hold delivery
             return self._result(message, ok=False, queued=False, detail=f"Nothing was sent: {e}")
         except (ValueError, TypeError) as e:
@@ -644,7 +639,7 @@ class GmailNotifier:
                 smtp.set_debuglevel(0)            # never echo the session (the AUTH line carries the password)
                 _one_login_mechanism(smtp)        # one login per try, never PLAIN then LOGIN with the same password
                 smtp.login(self.sender, self._password)
-                refused = smtp.send_message(em, from_addr=self.sender, to_addrs=to_addrs)
+                refused = smtp.send_message(em, from_addr=self.sender, to_addrs=[self.recipient])
             finally:
                 _close_quietly(smtp)
         except smtplib.SMTPAuthenticationError as e:

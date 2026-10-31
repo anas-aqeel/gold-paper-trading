@@ -54,10 +54,6 @@ case $name in
     claude_oauth_token) [[ $value != sk-ant-api* ]] || die "that looks like an API key; use the token from claude setup-token." ;;
     gmail_app_password)
         value=${value//[[:space:]]/}            # Google shows it as four groups of four letters
-        if [[ $value =~ ^(sk-|AIza|ghp_|gho_|github_pat_|xox[abpr]-|ya29\.|AKIA|hc-ping|https?:) ]] \
-           || [[ ${#value} -ge 20 && $value =~ [0-9_.-] ]]; then
-            die "that looks like an API key or token, not a Gmail app password; nothing changed."
-        fi
         [[ $value =~ ^[A-Za-z]{16}$ ]] \
             || die "a Gmail app password is 16 letters (Google shows it as four groups of four); nothing changed." ;;
 esac

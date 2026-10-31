@@ -41,7 +41,7 @@ Coding agents may use three instruction files from ponytail (github.com/dietrich
 ## 2. Run the tests
 
 ```sh
-.venv/bin/python -m pytest                       # everything (31 Oct 2026: 1260 passed, 5 skipped)
+.venv/bin/python -m pytest                       # everything (31 Oct 2026: 1265 passed, 5 skipped)
 .venv/bin/python -m pytest tests/data            # one builder's tests
 .venv/bin/python -m pytest tests/integration     # the whole cycle, end to end (below)
 python3 -I tests/contract/check_contracts.py     # the contract checks (must keep passing; also run by pytest)
@@ -174,7 +174,7 @@ ID|source SOURCE_ID|association` → `LiveGoldRateCollector`, `SarafaCardCollect
 GDELT's 5 s spacing holds across separately started collectors; `writer serve` → `WriterServer`; `init-db [--replay]`
 → `db.connect_rw` / `store_schema.migrate`; `run daily|retry` → `DailyRunner(..., backend=SdkBackend()).run(kind=…)`;
 `resolve` → `ChecksEngine.resolve`; `scoreboard` → `scoreboard.compute`; `weekly` → `compose.weekly_message`;
-`notify retry|list|test|unit-failed|skip` → `notifier.retry_queued` and the outbox; `notify-test` → one test email (queued for
+`notify retry|list|unit-failed|skip` → `notifier.retry_queued` and the outbox; `notify-test` → one test email (queued for
 the sender, or sent directly where the adapter's secret is at hand); `health` → `health.run_health` +
 `alerts_for` + `relay_state_alerts`; `heartbeat` → `health.heartbeat`; `backup` → `backup.make_backup`;
 `restore-test` → `backup.restore_test`; `verify-chain` → `records.chain.verify_chain`; `prune-articles` →
