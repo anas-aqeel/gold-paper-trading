@@ -1,6 +1,3 @@
-"""The association-rate reader (PHASE1 Price collectors, Q3): the rate from stored Business Recorder and APP articles,
-the formula, the chain, two-outlet verification, the offset re-base alert, morning reposts."""
-
 from __future__ import annotations
 
 from decimal import Decimal
@@ -45,8 +42,6 @@ def read(ctx, writer, reader, **kw):
     return result, reader.observations(TOLA, "level", mode="test")
 
 
-# ------------------------------------------------------------------ reading one article
-
 def test_extract_from_the_fixtures(fixtures_dir, registries):
     for name, feed in (("brecorder-latest-news.xml", "feed_brecorder_latest"),
                        ("app-gold-prices.xml", "feed_app_gold_prices")):
@@ -75,8 +70,6 @@ def test_extract_phrasings(text, rate, change):
     assert (r and str(r.rate_tola), r and (str(r.change) if r.change is not None else None)) == (rate, change)
     assert r is None or r.quoted_usd_oz is not None
 
-
-# ------------------------------------------------------------------ the reader over stored articles
 
 def test_two_outlets_agree_verified(ctx, writer, reader, frozen_clock):
     run_collector(news.FeedCollector("feed_app_gold_prices"), ctx, writer)      # APP published 16:09 PKT

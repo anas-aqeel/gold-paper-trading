@@ -1,5 +1,3 @@
-"""News identity, fingerprints, tagging and story grouping (PHASE1 News collector)."""
-
 from __future__ import annotations
 
 from dataclasses import replace

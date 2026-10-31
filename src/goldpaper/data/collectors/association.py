@@ -1,14 +1,6 @@
-"""The association-rate reader (Q3): today's APSGJA rate from stored Business Recorder and APP articles; it fetches
-nothing (PHASE1 Price collectors).
-
-- a reading is kept only from an article dated today, at 11:30 PKT or later (earlier posts repeat yesterday's rate),
-  that states the quoted $/oz, so the formula 100 × $/oz + Rs 22,536 can be checked;
-- formula holds → stored (the writer marks it verified when another outlet stated the same rate today);
-- formula broken → stored suspect (formula_break); two outlets breaking it alike → unverified with offset_rebased,
-  and an alert "offset re-based";
-- a chain break (yesterday + stated change ≠ today) only flags it;
-- no rate today → yesterday's stays in force, flagged previous_day by the prices reader (not stored here).
-"""
+"""The association-rate reader (Q3): today's rate from stored articles dated today after 11:30 PKT that state the
+quoted $/oz. Formula 100 × $/oz + Rs 22,536 holds → stored; broken → suspect, or offset_rebased (alerted) when two
+outlets break it alike; a chain break only flags. It fetches nothing."""
 
 from __future__ import annotations
 
@@ -50,8 +42,7 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\"'])")
 
 
 @dataclass(frozen=True, slots=True)
-class AssociationReading:
-    """What one article states; a figure it doesn't state is None (never computed)."""
+class AssociationReading:   # a figure the article doesn't state is None
     item_id: RecordId
     source_id: str
     rate_tola: Decimal
@@ -69,12 +60,11 @@ def _num(text: str, bounds: tuple[Decimal, Decimal] | None = None) -> Decimal | 
 
 
 def _price_in(sentence: str, bounds: tuple[Decimal, Decimal]) -> Decimal | None:
-    """The price a sentence says the rate went 'to' or was 'at' (the earliest), else its first amount in bounds."""
     return next((v for rx in (_TO_AT, _ANY) for m in rx.finditer(sentence) if (v := _num(m.group(1), bounds))), None)
 
 
 def _change(sentence: str) -> Decimal | None:
-    """The stated change: 'by Rs1,300' signed by the nearest movement word before it; 0 when 'unchanged'."""
+    """'by Rs1,300' signed by the nearest movement word before it; 0 when 'unchanged'."""
     m = _BY.search(sentence)
     if m is None:
         return Decimal(0) if _UNCHANGED.search(sentence) else None
@@ -87,8 +77,6 @@ def _change(sentence: str) -> Decimal | None:
 
 
 def extract_association_rate(title: str, text: str, *, item_id: RecordId, source_id: str) -> AssociationReading | None:
-    """The 24K per-tola rate, the 10 g rate, the stated change and the quoted $/oz in one article's words; None when
-    it is not a rate report."""
     body, head = normalise_text(text), normalise_text(title)
     if "gold" not in f"{head} {body}".lower() or "tola" not in f"{head} {body}".lower():
         return None
@@ -107,12 +95,10 @@ def extract_association_rate(title: str, text: str, *, item_id: RecordId, source
 
 
 def _whole(v: Decimal) -> str:
-    """A rupee figure as stored (metrics scale 0): '422136'."""
     return str(v.quantize(Decimal(1))) if v == v.to_integral_value() else str(v)
 
 
 class AssociationReader:
-    """Collector 'association_reader': reads stored articles of carries_association_rate feeds only."""
     name = "association_reader"
 
     def __init__(self, day: date | None = None):
@@ -124,7 +110,6 @@ class AssociationReader:
         return item.published_at or item.first_stored_at or item.fetched_at
 
     def _readings(self, ctx: CollectContext, day: date, start: datetime, done: set) -> tuple[list, list]:
-        """(item, reading) of today's unread rate articles, and problems for those without a $/oz."""
         now, problems = ctx.clock.now(), []
         carriers = {f["feed_id"] for f in ctx.registries.active_feeds() if f.get("carries_association_rate")}
         items = ctx.store.news_first_stored_between(to_utc_str(start - timedelta(seconds=1)),

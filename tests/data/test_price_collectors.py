@@ -1,5 +1,3 @@
-"""Price collectors over your tools (wrapped, never rewritten) and gold-api.com (PHASE1 Price collectors)."""
-
 from __future__ import annotations
 
 import copy
@@ -12,7 +10,7 @@ import pytest
 
 from goldpaper.contracts import Problem, Registries
 from goldpaper.data import http
-from goldpaper.data.collectors import gold_api, prices
+from goldpaper.data.collectors import prices
 from goldpaper.data.collectors.base import run_collector
 
 FETCH = "fch_01M5Z80K90E4M2JBPP4EF0ZKYE"
@@ -25,8 +23,6 @@ def page_error(raw, page, status, code="HTTP_ERROR"):
     out["sources"][page].update(status="error", http_status=status, error={"code": code, "message": "x"})
     return out
 
-
-# ------------------------------------------------------------------ mapping your tools' outputs
 
 def test_live_gold_rate_rows(sample_live_gold_rate):
     rows, problems = prices.observations_from_live_gold_rate(sample_live_gold_rate, fetch_id=FETCH, fetched_at=READ_AT)
@@ -99,8 +95,6 @@ def test_load_user_tools_and_pages_match(settings):
     with pytest.raises(ImportError):
         prices.load_user_tool(settings.tools_dir, prices.LIVE_GOLD_RATE_FILE, "no_such_function")
 
-
-# ------------------------------------------------------------------ the collectors
 
 def test_live_gold_rate_collector(ctx, writer, reader, frozen_clock, fake_transport, sample_live_gold_rate):
     frozen_clock.set(READ_AT)
@@ -181,44 +175,42 @@ def test_sarafa_collector_and_inactive_feed(ctx, writer, reader, fake_transport,
     assert [f.outcome for f in result.fetch_logs] == ["source_inactive"] and len(fake_transport.requests) == n
 
 
-# ------------------------------------------------------------------ gold-api.com
-
 def test_gold_api_row(fixtures_dir):
     payload = json.loads((fixtures_dir / "gold_api/price-XAU.json").read_text(), parse_float=Decimal)
-    o = gold_api.observation_from_gold_api(payload, fetch_id=FETCH, fetched_at="2026-10-27T17:48:31Z")
+    o = prices.observation_from_gold_api(payload, fetch_id=FETCH, fetched_at="2026-10-27T17:48:31Z")
     assert (o.name, o.side, o.value, o.unit, o.source_id) == \
         ("gold.world.spot.usd_oz", "spot", "4062.1000", "USD/oz", "src_gold_api")
     assert o.source_ts == o.observed_at == "2026-10-27T17:48:30Z" and o.fetched_at == "2026-10-27T17:48:31Z"
-    assert gold_api.observation_from_gold_api({**payload, "price": 4062.1}, fetch_id=FETCH,
+    assert prices.observation_from_gold_api({**payload, "price": 4062.1}, fetch_id=FETCH,
                                               fetched_at="2026-10-27T17:48:31Z").value == "4062.1000"
     for change in ({"price": None}, {"price": 0}, {"price": -5}, {"price": "abc"}, {"price": True}, {"symbol": "XAG"},
                    {"currency": "EUR"}):
-        got = gold_api.observation_from_gold_api({**payload, **change}, fetch_id=FETCH, fetched_at=READ_AT)
+        got = prices.observation_from_gold_api({**payload, **change}, fetch_id=FETCH, fetched_at=READ_AT)
         assert isinstance(got, Problem) and got.code == "SOURCE_FAILED", change
 
 
 def test_gold_api_collector_and_clock(ctx, writer, reader, frozen_clock, fake_transport, sleeps):
     frozen_clock.set("2026-10-27T17:48:31Z")                   # the Date header says 17:48:31 GMT
-    result = run_collector(gold_api.GoldApiCollector(), ctx, writer)
+    result = run_collector(prices.GoldApiCollector(), ctx, writer)
     assert [(f.outcome, f.items_new, f.http_status) for f in result.fetch_logs] == [("ok", 1, 200)]
     assert reader.state("clock", "offset")["offset_seconds"] == 0.0 and reader.state("alert", "clock_offset") is None
     frozen_clock.set("2026-10-27T17:48:34Z")                   # our clock 3 s ahead: the alert opens once
-    run_collector(gold_api.GoldApiCollector(), ctx, writer)
-    run_collector(gold_api.GoldApiCollector(), ctx, writer)
+    run_collector(prices.GoldApiCollector(), ctx, writer)
+    run_collector(prices.GoldApiCollector(), ctx, writer)
     assert sleeps[0] == 27.0                                   # 30 s apart (feeds.json min_interval_seconds)
     assert reader.conn.execute("SELECT COUNT(*) FROM state WHERE kind = 'alert'").fetchone()[0] == 1
     assert [r[0] for r in reader.conn.execute("SELECT flags FROM observation ORDER BY rowid")] == \
         ["[]", '["clock_suspect"]', '["clock_suspect"]']      # the fetch that measured it is flagged
     fake_transport.add(GOLD_API, file="gold_api/price-XAU.json",
                        headers={"Content-Type": "application/json", "Date": "Tue, 27 Oct 2026 17:48:34 GMT"})
-    run_collector(gold_api.GoldApiCollector(), ctx, writer)
+    run_collector(prices.GoldApiCollector(), ctx, writer)
     assert reader.state("alert", "clock_offset")["open"] is False
     fake_transport.add(GOLD_API, headers={"Content-Type": "text/html"}, body=b"<html>rate limited</html>")
-    result = run_collector(gold_api.GoldApiCollector(), ctx, writer)
+    result = run_collector(prices.GoldApiCollector(), ctx, writer)
     assert result.observations == () and result.fetch_logs[0].outcome == "bad_content"
     fake_transport.add(GOLD_API, status=429, headers={"Retry-After": "300"}, body=b"")
-    run_collector(gold_api.GoldApiCollector(), ctx, writer)
+    run_collector(prices.GoldApiCollector(), ctx, writer)
     frozen_clock.advance(minutes=1)
     n = len(fake_transport.requests)
-    assert run_collector(gold_api.GoldApiCollector(), ctx, writer).fetch_logs[0].outcome == "rate_limited"
+    assert run_collector(prices.GoldApiCollector(), ctx, writer).fetch_logs[0].outcome == "rate_limited"
     assert len(fake_transport.requests) == n                    # backing off: no request

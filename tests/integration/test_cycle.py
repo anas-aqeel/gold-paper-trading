@@ -24,7 +24,7 @@ from goldpaper.agent.fake_model import FakeModel, FakeStep
 from goldpaper.agent.runner import DailyRunner
 from goldpaper.config import EXAMPLE_MODEL_ID
 from goldpaper.contracts import bytes_hash
-from goldpaper.data.collectors import association, gold_api, news, prices
+from goldpaper.data.collectors import association, news, prices
 from goldpaper.data.collectors.base import CollectContext, run_collector
 from goldpaper.data.db import connect_rw
 from goldpaper.data.http import HostThrottle
@@ -180,7 +180,7 @@ class Cycle:
                 "updatedAt": to_utc_str(t - timedelta(seconds=1)), "updatedAtReadable": "a few seconds ago"}
         self.transport.add("https://api.gold-api.com/price/XAU", body=json.dumps(body, default=float).encode(),
                            headers={"Content-Type": "application/json", "Date": format_datetime(t, usegmt=True)})
-        return run_collector(gold_api.GoldApiCollector(), self.ctx, self.writer)
+        return run_collector(prices.GoldApiCollector(), self.ctx, self.writer)
 
     def serve_news_as_of(self, at: str) -> None:
         """Every news route as it stood at `at`: items published later are left out; a new ETag per version."""

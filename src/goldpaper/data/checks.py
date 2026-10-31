@@ -1,13 +1,5 @@
-"""Data checks, run in the store writer before each save (PHASE1 Data checks). They flag wrong numbers, not surprising
-ones; a failing row is kept with its reason. All arithmetic in Decimal; thresholds from goldpaper.config.Rules.
-
-- parity = world $/oz × open-market dollar × 0.375; a local price > 10% from it is suspect (re-reading never clears
-  it);
-- a change > 3% apart from parity's change is suspect, cleared if it holds on two readings ≥ 30 min apart;
-- verified: two sources agree (world spot within 0.5%, the association rate exactly); else unverified (Q7);
-- a source time in the future is suspect; our clock ≥ 2 s off internet time flags the row;
-- the association rate (Q3) must equal 100 × the quoted $/oz + Rs 22,536; a chain break only flags it.
-"""
+"""Data checks run by the writer before each save: they flag wrong numbers, not surprising ones; a failing row is kept
+with its reason. Decimal arithmetic; thresholds from config.Rules."""
 
 from __future__ import annotations
 
@@ -26,27 +18,22 @@ from goldpaper.types import ObsStatus, Observation, PriceQuote
 TT_BAR = "gold.pk.rwp.tt_bar.tola_24k"
 RAWA = "gold.pk.rwp.rawa.tola_24k"
 SARAFA = "gold.pk.khi.sarafa_card.tola_24k"
-ASSOCIATION_SERIES = ("gold.pk.khi.association.tola_24k", "gold.pk.khi.association.g10_24k")
-"""A daily fixing: the latest announcement stays in force until the next one."""
+ASSOCIATION_SERIES = ("gold.pk.khi.association.tola_24k", "gold.pk.khi.association.g10_24k")   # a daily fixing
 WORLD_SERIES = ("gold.world.spot.usd_oz", "spot")
 FX_SERIES = ("fx.usdpkr.open_market", "sell")
 LOCAL_SERIES = (TT_BAR, RAWA, SARAFA, ASSOCIATION_SERIES[0])
-COUNTER_SERIES = (TT_BAR, RAWA)
-"""Priced at the Rawalpindi/Islamabad counter: fresh only in counter hours (Q1)."""
+COUNTER_SERIES = (TT_BAR, RAWA)   # fresh only in counter hours (Q1)
 
 
 @dataclass(frozen=True, slots=True)
 class CheckVerdict:
-    """status, flags (the row's own plus any added), a plain-English reason, and details: the numbers the checks used
-    (parity, gap %, ...) as decimal strings, kept with the row."""
     status: ObsStatus
     flags: tuple[str, ...]
     reason: str | None
-    details: Mapping[str, str] = field(default_factory=dict)
+    details: Mapping[str, str] = field(default_factory=dict)   # the numbers the checks used, kept with the row
 
 
 def parity_pkr_per_tola(world_usd_oz: Decimal, usd_pkr: Decimal, rules: Rules) -> Decimal:
-    """world $/oz × open-market dollar × 0.375 (unrounded)."""
     return dec(world_usd_oz) * dec(usd_pkr) * rules.tola_in_oz
 
 
@@ -58,10 +45,8 @@ def check_observation(obs: Observation, *, previous: Observation | None, world: 
                       fx: Observation | None, prev_world: Observation | None, prev_fx: Observation | None,
                       second_source: Observation | None, held_since: Observation | None,
                       now: datetime, clock_skew_seconds: float | None, rules: Rules) -> CheckVerdict:
-    """Status, flags and reason of one new row, given what is stored: previous (the series' last usable value),
-    world/fx (latest world spot and open-market sell) and prev_world/prev_fx (at previous), second_source (another
-    source's reading of the same thing), held_since (an earlier reading of this value). Pure; never 'stale' (the
-    writer and the readers decide freshness with the calendar)."""
+    """Parity 10%; change 3% apart from parity's change unless held on two readings; future time; clock skew;
+    association formula; verified when two sources agree. Never 'stale' (freshness needs the calendar)."""
     flags, reasons, details = list(obs.flags), [], {}
     value = dec(obs.value)
     suspect = value <= 0
@@ -130,25 +115,20 @@ def check_observation(obs: Observation, *, previous: Observation | None, world: 
     return CheckVerdict(status, tuple(flags), " ".join(reasons) or None, details)
 
 
-# ------------------------------------------------------------------ freshness (at write time and at read time)
-
 def price_tool_interval_seconds(at: datetime | str) -> int:
-    """Your price tools' polling interval: 15 min Mon–Sat 10:00–22:00 PKT, hourly otherwise (PHASE1 Scheduler)."""
+    """15 min Mon–Sat 10:00–22:00 PKT, hourly otherwise."""
     k = parse_utc(at).astimezone(PKT)
     return 900 if k.weekday() <= 5 and 10 <= k.hour < 22 else 3600
 
 
 def _last_session(day: date, calendar: MarketCalendar) -> date | None:
-    """The latest session day on or before `day`, within two weeks."""
     return next((d for d in (day - timedelta(days=n) for n in range(15)) if calendar.is_session(d)), None)
 
 
 def freshness(quote: PriceQuote, *, at: datetime, calendar: MarketCalendar, rules: Rules
               ) -> Literal["fresh", "stale", "market_closed"]:
-    """World spot: fresh ≤ 5 min while its market is open; TT-bar: ≤ 35 min in counter hours; when the market is
-    shut, a reading from around its last close is 'market_closed', an older one 'stale'. The association rate is fresh
-    on its own Karachi date and 'market_closed' on a day off after the last session's rate. Others (dollar, card):
-    within two of your price tools' polling intervals."""
+    """World spot ≤ 5 min while open, TT-bar ≤ 35 min in counter hours, else 'market_closed' near the last close;
+    the association rate on its own Karachi date; others within two polling intervals."""
     at, observed = parse_utc(at), parse_utc(quote.observed_at)
     age = age_seconds(quote.observed_at, at)
     if quote.name == WORLD_SERIES[0]:
@@ -172,21 +152,16 @@ def freshness(quote: PriceQuote, *, at: datetime, calendar: MarketCalendar, rule
     return "market_closed" if close is not None and observed >= close - timedelta(seconds=limit) else "stale"
 
 
-# ------------------------------------------------------------------ the association rate and our clock
-
 def association_formula_ok(rate_tola: Decimal, quoted_usd_oz: Decimal, rules: Rules) -> bool:
-    """rate == 100 × quoted $/oz + Rs 22,536 exactly (held on 52 of 52 sessions)."""
     return dec(rate_tola) == 100 * dec(quoted_usd_oz) + rules.association_offset_pkr
 
 
 def association_chain_ok(yesterday: Decimal, stated_change: Decimal, today: Decimal) -> bool:
-    """yesterday + stated change == today. A break only flags (chain_break)."""
     return dec(yesterday) + dec(stated_change) == dec(today)
 
 
 def clock_offset_seconds(http_date_header: str, local_received_at: datetime) -> float:
-    """Our clock minus internet time, from an HTTPS Date header (whole seconds, so ±1 s is normal; alert at 2 s).
-    Raises ValueError for a header that is not an HTTP date."""
+    """Our clock minus internet time from an HTTPS Date header; ValueError when it is not an HTTP date."""
     try:
         server = parsedate_to_datetime(http_date_header)
     except (TypeError, ValueError, IndexError) as e:

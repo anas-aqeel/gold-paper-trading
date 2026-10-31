@@ -1,5 +1,3 @@
-"""Data checks (PHASE1 Data checks): every check with good and bad inputs. Pure functions, no store."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -35,8 +33,6 @@ def fx(make_obs):
     return make_obs(FX, "sell", "280", T0)
 
 
-# ------------------------------------------------------------------ parity and the wide bound
-
 def test_tt_bar_near_parity_passes(make_obs, world, fx):
     assert checks.parity_pkr_per_tola(Decimal("4061.16"), Decimal("280"), RULES) == PARITY == Decimal("426421.800")
     v = check(make_obs(TT, "sell", "422156.0000", T0), world=world, fx=fx)
@@ -60,8 +56,6 @@ def test_per_10g_read_as_per_tola_is_suspect_and_rereading_never_clears_it(make_
     assert check(make_obs(TT, "sell", "361913", T0), world=world).status == "unverified"    # parity needs both
     assert check(make_obs(TT, "sell", "0", T0)).status == "suspect"
 
-
-# ------------------------------------------------------------------ the change check and its clearing rule
 
 @pytest.mark.parametrize("new,held_minutes,status", [
     ("435000", None, "suspect"),        # +3.04% while parity did not move
@@ -88,8 +82,6 @@ def test_changes_that_follow_parity_or_no_change_pass(make_obs, fx, prev_world, 
               previous=make_obs(TT, "sell", previous, at))
     assert v.status == "unverified"
 
-
-# ------------------------------------------------------------------ times and the clock
 
 @pytest.mark.parametrize("source_ts,tolerance,status", [("2026-10-27T12:02:00Z", 60, "suspect"),
                                                         ("2026-10-27T12:00:30Z", 60, "unverified"),
@@ -119,8 +111,6 @@ def test_clock_offset_from_http_date():
     with pytest.raises(ValueError):
         checks.clock_offset_seconds("yesterday", received)
 
-
-# ------------------------------------------------------------------ verification (two sources) and the association rate
 
 @pytest.mark.parametrize("other,source,status", [("4062.10", "src_gold_api", "verified"),
                                                  ("4081.00", "src_gold_api", "verified"),
@@ -154,8 +144,6 @@ def test_association_formula_and_chain():
     assert checks.association_chain_ok(Decimal("423436"), Decimal("-1300"), Decimal("422136"))
     assert not checks.association_chain_ok(Decimal("483036"), Decimal("-1800"), Decimal("466136"))
 
-
-# ------------------------------------------------------------------ freshness
 
 def quote(name, observed_at, side="sell"):
     return PriceQuote(observation_id="obs_01M5Z80K90E4M2JBPP4EF0ZKYE", name=name, side=side, value="1", unit="x",

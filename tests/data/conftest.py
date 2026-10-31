@@ -1,5 +1,3 @@
-"""Fixtures for tests/data: a scratch store, its writer and reader, a robots guard and a collect context."""
-
 from __future__ import annotations
 
 import copy

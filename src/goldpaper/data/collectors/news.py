@@ -1,15 +1,7 @@
-"""News collectors: RSS (Business Recorder, APP, Fed), APP's WordPress REST API and GDELT (PHASE1 News collector).
-
-- feeds.json feeds only; each fetch asks "changed since last time?" (ETag / Last-Modified); "not changed" adds only a
-  fetch-log row;
-- APP and GDELT are asked for items since the last good fetch minus 30 min (the overlap catches late items); after
-  downtime they are asked back to it (marked late); Business Recorder's today-only feed logs the gap instead;
-- a window GDELT answers with its maximum is halved until it fits, and what is left unread (also WordPress pages past
-  the request budget) is kept in a ('cursor', feed) row for the next fetch;
-- Business Recorder's pubDate is its last-edit time: stored as modified_at, never published_at;
-- GDELT links are never fetched; article text goes to a file kept 90 days (Q6);
-- XML with a DOCTYPE or ENTITY declaration is refused (no entity expansion).
-"""
+"""News collectors: RSS (conditional GET), APP's WordPress REST API and GDELT. APP and GDELT are asked since the last
+good fetch minus 30 min (after downtime: marked late); Business Recorder's today-only feed logs a gap instead. A full
+GDELT window is halved until it fits; what is left unread is kept in a ('cursor', feed) row. XML with a DOCTYPE or
+ENTITY is refused. Business Recorder's pubDate is its last edit: stored as modified_at."""
 
 from __future__ import annotations
 
@@ -45,7 +37,6 @@ _DTD = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.I)
 
 @dataclass(frozen=True, slots=True)
 class RawItem:
-    """One parsed feed item before dedupe; times are stored UTC strings or None (never guessed)."""
     fixed_id: str
     title: str
     url: str | None
@@ -57,13 +48,11 @@ class RawItem:
 
 
 def _failed(feed: Mapping[str, Any], message: str) -> list[Problem]:
-    """The whole body was unusable (field 'body')."""
     return [problem("SOURCE_FAILED", message, field="body", source=feed["source_id"])]
 
 
 def _add(items: list[RawItem], problems: list[Problem], feed: Mapping[str, Any], ids: Mapping[str, Any], *,
          title: str, times: tuple[Problem | None, ...] = (), **raw: Any) -> None:
-    """Append one item, or a problem (field 'item') when it has no usable id or title."""
     try:
         fid = fixed_id(feed["item_id"], ids)
         if not title:
@@ -75,7 +64,6 @@ def _add(items: list[RawItem], problems: list[Problem], feed: Mapping[str, Any],
 
 
 def parse_rss(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list[Problem]]:
-    """RSS 2.0 → items; text from content:encoded, else description."""
     if _DTD.search(body):
         return [], _failed(feed, "The feed declares a DOCTYPE or ENTITY; refused (never expanded).")
     try:
@@ -98,7 +86,7 @@ def parse_rss(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list
 
 
 def _wp_time(post: Mapping[str, Any], key: str, feed: Mapping[str, Any]) -> tuple[str | None, Problem | None]:
-    """WordPress *_gmt fields are UTC by definition (their text has no zone); the local one counts only with a zone."""
+    """*_gmt fields are UTC by definition; the local one counts only with a zone."""
     gmt = str(post.get(f"{key}_gmt") or "").strip()
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", gmt):
         return parse_source_time(gmt + "Z", source=feed["source_id"], field=f"{key}_gmt")
@@ -106,7 +94,6 @@ def _wp_time(post: Mapping[str, Any], key: str, feed: Mapping[str, Any]) -> tupl
 
 
 def parse_wp_rest(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list[Problem]]:
-    """WordPress /wp-json/wp/v2/posts JSON → items."""
     try:
         posts = json.loads(body)
     except (ValueError, UnicodeDecodeError) as e:
@@ -127,7 +114,6 @@ def parse_wp_rest(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], 
 
 
 def parse_gdelt(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list[Problem]]:
-    """GDELT DOC 2.0 artlist JSON → items: title, cleaned link, seendate as published_at, no text."""
     try:
         doc = json.loads(body)
     except (ValueError, UnicodeDecodeError) as e:
@@ -149,8 +135,6 @@ def parse_gdelt(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], li
 
 def to_news_item(raw: RawItem, feed: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
                  registries: Registries, late: bool = False, mode: RunMode = "live") -> NewsItem:
-    """A NewsItem with fingerprint, categories and keywords_version; the writer sets version, first_stored_at and
-    is_old. The text is referenced by its content-addressed file (text_ref, text_sha256 of the normalised text)."""
     text, title = normalise_text(raw.text), normalise_text(raw.title)
     sha = bytes_hash(text.encode("utf-8")) if text else None
     return NewsItem(
@@ -163,8 +147,6 @@ def to_news_item(raw: RawItem, feed: Mapping[str, Any], *, fetch_id: RecordId, f
 
 
 def feed_url(feed: Mapping[str, Any], *, since: datetime | None, now: datetime, page: int | None = None) -> str:
-    """One fetch's URL: the feeds.json URL and params (overlap_minutes is ours, never sent), plus the window for
-    wp_rest (modified_after, page from 2 on) and gdelt_doc (startdatetime, enddatetime)."""
     params = {k: v for k, v in (feed.get("params") or {}).items() if k != "overlap_minutes"}
     if since is not None and feed["kind"] == "wp_rest":
         params["modified_after"] = to_utc_str(since)
@@ -177,26 +159,23 @@ def feed_url(feed: Mapping[str, Any], *, since: datetime | None, now: datetime, 
 
 @dataclass
 class _Read:
-    """One request of a collect and its parse."""
     f: Fetch
     raws: list[RawItem] = field(default_factory=list)
     problems: list[Problem] = field(default_factory=list)
     fatal: Problem | None = None
     truncated: str | None = None
-    superseded: bool = False        # a full GDELT answer replaced by its two halves
+    superseded: bool = False        # a full GDELT answer replaced by its halves
 
     @property
     def usable(self) -> bool:
         return self.f.resp.body is not None and self.fatal is None
 
     @property
-    def count(self) -> int:         # entries in the answer, kept or skipped
+    def count(self) -> int:
         return len(self.raws) + sum(p.field == "item" for p in self.problems)
 
 
 class FeedCollector:
-    """One collector for one feeds.json feed of kind rss, wp_rest or gdelt_doc."""
-
     def __init__(self, feed_id: str):
         self.feed_id = feed_id
         self.name = KINDS.get((default_registries().feed(feed_id) or {}).get("kind", ""), "feed")
@@ -253,7 +232,6 @@ class FeedCollector:
 
     def _gdelt(self, ctx: CollectContext, feed: Mapping[str, Any], since: datetime, now: datetime,
                interval: float) -> tuple[list[_Read], list[datetime]]:
-        """A window answered with GDELT's maximum is halved (oldest half first) until each part fits."""
         limit, reads, uncovered = int(feed["params"].get("maxrecords") or 250), [], []
         queue = [(since, now)]
         while queue:
@@ -283,7 +261,6 @@ class FeedCollector:
 
     def _wp(self, ctx: CollectContext, feed: Mapping[str, Any], since: datetime, now: datetime,
             interval: float) -> tuple[list[_Read], list[datetime]]:
-        """Every page WordPress reports (X-WP-TotalPages), within the request budget."""
         reads = [self._read(ctx, feed, feed_url(feed, since=since, now=now), interval)]
         pages = (http.header(reads[0].f.resp.headers, "X-WP-TotalPages") or "").strip()
         for page in range(2, int(pages) + 1 if reads[0].usable and pages.isdigit() else 2):
@@ -298,7 +275,6 @@ class FeedCollector:
 
     def _result(self, ctx: CollectContext, feed: Mapping[str, Any], reads: list[_Read], late: bool,
                 gap_problem: Problem | None, conditional: http.Conditional | None) -> CollectResult:
-        """The items of every read that was not superseded (texts staged), one FetchLog per read."""
         news: list[NewsItem] = []
         logs: list[FetchLog] = []
         head: list[Problem] = []

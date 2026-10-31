@@ -1,6 +1,3 @@
-"""The single writer (PHASE1 flow 3–4, Store, Data checks, Write tools and record chain): checks before every save,
-news dedupe, the one record chain, run events, state, alerts, and the Unix-socket server with its per-user roles."""
-
 from __future__ import annotations
 
 import json
@@ -33,8 +30,6 @@ def pending(record_type: str, rid: str, body: dict | None = None, **kw) -> Pendi
 def a_run(**kw) -> Run:
     return Run(**{"run_id": RUN, "root_run_id": RUN, "mode": "live", "kind": "daily", "scheduled_for": T12, **kw})
 
-
-# ------------------------------------------------------------------ observations: checks before every save
 
 def test_observation_stored_with_status_and_parity(writer, reader, market, make_obs):
     market(T12)
@@ -113,8 +108,6 @@ def test_live_store_refuses_other_modes(live_writer, make_obs):
         live_writer.append_run(a_run(mode="replay", kind="replay"))
 
 
-# ------------------------------------------------------------------ news: dedupe and versions
-
 def news(settings, *, fixed="40446128", title="Gold price per tola falls Rs1,300 in Pakistan", text="The price fell.",
          at="2026-10-27T13:00:00Z", source="src_brecorder", feed="feed_brecorder_latest", published=None,
          **kw) -> NewsItem:
@@ -180,8 +173,6 @@ def test_fetch_logs_are_checked(writer):
         .action == "rejected"
 
 
-# ------------------------------------------------------------------ the record chain
-
 def test_records_chain_and_fill_their_fields(writer, reader):
     s1, s2 = writer.append_records([
         pending("outcome", "out_01M5Z80K90E4M2JBPP4EF0ZKYE", {"x": 1, "stored_at": None, "prev_hash": None,
@@ -229,8 +220,6 @@ def test_record_refusals(writer, reader, rec, match):
     assert reader.chain_head().seq == 1
 
 
-# ------------------------------------------------------------------ runs, run events, state, alerts, article texts
-
 def test_runs_events_and_state(writer, reader):
     e1 = writer.append_run_event(RunEvent(run_id=RUN, seq=1, ts=T12, actor="runner", type="trigger"))
     e2 = writer.append_run_event(RunEvent(run_id=RUN, seq=2, ts=T12, actor="runner", type="context", refs=("a",)))
@@ -263,8 +252,6 @@ def test_prune_article_texts(settings, frozen_clock):
     assert not (settings.articles_dir / old_ref).exists() and (settings.articles_dir / new_ref).exists()
     assert stage_article_text(settings.articles_dir, "new article")[0] == new_ref       # write-once, same name
 
-
-# ------------------------------------------------------------------ the writer service on its Unix socket
 
 @pytest.fixture
 def serve(writer, tmp_path):

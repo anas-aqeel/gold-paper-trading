@@ -1,6 +1,3 @@
-"""News collectors (PHASE1 News collector): parsing, "changed since last time?", cursors with their 30-minute overlap,
-updates, GDELT's spacing and halving, WordPress pages, downtime, back-off after 429, robots and failures."""
-
 from __future__ import annotations
 
 import dataclasses
@@ -31,8 +28,6 @@ def query(url):
 def collect(feed_id, ctx, writer):
     return run_collector(news.FeedCollector(feed_id), ctx, writer)
 
-
-# ------------------------------------------------------------------ parsers
 
 def test_parse_rss(fixtures_dir, registries):
     items, problems = news.parse_rss((fixtures_dir / "news/brecorder-latest-news.xml").read_bytes(),
@@ -92,8 +87,6 @@ def test_to_news_item_and_feed_url(fixtures_dir, registries):
     assert q["query"] == ['"Federal Reserve" interest rates'] and "overlap_minutes" not in q
     assert (q["startdatetime"], q["enddatetime"]) == (["20261027123000"], ["20261027130000"])
 
-
-# ------------------------------------------------------------------ the collector
 
 def test_first_fetch_then_not_changed(ctx, writer, reader, fake_transport, frozen_clock, settings):
     log = collect("feed_brecorder_latest", ctx, writer).fetch_logs[0]
@@ -177,8 +170,6 @@ def test_robots_disallow_means_no_feed_request(ctx, writer, reader, fake_transpo
         ["gdelt", "wp_rest", "rss"]
 
 
-# ------------------------------------------------------------------ back-off after "slow down" (HTTP 429)
-
 @pytest.mark.parametrize("headers,wait", [({"Retry-After": "120"}, 120), ({}, None),
                                           ({"retry-after": "Tue, 27 Oct 2026 13:05:00 GMT"}, 300),
                                           ({"Retry-After": "999999999"}, 24 * 3600)])
@@ -209,8 +200,6 @@ def test_a_429_backs_the_feed_off(ctx, writer, reader, fake_transport, frozen_cl
     assert (first["until"], reader.state("backoff", "feed_app_wp_tola")["until"]) == \
         ("2026-10-27T15:30:00Z", "2026-10-27T16:30:00Z")                 # 2 × 15 min, then 4 × 15 min
 
-
-# ------------------------------------------------------------------ GDELT's maximum and WordPress pages
 
 class WindowedGdelt:
     """GDELT stand-in: one article every `every` seconds in [start, end], newest first, at most maxrecords."""

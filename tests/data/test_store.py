@@ -1,13 +1,10 @@
-"""The store (PHASE1 Store): schema and migrations, WAL and read-only connections, append-only triggers on every table
-and every connection, the chain checked on insert, and the read repository."""
-
 from __future__ import annotations
 
 import sqlite3
 
 import pytest
 
-from goldpaper.data import db, store_schema
+from goldpaper.data import db
 from goldpaper.data.dedupe import fingerprint
 from goldpaper.data.writer import stage_article_text
 from goldpaper.types import FetchLog, NewsItem, PendingRecord, Run, RunEvent, RunRef
@@ -19,15 +16,15 @@ TT = "gold.pk.rwp.tt_bar.tola_24k"
 
 def test_schema_versions(tmp_path, conn, settings):
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    assert store_schema.migrate(conn) == store_schema.user_version(conn) == store_schema.SCHEMA_VERSION   # idempotent
+    assert db.migrate(conn) == db.SCHEMA_VERSION   # idempotent
     newer = sqlite3.connect(tmp_path / "n.sqlite3", isolation_level=None)
-    newer.execute(f"PRAGMA user_version = {store_schema.SCHEMA_VERSION + 1}")
-    with pytest.raises(RuntimeError, match="newer"):
-        store_schema.migrate(newer)
+    newer.execute(f"PRAGMA user_version = {db.SCHEMA_VERSION + 1}")
+    with pytest.raises(RuntimeError, match="not this code"):
+        db.migrate(newer)
     stranger = sqlite3.connect(tmp_path / "o.sqlite3", isolation_level=None)
     stranger.execute("CREATE TABLE stranger (x)")
     with pytest.raises(RuntimeError, match="no schema version"):
-        store_schema.migrate(stranger)
+        db.migrate(stranger)
     ro = db.connect_ro(settings.db_path)
     with pytest.raises(sqlite3.OperationalError):
         ro.execute("INSERT INTO state (kind, key, data, stored_at) VALUES ('a', 'b', '{}', 'c')")
@@ -54,7 +51,7 @@ def filled(writer, make_obs, settings):
     return settings.db_path
 
 
-@pytest.mark.parametrize("table", store_schema.TABLES)
+@pytest.mark.parametrize("table", db.TABLES)
 def test_update_delete_and_replace_abort_on_every_table_and_connection(filled, conn, table):
     plain = sqlite3.connect(filled, isolation_level=None)       # as the sqlite3 shell or a restore tool opens it
     assert plain.execute("PRAGMA recursive_triggers").fetchone()[0] == 0

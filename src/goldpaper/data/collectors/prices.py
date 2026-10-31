@@ -1,36 +1,31 @@
-"""Price collectors over YOUR tools in src/tools, wrapped, never rewritten (PHASE1 Price collectors).
-
-- live_gold_rate (contract v3): world spot, TT-bar and Rawa buy/sell, the open-market dollar (Q4); pakgold's own
-  confirmation time not from today flags not_confirmed_today;
-- the sarafa.pk card (association_rate.py, contract v2), stored under its own name, never as the association rate; its
-  "5:37 pm" time has no zone, so source_ts is null with NO_TIMEZONE;
-- robots.txt is checked for every page the tool reads, for our user agent and the tool's, before it runs; while it
-  runs, urllib follows redirects only within the same host, and nothing is stored from a page that tried to leave it;
-- failures are logged, never guessed; the tools' own warning and error codes pass through verbatim.
-"""
+"""Price collectors: your tools in src/tools (wrapped, never rewritten) and gold-api.com (the second world source and
+our clock check). robots.txt is checked for every page a tool reads, for our user agent and the tool's; while it runs,
+redirects stay on the same host and nothing is stored from a page that tried to leave it. Failures are logged, never
+guessed; the tools' own codes pass through verbatim."""
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import urllib.request
 from dataclasses import replace
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
-from goldpaper.contracts import content_hash, dec, problem
-from goldpaper.data.checks import FX_SERIES, RAWA, SARAFA, TT_BAR, WORLD_SERIES
-from goldpaper.data.collectors.base import CollectContext, backoff_state, refused
-from goldpaper.data.http import BLOCK_STATUSES, SameHostRedirects
+from goldpaper.contracts import content_hash, dec, dec_str, problem
+from goldpaper.data import http
+from goldpaper.data.checks import FX_SERIES, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
+from goldpaper.data.collectors.base import CollectContext, backoff_state, fetch, refused
+from goldpaper.data.writer import alert_state
 from goldpaper.ids import new_id
 from goldpaper.timeutil import karachi_date, parse_source_time, parse_utc, to_utc_str
 from goldpaper.types import CollectResult, FetchLog, Observation, Problem, RecordId, RunMode, UtcStr
 
 ToolFn = Callable[[], Mapping[str, Any]]
-
-# The pages each tool reads (page key → url, source) and the user agent it sends, copied from the tools (tests/data
-# check they still match).
+# The pages each tool reads (key → url, source) and the user agent it sends, as in the tools (tested).
 LIVE_GOLD_RATE_FILE, LIVE_GOLD_RATE_FN = "live_gold_rate.py", "live_gold_rate"
 LIVE_GOLD_RATE_PAGES = {
     "international_usd": ("https://www.livepriceofgold.com/usa-gold-price.html", "src_livepriceofgold"),
@@ -42,11 +37,13 @@ SARAFA_CARD_FILE, SARAFA_CARD_FN = "association_rate.py", "readlatestgoldprice"
 SARAFA_CARD_PAGES = {"sarafa": ("https://sarafa.pk/en/", "src_sarafa_pk")}
 SARAFA_CARD_UA = "GoldPriceReader/1.0"
 ASSET_LOCAL = "gold.pk.24k"
+GOLD_API_FEED = "feed_gold_api_xau"
+CLOCK_ALERT_KEY = "clock_offset"
 _TOOL_ERROR_OUTCOME = {"HTTP_ERROR": "http_error", "TIMEOUT": "network_error", "NETWORK_ERROR": "network_error"}
 
 
 def load_user_tool(tools_dir: Path, filename: str, function: str) -> ToolFn:
-    """Import one of your tools by path, under a private module name, without writing bytecode next to it."""
+    """Import one of your tools by path under a private name, without writing bytecode next to it."""
     path = Path(tools_dir) / filename
     spec = importlib.util.spec_from_file_location(f"_goldpaper_user_tool_{path.stem}", path)
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
@@ -55,24 +52,22 @@ def load_user_tool(tools_dir: Path, filename: str, function: str) -> ToolFn:
         spec.loader.exec_module(module)  # type: ignore[union-attr]
     finally:
         sys.dont_write_bytecode = saved
-    fn = getattr(module, function, None)
-    if not callable(fn):
+    if not callable(fn := getattr(module, function, None)):
         raise ImportError(f"{path} has no function {function}")
     return fn
 
 
 def _passthrough(items: Any, tool: str, level: str | None = None) -> list[Problem]:
-    """Your tool's own warning/error codes, verbatim, with source = the tool's name."""
     out = []
     for w in (w for w in items or () if isinstance(w, Mapping) and w.get("code")):
         msg = w.get("message") or f"{tool} reported {w['code']}" + (f" for {w['source']}" if w.get("source") else "")
         p = problem(str(w["code"]), msg, field=w.get("field"), source=tool)
-        out.append(Problem(code=p.code, message=p.message, field=p.field, source=tool, level=level or p.level))
+        out.append(replace(p, level=level or p.level))
     return out
 
 
 def _value(v: Any) -> str | None:
-    """A tool value as a decimal string (its own text), None when null, a float or not a number."""
+    """A tool value as its own decimal text; None when null, a float or not a number."""
     if isinstance(v, bool) or not isinstance(v, (int, str)):
         return None
     try:
@@ -95,12 +90,10 @@ def _obs(name: str, side: str, value: str, unit: str, source_id: str, *, tool: s
 
 
 def _contract(raw: Mapping[str, Any], tool: str, major: str, ok: bool, what: str) -> list[Problem]:
-    """Why a tool result gives no rows: its status, or a contract version that is not `major`.x."""
     if not ok:
         return [problem("SOURCE_FAILED", f"Your {what} returned status {raw.get('status')!r}; no prices were stored.",
                         source=tool)]
-    version = str(raw.get("schema_version") or "")
-    if not version.startswith(major + "."):
+    if not (version := str(raw.get("schema_version") or "")).startswith(major + "."):
         return [problem("UNKNOWN_VALUE", f"Your {what} returned contract {version!r}, not {major}.x; nothing was "
                         "read.", field="schema_version", source=tool)]
     return []
@@ -109,8 +102,7 @@ def _contract(raw: Mapping[str, Any], tool: str, major: str, ok: bool, what: str
 def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
                                      mode: RunMode = "live", page_fetch_ids: Mapping[str, RecordId] | None = None
                                      ) -> tuple[list[Observation], list[Problem]]:
-    """A live_gold_rate v3 result → TT-bar and Rawa buy/sell, world spot, open-market dollar buy/sell. A null value
-    gives no row and a problem. page_fetch_ids: each page's FetchLog id, so each row points at its page's fetch."""
+    """A v3 result → TT-bar and Rawa buy/sell, world spot, open-market dollar; each row points at its page's fetch."""
     tool = "live_gold_rate"
     problems = _passthrough(raw.get("warnings"), tool) + _passthrough(raw.get("errors"), tool, "error")
     if bad := _contract(raw, tool, "3", raw.get("status") in ("success", "partial"), "live gold rate tool"):
@@ -157,7 +149,6 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
     else:
         problems.append(problem("SOURCE_FAILED", "Your live gold rate tool has no local (pakgold) prices this time.",
                                 field="local", source=tool))
-
     intl = raw.get("international") or {}
     if intl.get("status") != "available":
         problems.append(problem("SOURCE_FAILED", "Your live gold rate tool has no world spot this time.",
@@ -166,9 +157,8 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
         problems.append(problem("UNIT_SUSPECT", "international spot is not USD per troy ounce; not stored.",
                                 field="international", source=tool))
     else:
-        page = intl.get("source") or "international_usd"
+        page, cross = intl.get("source") or "international_usd", raw.get("international_cross_check") or {}
         ts = src_time(intl, "international.source_updated_at")
-        cross = raw.get("international_cross_check") or {}
         add(WORLD_SERIES[0], "spot", intl.get("spot"), "international.spot", "USD/oz",
             "src_pakgold" if page == "local_pkr" else "src_livepriceofgold", page, source_ts=ts,
             flags=[] if ts else ["no_timezone"],
@@ -179,7 +169,7 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
 
 def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
                                   mode: RunMode = "live") -> tuple[list[Observation], list[Problem]]:
-    """An association_rate (sarafa.pk) v2 result → one gold.pk.khi.sarafa_card.tola_24k level row."""
+    """A v2 result → one sarafa_card level row (never the association rate); its zoneless time → NO_TIMEZONE."""
     tool = "association_rate"
     ok = raw.get("status") == "success"
     if bad := _contract(raw, tool, "2", ok, "sarafa.pk tool"):
@@ -192,16 +182,15 @@ def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId,
                             source=tool)]
     ts, p = parse_source_time(raw.get("source_updated_at"), source=tool, field="source_updated_at")
     extra = {"tool_schema_version": raw.get("schema_version"), "tool_retrieved_at": raw.get("retrieved_at"),
-             "source_updated_at_text": raw.get("source_updated_at"), **{k: raw.get(k) for k in (
-                 "source_data_timestamp", "city", "pathoor_price_per_tola")}}
+             "source_updated_at_text": raw.get("source_updated_at"),
+             **{k: raw.get(k) for k in ("source_data_timestamp", "city", "pathoor_price_per_tola")}}
     return [_obs(SARAFA, "level", v, "PKR/tola", "src_sarafa_pk", tool=tool, source_ts=ts, fetched_at=fetched_at,
                  fetch_id=fetch_id, raw=raw, mode=mode, flags=["no_timezone"] if p and p.code == "NO_TIMEZONE" else [],
                  extra=extra, asset=ASSET_LOCAL)], [p] if p else []
 
 
 class _ToolCollector:
-    """One run of one of your tools: registry, back-off and robots checks for every page, then one call, one FetchLog
-    per page the tool read (from its own per-page report)."""
+    """One guarded run of one of your tools; one FetchLog per page it read, from its own per-page report."""
     name = feed_id = user_agent = tool_file = tool_fn = ""
     pages: Mapping[str, tuple[str, str]] = {}
 
@@ -209,17 +198,10 @@ class _ToolCollector:
         self._tool = tool
         self.pending_states: list[tuple[str, str, dict]] = []
 
-    def _map(self, raw: Mapping[str, Any], fetch_ids: Mapping[str, RecordId], fetched_at: UtcStr,
-             mode: RunMode) -> tuple[list[Observation], list[Problem]]:
-        raise NotImplementedError
-
-    def _page_reports(self, raw: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]]:
-        raise NotImplementedError
-
     def _run_tool(self, ctx: CollectContext) -> tuple[Any, str | None, list[tuple[str, str]]]:
-        """(result, failure text, refused redirects) of one guarded call of the tool."""
+        """(result, failure text, refused redirects)."""
         self._tool = self._tool or load_user_tool(ctx.settings.tools_dir, self.tool_file, self.tool_fn)
-        guard, previous = SameHostRedirects(), getattr(urllib.request, "_opener", None)
+        guard, previous = http.SameHostRedirects(), getattr(urllib.request, "_opener", None)
         urllib.request.install_opener(urllib.request.build_opener(guard))
         try:
             return self._tool(), None, guard.refused
@@ -248,9 +230,9 @@ class _ToolCollector:
         left = self._left_host(redirects)
         logs = {k: self._page_log(ctx, lg, self._page_reports(raw).get(k) or {}, left.get(k)) for k, lg in logs.items()}
         problems += [lg.problem for k, lg in logs.items() if k in left]
-        rows = [o for o in rows if o.fetch_id not in {fetch_ids.get(k) for k in left}]   # nothing from such a page
-        if row := backoff_state(feed, ctx.store, finished, 429 if any(lg.outcome == "rate_limited"
-                                                                      for lg in logs.values()) else 200, None):
+        rows = [o for o in rows if o.fetch_id not in {fetch_ids.get(k) for k in left}]
+        limited = any(lg.outcome == "rate_limited" for lg in logs.values())
+        if row := backoff_state(feed, ctx.store, finished, 429 if limited else 200, None):
             self.pending_states.append(row)
         return CollectResult(observations=tuple(rows), fetch_logs=tuple(logs.values()), problems=tuple(problems))
 
@@ -265,10 +247,9 @@ class _ToolCollector:
 
     @staticmethod
     def _page_log(ctx: CollectContext, log: FetchLog, rep: Mapping[str, Any], left_to: str | None) -> FetchLog:
-        """One page's FetchLog from the tool's own report; a 401/403 pauses the source."""
         code, status = (rep.get("error") or {}).get("code"), rep.get("http_status")
         log = replace(log, http_status=status if isinstance(status, int) else None)
-        if code and log.http_status in BLOCK_STATUSES:
+        if code and log.http_status in http.BLOCK_STATUSES:
             ctx.robots.report_block(log.source_id, log.url, log.http_status)
         if left_to:
             return replace(log, outcome="bad_content", problem=problem(
@@ -283,7 +264,6 @@ class _ToolCollector:
 
 
 class LiveGoldRateCollector(_ToolCollector):
-    """Collector 'live_gold_rate' (feeds.json feed_live_gold_rate). tool: injectable; default your tool's file."""
     name, feed_id, pages, user_agent = "live_gold_rate", "feed_live_gold_rate", LIVE_GOLD_RATE_PAGES, LIVE_GOLD_RATE_UA
     tool_file, tool_fn = LIVE_GOLD_RATE_FILE, LIVE_GOLD_RATE_FN
 
@@ -296,7 +276,6 @@ class LiveGoldRateCollector(_ToolCollector):
 
 
 class SarafaCardCollector(_ToolCollector):
-    """Collector 'association_rate' (feeds.json feed_sarafa_card): your sarafa.pk card tool."""
     name, feed_id, pages, user_agent = "association_rate", "feed_sarafa_card", SARAFA_CARD_PAGES, SARAFA_CARD_UA
     tool_file, tool_fn = SARAFA_CARD_FILE, SARAFA_CARD_FN
 
@@ -305,3 +284,68 @@ class SarafaCardCollector(_ToolCollector):
 
     def _page_reports(self, raw):
         return {} if raw.get("status") == "success" else {"sarafa": {"error": raw.get("error")}}
+
+
+def observation_from_gold_api(payload: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
+                              mode: RunMode = "live") -> Observation | Problem:
+    """gold-api.com JSON (parsed with parse_float=Decimal) → one world spot row; not XAU/USD or no price → Problem."""
+    def failed(msg: str) -> Problem:
+        return problem("SOURCE_FAILED", f"gold-api.com {msg}", field="price", source="src_gold_api")
+
+    if payload.get("symbol") not in (None, "XAU") or payload.get("currency") not in (None, "USD"):
+        return failed(f"answered for {payload.get('symbol')}/{payload.get('currency')}, not XAU/USD.")
+    price = payload.get("price")
+    try:
+        value = Decimal(repr(price) if isinstance(price, float) else str(price))
+    except InvalidOperation:
+        return failed(f"gave a price that is not a number: {str(price)[:40]!r}.")
+    if not value.is_finite() or value <= 0:
+        return failed(f"gave no positive price ({price}).")
+    ts, prob = parse_source_time(payload.get("updatedAt"), source="src_gold_api", field="updatedAt")
+    return Observation(
+        observation_id=new_id("obs", parse_utc(fetched_at)), asset=None, name=WORLD_SERIES[0], side="spot",
+        value=dec_str(value, 4), unit="USD/oz", source_id="src_gold_api", source_tool="gold_api", source_ts=ts,
+        observed_at=ts or fetched_at, fetched_at=fetched_at, available_at=fetched_at, fetch_id=fetch_id, mode=mode,
+        flags=("no_timezone",) if prob is not None and prob.code == "NO_TIMEZONE" else (),
+        extra={"updatedAtReadable": payload.get("updatedAtReadable"), "price_text": str(price)})
+
+
+class GoldApiCollector:
+    """World spot every 60 s; its HTTPS Date header measures our clock (2 s off → alert, no new call)."""
+    name = "gold_api"
+
+    def __init__(self) -> None:
+        self.pending_states: list[tuple[str, str, dict]] = []
+
+    def collect(self, ctx: CollectContext) -> CollectResult:
+        feed = ctx.registries.feed(GOLD_API_FEED)
+        if no := refused(ctx, feed, self.name, [(feed and feed["url"], "src_gold_api")]):
+            return no
+        f = fetch(self, ctx, feed, feed["url"], expect=("application/json",), prefix=b"{")
+        got: Observation | Problem | None = None
+        if f.resp.body is not None:
+            try:
+                payload = json.loads(f.resp.body, parse_float=Decimal)
+            except (ValueError, UnicodeDecodeError):
+                payload = None
+            got = observation_from_gold_api(payload, fetch_id=f.fetch_id, fetched_at=f.resp.fetched_at,
+                                            mode=ctx.settings.mode) if isinstance(payload, dict) else \
+                problem("SOURCE_FAILED", "gold-api.com did not return a JSON object.", source="src_gold_api")
+        self._measure_clock(f.resp, ctx)
+        log = f.log(outcome="bad_content", problem=got) if isinstance(got, Problem) else f.log()
+        return CollectResult(observations=(got,) if isinstance(got, Observation) else (), fetch_logs=(log,),
+                             problems=(log.problem,) if log.problem else ())
+
+    def _measure_clock(self, resp: Any, ctx: CollectContext) -> None:
+        try:
+            offset = clock_offset_seconds(http.header(resp.headers, "Date"), parse_utc(resp.fetched_at))
+        except ValueError:
+            return
+        at, limit = resp.fetched_at, ctx.settings.rules.clock_skew_alert_seconds
+        self.pending_states.append(("clock", "offset", {"offset_seconds": offset, "measured_at": at,
+                                                        "source": "https Date header of api.gold-api.com"}))
+        text = f"The VPS clock is {offset:+.0f} s off internet time (limit {limit} s). No new call is made until it " \
+               f"is fixed." if abs(offset) >= limit else \
+               f"The VPS clock is back within {limit} s of internet time ({offset:+.0f} s)."
+        if row := alert_state(ctx.store, CLOCK_ALERT_KEY, text, is_open=abs(offset) >= limit, at=at):
+            self.pending_states.append(row)

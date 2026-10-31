@@ -1,6 +1,3 @@
-"""goldpaper.data.http: conditional GET, failures recorded never retried, content checks, same-host redirects, the
-per-host spacing across processes; feeds.json addresses carry no secrets."""
-
 from __future__ import annotations
 
 import urllib.request

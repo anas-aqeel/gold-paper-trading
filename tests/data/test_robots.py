@@ -1,6 +1,3 @@
-"""robots.txt and source pausing (PHASE1 Price collectors, Guardrails): allowed; disallowed or blocked → paused and
-alerted once; cached 24 h; fail closed when unreadable; a pause is cleared only by you; RFC 9309 rules."""
-
 from __future__ import annotations
 
 import pytest
@@ -19,7 +16,7 @@ def test_allowed_feed_is_logged_and_cached_24_hours(robots, fake_transport, read
                                                      writer):
     v = robots.check(BR_FEED, "src_brecorder")
     assert v.allowed and v.reason == "allowed"
-    logs = reader.fetch_logs(feed_id=rb.ROBOTS_FEED_ID)
+    logs = reader.fetch_logs(feed_id="robots")
     assert [(lg.outcome, lg.url) for lg in logs] == [("ok", "https://www.brecorder.com/robots.txt")]
     assert reader.state("robots", "www.brecorder.com")["status"] == "ok" and not robots.is_paused("src_brecorder")
     restarted = rb.RobotsGuard(settings=settings, registries=registries, transport=fake_transport, clock=frozen_clock,

@@ -123,10 +123,10 @@ def _collect_context(settings: Settings, clock, store, writer):
 def _collectors(what: str, settings: Settings) -> list[Any] | None:
     """A price tool, or every active news feed of one source in turn, then the association-rate reader when one of
     them carries the rate (PHASE1 flow 5). None: neither a tool nor a known source; []: the source is not active."""
-    from goldpaper.data.collectors import association, gold_api, news, prices
+    from goldpaper.data.collectors import association, news, prices
     from goldpaper.data.collectors.news import NEWS_FEED_KINDS
     tools = {"live-gold-rate": prices.LiveGoldRateCollector, "sarafa": prices.SarafaCardCollector,
-             "gold-api": gold_api.GoldApiCollector, "association": association.AssociationReader}
+             "gold-api": prices.GoldApiCollector, "association": association.AssociationReader}
     if what in tools:
         return [tools[what]()]
     reg = _registries()
@@ -202,7 +202,7 @@ def cmd_writer(args: argparse.Namespace, settings: Settings) -> int:
 
 def cmd_init_db(args: argparse.Namespace, settings: Settings) -> int:
     from goldpaper.data.db import connect_rw
-    from goldpaper.data.store_schema import migrate
+    from goldpaper.data.db import migrate
 
     def body() -> int:
         path = settings.db_path

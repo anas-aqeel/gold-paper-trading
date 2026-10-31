@@ -1,13 +1,6 @@
-"""The single store writer (PHASE1 flow 3–4, Store): checks values, sets each row's status and stored time, dedupes
-news, appends records to the one chain.
-
-- ``LocalWriter``: in-process over a sqlite3 connection (the writer service's core, tests, the installer);
-- ``WriterServer``: serves a LocalWriter on settings.writer_socket (JSON lines), checking each peer's uid (SO_PEERCRED)
-  against its least-privilege role;
-- ``WriterClient``: the StoreWriter every other service uses, over that socket.
-A writer on the live store refuses rows and records whose mode is not 'live'.
-Article text (Q6) is a content-addressed file under settings.articles_dir; rows hold only text_ref and text_sha256.
-"""
+"""The single store writer: checks values, sets each row's status and stored time, dedupes news, appends records to the
+one chain. LocalWriter runs in-process; WriterServer serves it on a Unix socket per least-privilege role; WriterClient
+is what every other service uses. Article text is a content-addressed file; rows hold its text_ref and hash."""
 
 from __future__ import annotations
 
@@ -38,52 +31,33 @@ from goldpaper.timeutil import Clock, MarketCalendar, is_utc_str, parse_utc, to_
 from goldpaper.types import (OBS_FLAGS, FetchLog, FetchOutcome, NewsItem, Observation, PendingRecord, PriceQuote, Run,
                              RunEvent, RunMode, StoredRecord, UtcStr, WriteAck, from_plain, to_dict)
 
-FETCH_OUTCOMES, RUN_MODES = get_args(FetchOutcome), get_args(RunMode)
 STATE_KIND = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 CLOCK_OFFSET_MAX_AGE = timedelta(hours=1)   # an older clock measurement no longer flags new rows
-HELD_LOOKBACK_ROWS = 200                    # how far back the 'held on two readings' rule looks
-MAX_LINE_BYTES = 32 * 1024 * 1024           # one socket request at most 32 MB
+HELD_LOOKBACK_ROWS = 200
+MAX_LINE_BYTES = 32 * 1024 * 1024
 RECORD_ID_FIELDS = {"prediction": "prediction_id", "report": "report_id", "snapshot": "snapshot_id",
                     "receipt": "receipt_id", "outcome": "outcome_id", "lesson_proposal": "proposal_id"}
-"""The body field that must equal a record's id (goldpaper.records.chain reads it too)."""
 _STORED_FIELDS = frozenset(f.name for f in dataclasses.fields(StoredRecord)) - {"body"}
+UTC_ONLY = "must be UTC 'YYYY-MM-DDTHH:MM:SSZ'"
 
 
 class WriteRefused(ContractError):
-    """The writer refused a whole request: a non-live record for the live store, a malformed run, event or state."""
+    """A whole request refused: a non-live record for the live store, a malformed run, event or state."""
 
 
 class StoreWriter(Protocol):
     def append_fetch_logs(self, logs: Sequence[FetchLog]) -> list[WriteAck]: ...
-
-    def append_observations(self, rows: Sequence[Observation]) -> list[WriteAck]:
-        """Checks each row (goldpaper.data.checks) and keeps it with its status; only a malformed row is rejected."""
-        ...
-
-    def append_news(self, items: Sequence[NewsItem]) -> list[WriteAck]:
-        """Known fixed_id and fingerprint → skipped; known fixed_id, new fingerprint → version n+1; else 1."""
-        ...
-
-    def append_records(self, records: Sequence[PendingRecord]) -> list[StoredRecord]:
-        """Appends to the one chain in one transaction, filling stored_at, prev_hash, hash and links; all or nothing."""
-        ...
-
+    def append_observations(self, rows: Sequence[Observation]) -> list[WriteAck]: ...
+    def append_news(self, items: Sequence[NewsItem]) -> list[WriteAck]: ...
+    def append_records(self, records: Sequence[PendingRecord]) -> list[StoredRecord]: ...
     def append_run(self, run: Run) -> Run: ...
-
-    def append_run_event(self, event: RunEvent) -> RunEvent:
-        """seq must be the run's last + 1; the writer sets prev_hash and hash."""
-        ...
-
-    def append_state(self, kind: str, key: str, data: Mapping[str, Any]) -> UtcStr:
-        """Operational state, the latest row wins: ('source', id) pauses, ('robots', host), ('clock', 'offset'),
-        ('alert', key), ('chain', 'verify'), ('budget', ...), ('token', 'claude'), ('backoff' | 'cursor', feed)."""
-        ...
+    def append_run_event(self, event: RunEvent) -> RunEvent: ...
+    def append_state(self, kind: str, key: str, data: Mapping[str, Any]) -> UtcStr: ...
 
 
 def alert_state(store: Any, key: str, text: str, *, is_open: bool, at: UtcStr,
                 **extra: Any) -> tuple[str, str, dict] | None:
-    """The ('alert', key, data) state row that opens (is_open) or clears an alert, or None when it is already so.
-    Ops relays alert rows to you (health.relay)."""
+    """The ('alert', key, data) row that opens or clears an alert, or None when it already is so (health.relay)."""
     current = store.state("alert", key) or {}
     if bool(current.get("open")) == is_open:
         return None
@@ -93,21 +67,17 @@ def alert_state(store: Any, key: str, text: str, *, is_open: bool, at: UtcStr,
 
 def clock_offset(st: Mapping[str, Any] | None, now: datetime,
                  max_age: timedelta = CLOCK_OFFSET_MAX_AGE) -> float | None:
-    """The offset of a ('clock', 'offset') row measured at most max_age before now; else None."""
     ok = st and st.get("offset_seconds") is not None and timedelta(0) <= now - parse_utc(st["measured_at"]) <= max_age
     return float(st["offset_seconds"]) if ok else None
 
 
-# ------------------------------------------------------------------ article text files (Q6)
-
 def article_text_ref(text_sha256: str) -> str:
-    """'<2 hex>/<64 hex>.txt' under settings.articles_dir."""
     hexd = text_sha256.removeprefix("sha256:")
     return f"{hexd[:2]}/{hexd}.txt"
 
 
 def stage_article_text(articles_dir: Path, text: str) -> tuple[str, str]:
-    """Write an article's text once, content-addressed (temp file + rename), and return (text_ref, text_sha256)."""
+    """Write an article's text once (temp file + rename) → (text_ref, text_sha256)."""
     data = text.encode("utf-8")
     sha = bytes_hash(data)
     path = Path(articles_dir) / article_text_ref(sha)
@@ -120,7 +90,7 @@ def stage_article_text(articles_dir: Path, text: str) -> tuple[str, str]:
 
 
 def prune_article_texts(articles_dir: Path, *, clock: Clock, days: int) -> int:
-    """Delete article texts older than `days` (Q6: 90) by modification time; rows are never touched. → how many."""
+    """Delete article texts older than `days` (Q6: 90); rows are never touched."""
     cutoff = clock.now().timestamp() - days * 86400
     old = [p for p in Path(articles_dir).glob("*/*.txt") if p.stat().st_mtime < cutoff]
     for p in old:
@@ -128,11 +98,13 @@ def prune_article_texts(articles_dir: Path, *, clock: Clock, days: int) -> int:
     return len(old)
 
 
-# ------------------------------------------------------------------ the in-process writer
+def _first(row: Any) -> str:
+    return getattr(row, dataclasses.fields(row)[0].name)
+
 
 class LocalWriter:
-    """StoreWriter over one read-write connection (db.connect_rw); every write is its own BEGIN IMMEDIATE transaction,
-    under one lock (the WriterServer serves several clients). live_store: refuse every mode but 'live'."""
+    """StoreWriter over one read-write connection; each write is one BEGIN IMMEDIATE transaction under one lock.
+    live_store: refuse every mode but 'live'."""
 
     def __init__(self, conn: sqlite3.Connection, *, clock: Clock, registries: Registries, rules: Rules,
                  calendar: MarketCalendar, articles_dir: Path, live_store: bool = True):
@@ -154,18 +126,17 @@ class LocalWriter:
             self.conn.execute("COMMIT")
 
     def _mode_problem(self, mode: str) -> str | None:
-        if mode not in RUN_MODES:
+        if mode not in get_args(RunMode):
             return f"unknown mode {mode!r}"
-        return f"a {mode} row or record never goes to the live store" \
-            if self.live_store and mode != "live" else None
+        return f"a {mode} row or record never goes to the live store" if self.live_store and mode != "live" else None
 
     def _reject(self, row: Any, code: str, message: str, field: str | None = None) -> WriteAck:
-        return WriteAck(record_id=getattr(row, dataclasses.fields(row)[0].name), action="rejected",
+        return WriteAck(record_id=_first(row), action="rejected",
                         problem=problem(code, message, field=field, reg=self.registries))
 
     def _append_rows(self, rows: Sequence[Any], table: str,
                      check: Callable[[Any, UtcStr], WriteAck | tuple[Any, str | None]]) -> list[WriteAck]:
-        """One transaction. check(row, stored_at) → a WriteAck (rejected, skipped) or (the row as stored, status)."""
+        """One transaction; check(row, stored_at) → a WriteAck (rejected, skipped) or (the row as stored, status)."""
         acks = []
         with self._tx() as stored_at:
             for row in rows:
@@ -173,28 +144,25 @@ class LocalWriter:
                 if isinstance(got, tuple):
                     try:
                         insert(self.conn, table, got[0])
-                        got = WriteAck(record_id=getattr(row, dataclasses.fields(row)[0].name), action="stored",
-                                       stored_at=stored_at, status=got[1])
+                        got = WriteAck(record_id=_first(row), action="stored", stored_at=stored_at, status=got[1])
                     except sqlite3.IntegrityError as e:
                         got = self._reject(row, "UNKNOWN_VALUE", f"not stored: {e}")
                 acks.append(got)
         return acks
 
-    # --- fetch logs
     def append_fetch_logs(self, logs: Sequence[FetchLog]) -> list[WriteAck]:
         def check(log: FetchLog, stored_at: UtcStr) -> WriteAck | tuple[FetchLog, None]:
-            if not (is_id(log.fetch_id, "fch") and log.feed_id and log.source_id and log.collector
-                    and log.outcome in FETCH_OUTCOMES and is_utc_str(log.started_at) and is_utc_str(log.finished_at)):
+            if not (is_id(log.fetch_id, "fch") and log.feed_id and log.source_id and log.collector and log.outcome
+                    in get_args(FetchOutcome) and is_utc_str(log.started_at) and is_utc_str(log.finished_at)):
                 return self._reject(log, "UNKNOWN_VALUE", "a fch_ id, feed_id, source_id, collector, a known outcome "
                                                           "and UTC started_at and finished_at are required")
             return dataclasses.replace(log, stored_at=stored_at), None
         return self._append_rows(logs, "fetch_log", check)
 
-    # --- observations
     def append_observations(self, rows: Sequence[Observation]) -> list[WriteAck]:
-        # World spot and the dollar first, so local prices in the same batch are checked against the same read.
-        first = (checks.WORLD_SERIES, checks.FX_SERIES)
-        order = sorted(range(len(rows)), key=lambda i: ((rows[i].name, rows[i].side) not in first, i))
+        # World spot and the dollar first, so local prices in the same batch are checked against them.
+        order = sorted(range(len(rows)), key=lambda i: (
+            (rows[i].name, rows[i].side) not in (checks.WORLD_SERIES, checks.FX_SERIES), i))
         acks = self._append_rows([rows[i] for i in order], "observation", self._check_observation)
         return [acks[order.index(i)] for i in range(len(rows))]
 
@@ -205,7 +173,6 @@ class LocalWriter:
         return final, final.status
 
     def _observation_problem(self, obs: Observation) -> tuple[str, str, str] | None:
-        """(code, message, field) when the row is malformed and must be rejected, else None."""
         metric = self.registries.metric(obs.name) or {}
         if not is_id(obs.observation_id, "obs"):
             return "UNKNOWN_VALUE", f"observation_id {obs.observation_id!r} is not an obs_ id", "observation_id"
@@ -221,9 +188,9 @@ class LocalWriter:
             dec(obs.value if isinstance(obs.value, str) else None)
         except (TypeError, ValueError):
             return "UNKNOWN_VALUE", f"value {obs.value!r} is not a decimal string", "value"
-        for f in ("observed_at", "fetched_at", "available_at"):
-            if not is_utc_str(getattr(obs, f)):
-                return "UNKNOWN_VALUE", f"{f} must be UTC 'YYYY-MM-DDTHH:MM:SSZ'", f
+        if bad := next((f for f in ("observed_at", "fetched_at", "available_at") if not is_utc_str(getattr(obs, f))),
+                       None):
+            return "UNKNOWN_VALUE", f"{bad} {UTC_ONLY}", bad
         if obs.source_ts is not None and not is_utc_str(obs.source_ts):
             return "NO_TIMEZONE", "source_ts must be a UTC time or null (never a guessed zone)", "source_ts"
         if unknown := [f for f in obs.flags if f not in OBS_FLAGS]:
@@ -231,8 +198,7 @@ class LocalWriter:
         return ("UNKNOWN_VALUE", mp, "mode") if (mp := self._mode_problem(obs.mode)) else None
 
     def _held_since(self, obs: Observation) -> Observation | None:
-        """The earliest reading of an unbroken run of this value from this source, if ≥ change_hold_minutes older
-        (the 'holds on two readings 30 min apart' rule)."""
+        """The earliest reading of an unbroken run of this value from this source, if ≥ change_hold_minutes older."""
         rows = self.reader.select(Observation, "observation", [
             ("name = ?", obs.name), ("side = ?", obs.side), ("source_id = ?", obs.source_id), ("mode = ?", obs.mode),
             ("observed_at <= ?", obs.observed_at)], "observed_at DESC, stored_at DESC", HELD_LOOKBACK_ROWS)
@@ -245,13 +211,11 @@ class LocalWriter:
         return earliest if earliest and parse_utc(earliest.observed_at) <= parse_utc(obs.observed_at) - hold else None
 
     def _context(self, obs: Observation) -> dict[str, Observation | None]:
-        """What the checks compare a new row with: its series' last usable value, world spot and the dollar now and
-        at that value, and another source's reading of the same thing."""
+        """The series' last usable value, world spot and the dollar now and then, and another source's reading."""
         def usable(name: str, side: str, **kw: Any) -> Observation | None:
             return self.reader.latest_observation(name, side, mode=obs.mode, usable=True, **kw)
         previous = usable(obs.name, obs.side, observed_by=obs.observed_at)
-        at = previous.observed_at if previous else None
-        second, t = None, parse_utc(obs.observed_at)
+        at, second, t = previous and previous.observed_at, None, parse_utc(obs.observed_at)
         if (obs.name, obs.side) == checks.WORLD_SERIES:
             window = timedelta(seconds=self.rules.world_fresh_seconds)
             second = usable(obs.name, obs.side, other_source=obs.source_id, observed_from=to_utc_str(t - window),
@@ -284,8 +248,8 @@ class LocalWriter:
         return dataclasses.replace(obs, stored_at=stored_at, status=status, flags=tuple(dict.fromkeys(flags)),
                                    reason=reason, extra=extra)
 
-    # --- news
     def append_news(self, items: Sequence[NewsItem]) -> list[WriteAck]:
+        """Known fixed_id and fingerprint → skipped; known fixed_id, new fingerprint → version n+1."""
         return self._append_rows(items, "news_item", self._check_news)
 
     def _check_news(self, item: NewsItem, stored_at: UtcStr) -> WriteAck | tuple[NewsItem, str]:
@@ -302,22 +266,21 @@ class LocalWriter:
         return dataclasses.replace(final, is_old=dedupe.is_old(final, self.rules)), "updated" if versions else "new"
 
     def _news_problem(self, item: NewsItem) -> str | None:
-        feed = self.registries.feed(item.feed_id) or {}
         if not is_id(item.item_id, "nws"):
             return f"item_id {item.item_id!r} is not a nws_ id"
         if not self.registries.source_active(item.source_id):
             return f"source {item.source_id!r} is not active in sources.json"
-        if feed.get("source_id") != item.source_id:
+        if (self.registries.feed(item.feed_id) or {}).get("source_id") != item.source_id:
             return f"feed {item.feed_id!r} is not a feed of {item.source_id!r} in feeds.json"
         if not (item.fixed_id and item.fingerprint and item.title):
             return "fixed_id, fingerprint and title are required"
         if not (is_utc_str(item.fetched_at) and is_utc_str(item.available_at)) or \
                 any(v is not None and not is_utc_str(v) for v in (item.published_at, item.modified_at)):
-            return "times must be UTC 'YYYY-MM-DDTHH:MM:SSZ' (published and modified may be null, never guessed)"
+            return f"times {UTC_ONLY} (published and modified may be null, never guessed)"
         return self._mode_problem(item.mode)
 
-    # --- records: the one chain
     def append_records(self, records: Sequence[PendingRecord]) -> list[StoredRecord]:
+        """Appends to the one chain in one transaction, filling stored_at, prev_hash, hash and links; all or nothing."""
         out: list[StoredRecord] = []
         if not records:
             return out
@@ -347,44 +310,45 @@ class LocalWriter:
     def _record_body(self, rec: PendingRecord, earlier: list[StoredRecord], stored_at: UtcStr,
                      prev: str | None) -> dict:
         """The body as chained: links filled from earlier records of the batch, then stored_at and prev_hash."""
-        if not rec.record_type or not rec.record_id:
+        rid = rec.record_id
+        if not rec.record_type or not rid:
             raise ContractError("record_type and record_id are required")
         if mp := self._mode_problem(rec.run.mode if rec.run else "live"):
-            raise WriteRefused(f"record {rec.record_id}: {mp}")
+            raise WriteRefused(f"record {rid}: {mp}")
         if rec.as_of is not None and not is_utc_str(rec.as_of):
-            raise ContractError(f"record {rec.record_id}: as_of must be UTC 'YYYY-MM-DDTHH:MM:SSZ'")
+            raise ContractError(f"record {rid}: as_of {UTC_ONLY}")
         id_field = RECORD_ID_FIELDS.get(rec.record_type)
-        if id_field in rec.body and rec.body[id_field] != rec.record_id:
-            raise ContractError(f"record {rec.record_id}: its body's {id_field} must be the record id")
+        if id_field in rec.body and rec.body[id_field] != rid:
+            raise ContractError(f"record {rid}: its body's {id_field} must be the record id")
         body = copy.deepcopy(dict(rec.body))
         for name, (idx, attr) in rec.links.items():
             if not (isinstance(idx, int) and 0 <= idx < len(earlier)):
-                raise ContractError(f"record {rec.record_id}: link {name} must point to an earlier record of the batch")
+                raise ContractError(f"record {rid}: link {name} must point to an earlier record of the batch")
             src = earlier[idx]
             if attr not in _STORED_FIELDS and attr not in src.body:
-                raise ContractError(f"record {rec.record_id}: link {name} names unknown field {attr!r}")
+                raise ContractError(f"record {rid}: link {name} names unknown field {attr!r}")
             body[name] = getattr(src, attr) if attr in _STORED_FIELDS else copy.deepcopy(src.body[attr])
         for name, value in (("stored_at", stored_at), ("prev_hash", prev)):
             if name in body and name not in rec.links:      # a field filled by a link is never overwritten
                 body[name] = value
         return body
 
-    # --- runs, the run log, state
     def append_run(self, run: Run) -> Run:
         if not (is_id(run.run_id, "run") and is_id(run.root_run_id, "run")):
             raise WriteRefused("run_id and root_run_id must be run_ ids")
         if mp := self._mode_problem(run.mode):
             raise WriteRefused(f"run {run.run_id}: {mp}")
-        times = (run.scheduled_for, run.as_of, run.started_at, run.finished_at)
-        if not is_utc_str(run.scheduled_for) or any(t is not None and not is_utc_str(t) for t in times):
-            raise WriteRefused(f"run {run.run_id}: times must be UTC 'YYYY-MM-DDTHH:MM:SSZ'")
+        if not is_utc_str(run.scheduled_for) or any(t is not None and not is_utc_str(t)
+                                                    for t in (run.as_of, run.started_at, run.finished_at)):
+            raise WriteRefused(f"run {run.run_id}: times {UTC_ONLY}")
         with self._tx() as stored_at:
             insert(self.conn, "run", run, stored_at=stored_at)
         return run
 
     def append_run_event(self, event: RunEvent) -> RunEvent:
+        """seq must be the run's last + 1; the writer sets prev_hash and hash."""
         if not is_utc_str(event.ts):
-            raise WriteRefused(f"run event {event.run_id}#{event.seq}: ts must be UTC 'YYYY-MM-DDTHH:MM:SSZ'")
+            raise WriteRefused(f"run event {event.run_id}#{event.seq}: ts {UTC_ONLY}")
         with self._tx() as stored_at:
             last = self.conn.execute("SELECT seq, hash FROM run_event WHERE run_id = ? ORDER BY seq DESC LIMIT 1",
                                      (event.run_id,)).fetchone() or (0, None)
@@ -396,6 +360,7 @@ class LocalWriter:
         return ev
 
     def append_state(self, kind: str, key: str, data: Mapping[str, Any]) -> UtcStr:
+        """Operational state, the latest row wins."""
         if not (isinstance(kind, str) and STATE_KIND.match(kind) and isinstance(key, str) and 0 < len(key) <= 200
                 and isinstance(data, Mapping)):
             raise WriteRefused("state needs a short lower-case kind, a key of 1–200 characters and an object")
@@ -405,12 +370,9 @@ class LocalWriter:
         return stored_at
 
 
-# ------------------------------------------------------------------ least privilege per service user
-
 @dataclass(frozen=True)
 class WriterRole:
-    """What one service user may write: ops (writer methods), record_types / state_kinds (None = any), and guard,
-    an extra rule on append_state's (kind, key, data) returning a refusal or None."""
+    """What one service user may write; None = any; guard(kind, key, data) → a refusal for append_state."""
     name: str
     ops: frozenset[str]
     record_types: frozenset[str] | None = None
@@ -423,28 +385,23 @@ _OPS = {"append_fetch_logs": FetchLog, "append_observations": Observation, "appe
 _ERRORS: dict[str, type[Exception]] = {"WriteRefused": WriteRefused, "ContractError": ContractError,
                                        "ValueError": ValueError, "PermissionError": PermissionError}
 WRITER_ROLES: dict[str, WriterRole] = {
-    # collectors and the checks engine: fetch logs, prices, news, outcomes, and the state they keep
     "collector": WriterRole("collector", frozenset(set(_OPS) - {"append_run", "append_run_event"}),
-                            frozenset({"outcome"}), frozenset({"source", "robots", "clock", "alert", "backoff",
-                                                               "cursor"}),
+                            frozenset({"outcome"}),
+                            frozenset({"source", "robots", "clock", "alert", "backoff", "cursor"}),
                             lambda k, _key, d: "a collector may pause a source, never resume one (you resume it with "
                             "`goldpaper source resume`)" if k == "source" and not d.get("paused") else None),
-    # the daily run: its run rows and events, the predictor's records, the budget governor's state
     "agent": WriterRole("agent", frozenset({"append_records", "append_run", "append_run_event", "append_state"}),
                         frozenset({"report", "prediction", "snapshot", "receipt", "lesson_proposal"}),
                         frozenset({"budget"}),
                         lambda k, key, d: "the agent may stop all runs, never lift a stop (you clear it with "
                         "`goldpaper budget clear-stop`)" if (k, key) == ("budget", "stop_all") and not d.get("active")
                         else None),
-    # health, weekly and the notifier (internet-facing): alert rows only
     "sender": WriterRole("sender", frozenset({"append_state"}), frozenset(), frozenset({"alert"})),
-    # the writer's own user (verify-chain, backups, your admin commands): everything
     "admin": WriterRole("admin", frozenset(_OPS)),
 }
 
 
 def check_role(role: WriterRole, op: str, args: Any) -> None:
-    """Raise PermissionError when `role` may not make this request (op and its decoded arguments)."""
     if op not in role.ops:
         raise PermissionError(f"the {role.name} service may not call {op}")
     if op == "append_records" and role.record_types is not None:
@@ -458,10 +415,12 @@ def check_role(role: WriterRole, op: str, args: Any) -> None:
             raise PermissionError(why)
 
 
-# ------------------------------------------------------------------ the socket service (JSON lines)
-
 def _dumps(obj: Any) -> bytes:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8") + b"\n"
+
+
+def _error(kind: str, message: str) -> bytes:
+    return _dumps({"ok": False, "error": {"type": kind, "message": message}})
 
 
 class _Handler(socketserver.StreamRequestHandler):
@@ -470,14 +429,12 @@ class _Handler(socketserver.StreamRequestHandler):
         opt = getattr(socket, "SO_PEERCRED", None)
         uid = struct.unpack("3i", self.connection.getsockopt(socket.SOL_SOCKET, opt, struct.calcsize("3i")))[1] \
             if opt else None
-        role = owner.roles.get(uid) if uid is not None else None
-        if role is None:
-            self.wfile.write(_dumps({"ok": False, "error": {"type": "PermissionError",
-                                                            "message": "this user may not write to the store"}}))
+        if (role := owner.roles.get(uid)) is None:
+            self.wfile.write(_error("PermissionError", "this user may not write to the store"))
             return
         while line := self.rfile.readline(MAX_LINE_BYTES + 1):
             if len(line) > MAX_LINE_BYTES:
-                self.wfile.write(_dumps({"ok": False, "error": {"type": "ValueError", "message": "request too large"}}))
+                self.wfile.write(_error("ValueError", "request too large"))
                 return
             self.wfile.write(owner.handle_line(line, role=role))
             self.wfile.flush()
@@ -488,12 +445,9 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 class WriterServer:
-    """Serves a LocalWriter on a Unix socket (mode 0660) to peers whose uid has a role. One JSON request per line:
-    {"op": ..., "items": [...]} ("item" for a run or event; "kind", "key", "data" for state) → {"ok": true, "result"}
-    or {"ok": false, "error": {"type", "message"}}. A stale socket file is replaced, any other file refused."""
+    """A LocalWriter on a Unix socket (0660) for peers whose uid has a role; one JSON request per line."""
 
     def __init__(self, socket_path: Path, writer: LocalWriter, roles: Mapping[int, WriterRole]):
-        """roles: peer uid → WriterRole (from the service users)."""
         self.socket_path, self.writer = Path(socket_path), writer
         self.roles = {int(u): r for u, r in roles.items()}
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
@@ -522,13 +476,12 @@ class WriterServer:
             kind = type(e).__name__ if type(e).__name__ in _ERRORS else "ContractError" \
                 if isinstance(e, ContractError) else "ValueError" if isinstance(e, (ValueError, KeyError, TypeError)) \
                 else "RuntimeError"
-            return _dumps({"ok": False, "error": {"type": kind, "message": str(e)[:2000]}})
+            return _error(kind, str(e)[:2000])
 
     def serve_forever(self) -> None:
         self._server.serve_forever(poll_interval=0.5)
 
     def shutdown(self) -> None:
-        """Stop serve_forever (from another thread), close the socket and remove its file."""
         self._server.shutdown()
         self.close()
 
@@ -539,8 +492,7 @@ class WriterServer:
 
 
 class WriterClient:
-    """StoreWriter over the writer's socket; one connection per call. A refusal raises the writer's own error type
-    (ContractError, WriteRefused, ValueError, PermissionError) or RuntimeError."""
+    """StoreWriter over the writer's socket, one connection per call; a refusal raises the writer's error type."""
 
     def __init__(self, socket_path: Path, timeout_seconds: float = 30.0):
         self.socket_path, self.timeout_seconds = Path(socket_path), timeout_seconds
