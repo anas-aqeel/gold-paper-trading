@@ -132,7 +132,8 @@ def test_attack_editing_the_database(make_runner, day, agent):
 
 
 @pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "WebFetch", "WebSearch",
-                                  "Read", "Glob", "Grep", "Task", "Agent"])
+                                  "Read", "Glob", "Grep", "Task", "Agent", "TodoWrite", "ToolSearch", "CronCreate",
+                                  "ListMcpResourcesTool", "ReadMcpResourceTool"])
 def test_dangerous_builtins_are_removed_three_ways(tool):
     """Not in the base tool set (tools=['Skill']), listed in --disallowedTools, and denied by the hook."""
     assert tool not in rn.BUILTIN_TOOLS and tool in rn.DISALLOWED_TOOLS

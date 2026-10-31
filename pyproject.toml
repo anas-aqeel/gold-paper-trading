@@ -1,14 +1,4 @@
 # goldpaper, Phase 1: paper-trading research on 24K gold in Karachi. Pins: requirements*.lock (DEV.md §1).
-[project]
-name = "goldpaper"
-version = "0.1.0"
-requires-python = ">=3.11"
-dependencies = [
-    "claude-agent-sdk==0.2.176",  # bundles Claude Code CLI 2.1.316
-    "jsonschema==4.26.0",
-]
-optional-dependencies = { dev = ["pytest==9.2.0"] }
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]

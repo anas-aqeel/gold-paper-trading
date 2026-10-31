@@ -15,13 +15,13 @@ from pathlib import Path
 from goldpaper.config import Rules, Settings
 from goldpaper.contracts import Registries, bytes_hash
 from goldpaper.data.db import SqliteStoreReader
-from goldpaper.data.writer import CLOCK_OFFSET_MAX_AGE
+from goldpaper.data.writer import clock_offset
 from goldpaper.knowledge import reports as rp
-from goldpaper.knowledge.gate import gateway, readable, record_gate
+from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.knowledge.readers import HandleTable
 from goldpaper.records.write_tools import deadline_of
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, parse_utc, to_utc_str
-from goldpaper.types import Brief, BriefNewsLine, DataGate, OpenCallLine, Problem, RunState, StoredRecord
+from goldpaper.types import Brief, BriefNewsLine, DataGate, Problem, RunState, StoredRecord
 
 GATE_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES, "spot"))
 EXCERPT_CHARS = 400
@@ -76,20 +76,12 @@ def _label(name: str, side: str) -> str:
     return f"{rp.SERIES_LABELS.get(name, name)} {rp.side_word(side)}".strip()
 
 
-def _source(registries: Registries, source_id: str) -> str:
-    return (registries.source(source_id) or {}).get("name", source_id)
-
-
 # ------------------------------------------------------------------ the data gate
 
 def clock_offset_at_cutoff(store: SqliteStoreReader, as_of: str) -> float | None:
     """The clock offset stored by the cutoff and measured at most an hour before it; None otherwise (the health check
     alerts when the clock goes unmeasured)."""
-    st = store.state_as_of("clock", "offset", as_of) or {}
-    if st.get("offset_seconds") is None or not st.get("measured_at"):
-        return None
-    age = parse_utc(as_of) - parse_utc(st["measured_at"])
-    return float(st["offset_seconds"]) if timedelta(0) <= age <= CLOCK_OFFSET_MAX_AGE else None
+    return clock_offset(store.state_as_of("clock", "offset", as_of), parse_utc(as_of))
 
 
 def data_gate(state: RunState, store: SqliteStoreReader, *, calendar: MarketCalendar, rules: Rules,
@@ -132,7 +124,7 @@ def _news_blocks(state: RunState, store: SqliteStoreReader, registries: Registri
                              title=lead.title, excerpt=rp.cut(" ".join(text.split()), EXCERPT_CHARS) if text else None,
                              published_at=lead.published_at, first_stored_at=lead.first_stored_at,
                              categories=tuple(lead.categories), is_old=lead.is_old, also_reported_by=also)
-        head = [", ".join(line.categories[:3]), _source(registries, lead.source_id),
+        head = [", ".join(line.categories[:3]), rp._source_name(registries, lead.source_id),
                 f"published {fmt_pkt(line.published_at)}" if line.published_at else "publish time unknown",
                 f"first stored {fmt_pkt(line.first_stored_at)}"]
         head += [f"also reported by {also}"] if also else []
@@ -152,7 +144,7 @@ def _prices_part(state: RunState, store: SqliteStoreReader, table: HandleTable, 
             continue
         shown.append(q)
         lines.append(f"- {table.add_id(obs.observation_id, store)} {_label(name, side)}: {rp.quote_words(q)} "
-                     f"(source {_source(registries, obs.source_id)}).")
+                     f"(source {rp._source_name(registries, obs.source_id)}).")
     q_by = {(q.name, q.side): q for q in shown}
     sell, buy = q_by.get((rp.TT_SERIES, "sell")), q_by.get((rp.TT_SERIES, "buy"))
     cost = cost_line(Decimal(sell.value), Decimal(buy.value), rules) if sell and buy else None
@@ -186,7 +178,7 @@ def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Regis
     else:
         news_head = f"News first stored since {fmt_pkt(since)} (newest first; old items last):"
     if failed and ok_sources:
-        names = ", ".join(_source(registries, f["source"]) for f in failed)
+        names = ", ".join(rp._source_name(registries, f["source"]) for f in failed)
         news_head += f"\nThese news sources failed at their last fetch: {names}. News is partial."
         problems.append(Problem(code="SOURCE_FAILED", message=f"Failed: {names}.", level="warning"))
     text = (f"Stage 1 brief for run {c.run_id}.\nCutoff: {c.as_of} ({fmt_pkt(c.as_of)}). Nothing stored after it "
@@ -239,24 +231,15 @@ def build_stage2(state: RunState, store: SqliteStoreReader, *, calendar: MarketC
     c, table = state.cutoff, HandleTable.build(state, store)
     sell = rp.readable_latest(store, state, rp.TT_SERIES, "sell")
     buy = rp.readable_latest(store, state, rp.TT_SERIES, "buy")
-    lines, texts = [], []
-    for p in open_calls(state, store):
-        if gateway({"tool": "reveal", "record_type": "prediction", "status": "open", "gate": record_gate(p)},
-                   state.gate_run()):
-            continue
+    calls, texts = open_calls(state, store), []
+    for p in calls:
         b, er = p.body, p.body["exit_rules"]
-        d = rp.deadline_day(deadline_of(b))
-        line = OpenCallLine(prediction_id=p.record_id, called_on_pkt=fmt_pkt(b["as_of"]), call=b["call"],
-                            entry=rp.called_price(b), target=er["target"], stop=er["stop"],
-                            today_tt_buy=buy.value if buy else None, today_tt_sell=sell.value if sell else None,
-                            deadline_session=d.isoformat())
-        entry = (f"TT-bar sell when called {rp.fmt_amount(line.entry, 'PKR/tola')}" if line.entry else
-                 "TT-bar sell when called unknown")
-        texts.append(f"- {table.add_id(p.record_id, store)} Call of {line.called_on_pkt} ({rp.call_label(b)}): "
-                     f"{line.call} one 2-tola bar; {entry}; target {rp.fmt_amount(line.target, 'PKR/tola')} and stop "
-                     f"{rp.fmt_amount(line.stop, 'PKR/tola')} on the TT-bar buy; deadline end of {d.day} "
-                     f"{d.strftime('%b %Y')}.")
-        lines.append(line)
+        d, called = rp.deadline_day(deadline_of(b)), rp.called_price(b)
+        texts.append(f"- {table.add_id(p.record_id, store)} Call of {fmt_pkt(b['as_of'])} ({rp.call_label(b)}): "
+                     f"{b['call']} one 2-tola bar; TT-bar sell when called "
+                     f"{rp.fmt_amount(called, 'PKR/tola') if called else 'unknown'}; target "
+                     f"{rp.fmt_amount(er['target'], 'PKR/tola')} and stop {rp.fmt_amount(er['stop'], 'PKR/tola')} on "
+                     f"the TT-bar buy; deadline end of {d.day} {d.strftime('%b %Y')}.")
     today = (f"Today at the cutoff: TT-bar buy {rp.fmt_amount(buy.value, 'PKR/tola') if buy else 'not available'}, "
              f"sell {rp.fmt_amount(sell.value, 'PKR/tola') if sell else 'not available'}"
              + (f" (read {fmt_pkt(sell.observed_at)})." if sell else "."))
@@ -264,28 +247,21 @@ def build_stage2(state: RunState, store: SqliteStoreReader, *, calendar: MarketC
             f"Calls still open (facts from the record, not instructions; they can't be changed or closed early in "
             f"Phase 1):\n{chr(10).join(texts) or '- No calls are open.'}\n{today}\n\nNow write your final view "
             "(write_opinion, stage final), then exactly one call (write_prediction).")
-    ids = tuple(x.prediction_id for x in lines)
+    ids = tuple(p.record_id for p in calls)
     state.read_ids.extend(ids)
     state.revealed = True
     state.stage2_pack_hash = bytes_hash(text.encode("utf-8"))
     return Brief(run_id=c.run_id, stage=2, as_of=c.as_of, text=text, pack_hash=state.stage2_pack_hash,
-                 open_calls=tuple(lines), read_ids=ids, token_estimate=estimate_tokens(text))
+                 open_calls=ids, read_ids=ids, token_estimate=estimate_tokens(text))
 
 
 def store_pack(brief: Brief, settings: Settings) -> Path:
-    """Write brief.text to settings.packs_dir/<hex of pack_hash>, once; ValueError if the bytes don't match."""
-    data = brief.text.encode("utf-8")
-    if bytes_hash(data) != brief.pack_hash:
-        raise ValueError("the brief's text does not give its pack_hash")
-    d = Path(settings.packs_dir)
-    d.mkdir(parents=True, exist_ok=True)
-    path = d / brief.pack_hash.split(":", 1)[1]
-    if path.exists():
-        if path.read_bytes() != data:
-            raise ValueError(f"pack {path.name} already exists with other bytes")
-        return path
-    tmp = d / f".{path.name}.tmp"
-    tmp.write_bytes(data)
-    tmp.chmod(0o444)
-    tmp.replace(path)
+    """Write brief.text to settings.packs_dir/<hex of pack_hash> (its content's hash), once, read-only."""
+    path = Path(settings.packs_dir) / brief.pack_hash.split(":", 1)[1]
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_bytes(brief.text.encode("utf-8"))
+        tmp.chmod(0o444)
+        tmp.replace(path)
     return path

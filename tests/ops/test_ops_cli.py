@@ -16,7 +16,7 @@ import pytest
 from goldpaper import cli
 from goldpaper.ops import health
 from goldpaper.ops.locks import job_lock
-from goldpaper.output.notifier import OutboxNotifier
+from goldpaper.output.notifier import NotConfigured, OutboxNotifier
 from goldpaper.records.chain import ChainVerdict
 from goldpaper.types import CollectResult, FetchLog, Run
 
@@ -44,8 +44,8 @@ def _queued(settings) -> list[str]:
 
 
 def test_exit_codes_and_a_busy_job(env, monkeypatch, capsys):
-    monkeypatch.setitem(cli.COMMANDS, "resolve", lambda a, s: (_ for _ in ()).throw(NotImplementedError("y")))
-    assert cli.main(["resolve"]) == 2 and "Not built yet: y" in capsys.readouterr().err
+    monkeypatch.setitem(cli.COMMANDS, "resolve", lambda a, s: (_ for _ in ()).throw(NotConfigured("y")))
+    assert cli.main(["resolve"]) == 2 and "Not configured: y" in capsys.readouterr().err
     monkeypatch.setitem(cli.COMMANDS, "resolve", lambda a, s: 1 / 0)
     assert cli.main(["resolve"]) == 1 and "Failed: ZeroDivisionError" in capsys.readouterr().err
     monkeypatch.setitem(cli.COMMANDS, "resolve", cli.cmd_resolve)
@@ -183,8 +183,6 @@ def test_health_alerts_relays_and_pings(env, monkeypatch, capsys):
     assert cli.main(["source", "resume", "src_app"]) == 0 and "is not paused" in capsys.readouterr().err
     assert cli.main(["source", "resume", "src_nope"]) == 2
     assert cli.main(["health", "--no-alerts"]) == 0 and len(pings) == 3
-    monkeypatch.delenv("GOLDPAPER_HEALTHCHECKS_URL")
-    assert cli.main(["heartbeat"]) == 2
 
 
 # ------------------------------------------------------------------ chain, token, budget, articles
@@ -236,15 +234,13 @@ def test_writer_serve_wiring(env, monkeypatch):
     monkeypatch.setattr("goldpaper.data.writer.WriterServer", Server)
     monkeypatch.setattr("goldpaper.data.writer.LocalWriter", lambda conn, **kw: ("local", kw["live_store"]))
     monkeypatch.setattr("goldpaper.data.db.connect_rw", lambda path: "conn")
-    monkeypatch.setenv("GOLDPAPER_WRITER_CLIENTS", "nobody,no-such-user-here")
+    monkeypatch.setattr(cli, "WRITER_USER_ROLES", {"no-such-user-here": "agent"})
     assert cli.main(["writer", "serve"]) == 0 and made["served"] and made["writer"] == ("local", True)
-    assert {u: r.name for u, r in made["roles"].items()} == {os.getuid(): "admin"}   # 'nobody' has no writer role
+    assert {u: r.name for u, r in made["roles"].items()} == {os.getuid(): "admin"}   # a missing user gets no role
 
 
-def test_init_db_live_and_replay(env, capsys):
+def test_init_db(env, capsys):
     assert cli.main(["init-db"]) == 0 and json.loads(capsys.readouterr().out)["db"] == str(env.settings.db_path)
-    assert cli.main(["init-db", "--replay"]) == 0
-    assert json.loads(capsys.readouterr().out)["db"] == str(env.settings.replay_db_path)
 
 
 @pytest.mark.skipif(not (AGE and AGE_KEYGEN), reason="age is not installed")

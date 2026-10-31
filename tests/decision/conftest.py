@@ -109,7 +109,7 @@ class Desk:
                                                                        body=body, run=out.run, as_of=None)])[0].body)
 
     def engine(self, calendar: Any = None) -> ChecksEngine:
-        return ChecksEngine(store=self.store, writer=self.k.writer, registries=self.k.registries,
+        return ChecksEngine(store=self.store, writer=self.k.writer,
                             calendar=calendar or self.k.calendar, rules=RULES, clock=self.clock)
 
     def resolve(self, at: str, **kw: Any) -> list:

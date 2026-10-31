@@ -27,11 +27,11 @@ from datetime import datetime, timedelta
 from email.message import EmailMessage
 from email.utils import format_datetime, formataddr, getaddresses
 from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol
 
 from goldpaper.config import Settings, read_secret
 from goldpaper.timeutil import Clock, karachi_date, parse_utc, to_pkt, to_utc_str
-from goldpaper.types import Notification, SendResult, from_dict, to_dict
+from goldpaper.types import Notification, SendResult, from_plain, to_dict
 
 log = logging.getLogger("goldpaper.output.notifier")
 
@@ -135,7 +135,7 @@ class Outbox:
         for p in sorted(self.dir(QUEUE).glob("[!.]*.json")):
             data = _read_json(p)
             try:
-                out.append(QueuedMessage(p.stem, from_dict(Notification, data), data.get("queued_at")))
+                out.append(QueuedMessage(p.stem, from_plain(Notification, data), data.get("queued_at")))
             except (AttributeError, TypeError):
                 continue
         return out
@@ -295,8 +295,6 @@ LOGIN_MECHANISMS = ("PLAIN", "LOGIN")
 
 def email_problem(value: Any) -> str | None:
     """Why value is not exactly one plain email address, or None."""
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return "it is a list; give exactly one address"
     if not isinstance(value, str):
         return "it is not text"
     if re.search(r"[\r\n\x00]", value):
@@ -313,26 +311,15 @@ def email_problem(value: Any) -> str | None:
     return None
 
 
-def check_email_recipient(to: str | Sequence[str] | None, configured: str | None = None) -> str:
+def check_email_recipient(to: str | None) -> str:
     """The one recipient Phase 1 allows (your inbox), or NotConfigured. The address itself is never echoed."""
-    if isinstance(to, (list, tuple, set, frozenset)):
-        if len(to) != 1:
-            raise NotConfigured(f"An email may go to exactly one recipient, your own inbox; {len(to)} were given. "
-                                "Nothing was sent.")
-        (to,) = tuple(to)
-    if to is None or (isinstance(to, str) and not to.strip()):
+    if not (to or "").strip():
         raise NotConfigured("The email recipient is not set: put your own address in [notifier] to in "
                             "/etc/goldpaper/config.toml (exactly one plain address).")
-    problem = email_problem(to)
-    if not problem and to.strip().lower().endswith(("@g.us", "@newsletter", "@broadcast")):
-        problem = "it is a WhatsApp group or channel id, not your inbox"
-    if problem:
+    if problem := email_problem(to):
         raise NotConfigured(f"The email recipient ([notifier] to) is refused: {problem}. Phase 1 sends only to your "
                             "own inbox, one address: messages carry pakgold's TT-bar prices, which may be shown only "
                             "to you (a list, group or channel would republish them).")
-    if configured is not None and to.strip().lower() != str(configured).strip().lower():
-        raise NotConfigured("The email would go to an address other than the configured recipient ([notifier] to); "
-                            "refused. Nothing was sent.")
     return to.strip()
 
 
@@ -363,12 +350,11 @@ def email_message_id(msg_id: str, sender: str) -> str:
 
 
 def build_email(message: Notification, *, sender: str, recipient: str) -> EmailMessage:
-    """The plain-text UTF-8 email: From the sender ('goldpaper'), To the one recipient; no Cc, Bcc, HTML or file."""
-    if problem := email_problem(sender):
-        raise NotConfigured(f"The Gmail sender address ([notifier] from) is refused: {problem}.")
+    """The plain-text UTF-8 email: From the sender ('goldpaper'), To the one recipient (both checked when the sender
+    was built); no Cc, Bcc, HTML or file."""
     em = EmailMessage(policy=email.policy.SMTP)
     em["From"] = formataddr(("goldpaper", sender.strip()))
-    em["To"] = check_email_recipient(recipient)
+    em["To"] = recipient
     em["Subject"] = email_subject(message)
     em["Date"] = format_datetime(to_pkt(message.created_at))
     em["Message-ID"] = email_message_id(message.msg_id, sender.strip())
@@ -413,11 +399,10 @@ class GmailNotifier:
         self.clock = clock
         self.recipient = check_email_recipient(settings.notify_to)
         sender = settings.notify_from
-        if sender is None or not str(sender).strip():
-            raise NotConfigured("The Gmail sender address is not set: put the AI's own Gmail address in [notifier] "
-                                "from in /etc/goldpaper/config.toml.")
         if problem := email_problem(sender):
-            raise NotConfigured(f"The Gmail sender address ([notifier] from) is refused: {problem}.")
+            raise NotConfigured("The Gmail sender address is not set: put the AI's own Gmail address in [notifier] "
+                                "from in /etc/goldpaper/config.toml." if sender is None else
+                                f"The Gmail sender address ([notifier] from) is refused: {problem}.")
         self.sender = str(sender).strip()
         secret = read_secret(APP_PASSWORD_SECRET, environ)
         if not secret:

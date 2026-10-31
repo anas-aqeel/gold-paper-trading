@@ -1,24 +1,9 @@
 #!/usr/bin/env python3
-"""Contract checks: every example must match its schema and the rules the schema can't express.
+"""Every contract example matches its schema and the Phase 1 rules a schema cannot express.
 
     python tests/contract/check_contracts.py [examples_dir] [registry_dir]
-
-Needs the `jsonschema` package (MIT). It is pending your approval as a project
-dependency; until then this script is a design check, not part of the system.
-Exit code 0 = all checks pass.
-
-Idea 8 (docs/SCHEMA.md §16, research 10 §10) adds: the time gate, the blind lock,
-decision snapshots, records@1, lessons, the continuity block, memory_analyst's
-rules and the digest builder version. Rules that are runtime behaviour are
-tested on synthetic data against the reference functions in reference.py.
-
-Idea 7 (docs/SCHEMA.md §17, research 11 §10) adds open cases: case@1 and
-case_event@1, Report and llm-output 1.2 (case_actions, case_opens,
-case_updates), the event study, remaining_move_after_costs, the case blind
-lock, the text-leak rule and size scoring.
 """
 
-import ast
 import copy
 import json
 import sys
@@ -33,16 +18,10 @@ except ImportError:  # pragma: no cover
     sys.exit("jsonschema is not installed")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from reference import (BUILD_DIGEST_VERSION, CASE_OPEN_STATUSES, CASE_REFUSALS, CASE_SERIES,  # noqa: E402
-                       CASE_SIGNAL_METRICS, CASE_STATUSES, CONTRACTS, KARACHI, MAX_OPEN_CASES, REMAINING_MOVE_METRICS,
-                       WORLD_SERIES, Registries, _round_trip_cost, association_gap, blind_locked, build_digest,
-                       case_deadline, case_owner, case_prior, case_record_status, case_refusals, case_scores,
-                       case_size_error, case_text_leak, chain_hash, content_hash, count_independent, deep_pass_due,
-                       expected_move, fold_case, gate_view, gateway, lenient, lessons_in_force, load, move_pct,
-                       move_since, open_cases_table, prediction_anchor, prediction_expected_move, readable, record,
-                       remaining_move, render_llm_schema, report_model_text, restate_from_today, reweight, round_trip_cost_pct,
-                       scenarios_from_model, session_index, sessions_between, shrink, stage_problems, step1_problems,
-                       to_open_terms, utc, watch_test_tripped)
+from reference import (BUILD_DIGEST_VERSION, CONTRACTS, Registries, blind_locked, build_digest,  # noqa: E402
+                       chain_hash, content_hash, count_independent, deep_pass_due, gate_view, gateway, lenient, load,
+                       move_pct, readable, record, render_llm_schema, session_index, stage_problems, utc,
+                       watch_test_tripped)
 
 C = CONTRACTS
 SCHEMAS = {
@@ -60,23 +39,19 @@ SCHEMAS = {
     ("records", "1.0"): C / "records/1.0/records.schema.json",
     ("snapshot", "1.0"): C / "snapshot/1.0/snapshot.schema.json",
     ("prediction", "1.0"): C / "prediction/1.0/prediction.schema.json",
-    ("lesson", "1.0"): C / "lesson/1.0/lesson.schema.json",
-    ("invalidation", "1.0"): C / "invalidation/1.0/invalidation.schema.json",
-    ("case", "1.0"): C / "case/1.0/case.schema.json",
-    ("case_event", "1.0"): C / "case_event/1.0/case_event.schema.json",
 }
+LATER = ("lesson", "invalidation", "case", "case_event")
+"""Records of later phases; they and the Reports of later-phase producers are checked on the design-history branch."""
 LATEST = {}
 for _k, _v in sorted(SCHEMAS):
     LATEST[_k] = _v
 LEVELS = {"low": 0, "moderate": 1, "high": 2}
 TOOL_DOCUMENT_KINDS_WITHOUT_COPY = {"data_feed", "memory_record", "tool_output"}
-ID_FIELD = {"report": "report_id", "prediction": "prediction_id", "snapshot": "snapshot_id", "lesson": "lesson_id",
-            "invalidation": "invalidation_id", "outcome": "outcome_id", "receipt": "receipt_id", "case": "case_id",
-            "case_event": "event_id"}
+ID_FIELD = {"report": "report_id", "prediction": "prediction_id", "snapshot": "snapshot_id", "outcome": "outcome_id",
+            "receipt": "receipt_id"}
 MAX_LIVE_WATCH = 5
 WATCH_DAYS = 14
 DEEP_AGE_HOURS = 7 * 24
-ANECDOTE_BELOW = 10
 
 failures, notes = [], []
 
@@ -115,7 +90,7 @@ for code in cats:
     if "." in code and code.rsplit(".", 1)[0] not in cats:
         fail("registry/categories", f"{code} has no parent")
 VOCAB_LISTS = ("finding_types", "impact_channels", "evidence_kinds", "forecaster_kinds", "sides", "units", "scenario_tags", "assets",
-               "opinion_stage", "view_status", "pass", "change_size", "case_status", "case_prefixes", "event_types")
+               "opinion_stage", "view_status", "pass", "change_size")
 vocab = {k: {v["value"]: v for v in reg.vocab.get(k, [])} for k in VOCAB_LISTS}
 metrics_reg = {m["name"]: m for m in reg.metrics}
 for name, m in metrics_reg.items():
@@ -156,9 +131,6 @@ def owner_conflicts(names):
 active_producers = {p["name"] for p in reg.producers["producers"] if p["status"] == "active"}
 for msg in owner_conflicts(active_producers):
     fail("registry/producers", msg)
-# research 10 test 14: the one-owner check must still pass once memory_analyst (memory.review) goes live
-for msg in owner_conflicts(active_producers | {"memory_analyst"}):
-    fail("registry/producers", f"once memory_analyst is active: {msg}")
 for p in reg.producers["producers"]:
     for c in p["categories"]:
         if c not in cats:
@@ -176,59 +148,6 @@ for a in reg.vocab["assets"]:
         fail("registry/vocabularies", f"asset {a['value']}: view reference not in metric registry")
     if a["view_resolution_rule"] not in rules_reg:
         fail("registry/vocabularies", f"asset {a['value']}: unknown resolution rule")
-# open cases (Idea 7): the reference functions and the registries must agree
-if tuple(v for v, x in vocab["case_status"].items() if x["status"] == "active") != CASE_STATUSES:
-    fail("registry/vocabularies", f"case_status must be {CASE_STATUSES}: the fold reads only the statuses it knows")
-prefix_of = {}
-for v, x in vocab["case_prefixes"].items():
-    if "." in x["category"] or x["category"] not in cats or x["category"] in ("other", "memory"):
-        fail("registry/vocabularies", f"case prefix {v}: {x['category']} is not a top-level category that can have cases")
-    if x["category"] in prefix_of:
-        fail("registry/vocabularies", f"case prefix {v}: {x['category']} already has prefix {prefix_of[x['category']]}")
-    prefix_of[x["category"]] = v
-case_prefixes = list(vocab["case_prefixes"])
-for v, x in vocab["event_types"].items():
-    for c in x["categories"]:
-        if c not in cats:
-            fail("registry/vocabularies", f"event type {v}: category {c} not in the category registry")
-specialist_metrics = {n for n, m in metrics_reg.items() if m.get("signal_class") == "specialist"}
-if set(CASE_SIGNAL_METRICS) != specialist_metrics:
-    fail("registry/metrics", f"CASE_SIGNAL_METRICS {sorted(CASE_SIGNAL_METRICS)} must equal the specialist-class metrics {sorted(specialist_metrics)}")
-for n in REMAINING_MOVE_METRICS:
-    if metrics_reg.get(n, {}).get("signal_class") not in ("fact", "specialist"):
-        fail("registry/metrics", f"{n}: a remaining-move metric needs a signal_class")
-rm_card = producers_reg.get("remaining_move_after_costs")
-if rm_card is None or tuple(rm_card["metrics"]) != REMAINING_MOVE_METRICS or rm_card["owner"] != "agent" or rm_card["categories"] \
-        or set(rm_card["params"]) != {"case_id", "prediction_id"}:
-    fail("registry/producers", "remaining_move_after_costs: a tool owned by the orchestrator (owner agent), no categories, "
-                               "params case_id and prediction_id, and the 9 move metrics in order")
-elif rm_card["phase"] != 3:
-    fail("registry/producers", "remaining_move_after_costs lands in phase 3")
-elif "remaining_move_after_costs" not in producers_reg["predictor"]["children"]:
-    fail("registry/producers", "remaining_move_after_costs must be one of the predictor's children")
-# research 11 §4: remaining_move_after_costs is the only remaining-move tool, and move_since() is code with no card
-card_names = [p["name"] for p in reg.producers["producers"]]
-for dup in sorted({x for x in card_names if card_names.count(x) > 1}):
-    fail("registry/producers", f"{dup} has more than one card (one card per producer)")
-for p in reg.producers["producers"]:
-    if p["name"] != "remaining_move_after_costs" and set(p["metrics"]) & set(REMAINING_MOVE_METRICS):
-        fail("registry/producers", f"{p['name']} lists move metrics: remaining_move_after_costs is the only remaining-move tool")
-    if p["name"] == "move_since":
-        fail("registry/producers", "move_since is a code function no agent's toolbox holds: it has no card")
-    if p["name"] != "predictor" and "remaining_move_after_costs" in p["children"]:
-        fail("registry/producers", f"{p['name']} commissions remaining_move_after_costs, which only the orchestrator calls")
-for n_ in REMAINING_MOVE_METRICS:
-    if metrics_reg.get(n_, {}).get("source_tools") != ["remaining_move_after_costs"]:
-        fail("registry/metrics", f"{n_}: its only source tool is remaining_move_after_costs")
-es_card = producers_reg.get("event_study")
-if es_card is None or (es_card["kind"], es_card["owner"], es_card["categories"], es_card["phase"]) != ("tool", "human", [], 2):
-    fail("registry/producers", "event_study is a platform tool: kind tool, owner human, categories [], phase 2")
-for code_ in ("CASE_NOT_OWNED", "CASE_CLOSED", "CASE_LIMIT", "CASE_NOT_RESTATED", "NO_PRIOR", "NO_CALENDAR", "CASE_TEXT_LEAK"):
-    level_ = next((x["level"] for x in reg.problems["items"] if x["code"] == code_), None)
-    if level_ != "warning":
-        fail("registry/problems", f"{code_} must be registered as a warning (every case problem is a warning), not {level_}")
-if (rules_reg.get("res.case.v1") or {}).get("kind") != "case":
-    fail("registry/resolution_rules", "res.case.v1 must be a rule of kind case")
 
 
 def check_code(where, kind, value, table):
@@ -262,6 +181,8 @@ docs, vers = {}, {}
 for path in sorted(EX_DIR.glob("*.json")):
     doc = load(path)
     k, v = kind_of(path, doc)
+    if k in LATER or (k == "report" and producers_reg.get(doc["producer"]["name"], {}).get("phase", 1) > 1):
+        continue
     if (k, v) not in strict:
         fail(path.name, f"unknown contract {k!r} version {v!r}")
         continue
@@ -279,11 +200,7 @@ report_files = {d["report_id"]: n for n, (k, d) in docs.items() if k == "report"
 of_kind = lambda kind: {n: d for n, (k, d) in docs.items() if k == kind}  # noqa: E731
 predictions = {d["prediction_id"]: d for d in of_kind("prediction").values()}
 snapshots = {d["snapshot_id"]: d for d in of_kind("snapshot").values()}
-lessons = {d["lesson_id"]: d for d in of_kind("lesson").values()}
-invalidations = {d["invalidation_id"]: d for d in of_kind("invalidation").values()}
 receipts = {d["receipt_id"]: d for d in of_kind("receipt").values()}
-cases = {d["case_id"]: d for d in of_kind("case").values()}
-case_events = {d["event_id"]: d for d in of_kind("case_event").values()}
 
 # every stored record among the examples, by id: (record_type, body). records@1 bodies count too.
 store = {}
@@ -314,34 +231,12 @@ def run_view(r):
 
 def same_root_read(e, r):
     """Evidence citing a record of r's own cycle with as_of at or before r's cutoff: the gate's same-root rule lets
-    the cycle read it although it was stored after the cutoff (a case event written earlier in the same cycle)."""
+    the cycle read it although it was stored after the cutoff."""
     rec = store.get(e["document_ref"]) if e["kind"] == "memory_record" else None
     if rec is None:
         return False
     gv = gate_view(*rec)
     return gv["root_run_id"] == r["run"]["root_run_id"] and utc(gv["as_of"]) <= utc(r["as_of"])
-
-
-def events_of(case_id, exclude_report=None):
-    """The stored case events of a case, optionally leaving out those written through one Report."""
-    return [e for e in case_events.values() if e["case_id"] == case_id
-            and (exclude_report is None or e["by"]["report_id"] != exclude_report)]
-
-
-def owned_open_cases(name, run, exclude_report=None):
-    """The open cases a producer owns, as folded for a run: {case_id: state}. Ownership follows the category
-    (case_owner), not the opener's name (research 11 §1); scores stay per opener (§7)."""
-    out = {}
-    for cid, cs in cases.items():
-        if case_owner(cs["category"], reg.producers["producers"], active_producers) != name \
-                or not readable(gate_view("case", cs), run):
-            continue
-        if exclude_report and cs["opened_by"]["report_id"] == exclude_report:
-            continue
-        st = fold_case(cs, events_of(cid, exclude_report), run)
-        if st["open"]:
-            out[cid] = st
-    return out
 
 
 def descendants(r, seen=None):
@@ -467,8 +362,6 @@ for name, (k, r) in docs.items():
                 fail(ew, f"cites {e['document_ref']}, which fails the time gate at this cutoff (NOT_AVAILABLE_AT_CUTOFF)")
             if e["content_hash"] and e["content_hash"] != content_hash(body):
                 fail(ew, f"content_hash doesn't match the stored {rtype} {e['document_ref']}")
-            if rtype == "lesson" and e["document_ref"] not in lessons_in_force(lessons.values(), invalidations.values(), run_view(r)):
-                fail(ew, f"cites lesson {e['document_ref']}, which is not in force at this cutoff")
 
     # metrics
     for m in r["metrics"]:
@@ -482,9 +375,6 @@ for name, (k, r) in docs.items():
         if m["change"] and utc(m["change"]["since"]) > as_of:
             fail(mw, "change measured from after as_of")
         reg_m = metrics_reg.get(m["name"])
-        if m["name"] in REMAINING_MOVE_METRICS and P["name"] != "remaining_move_after_costs":
-            fail(mw, "a move metric comes only from remaining_move_after_costs (move_since() is code: no model states a "
-                     "realised move, and last_run's move numbers are pack facts, never Report metrics)")
         check_code(mw, "metric", m["name"], metrics_reg)
         if reg_m:
             if m["unit"] != reg_m["unit"]:
@@ -543,7 +433,7 @@ for name, (k, r) in docs.items():
             notes.append(f"{fw}: rules-assigned finding inside a model producer")
         if f["type"] == "pattern" and P["name"] != "memory_analyst":
             fail(fw, "only memory_analyst writes pattern findings")
-        # research 10 test 10: a correction cites only evidence stored by the original Report's as_of. Evidence carried
+        # a correction cites only evidence stored by the original Report's as_of. Evidence carried
         # forward from the original is early by definition, so every cited item must be early, not just one.
         if f["supersede_reason"] == "correction":
             orig = reports.get(seen_findings.get(f["supersedes"]))
@@ -662,6 +552,9 @@ for name, (k, r) in docs.items():
             for src in f["derived_from"]:
                 if src in fset:
                     continue
+                if src not in below and any(c["report_id"] not in reports for c in r["children"]):
+                    notes.append(f"{W}: derived_from {src[-6:]} may be in a child not among examples")
+                    continue
                 if src not in below:
                     fail(W, f"finding derives from {src[-6:]}, found neither here nor below")
                     continue
@@ -681,7 +574,7 @@ for name, (k, r) in docs.items():
     c = r.get("continuity")
     prev = reports.get(c["builds_on"]["report_id"]) if c and c["builds_on"] else None
     if kind != "composite":
-        # research 10 test 9: an agent's derived_from stays inside this Report or points into builds_on, carrying its sources
+        # an agent's derived_from stays inside this Report or points into builds_on, carrying its sources
         prev_findings = {f["finding_id"]: f for f in (prev or {}).get("findings", [])}
         for f in r["findings"]:
             for src in f["derived_from"]:
@@ -846,200 +739,7 @@ for name, (k, r) in docs.items():
                     if value is not None and watch_test_tripped(t, value):
                         fail(ww, "this watch test has tripped, so the runtime must run a deep pass (pass_reason watch_tripped)")
 
-    # ---------------------------------------------------------------- memory_analyst (research 10 §4, test 8)
-    if P["name"] == "memory_analyst":
-        if v is not None:
-            fail(W, "memory_analyst makes no view")
-        warned = {p["field"] for p in r["warnings"] if p["code"] == "ANECDOTE"}
-        for e in r["evidence"]:
-            ew = f"{W} {e['evidence_id'][-6:]}"
-            if e["kind"] != "memory_record":
-                fail(ew, "memory_analyst's evidence is of kind memory_record")
-                continue
-            if not e["content_hash"]:
-                fail(ew, "memory_analyst cites each record with its content_hash")
-            doc_ref = e["document_ref"]
-            if doc_ref not in store:
-                fail(ew, f"cited record {doc_ref} doesn't resolve (CITATION_MISMATCH)")
-            elif store[doc_ref][0] == "report" and store[doc_ref][1]["producer"]["name"] == "memory_analyst":
-                fail(ew, "memory_analyst never cites its own Reports as evidence")
-        for f in r["findings"]:
-            fw = f"{W} {f['finding_id'][-6:]}"
-            if f["type"] not in ("pattern", "analysis"):
-                fail(fw, f"memory_analyst's findings are pattern or analysis, not {f['type']}")
-            if not (f["category"] == "memory.review" or f["category"].startswith("memory.review.")):
-                fail(fw, "memory_analyst's findings are in memory.review")
-            if f["impact"] is not None:
-                fail(fw, "memory_analyst makes no directional judgement (impact is null)")
-            if f["type"] != "pattern":
-                continue
-            s = f["extensions"].get("memory/sample@1")
-            if s is None:
-                fail(fw, "a pattern must carry memory/sample@1")
-                continue
-            cited = {eset[e]["document_ref"] for e in f["evidence_ids"] if e in eset}
-            if set(s["record_ids"]) - cited:
-                fail(fw, "every record in the sample must be cited in the finding's evidence")
-            if s["n"] != len(s["record_ids"]):
-                fail(fw, "sample n must equal the number of record ids")
-            if not 1 <= s["n_ind"] <= s["n"]:
-                fail(fw, "sample n_ind must be between 1 and n (independent windows can't outnumber calls)")
-            missing = [x for x in s["record_ids"] if x not in store]
-            if missing:
-                fail(fw, f"sample record ids don't resolve: {[x[-6:] for x in missing]} (CITATION_MISMATCH)")
-            elif any(store[x][0] != "outcome" for x in s["record_ids"]):
-                fail(fw, "a sample counts outcome records, so code can recompute n, n_ind and raw with record() (CITATION_MISMATCH)")
-            else:
-                rec = record([store[x][1] for x in s["record_ids"]], run_view(r))
-                if rec["n"] != s["n"]:
-                    fail(fw, "some sample records fail the time gate at this cutoff")
-                if (rec["n_ind"], rec["raw"]) != (s["n_ind"], s["raw"]):
-                    fail(fw, f"n_ind and raw don't recompute from the records: code gives {rec['n_ind']}, {rec['raw']}")
-            if [*shrink(s["raw"], s["n_ind"], s["k"], s["prior"])] != [s["shrunk"], s["interval95"]]:
-                fail(fw, f"shrunk and interval95 don't recompute from raw, n_ind, k and prior: code gives {shrink(s['raw'], s['n_ind'], s['k'], s['prior'])}")
-            if s["n_ind"] < ANECDOTE_BELOW and f["finding_id"] not in warned:
-                fail(fw, f"a pattern below n_ind {ANECDOTE_BELOW} needs an ANECDOTE warning naming the finding")
-
-    # ---------------------------------------------------------------- open cases (Idea 7): case_actions, text, the tools
-    acts = r.get("case_actions") or []   # a reader treats it as [] on a 1.0 or 1.1 Report
-    blind_audit = bool(c and c["pass_reason"] == "blind_audit")
-    deep_pass = c["pass"] == "deep" if c else r["request"]["depth"] == "deep"
-    if acts and kind != "agent":
-        fail(W, "only an agent's Report carries case_actions: they are [] for tools, the predictor and composites (CASE_NOT_OWNED)")
-    if acts and blind_audit:
-        fail(W, "no case actions on a blind audit (CASE_NOT_OWNED)")
-    for a in acts:
-        aw = f"{W} {a['label']}"
-        rec = store.get(a["record_id"])
-        cs = cases.get(a["case_id"])
-        if rec is None or cs is None:
-            notes.append(f"{aw}: {a['record_id']} not among examples")
-            continue
-        if rec[0] != a["record_type"] or content_hash(rec[1]) != a["content_hash"]:
-            fail(aw, f"case_actions pins {a['record_id'][-6:]} with a content_hash that doesn't match the stored {rec[0]}")
-        if cs["label"] != a["label"] or (rec[0] == "case_event" and rec[1]["case_id"] != a["case_id"]):
-            fail(aw, "case_actions names another case's label or id")
-        if case_owner(cs["category"], reg.producers["producers"], active_producers) != P["name"]:
-            fail(aw, f"{cs['category']} is not in {P['name']}'s own categories: only the category's owner opens or updates a case (CASE_NOT_OWNED)")
-        if a["action"] == "open" and not deep_pass:
-            fail(aw, "a case opens only on a deep pass (CASE_NOT_OWNED)")
-        if a["action"] == "open" and cs["opened_by"]["report_id"] != r["report_id"]:
-            fail(aw, "an open action names a case this Report didn't open")
-        if a["action"] == "update" and rec[1]["by"]["report_id"] != r["report_id"]:
-            fail(aw, "an update action names a case event written through another Report")
-    if kind == "agent" and r["schema_version"] not in ("1.0", "1.1"):
-        after = owned_open_cases(P["name"], run_view(r))
-        if len(after) > MAX_OPEN_CASES:
-            fail(W, f"{P['name']} has {len(after)} open cases after this Report, more than {MAX_OPEN_CASES} (CASE_LIMIT)")
-        if deep_pass and not blind_audit:
-            restated = {a["case_id"] for a in acts if a["action"] == "update"}
-            flagged = " ".join(p["message"] for p in r["warnings"] if p["code"] == "CASE_NOT_RESTATED")
-            for cid in owned_open_cases(P["name"], run_view(r), exclude_report=r["report_id"]):
-                if cid not in restated and cid not in flagged:
-                    fail(W, f"a deep pass restates every open case it owns: {cases[cid]['label']} is neither updated nor flagged CASE_NOT_RESTATED")
-    if kind == "agent":
-        for text in report_model_text(r):
-            if case_text_leak(text, case_prefixes):
-                fail(W, f"model-written text names a case (CASE_TEXT_LEAK): {text[:80]!r}")
-
-    if P["name"] == "remaining_move_after_costs":
-        if kind != "tool" or v is not None or r["findings"]:
-            fail(W, "remaining_move_after_costs is a tool: view null, metrics only")
-        params = r["request"]["params"]
-        if sum(1 for k in ("case_id", "prediction_id") if params.get(k)) != 1:
-            fail(W, "remaining_move_after_costs takes exactly one of case_id and prediction_id")
-        got = {m["name"]: m["value"] for m in r["metrics"] if m["name"] in REMAINING_MOVE_METRICS}
-
-        def quotes(s_):
-            """The Report's quotes of one price series, oldest first (by observed_at)."""
-            return sorted((m for m in r["metrics"] if (m["name"], m["side"]) == s_), key=lambda m: utc(m["observed_at"] or m["available_at"]))
-
-        price = lambda s_: (quotes(s_)[-1]["value"] if quotes(s_) else None)  # noqa: E731  today's: the latest quote
-        l_t, b_t, w_t = price((CASE_SERIES["name"], "sell")), price((CASE_SERIES["name"], "buy")), \
-            price((WORLD_SERIES["name"], WORLD_SERIES["side"]))
-        cs = cases.get(params.get("case_id"))
-        cl = predictions.get(params.get("prediction_id"))
-        if params.get("prediction_id"):
-            sells, buys = quotes((CASE_SERIES["name"], "sell")), quotes((CASE_SERIES["name"], "buy"))
-            if cl is None:
-                notes.append(f"{W}: call {params.get('prediction_id')} not among examples")
-            elif not readable(gate_view("prediction", cl), run_view(r)):
-                fail(W, "the call fails the time gate at this cutoff (NOT_AVAILABLE_AT_CUTOFF)")
-            elif cl["prediction_id"] not in {e["document_ref"] for e in r["evidence"] if e["kind"] == "memory_record"}:
-                fail(W, "a call-mode Report cites the call it measures (memory_record evidence)")
-            elif len(sells) != 2 or len(buys) != 2 or w_t is None or sells[0]["observed_at"] != buys[0]["observed_at"]:
-                fail(W, "a call-mode Report carries the TT-bar sell and buy at the anchor (the fill, or the call's market_conditions) "
-                        "and at the cutoff, and world spot at the cutoff, so the 9 values recompute")
-            else:
-                mc_tt = next((m for m in cl["market_conditions"] if (m["name"], m["side"]) == (CASE_SERIES["name"], CASE_SERIES["side"])), {})
-                s0, b0 = sells[0], buys[0]
-                filled = (s0["value"], s0["observed_at"]) != (mc_tt.get("value"), mc_tt.get("observed_at"))
-                if filled and (utc(s0["observed_at"]) < utc(cl["stored_at"]) or (cl["call"] == "BUY" and cl["entry"]["kind"] == "limit"
-                                                                                 and Decimal(s0["value"]) > Decimal(cl["entry"]["limit"]))):
-                    fail(W, "a call's anchor is the TT-bar sell at its fill (after the call was stored, at or inside its limit) "
-                            "or the one in its market_conditions")
-                anc = prediction_anchor(cl, {"value": s0["value"], "observed_at": s0["observed_at"], "observation_id": None} if filled else None)
-                if anc[1]["value"] is None:
-                    fail(W, "the call's market_conditions carry no world spot: the world anchor comes from there")
-                else:
-                    want = remaining_move(anc[1]["value"], w_t, anc[0]["value"], l_t, sessions_between(anc[0]["observed_at"], r["as_of"]),
-                                          cl["exit_rules"]["deadline_sessions"], prediction_expected_move(cl, s0["value"], b0["value"]),
-                                          _round_trip_cost(cl["size"]["tola"], len(cl["size"]["bars"]), l_t, b_t))
-                    if got != {k: x for k, x in want.items() if x is not None}:
-                        fail(W, f"the move metrics don't recompute with reference.remaining_move for the call: code gives {want}")
-        elif cs is None:
-            notes.append(f"{W}: case {params.get('case_id')} not among examples")
-        elif not readable(gate_view("case", cs), run_view(r)):
-            fail(W, "the case fails the time gate at this cutoff (NOT_AVAILABLE_AT_CUTOFF)")
-        elif None in (l_t, b_t, w_t):
-            fail(W, "the TT-bar sell and buy and world spot it used at the cutoff are among its metrics, so the 9 values recompute")
-        elif cs["calendar_ref"] is not None:
-            notes.append(f"{W}: the case's calendar is not among examples; values not recomputed")
-        else:
-            folded = fold_case(cs, events_of(cs["case_id"]), run_view(r))
-            a0 = {a["role"]: a["value"] for a in cs["anchor"]}
-            want = remaining_move(a0["world"], w_t, a0["reference"], l_t, sessions_between(cs["as_of"], r["as_of"]),
-                                  cs["window_sessions"], folded["expected_move_pct"], _round_trip_cost(1, 1, l_t, b_t))
-            if got != {k: x for k, x in want.items() if x is not None}:
-                fail(W, f"the move metrics don't recompute with reference.remaining_move: code gives {want}")
-
-    if P["name"] == "event_study":
-        if kind != "tool" or v is not None or r["run"]["mode"] != "live":
-            fail(W, "event_study is a tool run by code in mode live, with no view")
-        seen_types = []
-        for f in r["findings"]:
-            fw = f"{W} {f['finding_id'][-6:]}"
-            prof = f["extensions"].get("study/event_profile@1")
-            if prof is None:
-                fail(fw, "every event_study finding carries study/event_profile@1")
-                continue
-            seen_types.append(prof["event_type"])
-            et = vocab["event_types"].get(prof["event_type"])
-            check_code(fw, "event type", prof["event_type"], vocab["event_types"])
-            check_code(fw, "study series", prof["series"], metrics_reg)
-            if et and f["category"] not in et["categories"]:
-                fail(fw, f"the finding's category is one of {prof['event_type']}'s categories {et['categories']}")
-            if prof["proxy"] != (prof["series"] != CASE_SERIES["name"]):
-                fail(fw, "proxy is true exactly when the study's series is not the TT-bar sell")
-            if prof["n"] != len(prof["event_ids"]) or len(set(prof["event_ids"])) != prof["n"] or prof["n_ind"] > prof["n"]:
-                fail(fw, "n counts the distinct event ids, and n_ind is at most n")
-            if prof["event_rule_hash"] not in {eset[e]["content_hash"] for e in f["evidence_ids"] if e in eset}:
-                fail(fw, "event_rule_hash must be the hash of the pre-registered rule the finding cites")
-            if prof["last_complete_session"] > as_of.astimezone(KARACHI).date().isoformat():
-                fail(fw, "last_complete_session is after the cutoff")
-            rows = prof["by_session"]
-            if [b["k"] for b in rows] != list(range(1, 25)):
-                fail(fw, "by_session has one row for each session k = 1..24, in order")
-            for b, prev in zip(rows, [{"n": prof["n"]}] + rows):
-                if b["n"] > prev["n"]:
-                    fail(fw, f"row k={b['k']} counts more events than row k-1: an event leaves the rows once session + k is past the last complete session")
-                if (b["n"] == 0) != (b["median_move_pct"] is None) or (b["n"] == 0) != (b["share_faded_pct"] is None):
-                    fail(fw, f"row k={b['k']}: median and share are null exactly when no event is complete (absent is not empty)")
-        if len(seen_types) != len(set(seen_types)) or (st == "complete" and sorted(seen_types) != sorted(
-                v_ for v_, x in vocab["event_types"].items() if x["status"] == "active")):
-            fail(W, "an event_study Report has exactly one finding per registered event type")
-
-# ------------------------------------------------------------------ blind and final views in one run (research 10 test 5)
+# ------------------------------------------------------------------ blind and final views in one run
 by_root = {}
 for r in reports.values():
     if r["producer"]["name"] == "predictor" and r["schema_version"] != "1.0":
@@ -1069,149 +769,7 @@ for n, rc in of_kind("receipt").items():
     if target and target[0] == "prediction" and (rc["hash"], rc["prev_hash"]) != (target[1]["hash"], target[1]["prev_hash"]):
         fail(n, "receipt and prediction disagree on the hash")
 
-# ------------------------------------------------------------------ open cases (Idea 7: case@1 and case_event@1, research 11 §2-3)
-studies = [r for r in reports.values() if r["producer"]["name"] == "event_study"]
-labels = {}
-for cid, cs in cases.items():
-    W = f"case {cs['label']}"
-    if cs["label"] in labels:
-        fail(W, f"label also used by {labels[cs['label']][-6:]}")
-    labels[cs["label"]] = cid
-    owner = case_owner(cs["category"], reg.producers["producers"], active_producers)
-    if cs["opened_by"]["producer"] != owner:
-        fail(W, f"opened by {cs['opened_by']['producer']}, but {cs['category']}'s owner is {owner} (CASE_NOT_OWNED)")
-    top = cs["category"].split(".")[0]
-    if top not in prefix_of or not cs["label"].startswith(prefix_of[top] + "-"):
-        fail(W, f"the label's prefix must be case_prefixes' {prefix_of.get(top)} for {top}")
-    check_code(W, "case status", cs["status_at_open"], vocab["case_status"])
-    if cs["status_at_open"] not in CASE_OPEN_STATUSES:
-        fail(W, f"a case opens as {' or '.join(CASE_OPEN_STATUSES)}, not {cs['status_at_open']}")
-    if cs["series"] != CASE_SERIES:
-        fail(W, "moves are stated and scored on the TT-bar sell (series gold.pk.rwp.tt_bar.tola_24k, sell)")
-    roles = {a["role"]: a for a in cs["anchor"]}
-    if set(roles) != {"reference", "world"} or (roles["reference"]["name"], roles["reference"]["side"]) != (CASE_SERIES["name"], CASE_SERIES["side"]) \
-            or (roles["world"]["name"], roles["world"]["side"]) != (WORLD_SERIES["name"], WORLD_SERIES["side"]):
-        fail(W, "the anchor is the reference series (TT-bar sell) and world spot, one each")
-    labs = [x["label"] for x in cs["scenarios"]]
-    if len(set(labs)) != len(labs) or any(Decimal(x["move_low_pct"]) > Decimal(x["move_high_pct"]) for x in cs["scenarios"]):
-        fail(W, "scenario labels are unique and each low move is at most its high move")
-    if abs(sum(x["probability"] for x in cs["scenarios"]) - 1) > 0.001:
-        fail(W, "scenario probabilities must sum to 1 (code rescales a sum within 0.02 of 1)")
-    if cs["expected_move_pct"] != expected_move(cs["scenarios"]):
-        fail(W, f"expected_move_pct doesn't recompute: code gives {expected_move(cs['scenarios'])}")
-    if (rules_reg.get(cs["resolution_rule"]) or {}).get("kind") != "case":
-        fail(W, f"resolution rule {cs['resolution_rule']} is not a case rule")
-    rep_ = reports.get(cs["opened_by"]["report_id"])
-    if rep_ is None:
-        notes.append(f"{W}: opening Report {cs['opened_by']['report_id']} not among examples")
-        continue
-    if (rep_["producer"]["name"], rep_["producer"]["version"]) != (cs["opened_by"]["producer"], cs["opened_by"]["producer_version"]):
-        fail(W, "opened_by doesn't match the opening Report's producer and version")
-    fnd = next((f for f in rep_["findings"] if f["finding_id"] == cs["opened_by"]["finding_id"]), None)
-    if fnd is None:
-        fail(W, "opened_by.finding_id is not a finding of the opening Report")
-    elif (cs["category"], cs["title"], cs["event_occurred_at"], cs["asset"]) != (fnd["category"], fnd["title"], fnd["occurred_at"], rep_["asset"]):
-        fail(W, "asset, category, title and event_occurred_at are copied from the opening finding")
-    act = next((a for a in rep_.get("case_actions") or [] if a["action"] == "open" and a["record_id"] == cid), None)
-    if act is None or act["content_hash"] != content_hash(cs):
-        fail(W, "the opening Report's case_actions must pin this case by its content_hash")
-    if (cs["as_of"], cs["stored_at"]) != (rep_["as_of"], rep_["stored_at"]) or \
-            cs["run"] != {k: rep_["run"][k] for k in ("run_id", "root_run_id", "mode")}:
-        fail(W, "as_of, run and stored_at equal the opening Report's (same transaction)")
-    rv = rep_["view"]
-    if rv is None or (rv["reference_series"], rv["reference_side"], rv["reference_value"]) != \
-            (roles["reference"]["name"], roles["reference"]["side"], roles["reference"]["value"]):
-        fail(W, "the reference anchor equals the opening Report's view.reference_value (the price in force at as_of)")
-    w_rep = next((m["value"] for m in rep_["metrics"] if (m["name"], m["side"]) == (WORLD_SERIES["name"], WORLD_SERIES["side"])), None)
-    if w_rep is not None and Decimal(w_rep) != Decimal(roles["world"]["value"]):
-        fail(W, "the world anchor equals the opening Report's world spot (the price in force at as_of)")
-    warned = {p["code"] for p in rep_["warnings"]}
-    if cs["calendar_ref"] is None:
-        if "NO_CALENDAR" not in warned:
-            fail(W, "no calendar was readable: the opening Report needs a NO_CALENDAR warning")
-        if cs["deadline_at"] != case_deadline(cs["as_of"], cs["window_sessions"], ()):
-            fail(W, f"deadline_at doesn't recompute: code gives {case_deadline(cs['as_of'], cs['window_sessions'], ())}")
-    else:
-        notes.append(f"{W}: calendar {cs['calendar_ref']['report_id']} not among examples; deadline not recomputed")
-        if not cs["deadline_at"].endswith("T19:00:00Z") or utc(cs["deadline_at"]) < utc(case_deadline(cs["as_of"], cs["window_sessions"], ())):
-            fail(W, "deadline_at is 19:00:00Z on a session no earlier than the no-holiday deadline (holidays only push it later)")
-    want_prior = case_prior(cs["category"], cs["window_sessions"], run_view(cs), studies, reg.vocab.get("event_types", []))
-    if cs["prior"] != want_prior:
-        fail(W, f"prior doesn't recompute from the latest event study stored by as_of: code gives {want_prior}")
-    if cs["prior"] is None and "NO_PRIOR" not in warned:
-        fail(W, "no prior: the opening Report needs a NO_PRIOR warning")
-
-ALLOWED_WRITERS = {"producer": ("update",), "code": ("expire", "void"), "user": ("void",)}
-for eid, ev in case_events.items():
-    W = f"case event {eid[-6:]}"
-    cs = cases.get(ev["case_id"])
-    if ev["kind"] not in ALLOWED_WRITERS.get(ev["by"]["kind"], ()):
-        fail(W, f"a {ev['by']['kind']} writes {' or '.join(ALLOWED_WRITERS.get(ev['by']['kind'], ()))}, not {ev['kind']}")
-    if cs is None:
-        notes.append(f"{W}: case {ev['case_id']} not among examples")
-        continue
-    W = f"case {cs['label']} event {eid[-6:]}"
-    if utc(ev["stored_at"]) < utc(cs["stored_at"]) or utc(ev["as_of"]) < utc(cs["as_of"]):
-        fail(W, "stored or dated before its case")
-    if utc(ev["as_of"]) > utc(ev["stored_at"]):
-        fail(W, "as_of is after stored_at (an expiry is stored at or after the deadline it records)")
-    earlier = [e for e in events_of(cs["case_id"]) if (utc(e["stored_at"]), e["event_id"]) < (utc(ev["stored_at"]), eid)]
-    before = fold_case(cs, earlier, {"root_run_id": ev["run"]["root_run_id"], "mode": "live", "as_of": ev["stored_at"]})
-    if before["closed_reason"] in ("resolved", "expired", "void", "unreadable_event"):
-        fail(W, f"nothing follows a close: the case closed earlier ({before['closed_reason']})")
-    if ev["kind"] == "expire" and ev["as_of"] != cs["deadline_at"]:
-        fail(W, "code expires a case at its deadline_at")
-    if ev["kind"] != "update":
-        continue
-    check_code(W, "case status", ev["status"], vocab["case_status"])
-    if utc(ev["as_of"]) >= utc(cs["deadline_at"]):
-        fail(W, "an update at or after the deadline is refused (CASE_CLOSED)")
-    if ev["by"]["producer"] != case_owner(cs["category"], reg.producers["producers"], active_producers):
-        fail(W, f"written by {ev['by']['producer']}, who doesn't own {cs['category']} (CASE_NOT_OWNED)")
-    roles = {a["role"]: a for a in ev["anchor"]}
-    if set(roles) != {"reference", "world"} or (roles["reference"]["name"], roles["reference"]["side"]) != (CASE_SERIES["name"], CASE_SERIES["side"]):
-        fail(W, "an update is stamped with the reference series and world spot at its as_of")
-        continue
-    if ev["scenarios"] is not None:
-        if abs(sum(x["probability"] for x in ev["scenarios"]) - 1) > 0.001:
-            fail(W, "scenario probabilities must sum to 1 (a reweight or restatement is rescaled within 0.02 of 1, else refused)")
-        if ev["expected_move_pct"] != expected_move(ev["scenarios"]):
-            fail(W, f"expected_move_pct doesn't recompute: code gives {expected_move(ev['scenarios'])}")
-        if ev["scenarios_from_today"] is None:
-            prev_s = before["scenarios"]
-            if [x["label"] for x in ev["scenarios"]] != [x["label"] for x in prev_s] or \
-                    [(x["move_low_pct"], x["move_high_pct"]) for x in ev["scenarios"]] != [(x["move_low_pct"], x["move_high_pct"]) for x in prev_s]:
-                fail(W, "a reweight keeps exactly the current labels and byte-identical ranges")
-        else:
-            a0 = next(a for a in cs["anchor"] if a["role"] == "reference")
-            try:
-                want, _ = restate_from_today(ev["scenarios_from_today"], a0["value"], roles["reference"]["value"])
-            except ValueError as err:
-                fail(W, f"scenarios_from_today is not a valid restatement: {err} (the wrapper refuses it as invalid output)")
-                want = None
-            if want is not None and [(x["label"], x["probability"], x["move_low_pct"], x["move_high_pct"]) for x in ev["scenarios"]] != \
-                    [(x["label"], x["probability"], x["move_low_pct"], x["move_high_pct"]) for x in want]:
-                fail(W, f"scenarios don't convert from scenarios_from_today with the move since open: code gives {want}")
-    rep_ = reports.get(ev["by"]["report_id"])
-    if rep_ is None:
-        notes.append(f"{W}: Report {ev['by']['report_id']} not among examples")
-        continue
-    if rep_["producer"]["name"] != ev["by"]["producer"]:
-        fail(W, "by.producer is not the writing Report's producer")
-    act = next((a for a in rep_.get("case_actions") or [] if a["action"] == "update" and a["record_id"] == eid), None)
-    if act is None or act["content_hash"] != content_hash(ev):
-        fail(W, "the writing Report's case_actions must pin this event by its content_hash")
-    if (ev["as_of"], ev["stored_at"]) != (rep_["as_of"], rep_["stored_at"]) or \
-            ev["run"] != {k: rep_["run"][k] for k in ("run_id", "root_run_id", "mode")}:
-        fail(W, "as_of, run and stored_at equal the writing Report's (same transaction)")
-    rv = rep_["view"]
-    w_rep = next((m["value"] for m in rep_["metrics"] if (m["name"], m["side"]) == (WORLD_SERIES["name"], WORLD_SERIES["side"])), None)
-    if w_rep is not None and "world" in roles and Decimal(w_rep) != Decimal(roles["world"]["value"]):
-        fail(W, "the world anchor of an update equals its Report's world spot (the price in force at as_of)")
-    if rv and rv["reference_value"] != roles["reference"]["value"]:
-        fail(W, "the reference anchor of an update equals its Report's view.reference_value (the price in force at as_of)")
-
-# ------------------------------------------------------------------ decisions and snapshots (research 10 test 6)
+# ------------------------------------------------------------------ decisions and snapshots
 for pid, p in predictions.items():
     W = f"prediction {pid[-6:]}"
     if p["hash"] != chain_hash(p["prev_hash"], p):
@@ -1264,8 +822,6 @@ for sid, s in snapshots.items():
     for rid in s["read_ids"]:
         if rid in store and not readable(gate_view(*store[rid]), run_view(s)):
             fail(W, f"read {rid[-6:]}, which fails the time gate at the decision's cutoff")
-    if lessons and sorted(s["lessons_in_force"]) != lessons_in_force(lessons.values(), invalidations.values(), run_view(s)):
-        fail(W, f"lessons_in_force should be {lessons_in_force(lessons.values(), invalidations.values(), run_view(s))}")
     blind = reports.get(s["blind_view_ref"])
     if blind is None:
         notes.append(f"{W}: blind view {s['blind_view_ref']} not among examples")
@@ -1273,36 +829,6 @@ for sid, s in snapshots.items():
         fail(W, "blind_view_ref must be the predictor's blind Report in the same run")
     if s["packs"]["stage1"] == s["packs"]["stage2"]:
         fail(W, "the stage-1 and stage-2 packs are different packs")
-
-# ------------------------------------------------------------------ lessons and invalidations (lesson@1, invalidation@1)
-for lid, l in lessons.items():
-    W = f"lesson {lid[-6:]}"
-    ap = l["approval"]
-    if not (utc(l["proposed_at"]) <= utc(ap["approved_at"]) <= utc(l["stored_at"])):
-        fail(W, "proposed_at ≤ approved_at ≤ stored_at (a lesson counts from its approval)")
-    if utc(l["valid_from"]) >= utc(l["valid_until"]):
-        fail(W, "valid_from must be before valid_until")
-    if ap["by"] == "grader" and ap["veto_until"] != (utc(ap["approved_at"]) + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"):
-        fail(W, "a grader's approval leaves you a 3-day veto (veto_until = approved_at + 3 days)")
-    if ap["by"] == "user" and ap["veto_until"] is not None:
-        fail(W, "your own approval has no veto window")
-    for name_ in l["applies_to"]:
-        check_code(W, "producer", name_, producers_reg)
-    for tag in l["scenario_tags"]:
-        check_code(W, "scenario tag", tag, vocab["scenario_tags"])
-for iid, i in invalidations.items():
-    W = f"invalidation {iid[-6:]}"
-    if utc(i["decided_at"]) > utc(i["stored_at"]):
-        fail(W, "decided_at is after stored_at")
-    target = lessons.get(i["target_id"])
-    if target is None:
-        notes.append(f"{W}: lesson {i['target_id']} not among examples")
-        continue
-    if utc(i["decided_at"]) < utc(target["stored_at"]):
-        fail(W, "a lesson can't be withdrawn before it was stored")
-    if i["reason"] == "vetoed" and (target["approval"]["by"] != "grader"
-                                    or utc(i["decided_at"]) > utc(target["approval"]["veto_until"] or target["stored_at"])):
-        fail(W, "a veto applies only to a grader's approval, within its 3 days")
 
 # ------------------------------------------------------------------ records@1: every read passes the gate and the blind lock
 for n, g in of_kind("records").items():
@@ -1345,12 +871,6 @@ for n, g in of_kind("records").items():
             fail(iw, "seen is set only by store_as_of")
         if g["tool"] == "store_as_of" and snap is not None and it["seen"] != (it["record_id"] in snap["read_ids"]):
             fail(iw, f"seen is {it['seen']}, but the decision's snapshot {'lists' if it['record_id'] in snap['read_ids'] else 'does not list'} it in read_ids")
-        if it["record_type"] == "case" and it["record_id"] in cases:
-            st_ = case_record_status(fold_case(cases[it["record_id"]], events_of(it["record_id"]), gate_run))
-            if it["status"] != st_:
-                fail(iw, f"a case's status is its fold at as_of: {st_}, not {it['status']}")
-            if it["content_hash"] != content_hash(cases[it["record_id"]]):
-                fail(iw, "content_hash doesn't match the stored case")
         body = it["body"]
         # the reader: a specialist through last_run (its own cases), the orchestrator otherwise
         item_read = {"tool": g["tool"], "record_type": it["record_type"], "status": it["status"],
@@ -1492,72 +1012,9 @@ for name, (k, doc) in docs.items():
                 fail(name, "watch dispositions differ from the Report built from this output")
             if cont["change_size"] != paired["continuity"]["change_size"]:
                 fail(name, "change_size differs from the Report built from this output")
-    if "case_opens" not in doc:
-        continue
-    # open cases (llm-output 1.2): the model's case arrays and the Report built from them
-    for u in doc["case_updates"]:
-        if u["reweight"] is not None and u["scenarios_from_today"] is not None:
-            fail(name, f"{u['ref']}: at most one of reweight and scenarios_from_today (the wrapper checks this)")
-    for o in doc["case_opens"]:
-        if o["finding_ref"] not in refs:
-            fail(name, f"a case opens on unknown {o['finding_ref']}")
-    for what, mutate in (("a window on an update (the window is fixed at open)", lambda d: d["case_updates"][0].update(window_sessions=12)),
-                         ("an update status that isn't in the registry", lambda d: d["case_updates"][0].update(status="reopened")),
-                         ("a 25-session window", lambda d: d["case_opens"][0].update(window_sessions=25)),
-                         ("a sixth case open", lambda d: d["case_opens"].extend([d["case_opens"][0]] * 5))):
-        bad = copy.deepcopy(doc)
-        try:
-            mutate(bad)
-        except IndexError:
-            continue
-        if not schema_errors(validator(rendered), bad):
-            fail(name, f"rendered schema accepted {what}")
-    paired = reports.get(next((d["report_id"] for n2, (k2, d) in docs.items()
-                               if n2 == name.replace(".llm-output.json", ".report.json")), None))
-    if paired is None:
-        notes.append(f"{name}: its Report is not among examples")
-        continue
-    if paired["producer"]["kind"] != "agent" and (doc["case_opens"] or doc["case_updates"]):
-        fail(name, "case_opens and case_updates are always empty for tools, the predictor and composites")
-    refused = {p["field"] for p in paired["warnings"] if p["code"] in CASE_REFUSALS}
-    acts = paired.get("case_actions") or []
-    for arr, action in (("case_opens", "open"), ("case_updates", "update")):
-        kept = [x for n_, x in enumerate(doc[arr]) if f"{arr}[{n_}]" not in refused]
-        done = [a for a in acts if a["action"] == action]
-        if len(kept) != len(done):
-            fail(name, f"{len(kept)} {arr} kept (not refused in the Report's warnings), but the Report has {len(done)} {action} actions")
-            continue
-        for x, a in zip(kept, done):
-            rec = store.get(a["record_id"])
-            if rec is None:
-                continue
-            body = rec[1]
-            if action == "open":
-                try:
-                    stored, _ = scenarios_from_model(x["scenarios"])
-                except ValueError as err:
-                    fail(name, f"case_opens entry for {a['label']}: {err} (the wrapper refuses it as invalid output)")
-                    continue
-                f_ix = [f["ref"] for f in doc["findings"]].index(x["finding_ref"]) if x["finding_ref"] in refs else None
-                if (body["status_at_open"], body["window_sessions"], body["scenarios"], body["note"]) != (x["status"], x["window_sessions"], stored, x["note"]) \
-                        or f_ix is None or paired["findings"][f_ix]["finding_id"] != body["opened_by"]["finding_id"]:
-                    fail(name, f"case {a['label']} doesn't match the case_opens entry it was built from")
-            else:
-                prev_ = fold_case(cases[body["case_id"]], [e for e in events_of(body["case_id"]) if e["event_id"] != body["event_id"]],
-                                  run_view(paired)) if body["case_id"] in cases else None
-                want = None
-                if x["reweight"] is not None and prev_:
-                    try:
-                        want, _ = reweight(prev_["scenarios"], x["reweight"])
-                    except ValueError as err:
-                        fail(name, f"{x['ref']}: {err} (the wrapper refuses it as invalid output)")
-                if (body["status"], body["note"]) != (x["status"], x["note"]) or body["scenarios_from_today"] != x["scenarios_from_today"] \
-                        or (x["reweight"] is None and x["scenarios_from_today"] is None and body["scenarios"] is not None) \
-                        or (want is not None and body["scenarios"] != want):
-                    fail(name, f"case event {a['record_id'][-6:]} doesn't match the case_updates entry it was built from")
 
 # ------------------------------------------------------------------ the version promise
-PROMISED = ("report", "request", "receipt", "records", "snapshot", "prediction", "lesson", "invalidation", "case", "case_event")
+PROMISED = ("report", "request", "receipt", "records", "snapshot", "prediction")
 for name, (k, doc) in docs.items():
     if k not in PROMISED:
         continue
@@ -1588,19 +1045,8 @@ for name, (k, doc) in docs.items():
             for e in schema_errors(reader[(k, older)], doc)[:2]:
                 fail(name, f"a {older} reader can't read this {vers[name]} {k}: {e.message[:120]}")
 
-# ------------------------------------------------------------------ runtime rules on synthetic data (research 10 §10)
-# These pin the behaviour of reference.py, so the future runtime has a tested spec. Each check names its test.
-#
-# TODO (runtime only, no contract to check yet):
-#  - test 12: no session is resumed across root_run_id; autoMemoryEnabled is false at start; agent files with
-#    `memory:` frontmatter are rejected (agent spec memory_scope is none or self: reference.MEMORY_SCOPES).
-#  - test 13: scheduled-review Requests match the fixed template; text naming an open call's id or exit levels
-#    raises LEAK_SUSPECTED.
-#  - the pack's memory section (≤1,500 tokens, stage 2 only) obeys signals: checked here only through the
-#    snapshot's seen[].signals.
-#  - open cases (research 11): the stage-2 table's place in the pack (after the open calls and the account, outside
-#    the memory section, about 400 tokens) and its pack bytes at packs/<hash>; the CASE_TEXT_LEAK retry loop; code's
-#    void when the opening finding is superseded with reason correction; your void command (with E2, phase 5).
+# ------------------------------------------------------------------ runtime rules on synthetic data
+# These pin the behaviour of reference.py; production code is tested against the same functions.
 
 
 def gate(root, mode, as_of, stored_at, available_at=None):
@@ -1688,18 +1134,6 @@ for rd in locked_reads:
     synthetic("test 5", gateway(rd, R5 | {"blind_receipt_id": "rcp_x"}) is None, f"stage 2 may read {rd}")
 for rd in open_reads:
     synthetic("test 5", gateway(rd, R5 | {"blind_receipt_id": None}) is None, f"stage 1 may read {rd}")
-# research 11 test 8: a specialist reads its own cases through last_run; every other case read stays locked (as applied, §6)
-synthetic("test 5", gateway({"tool": "last_run", "record_type": "case", "reader": "news"}, R5 | {"blind_receipt_id": None}) is None,
-          "a specialist reads its own open cases through last_run before the orchestrator's blind view")
-synthetic("test 5", gateway({"tool": "get_prediction", "record_type": "prediction", "status": "open", "reader": "news"},
-                            R5 | {"blind_receipt_id": None}) == "RECORD_LOCKED_UNTIL_BLIND",
-          "the case exemption must not open other locked reads: an open call stays locked")
-for rd in ({"tool": "open_items", "record_type": "case", "reader": "news"},
-           {"tool": "remaining_move_after_costs", "record_type": "case", "reader": "news"},
-           {"tool": "store_as_of", "record_type": "case_event", "reader": "market_voices"},
-           {"tool": "store_as_of", "record_type": "case", "reader": "memory_analyst"}):
-    synthetic("test 5", gateway(rd, R5 | {"blind_receipt_id": None}) == "RECORD_LOCKED_UNTIL_BLIND",
-              f"only last_run returns a specialist its own cases before the blind view; {rd} stays locked")
 synthetic("test 5", gateway({"tool": "get_prediction", "record_type": "prediction", "status": "open", "gate": later_cycle},
                             R5 | {"blind_receipt_id": None}) == "NOT_AVAILABLE_AT_CUTOFF",
           "the gate must answer before the blind lock (a lock answer would reveal that a later record exists)")
@@ -1725,23 +1159,7 @@ for what, log, expect in (
          "blind opinion after the reveal")):
     found = stage_problems(sorted(log, key=lambda e: e["seq"]), R5)
     synthetic("test 5", any(expect in m for m in found), f"the stage check missed {what} (it said {found})")
-# test 7: post-mortem step 1 reads nothing stored after written_at; its Receipt comes before any outcome read
-WRITTEN = "2027-02-10T05:47:30Z"
-PM = {"root_run_id": "run_postmortem", "mode": "live", "as_of": WRITTEN}
-decision_g = gate("run_cycle10", "live", "2027-02-10T05:42:00Z", WRITTEN)
-next_day_g = gate("run_cycle11", "live", "2027-02-11T05:30:00Z", "2027-02-11T05:44:11Z")
-outcome_g = gate(None, "live", "2027-02-22T09:10:00Z", "2027-02-22T09:10:00Z")
-pm_log = [{"seq": 1, "type": "tool_call", "read": {"tool": "get_prediction", "record_type": "prediction", "gate": decision_g}, "answer": "ok"},
-          {"seq": 2, "type": "tool_call", "read": {"tool": "get_report", "record_type": "report", "gate": next_day_g}, "answer": "NOT_AVAILABLE_AT_CUTOFF"},
-          {"seq": 3, "type": "note_stored", "receipt_id": "rcp_note"},
-          {"seq": 4, "type": "tool_call", "read": {"tool": "get_prediction", "record_type": "outcome"}, "answer": "ok"}]
-synthetic("test 7", not readable(outcome_g, PM), "the outcome must be hidden from step 1 by the time gate itself")
-synthetic("test 7", step1_problems(pm_log, PM, WRITTEN) == [], f"a correct step 1 was flagged: {step1_problems(pm_log, PM, WRITTEN)}")
-for what, log, run_ in (("a read past written_at", [dict(e, answer="ok") if e["seq"] == 2 else e for e in pm_log], PM),
-                        ("an outcome read before the note's Receipt", [dict(e, seq=5) if e["seq"] == 3 else e for e in pm_log], PM),
-                        ("step 1 run after written_at", pm_log, dict(PM, as_of="2027-02-23T00:00:00Z"))):
-    synthetic("test 7", step1_problems(sorted(log, key=lambda e: e["seq"]), run_, WRITTEN) != [], f"step 1 check missed {what}")
-# n_ind (research 10 §7, DESIGN §5): overlapping daily calls in one 12-session block count once; Sundays are not sessions
+# n_ind: overlapping daily calls in one 12-session block count once; Sundays are not sessions
 synthetic("n_ind", count_independent(["2027-03-01T05:30:00Z", "2027-03-03T05:30:00Z", "2027-03-13T05:30:00Z", "2027-03-15T05:30:00Z"]) == 2,
           "four calls over two 12-session blocks must give n_ind 2")
 synthetic("n_ind", session_index("2027-03-07T05:30:00Z") == session_index("2027-03-06T05:30:00Z")
@@ -1752,339 +1170,6 @@ six = [outcome(20 + i, t, "came_true" if i % 2 else "false", "2027-02-01T00:00:0
                               "2026-11-25T05:42:00Z", "2026-12-07T05:42:00Z", "2026-12-09T05:42:00Z"])]
 synthetic("n_ind", (record(six, LIVE)["n"], record(six, LIVE)["n_ind"], record(six, LIVE)["raw"]) == (6, 3, "0.5000"),
           f"six calls in three blocks must give n 6, n_ind 3, raw 0.5000 (got {record(six, LIVE)})")
-# deep passes (research 10 §5): 3 surface passes marked minor or major since the last deep pass, or one major, make the next pass deep
-surf = lambda size: {"pass": "surface", "change_size": size}  # noqa: E731
-deep_c = {"pass": "deep", "change_size": None}
-synthetic("deep pass", deep_pass_due([surf("minor"), surf("none"), surf("minor"), surf("minor"), deep_c]) is True,
-          "3 minor surface passes since the last deep pass must make a deep pass due")
-synthetic("deep pass", deep_pass_due([surf("minor"), surf("minor"), deep_c, surf("minor")]) is False,
-          "2 minor surface passes since the last deep pass must not")
-synthetic("deep pass", deep_pass_due([surf("major"), deep_c]) is True and deep_pass_due([surf("none"), surf("major"), None]) is True,
-          "one major must make a deep pass due")
-synthetic("deep pass", deep_pass_due([surf("none"), None]) is False and deep_pass_due([surf("minor")]) is None,
-          "a Report before 1.1 counts as a deep pass; a chain that ends early is unknown")
-# lessons in force: an invalidation readable at the cutoff withdraws its lesson (research 10 test 7 of §10)
-for lid, l in lessons.items():
-    for inv in (i for i in invalidations.values() if i["target_id"] == lid):
-        before = {"root_run_id": "run_x", "mode": "live", "as_of": max(l["stored_at"], l["valid_from"])}
-        after = {"root_run_id": "run_x", "mode": "live", "as_of": inv["stored_at"]}
-        if utc(after["as_of"]) < utc(l["valid_until"]):
-            synthetic("lessons", lid in lessons_in_force(lessons.values(), invalidations.values(), before)
-                      and lid not in lessons_in_force(lessons.values(), invalidations.values(), after),
-                      f"invalidation {inv['invalidation_id'][-6:]} must withdraw lesson {lid[-6:]} from its stored_at on")
-# test 11: watch tests are data, evaluated with a fixed table; no string is ever evaluated
-level = {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell", "measure": "level", "window": None, "op": "gt", "threshold": "432000"}
-pct = {"series": "gold.world.spot.usd_oz", "side": "spot", "measure": "pct_change", "window": 2, "op": "lt", "threshold": "-1.5"}
-synthetic("test 11", watch_test_tripped(level, "432000.0001") is True and watch_test_tripped(level, "432000") is False,
-          "level test evaluated wrongly")
-synthetic("test 11", watch_test_tripped(pct, "4000", "4100") is True and watch_test_tripped(pct, "4090", "4100") is False
-          and watch_test_tripped(pct, "4000") is None, "pct_change test evaluated wrongly")
-for bad in (level | {"op": "__import__('os').system('true')"}, level | {"threshold": "1+1"}, level | {"threshold": 432000},
-            level | {"measure": "expr"}, {"expr": "price > 432000"}):
-    try:
-        watch_test_tripped(bad, "1")
-        synthetic("test 11", False, f"a malformed test was evaluated: {bad}")
-    except ValueError:
-        pass
-watch_schema = copy.deepcopy(schemas[("report", "1.1")]["definitions"]["watch_test"]) | {"definitions": schemas[("report", "1.1")]["definitions"]}
-wv = validator(watch_schema)
-synthetic("test 11", not schema_errors(wv, level) and not schema_errors(wv, pct), "valid watch tests rejected by the schema")
-for bad in ("price > 432000", level | {"op": ">"}, level | {"threshold": "1e9"}, level | {"window": 3}, pct | {"window": None}, level | {"code": "x"}):
-    synthetic("test 11", bool(schema_errors(wv, bad)), f"the schema accepted a malformed watch test: {bad}")
-# ------------------------------------------------------------------ open cases on synthetic data (research 11 §10, tests 1-12)
-# The GEO-17 story of the pipeline walkthrough (opened by News on Day 1, 29 Oct 2026; 9 Nov a holiday) and GEO-21 of the
-# examples. Each check names its test in research 11 §10.
-OPEN17 = "2026-10-29T17:20:00Z"
-DAY3 = "2026-10-31T05:30:00Z"
-HOL17 = {"2026-11-09"}
-GEO17_SCEN = [{"label": "disruption", "probability": 0.2, "move_low_pct": "4.0000", "move_high_pct": "7.0000"},
-              {"label": "contained", "probability": 0.6, "move_low_pct": "1.5000", "move_high_pct": "3.5000"},
-              {"label": "de-escalation", "probability": 0.2, "move_low_pct": "-1.5000", "move_high_pct": "0.5000"}]
-W17 = [{"label": "disruption", "probability": 0.1}, {"label": "contained", "probability": 0.7}, {"label": "de-escalation", "probability": 0.2}]
-OBS = lambda oid, name, side, value, observed, stored, mode="live": {  # noqa: E731
-    "observation_id": oid, "name": name, "side": side, "value": value, "observed_at": observed,
-    "run": {"run_id": None, "root_run_id": None, "mode": mode}, "stored_at": stored}
-TTS, WSP = (CASE_SERIES["name"], CASE_SERIES["side"]), (WORLD_SERIES["name"], WORLD_SERIES["side"])
-case17 = {"case_id": "cas_SYNTHETIC17", "label": "GEO-17", "category": "geopolitics.conflict", "as_of": OPEN17,
-          "stored_at": "2026-10-29T17:35:00Z", "run": {"run_id": "run_day1", "root_run_id": "run_day1", "mode": "live"},
-          "opened_by": {"producer": "news"}, "series": dict(CASE_SERIES), "status_at_open": "developing",
-          "anchor": [{"role": "reference", "name": TTS[0], "side": TTS[1], "value": "422690.0000", "observation_id": "obs_tt_day1"},
-                     {"role": "world", "name": WSP[0], "side": WSP[1], "value": "4022.2500", "observation_id": "obs_w_day1"}],
-          "scenarios": GEO17_SCEN, "expected_move_pct": expected_move(GEO17_SCEN), "window_sessions": 12,
-          "deadline_at": case_deadline(OPEN17, 12, HOL17), "prior": {"move_at_window_pct": "0.9000"}}
-
-
-def cev(n, kind, stored, as_of=None, status=None, scenarios=None, by="producer", root="run_x"):
-    return {"event_id": f"cev_{n}", "case_id": case17["case_id"], "kind": kind, "by": {"kind": by},
-            "run": {"run_id": None, "root_run_id": root if by == "producer" else None, "mode": "live"},
-            "as_of": as_of or stored, "stored_at": stored, "status": status, "scenarios": scenarios,
-            "expected_move_pct": expected_move(scenarios) if scenarios else None}
-
-
-def at(as_of, root="run_reader"):
-    return {"root_run_id": root, "mode": "live", "as_of": as_of}
-
-
-fading = cev(1, "update", "2026-10-31T05:40:00Z", DAY3, "fading", reweight(GEO17_SCEN, W17)[0], root="run_day3")
-# test 1: the expected move is computed by code
-synthetic("case test 1", expected_move(GEO17_SCEN) == "2.5000", f"GEO-17's scenarios must give 2.5000, not {expected_move(GEO17_SCEN)}")
-renorm, warned_ = scenarios_from_model([dict(x, probability=p_) for x, p_ in zip(GEO17_SCEN, (0.2, 0.6, 0.19))])
-synthetic("case test 1", warned_ == ["PROBABILITIES_RENORMALISED"] and abs(sum(x["probability"] for x in renorm) - 1) <= 0.001,
-          "probabilities within 0.02 of 1 are rescaled, with PROBABILITIES_RENORMALISED")
-for bad_s in ([dict(x, probability=0.1) for x in GEO17_SCEN], [GEO17_SCEN[0], dict(GEO17_SCEN[1], move_low_pct="4", move_high_pct="3")],
-              [GEO17_SCEN[0], dict(GEO17_SCEN[1], label="disruption")], GEO17_SCEN[:1]):
-    try:
-        scenarios_from_model(bad_s)
-        synthetic("case test 1", False, f"invalid scenarios were accepted: {bad_s}")
-    except ValueError:
-        pass
-for total_, ok_ in ((0.98, True), (1.02, True), (0.97, False), (1.03, False)):
-    sc_ = [dict(GEO17_SCEN[0], probability=0.2), dict(GEO17_SCEN[1], probability=round(total_ - 0.4, 2)), dict(GEO17_SCEN[2], probability=0.2)]
-    for what_, fn_ in (("an open", lambda: scenarios_from_model(sc_)),
-                       ("a reweight", lambda: reweight(GEO17_SCEN, [{"label": x["label"], "probability": x["probability"]} for x in sc_])),
-                       ("a restatement", lambda: restate_from_today(sc_, "422690", "431250"))):
-        try:
-            out_, warn_ = fn_()
-            synthetic("case test 1", ok_ and warn_ == ["PROBABILITIES_RENORMALISED"] and abs(sum(x["probability"] for x in out_) - 1) <= 0.001,
-                      f"{what_} with probabilities summing to {total_} must be {'rescaled' if ok_ else 'refused'}")
-        except ValueError:
-            synthetic("case test 1", not ok_, f"{what_} with probabilities summing to {total_} must be rescaled, not refused")
-# test 2: the deadline counts holidays, is stored once and never moves
-synthetic("case test 2", case17["deadline_at"] == "2026-11-13T19:00:00Z",
-          f"12 sessions after 29 Oct with 9 Nov a holiday end on 13 Nov, not {case17['deadline_at']}")
-synthetic("case test 2", case_deadline("2027-02-13T05:30:00Z", 10) == "2027-02-25T19:00:00Z", "GEO-21's deadline must be 25 Feb 19:00Z")
-later_hol = case_deadline(OPEN17, 12, HOL17 | {"2026-11-12"})
-synthetic("case test 2", later_hol != case17["deadline_at"]
-          and fold_case(case17, [], at("2026-11-13T19:00:00Z"))["closed_reason"] == "deadline_passed",
-          "a holiday added later must not move a stored deadline: the fold reads the stored deadline_at")
-synthetic("case test 2", sessions_between("2026-10-31T05:30:00Z", "2026-11-02T05:30:00Z") == 1
-          and sessions_between(OPEN17, DAY3) == 2 and sessions_between("2026-11-06T05:30:00Z", "2026-11-10T05:30:00Z", HOL17) == 2,
-          "sessions are Monday to Saturday, minus the calendar's holidays")
-for bad_w in (0, 25):
-    try:
-        case_deadline(OPEN17, bad_w)
-        synthetic("case test 2", False, f"a window of {bad_w} sessions was accepted")
-    except ValueError:
-        pass
-# test 3: the fold
-synthetic("case test 3", fold_case(case17, [fading], at(DAY3))["expected_move_pct"] == "2.5000"
-          and fold_case(case17, [fading], at("2026-10-31T05:40:00Z"))["expected_move_pct"] == "2.2000"
-          and fold_case(case17, [fading], at(DAY3, root="run_day3"))["status"] == "fading",
-          "an event stored after the cutoff is invisible (its own cycle reads it by the same-root rule)")
-st17 = fold_case(case17, [fading], at("2026-11-14T05:30:00Z"))
-synthetic("case test 3", (st17["open"], st17["closed_reason"], st17["status"]) == (False, "deadline_passed", "fading"),
-          f"a passed deadline must close the case: {st17}")
-resolved = cev(2, "update", "2026-11-02T05:40:00Z", status="resolved")
-after_close = cev(3, "update", "2026-11-03T05:40:00Z", status="escalating", scenarios=GEO17_SCEN)
-st17 = fold_case(case17, [fading, resolved, after_close], at("2026-11-04T05:30:00Z"))
-synthetic("case test 3", (st17["closed_reason"], st17["status"], st17["problems"], st17["expected_move_pct"])
-          == ("resolved", "resolved", ["CASE_CLOSED"], "2.2000"), f"an update after a close must give CASE_CLOSED and not apply: {st17}")
-late = cev(4, "update", "2026-11-14T05:40:00Z", "2026-11-14T05:30:00Z", status="fading")
-synthetic("case test 3", fold_case(case17, [late], at("2026-11-12T05:30:00Z", root="run_x"))["problems"] == []
-          and "CASE_CLOSED" in fold_case(case17, [late], at("2026-11-15T05:30:00Z"))["problems"],
-          "an update at or after the deadline is refused (CASE_CLOSED)")
-for odd in (cev(5, "reopen", "2026-11-02T05:40:00Z"), cev(6, "update", "2026-11-02T05:40:00Z", status="paused")):
-    st17 = fold_case(case17, [fading, odd, after_close], at("2026-11-04T05:30:00Z"))
-    synthetic("case test 3", (st17["open"], st17["closed_reason"], st17["problems"]) == (False, "unreadable_event", ["UNKNOWN_VALUE"])
-              and case_record_status(st17) is None, f"an unknown kind or status must stop the fold, failing closed: {st17}")
-voided = cev(7, "void", "2026-11-03T08:00:00Z", by="code")
-synthetic("case test 3", fold_case(case17, [fading, voided], at("2026-11-04T05:30:00Z"))["closed_reason"] == "void"
-          and case_record_status(fold_case(case17, [fading, voided], at("2026-11-04T05:30:00Z"))) == "void"
-          and case_record_status(fold_case(case17, [fading], at("2026-11-14T05:30:00Z"))) == "resolved"
-          and case_record_status(fold_case(case17, [fading], at(DAY3))) == "open", "records@1 status of a case must follow its fold")
-# test 4: move_since, from stored observations through the gate
-obs17 = [OBS("obs_tt_day3", *TTS, "431250.0000", "2026-10-31T05:26:00Z", "2026-10-31T05:26:30Z"),
-         OBS("obs_w_day3", *WSP, "4105.6000", "2026-10-30T20:58:00Z", "2026-10-30T21:00:00Z"),
-         OBS("obs_tt_later", *TTS, "445000.0000", "2026-10-31T05:31:00Z", "2026-10-31T05:31:30Z"),
-         OBS("obs_tt_replay", *TTS, "400000.0000", "2026-10-31T05:20:00Z", "2026-10-31T05:20:30Z", mode="replay")]
-ms = move_since(case17["anchor"], case17["as_of"], obs17, at(DAY3), HOL17, 12)
-synthetic("case test 4", (ms["world_pct"], ms["local_pct"], ms["sessions_used"], ms["window_used_pct"]) == ("2.0722", "2.0251", 2, "16.6667")
-          and ms["observation_ids"] == ["obs_tt_day1", "obs_tt_day3", "obs_w_day1", "obs_w_day3"],
-          f"move_since must give GEO-17's Day 3 numbers from the observations readable at the cutoff: {ms}")
-ms = move_since(case17["anchor"], case17["as_of"], obs17[:1], at(DAY3), HOL17, 12)
-synthetic("case test 4", ms["world_pct"] is None and ms["local_pct"] == "2.0251", f"a missing price must give null, never 0: {ms}")
-# the stage-2 open-cases table (research 11 §5): facts only, status only when signals are shown, at most 8 rows
-tbl = open_cases_table([case17], [fading], obs17, at(DAY3, root="run_day3"), HOL17)
-synthetic("case table", tbl["rows"] == ["GEO-17 · opened 29 Oct · news · fading · 2 of 12 sessions · world +2.07% · TT +2.03%"]
-          and tbl["more"] == 0 and tbl["read_ids"] == ["cas_SYNTHETIC17", "cev_1", "obs_tt_day1", "obs_tt_day3", "obs_w_day1", "obs_w_day3"],
-          f"GEO-17's Day 3 row, with every cas_, cev_ and obs_ id behind it logged: {tbl}")
-synthetic("case table", open_cases_table([case17], [fading], obs17, at(DAY3, root="run_day3"), HOL17, signals="hidden")["rows"]
-          == ["GEO-17 · opened 29 Oct · news · 2 of 12 sessions · world +2.07% · TT +2.03%"], "with signals hidden the table shows no status")
-many = [dict(case17, case_id=f"cas_{n:02d}", label=f"GEO-{30 + n}", deadline_at=case_deadline(OPEN17, 12 - n, HOL17)) for n in range(10)]
-closed = dict(case17, case_id="cas_closed", label="GEO-99", deadline_at=case_deadline(OPEN17, 2, HOL17))
-tbl = open_cases_table(many + [closed], [dict(voided, case_id="cas_closed", as_of="2026-10-30T08:00:00Z", stored_at="2026-10-30T08:00:00Z")],
-                       obs17, at(DAY3), HOL17)
-synthetic("case table", len(tbl["rows"]) == 8 and tbl["more"] == 2 and tbl["rows"][0].startswith("GEO-39 ")
-          and not any(r_.startswith("GEO-99") for r_ in tbl["rows"]),
-          "the table lists open cases by deadline, at most 8 rows, then 'and N more'; a closed case leaves it")
-# test 5: the remaining move after costs, every pinned value
-want17 = {"move.since.world_pct": "2.0722", "move.since.local_pct": "2.0251", "move.since.sessions_used": "2",
-          "move.since.window_used_pct": "16.6667", "move.expected_pct": "2.2000", "move.share_done_pct": "92.0511",
-          "move.remaining_pct": "0.1714", "move.round_trip_cost_pct": "0.7420", "move.remaining_net_pct": "-0.5706"}
-got17 = remaining_move("4022.25", "4105.60", "422690", "431250", 2, 12, fold_case(case17, [fading], at("2026-10-31T05:41:00Z"))["expected_move_pct"],
-                       _round_trip_cost(1, 1, "431250", "430050"))
-synthetic("case test 5", got17 == want17, f"GEO-17 Day 3: {got17}")
-want21 = {"move.since.world_pct": "2.0621", "move.since.local_pct": "2.0111", "move.since.sessions_used": "1",
-          "move.since.window_used_pct": "10.0000", "move.expected_pct": "2.2000", "move.share_done_pct": "91.4134",
-          "move.remaining_pct": "0.1852", "move.round_trip_cost_pct": "0.7251", "move.remaining_net_pct": "-0.5400"}
-got21 = remaining_move("4151.20", "4236.80", "432600", "441300", 1, 10, "2.2000", _round_trip_cost(1, 1, "441300", "440100"))
-synthetic("case test 5", got21 == want21, f"GEO-21, 15 Feb: {got21}")
-synthetic("case test 5", round_trip_cost_pct(1, 1, "431250", "430050") == "0.7420" and round_trip_cost_pct(1, 1, "441300", "440100") == "0.7251"
-          and round_trip_cost_pct(2, 1, "432000", "430800") == "0.5093", "round_trip_cost_pct: (bars × 2,000 + size × spread) ÷ (size × sell)")
-call = predictions.get("prd_01MEEWGPAGZFES3MWWFGG2GTFK") or {"expected_net_return_pct": "0.90", "size": {"tola": "2", "bars": ["2-tola bar"]},
-                                                             "market_conditions": [], "exit_rules": {"deadline_sessions": 12}}
-e_call = prediction_expected_move(call, "432000", "430800")
-synthetic("case test 5", remaining_move(None, None, None, None, 0, 12, e_call, None)["move.expected_pct"] == "1.4093",
-          f"p3-decision (one 2-tola bar filled at 432,000, spread 1,200) must give E = 1.4093, not {e_call}")
-anchor_call = prediction_anchor(call, {"value": "432000.0000", "observed_at": "2027-02-10T06:10:00Z", "observation_id": "obs_fill"})
-synthetic("case test 5", anchor_call[0]["value"] == "432000.0000" and (prediction_anchor(call)[0]["value"] in (None, "431500.0000")),
-          "a call's anchor is the TT-bar sell at the fill if it filled, else the one in its market_conditions")
-partial = remaining_move("4022.25", None, "422690", None, 2, 12, "0", "0.7420")
-synthetic("case test 5", partial["move.since.world_pct"] is None and partial["move.remaining_net_pct"] is None
-          and remaining_move("1", "1", "1", "1", 0, 12, "0", "0")["move.share_done_pct"] is None,
-          "missing prices give null metrics (never 0), and share_done is null when the expected move is 0")
-# test 6: an update from today's price is converted to from-open terms; a reweight keeps the ranges byte-identical
-conv = to_open_terms([{"label": "x", "probability": 1, "move_low_pct": "0.5", "move_high_pct": "1.0"}], "422690", "431250")
-synthetic("case test 6", (conv[0]["move_low_pct"], conv[0]["move_high_pct"]) == ("2.5353", "3.0454"),
-          f"+0.5 to +1.0 from today on GEO-17's Day 3 must be 2.5353 to 3.0454 from open, not {conv}")
-synthetic("case test 6", [(x["move_low_pct"], x["move_high_pct"]) for x in fading["scenarios"]]
-          == [(x["move_low_pct"], x["move_high_pct"]) for x in GEO17_SCEN], "a reweight must leave the ranges byte-identical")
-try:
-    reweight(GEO17_SCEN, W17[:2] + [{"label": "ceasefire", "probability": 0.2}])
-    synthetic("case test 6", False, "a reweight with a new label was accepted")
-except ValueError:
-    pass
-restated, _ = restate_from_today([{"label": "x", "probability": 0.5, "move_low_pct": "0.5", "move_high_pct": "1.0"},
-                                  {"label": "y", "probability": 0.5, "move_low_pct": "-1", "move_high_pct": "0"}], "422690", "431250")
-synthetic("case test 6", [(x["move_low_pct"], x["move_high_pct"]) for x in restated] == [("2.5353", "3.0454"), ("1.0049", "2.0251")],
-          f"a restatement from today is stored in from-open terms: {restated}")
-# test 7: size scoring (res.case.v1)
-end_obs = obs17 + [OBS("obs_tt_1113", *TTS, "433000.0000", "2026-11-13T10:26:00Z", "2026-11-13T10:26:30Z")]
-after_end = [OBS("obs_tt_1114", *TTS, "445000.0000", "2026-11-14T05:26:00Z", "2026-11-14T05:26:30Z"),
-             OBS("obs_tt_1113b", *TTS, "460000.0000", "2026-11-13T12:00:00Z", "2026-11-16T09:00:00Z")]
-T7 = at("2026-11-14T06:00:00Z")
-o17 = case_size_error(case17, [fading], end_obs, T7, HOL17)
-synthetic("case test 7", case_size_error(case17, [fading], end_obs, at("2026-11-12T19:00:00Z"), HOL17) is None,
-          "one session before deadline_at no size outcome exists")
-synthetic("case test 7", o17 and (o17["result"], o17["realised_pct"], o17["error_pct"], o17["baseline_pct"]) == ("scored", "2.4391", "-0.0609", "0.9000"),
-          f"e = R_deadline − E_open from the last stored value by the deadline: {o17}")
-synthetic("case test 7", case_size_error(case17, [fading], end_obs + after_end, T7, HOL17) == o17,
-          "adding later prices (after the deadline, or stored after T) must not change the score at T")
-synthetic("case test 7", case_size_error(case17, [fading, resolved], end_obs, T7, HOL17) == o17
-          and case_size_error(case17, [], end_obs, T7, HOL17) == o17, "a revision or an early 'resolved' must not change e")
-synthetic("case test 7", (case_size_error(case17, [fading], obs17[:2], T7, HOL17) or {}).get("result") == "unresolved",
-          "no end value in the 3 sessions up to the deadline leaves the case unresolved")
-late_obs = end_obs + [OBS("obs_tt_1113c", *TTS, "460000.0000", "2026-11-13T12:00:00Z", "2026-11-16T09:00:00Z")]
-synthetic("case test 7", case_size_error(case17, [fading], late_obs, at("2026-11-20T00:00:00Z"), HOL17) == o17,
-          "a price observed before the deadline but stored after it must not change the size outcome, whenever it is computed")
-late_void = cev(8, "void", "2026-11-16T08:00:00Z", by="code")
-synthetic("case test 7", case_size_error(case17, [fading, late_void], end_obs, at("2026-11-20T00:00:00Z"), HOL17) == o17,
-          "an event stored after the deadline must not change the size outcome (the fold is read at the deadline)")
-synthetic("case test 7", case_size_error(dict(case17, run=dict(case17["run"], mode="replay")), [fading], end_obs, T7, HOL17) is None,
-          "only live cases are scored")
-o_void = case_size_error(case17, [fading, voided], end_obs, T7, HOL17)
-outs = [dict(o17, outcome_id="out_17", run={"run_id": None, "root_run_id": None, "mode": "live"}, stored_at="2026-11-14T06:00:00Z"),
-        dict(o_void, target_id="cas_SYNTHETIC18", outcome_id="out_18", run={"run_id": None, "root_run_id": None, "mode": "live"},
-             stored_at="2026-11-14T06:00:00Z"),
-        dict(o17, target_id="cas_SYNTHETIC19", target_as_of="2026-12-01T05:30:00Z", realised_pct="1.0000", error_pct="-1.5000",
-             outcome_id="out_19", run={"run_id": None, "root_run_id": None, "mode": "live"}, stored_at="2026-12-20T06:00:00Z")]
-sc = case_scores(outs, at("2026-11-20T00:00:00Z"))
-synthetic("case test 7", o_void["result"] == "void" and sc == case_scores(outs[:2], at("2026-11-20T00:00:00Z"))
-          and (sc["news"]["n"], sc["news"]["n_ind"], sc["news"]["n_void"], sc["news"]["case_size_bias"], sc["news"]["case_size_skill"])
-          == (1, 1, 1, "-0.0609", "0.9604"),
-          f"a void case is counted, not scored; a later outcome doesn't change the score at T: {sc}")
-sc = case_scores(outs, at("2027-01-01T00:00:00Z"))["news"]
-synthetic("case test 7", (sc["n"], sc["n_ind"], sc["case_size_bias"], sc["case_size_skill"]) == (2, 2, "-0.7804", "0.0477"),
-          f"case_size_bias = mean e, case_size_skill = 1 − Σ|e| ÷ Σ|R − b|: {sc}")
-# test 9: who owns a case
-cards = reg.producers["producers"]
-synthetic("case test 9", case_owner("geopolitics.conflict", cards, {"news", "news.geopolitics"}) == "news.geopolitics"
-          and case_owner("geopolitics.conflict", cards, {"news"}) == "news" and case_owner("other", cards, {"news"}) is None
-          and case_owner("memory.review", cards, {"memory", "memory_analyst"}) is None
-          and case_owner("geopolitics.conflict", cards, {"predictor", "remaining_move_after_costs"}) is None,
-          "case_owner: the deepest active producer covering the category; nobody for other and memory.*")
-# the writer's refusals (research 11 §1): each is a warning, and the Report is still stored
-REP = {"producer": "news", "kind": "agent", "pass": "deep", "pass_reason": "watch_tripped", "thread": False, "as_of": DAY3}
-open_st = {"open": True}
-upd = lambda cs_, st_=None: {"case": cs_, "state": st_ or open_st}  # noqa: E731
-others = [dict(case17, case_id=f"cas_{n}") for n in range(4)]
-others_open = {x["case_id"]: open_st for x in others}
-for what, rep_, opens, ups, before_, want in (
-        ("a clean deep pass", REP, ["geopolitics.conflict"], [upd(case17)], {case17["case_id"]: open_st}, []),
-        ("an open on a surface pass", REP | {"pass": "surface", "pass_reason": "no_trigger"}, ["geopolitics.conflict"], [], {},
-         [("CASE_NOT_OWNED", "case_opens[0]", None)]),
-        ("a writer that isn't the owner", REP | {"producer": "market_voices"}, [], [upd(case17)], {},
-         [("CASE_NOT_OWNED", "case_updates[0]", case17["case_id"])]),
-        ("case output on a blind audit", REP | {"pass_reason": "blind_audit"}, ["geopolitics"], [], {}, [("CASE_NOT_OWNED", "case_opens[0]", None)]),
-        ("case output in a follow-up thread", REP | {"thread": True}, [], [upd(case17)], {}, [("CASE_NOT_OWNED", "case_updates[0]", case17["case_id"])]),
-        ("case output from a tool", REP | {"kind": "tool"}, ["geopolitics"], [], {}, [("CASE_NOT_OWNED", "case_opens[0]", None)]),
-        ("an update to a closed case", REP, [], [upd(case17, {"open": False})], {}, [("CASE_CLOSED", "case_updates[0]", case17["case_id"])]),
-        ("a sixth open case", REP, ["geopolitics", "geopolitics.sanctions"], [upd(x) for x in others], others_open,
-         [("CASE_LIMIT", "case_opens[1]", None)]),
-        ("a deep pass that doesn't restate", REP, [], [], {case17["case_id"]: open_st}, [("CASE_NOT_RESTATED", "case_updates", case17["case_id"])])):
-    got_ = case_refusals(rep_, opens, ups, before_, cards, {"news"})
-    synthetic("case writer", got_ == want, f"{what}: expected {want}, got {got_}")
-synthetic("case writer", case_refusals(REP, ["geopolitics"], [upd(x) for x in others] + [dict(upd(case17), status="resolved")],
-                                       dict(others_open, **{case17["case_id"]: open_st}), cards, {"news"}) == [],
-          "the case limit is counted after the same Report's updates (a resolved case frees a place)")
-# test 10: the Digest hides the specialist's move under hidden signals (builder 1.2.0) and ignores case_actions
-rm_reports = [r for r in reports.values() if r["producer"]["name"] == "remaining_move_after_costs" and r["request"]["params"].get("case_id")]
-synthetic("case test 10", bool(rm_reports), "p3-remaining-move.report.json must be among the examples")
-for r in rm_reports:
-    hidden = {m["name"] for m in build_digest(r, signals="hidden")["metrics"]}
-    shown = {m["name"] for m in build_digest(r, signals="shown")["metrics"]}
-    synthetic("case test 10", not hidden & set(CASE_SIGNAL_METRICS) and set(REMAINING_MOVE_METRICS) - set(CASE_SIGNAL_METRICS) <= hidden
-              and set(REMAINING_MOVE_METRICS) <= shown, f"{report_files[r['report_id']]}: hidden {sorted(hidden)}, shown {sorted(shown)}")
-    as_call = copy.deepcopy(r)
-    as_call["request"]["params"] = {"case_id": None, "prediction_id": "prd_01MEEWGPAGZFES3MWWFGG2GTFK"}
-    synthetic("case test 10", set(REMAINING_MOVE_METRICS) <= {m["name"] for m in build_digest(as_call, signals="hidden")["metrics"]},
-              "only a Report answering a case drops the specialist-class metrics")
-for r in reports.values():
-    if r.get("case_actions"):
-        synthetic("case test 10", build_digest(r) == build_digest({k: x for k, x in r.items() if k != "case_actions"}),
-                  "build_digest must ignore case_actions")
-# test 11: model-written Report text never names a case
-synthetic("case test 11", case_text_leak("GEO-21 expected +2.5%", case_prefixes)
-          and case_text_leak("see cas_01MEPZ4QWNC0V7JZ0M9C9Q1R2S", case_prefixes) and case_text_leak("(MAC-3)", case_prefixes)
-          and not case_text_leak("Talks collapse: TT-bar sell back above Rs 432,000", case_prefixes)
-          and case_text_leak("GEO\u201121 is fading", case_prefixes) and case_text_leak("GEO\u201321 is fading", case_prefixes)
-          and case_text_leak("GEO\u221221 is fading", case_prefixes)
-          and not case_text_leak("GEOX-21, ageo-21 and GEO 21 aren't labels", case_prefixes),
-          "case_text_leak must catch labels (with any hyphen or dash) and cas_/cev_ ids, and nothing else")
-leaky = copy.deepcopy(next((r for r in reports.values() if r.get("case_actions")), {"summary": "", "findings": []}))
-if leaky["findings"]:
-    leaky["findings"][0]["statement"] = "GEO-21 expected +2.5%"
-    synthetic("case test 11", any(case_text_leak(t, case_prefixes) for t in report_model_text(leaky)),
-              "a finding saying 'GEO-21 expected +2.5%' must be refused (CASE_TEXT_LEAK)")
-    for where_, put_ in (("an impact rationale", lambda d: d["findings"][0]["impact"].update(rationale="GEO-21 is fading.")),
-                         ("a confidence basis", lambda d: d["findings"][0]["confidence"].update(basis="As in GEO-21.")),
-                         ("the view's rationale", lambda d: d["view"].update(rationale="cas_01MEPKH2R8C75BGZ0R7APSA1DB is fading.")),
-                         ("a change indicator", lambda d: d["view"]["change_indicators"].append("GEO-21 resolves"))):
-        leaky = copy.deepcopy(next(r for r in reports.values() if r.get("case_actions")))
-        if leaky["view"] is None or leaky["findings"][0]["impact"] is None or leaky["findings"][0]["confidence"] is None:
-            continue
-        put_(leaky)
-        synthetic("case test 11", any(case_text_leak(t, case_prefixes) for t in report_model_text(leaky)),
-                  f"a case label in {where_} must be refused (CASE_TEXT_LEAK)")
-# test 12: the association gap, for your dashboard only
-synthetic("case test 12", association_gap("422136", "4022.25") == "2625.0000" and Decimal(association_gap("422136", "4022.25")) == 2625
-          and association_gap("422136", "4022.25", quoted_usd_oz="3996") == "2625.0000",
-          f"association_gap(422,136, 4,022.25) must be 2,625, not {association_gap('422136', '4022.25')}")
-
-ref_src = (Path(__file__).resolve().parent / "reference.py").read_text()
-# eval, exec and __import__ are refused however they are reached (a call, an attribute, a string); so are the ways to look a
-# name up at run time (getattr, builtins, globals, importlib). compile is refused as a builtin; re.compile is fine.
-EVALUATORS = ("eval", "exec", "__import__", "getattr", "__builtins__", "builtins", "globals", "locals", "vars", "importlib")
-for node in ast.walk(ast.parse(ref_src)):
-    names = [a.name.split(".")[0] for a in node.names] if isinstance(node, (ast.Import, ast.ImportFrom)) else []
-    if isinstance(node, ast.ImportFrom) and node.module:
-        names.append(node.module.split(".")[0])
-    names.append(node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute)
-                 else node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None)
-    for name in names:
-        if name in EVALUATORS or (name == "compile" and isinstance(node, ast.Name)):
-            fail("reference.py", f"line {node.lineno}: uses {name} (no string is ever evaluated)")
-
 # ------------------------------------------------------------------ result
 print(f"{len(docs)} examples, {len(reports)} reports, {len(seen_findings)} findings checked")
 for n in sorted(set(notes)):

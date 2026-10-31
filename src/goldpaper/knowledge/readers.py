@@ -13,14 +13,13 @@ from datetime import datetime
 from typing import Any, Literal, Mapping, Sequence
 
 from goldpaper.config import RULES, Rules
-from goldpaper.contracts import ContractError, Registries, problem, read_lenient, validate
+from goldpaper.contracts import ContractError, Registries, problem, validate
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
-from goldpaper.ids import is_id, new_id
+from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 from goldpaper.knowledge.gate import LOCKED, NOT_AVAILABLE, gateway, record_gate
-from goldpaper.knowledge.registries import askable_cards
 from goldpaper.timeutil import PKT, Clock, MarketCalendar, to_utc_str
 from goldpaper.types import RunState, StoredRecord
 
@@ -150,8 +149,6 @@ class Readers:
         Report, return its Digest and handles. Unknown categories are dropped with a warning."""
         self.last_reads = []
         c = self.state.cutoff
-        if producer not in [cd["name"] for cd in askable_cards(self.registries)]:
-            return self._refuse("UNKNOWN_VALUE", f"There is no reader called {producer!r}.", field="producer")
         if code := self._check({"tool": "ask", "record_type": "digest", "producer": producer,
                                 "root_run_id": c.root_run_id}):
             return self._refuse(code)
@@ -185,15 +182,11 @@ class Readers:
     def get_report(self, report_id: str, section: str | None = None) -> dict:
         """A stored Report or one section, through the gate and the lock."""
         self.last_reads = []
-        stored = self.store.record(report_id) if is_id(report_id, "rpt") else None
+        stored = self.store.record(report_id)
         if stored is None or stored.record_type != "report":
             return self._absent("get_report", "report")
         if code := self._check(self._report_read(stored, "get_report")):
             return self._refuse(code)
-        try:
-            read_lenient(stored.body)
-        except ContractError as e:
-            return self._refuse("UNKNOWN_VALUE", f"This Report is a version this code can't read ({e}).")
         self.state.read_ids.append(stored.record_id)
         handles = self._handles().for_report(stored.record_id)
         if section is None:
@@ -231,7 +224,7 @@ class Readers:
         call before the blind view → RECORD_LOCKED_UNTIL_BLIND."""
         self.last_reads = []
         c = self.state.cutoff
-        stored = self.store.record(decision_id) if is_id(decision_id, "prd") else None
+        stored = self.store.record(decision_id)
         if stored is None or stored.record_type != "prediction":
             return self._absent("get_prediction", "prediction")
         status, outcomes = self.call_status(decision_id)

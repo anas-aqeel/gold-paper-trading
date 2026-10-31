@@ -27,8 +27,6 @@ def accepted(action: str, stored: StoredRecord, *, run_id: RecordId, clock: Cloc
 
 def rejected(action: str, record_type: str, errors: Sequence[Problem], *, run_id: RecordId, clock: Clock) -> Receipt:
     """At least one error, each naming the field to fix in plain English."""
-    if not errors:
-        raise ValueError("a rejected Receipt needs at least one error saying what to fix")
     now = clock.now()
     r = Receipt(receipt_id=new_id("rcp", now), action=action, record_type=record_type, record_id=None,
                 status="rejected", hash=None, prev_hash=None, created_at=to_utc_str(now), run_id=run_id,

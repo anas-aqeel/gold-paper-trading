@@ -202,7 +202,7 @@ class Gateway:
         self.stage2_text = brief.text
         self._log("reveal", data={"pack_hash": brief.pack_hash, "open_calls": len(brief.open_calls),
                                   "token_estimate": brief.token_estimate},
-                  refs=[c.prediction_id for c in brief.open_calls])
+                  refs=list(brief.open_calls))
         return {"receipt": receipt, "stage2": brief.text}
 
     def record_block(self, tool_name: str, reason: str | None = None) -> int:

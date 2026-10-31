@@ -141,9 +141,9 @@ def test_file_hashes_of_the_agent_home(repo_root):
 def test_build_snapshot_needs_the_blind_view_and_both_packs():
     st = make_state()
     kw = dict(snapshot_id="snp_01MEEWGPAGECJ6MZMX3BFKM0E0", decision_id="prd_01MEEWGPAGZFES3MWWFGG2GTFK",
-              decision_kind="BUY", market_values=[], provenance=sn.provenance(
-                  session_id=None, model="example-model-id", claude_code_version="2.1.316",
-                  policy_hash="sha256:" + "0" * 64, release_tag="p1-dev"),
+              decision_kind="BUY", market_values=[], provenance={
+                  "session_id": None, "model": "example-model-id", "claude_code_version": "2.1.316",
+                  "policy_hash": "sha256:" + "0" * 64, "release_tag": "p1-dev"},
               files=[{"path": "CLAUDE.md", "hash": "sha256:" + "1" * 64},
                      {"path": "GOAL.md", "hash": "sha256:" + "2" * 64}])
     with pytest.raises(ValueError):

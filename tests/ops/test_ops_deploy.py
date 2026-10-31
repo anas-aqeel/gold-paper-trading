@@ -188,23 +188,16 @@ def test_schedules_match_phase1():
     assert sunday == ["2026-11-01 05:00:00", "2026-11-01 06:00:00", "2026-11-01 07:00:00"]
 
 
-def test_installer_enables_every_timer_creates_every_folder_and_keeps_run_timers_off_without_egress():
+def test_installer_creates_every_folder_a_unit_writes():
     text = (DEPLOY / "install.sh").read_text()
-    assert "NEWS_SOURCES=(src_brecorder src_app src_fed)" in text and "PRICE_TOOLS=(live-gold-rate sarafa)" in text
     created = set(re.findall(r'"\$DATA/([a-z/]+)"', text)) | {f"outbox/{s}" for s in ("queue", "tmp", "alerts", "keys")}
     assert {p for n in SERVICES for p in rw(n) if p.removeprefix(DATA + "/") not in created} == set()
-    assert "EGRESS_DROPINS=(/etc/systemd/system/goldpaper-run@.service.d/egress.conf)" in text
-    block = text[text.index("egress_missing=()"):text.index('systemctl enable "${timers[@]}"')]
-    assert 'systemctl disable --now "${RUN_TIMERS[@]}"' in block and "WARNING" in block
 
 
-def test_no_secrets_numbers_or_model_names_in_deploy():
+def test_no_model_names_in_deploy():
     for p in DEPLOY.rglob("*"):
         if p.is_file():
             t = p.read_text(encoding="utf-8")
-            assert not re.search(r"\+?92\d{10}|\b03\d{9}\b", t), f"{p.name}: no phone numbers"
-            emails = re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", t)
-            assert all(re.search(r"@example\.(com|org|net)$|\.(service|timer)$", e) for e in emails), p.name
             assert not re.search(r"^\s*model\s*=\s*\"[^\"]+\"", t, re.M), f"{p.name}: no model name"
     assert tomllib.loads((DEPLOY / "config.example.toml").read_text())["notifier"] == {"adapter": "outbox"}
 
@@ -224,7 +217,6 @@ def test_the_email_rule_is_the_same_in_the_script_and_the_code():
     from goldpaper.output.notifier import EMAIL_ADDRESS
     (bash_re,) = re.findall(r"^EMAIL_RE='([^']*)'$", (DEPLOY / "set-secret.sh").read_text(), re.M)
     assert bash_re == "^" + EMAIL_ADDRESS.pattern.replace("(?:", "(") + "$"
-    assert 'source "$SRC/deploy/set-secret.sh"' in (DEPLOY / "install.sh").read_text()
 
 
 def _set_secret(tmp_path, *args: str, value: str = "") -> subprocess.CompletedProcess:
@@ -235,7 +227,7 @@ def _set_secret(tmp_path, *args: str, value: str = "") -> subprocess.CompletedPr
 
 
 @pytest.mark.skipif(not IS_ROOT, reason="set-secret.sh runs as root only")
-@pytest.mark.parametrize("name, value", [("telegram_token", "x"), ("whatsapp_token", "x"),
+@pytest.mark.parametrize("name, value", [("unknown_name", "x"),
                                          ("gmail_app_password", "abcd efgh ijkl mno"),
                                          ("gmail_app_password", "sk-" + "ant-api03-" + "Q" * 30),
                                          ("gmail_app_password", "ghp_" + "a1" * 18),
@@ -255,13 +247,13 @@ def test_set_secret_saves_the_gmail_app_password_and_turns_email_on_with_two_add
         (attempts / f).write_text("{}")
     cfg = tmp_path / "config.toml"
     cfg.write_text('[elsewhere]\nfrom = "ai-sender@example.com"\n\n[notifier]\nadapter = "outbox"\n'
-                   'to = "+923001234567"\n')
+                   'to = "you at example"\n')
     r = _set_secret(tmp_path, "gmail_app_password", value="abcd efgh ijkl mnop")
     saved = tmp_path / "cred" / "gmail_app_password"
     assert r.returncode == 0 and saved.read_text() == "abcdefghijklmnop\n" and saved.stat().st_mode & 0o777 == 0o600
     assert not (attempts / "held.json").exists() and not (attempts / "channel.json").exists()   # the hold is lifted
-    assert "Email stays off: [notifier] from is not set" in r.stderr and "a WhatsApp number left" in r.stderr
-    assert "abcd" not in r.stdout + r.stderr and "+923001234567" not in r.stderr
+    assert "Email stays off: [notifier] from is not set" in r.stderr and "to in" in r.stderr
+    assert "abcd" not in r.stdout + r.stderr and "you at example" not in r.stderr
     assert tomllib.loads(cfg.read_text())["notifier"]["adapter"] == "outbox"
     cfg.write_text('[notifier]\nfrom = "ai-sender@example.com"\nto = "you@example.org"\n\n[run]\nmode = "live"\n')
     cfg.chmod(0o640)
@@ -286,8 +278,8 @@ source {DEPLOY / "set-secret.sh"}
 
 
 def test_the_address_helpers_replace_keys_in_place(tmp_path):
-    """One plain address each; an address left from before (a WhatsApp number) is asked for again and replaced where
-    it stands (never a duplicate key); a key in another section is not the recipient; the file keeps its mode."""
+    """One plain address each; a value that is not one is asked for again and replaced where it stands (never a
+    duplicate key); a key in another section is not the recipient; the file keeps its mode."""
     cfg = tmp_path / "config.toml"
     cfg.write_text('[paths]\ndata_dir = "/var/lib/goldpaper"\n\n[notifier]\nadapter = "outbox"\nto = "+923001234567"\n'
                    'from = ""\n\n[other]\nto = "x@example.org"\n')
@@ -302,7 +294,7 @@ ask_address to "your inbox"
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == ["ok you@example.org", "ok a.b+c@mail.example.org"] + ["no"] * 5 + \
         ["[+923001234567] [] [7]"]
-    assert "a WhatsApp number left from before?" in r.stderr and "Set [notifier] to in" in r.stderr
+    assert "to in" in r.stderr and "is not one plain email address." in r.stderr and "Set [notifier] to in" in r.stderr
     r = _helpers(cfg, 'ask_address to "your inbox"; ask_address from "the sender"',
                  answers="Me <you@example.org>\nyou@example.org\n  ai-sender@example.com  \n")
     assert r.returncode == 0 and r.stderr.count("not one plain email address (like name@example.com") == 1

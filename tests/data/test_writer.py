@@ -105,8 +105,8 @@ def test_malformed_rows_are_rejected(writer, reader, make_obs, change, code):
 
 def test_live_store_refuses_other_modes(live_writer, make_obs):
     ack = live_writer.append_observations([make_obs(TT, "sell", "422156", T12, mode="test")])[0]
-    assert ack.action == "rejected" and "replay store" in ack.problem.message
-    with pytest.raises(WriteRefused, match="replay store"):
+    assert ack.action == "rejected" and "never goes to the live store" in ack.problem.message
+    with pytest.raises(WriteRefused, match="never goes to the live store"):
         live_writer.append_records([pending("note", "rpt_01M5Z80K90E4M2JBPP4EF0ZKYE",
                                             run=RunRef(run_id=RUN, root_run_id=RUN, mode="test"))])
     with pytest.raises(WriteRefused):
@@ -148,7 +148,6 @@ def test_news_first_stored_between_uses_the_first_version(writer, reader, frozen
     assert [i.fixed_id for i in got("2026-10-27T13:30:00Z", "2026-10-27T14:00:00Z")] == ["40446001"]   # not the update
     assert [(i.fixed_id, i.version) for i in got(None, "2026-10-27T13:59:59Z")] == [("40446128", 1)]
     assert [(i.fixed_id, i.version) for i in got(None, "2026-10-27T14:00:00Z")] == [("40446001", 1), ("40446128", 2)]
-    assert got(None, "2026-10-27T14:00:00Z", categories=["macro"]) == []
     assert [i.fixed_id for i in reader.news_search("rupee", stored_by="2026-10-27T14:00:00Z")] == ["40446001"]
     assert [i.fixed_id for i in reader.news_search("updated", stored_by="2026-10-27T14:00:00Z")] == ["40446128"]
     assert reader.news_search(None, stored_by="2026-10-27T12:59:59Z") == []
@@ -314,7 +313,7 @@ def test_server_answers_bad_requests_and_replaces_only_a_stale_socket(writer, tm
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.bind(str(path))                                               # a stale socket left by a crash
     s.close()
-    srv = WriterServer(path, writer, allowed_uids=[os.getuid()])
+    srv = WriterServer(path, writer, roles={os.getuid(): WRITER_ROLES["admin"]})
     assert json.loads(srv.handle_line(b"not json"))["ok"] is False
     assert json.loads(srv.handle_line(b'{"op": "drop_table"}'))["error"]["message"].startswith("unknown op")
     assert json.loads(srv.handle_line(b'{"op": "append_state", "kind": "source", "key": "k", "data": {}}')) == \
@@ -322,7 +321,7 @@ def test_server_answers_bad_requests_and_replaces_only_a_stale_socket(writer, tm
     srv.close()
     (tmp_path / "file").write_text("data")
     with pytest.raises(RuntimeError, match="not a socket"):
-        WriterServer(tmp_path / "file", writer)
+        WriterServer(tmp_path / "file", writer, roles={})
 
 
 @pytest.mark.parametrize("role,allowed,refused", [

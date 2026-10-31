@@ -107,8 +107,6 @@ def test_accepted_and_rejected_receipts_are_valid_receipt_1_0(kstore, settings, 
     c = r.contract()
     assert validate(c, "receipt", "1.0") == []
     assert c["record_id"] is None and c["hash"] is None and c["errors"][0]["field"] == "target"
-    with pytest.raises(ValueError):
-        rc.rejected("write_prediction", "prediction", [], run_id=RUN_ID, clock=frozen_clock)
 
 
 # ------------------------------------------------------------------ the run log

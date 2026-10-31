@@ -11,14 +11,13 @@ from typing import Any, Mapping, Sequence, TypeVar
 
 from goldpaper.contracts import canonical_bytes
 from goldpaper.data import store_schema
-from goldpaper.types import (FetchLog, NewsItem, Observation, Problem, RecordId, RegistryStamp, Run, RunEvent, RunMode,
-                             RunRef, StoredRecord, UtcStr, to_dict)
+from goldpaper.types import (FetchLog, NewsItem, Observation, RecordId, Run, RunEvent, RunMode, RunRef, StoredRecord,
+                             UtcStr, from_plain, to_dict)
 
 T = TypeVar("T")
 BUSY_TIMEOUT_MS = 30_000
 NEWS_USED_STATUSES = ("decided", "no_decision_agent")
 """Run statuses that use up news: the session saw the brief and gave its own answer (a failed run leaves it)."""
-_NESTED = {"Problem": Problem, "RegistryStamp": RegistryStamp, "RunRef": RunRef}
 
 
 def connect_rw(path: Path) -> sqlite3.Connection:
@@ -56,26 +55,6 @@ def to_row(obj: Any) -> dict[str, Any]:
         row.update(run_id=run and run.run_id, root_run_id=run and run.root_run_id, mode=run.mode if run else "live")
     return {k: int(v) if isinstance(v, bool) else v if v is None or isinstance(v, (str, int, float))
             else canonical_bytes(to_dict(v)).decode("utf-8") for k, v in row.items()}
-
-
-def from_plain(cls: type[T], data: Mapping[str, Any]) -> T:
-    """A dataclass from a store row or its JSON wire form: JSON text columns parsed, tuples, bools and nested
-    dataclasses (Problem, RegistryStamp, RunRef) rebuilt, unknown keys ignored."""
-    out = {}
-    for f in dataclasses.fields(cls):  # type: ignore[arg-type]
-        if f.name not in data.keys():
-            continue
-        v, tp = data[f.name], str(f.type)
-        if isinstance(v, str) and tp.startswith(("tuple", "Mapping", *_NESTED)):
-            v = json.loads(v)
-        if v is not None and tp.startswith("tuple"):
-            v = tuple(v)
-        elif v is not None and tp.startswith("bool"):
-            v = bool(v)
-        elif isinstance(v, Mapping) and tp.split(" ")[0] in _NESTED:
-            v = from_plain(_NESTED[tp.split(" ")[0]], v)
-        out[f.name] = v
-    return cls(**out)
 
 
 def record_from_row(row: Mapping[str, Any]) -> StoredRecord:
@@ -154,16 +133,14 @@ class SqliteStoreReader:
             "observed_at, stored_at, observation_id")
 
     # --- news
-    def news_first_stored_between(self, after: UtcStr | None, until: UtcStr, *,
-                                  categories: Sequence[str] | None = None, mode: RunMode = "live") -> list[NewsItem]:
+    def news_first_stored_between(self, after: UtcStr | None, until: UtcStr, *, mode: RunMode = "live"
+                                  ) -> list[NewsItem]:
         """The latest version (stored by `until`) of every item first stored in (after, until], newest first (PHASE1:
-        "new since the last shown cutoff"); categories keeps items tagged with one of them or a child."""
+        "new since the last shown cutoff")."""
         sql = _LATEST_NEWS + " AND n.first_stored_at <= ?" + (" AND n.first_stored_at > ?" if after else "")
         rows = self._rows(sql + " ORDER BY n.first_stored_at DESC, n.item_id DESC",
                           [mode, until, until, until] + ([after] if after else []))
-        items = [from_plain(NewsItem, r) for r in rows]
-        return [i for i in items if not categories or any(c == w or c.startswith(w + ".")
-                                                          for c in i.categories for w in categories)]
+        return [from_plain(NewsItem, r) for r in rows]
 
     def news_item(self, item_id: RecordId) -> NewsItem | None:
         return self._one(NewsItem, "news_item", [("item_id = ?", item_id)], "item_id")

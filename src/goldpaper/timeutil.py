@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -175,49 +174,31 @@ def age_seconds(ts: str, now: datetime | str) -> int:
 
 # ------------------------------------------------------------------ the market calendar
 
-@dataclass(frozen=True, slots=True)
-class Holiday:
-    day: date
-    name: str
-    kind: str
-    estimated: bool
-    status: str
-
-
 class MarketCalendar:
     """Sessions of the TT-bar counter. ``version``: the calendar.json version a call's deadline was fixed with."""
 
     def __init__(self, holidays: Iterable[date | str] = (), *, weekdays: Iterable[int] = range(6),
-                 open_hhmm: str = "11:00", close_hhmm: str = "21:00", version: str = "test",
-                 items: Iterable[Holiday] = ()):
+                 open_hhmm: str = "11:00", close_hhmm: str = "21:00", version: str = "test"):
         self.holidays = frozenset(karachi_date(h) for h in holidays)
         self.weekdays = frozenset(weekdays)
         self.open = parse_hhmm(open_hhmm)
         self.close = parse_hhmm(close_hhmm)
         self.version = version
-        self.items = tuple(items)
 
     @classmethod
     def from_registry(cls, registry_dir: Path) -> "MarketCalendar":
-        """calendar.json; only 'active' items are holidays ('planned' estimates are listed in ``items``)."""
+        """calendar.json; only 'active' items are holidays ('planned' estimates are not)."""
         data = json.loads((Path(registry_dir) / "calendar.json").read_text(encoding="utf-8"))
-        items = tuple(Holiday(day=date.fromisoformat(i["date"]), name=i["name"], kind=i["kind"],
-                              estimated=bool(i["estimated"]), status=i["status"]) for i in data["items"])
         ch = data["counter_hours"]
-        return cls((h.day for h in items if h.status == "active"), weekdays=ch["weekdays"], open_hhmm=ch["open"],
-                   close_hhmm=ch["close"], version=data["version"], items=items)
+        return cls((i["date"] for i in data["items"] if i["status"] == "active"), weekdays=ch["weekdays"],
+                   open_hhmm=ch["open"], close_hhmm=ch["close"], version=data["version"])
 
     # --- days
-    def is_holiday(self, day: date | str) -> bool:
-        return karachi_date(day) in self.holidays
-
     def is_session(self, day: date | str) -> bool:
-        """A trading session: one of the counter's weekdays (Mon–Sat) and not an active holiday."""
+        """A trading session and a daily-run day (Q1, Q2): one of the counter's weekdays (Mon–Sat), not an active
+        holiday."""
         d = karachi_date(day)
         return d.weekday() in self.weekdays and d not in self.holidays
-
-    run_day = is_session
-    """Does the daily run happen on this Karachi date (Q1, Q2)?"""
 
     def sessions_between(self, start: str | date | datetime, end: str | date | datetime) -> int:
         """Sessions after start's Karachi date up to and including end's (reference.sessions_between)."""
@@ -238,15 +219,6 @@ class MarketCalendar:
             if self.is_session(d):
                 k += 1
         return d
-
-    def sessions_up_to(self, day: str | date | datetime, n: int) -> list[date]:
-        """The last n sessions up to and including `day`'s Karachi date, oldest first."""
-        d, out = karachi_date(day), []
-        while len(out) < n:
-            if self.is_session(d):
-                out.append(d)
-            d -= timedelta(days=1)
-        return list(reversed(out))
 
     def session_deadline(self, as_of: str | datetime, n_sessions: int) -> str:
         """19:00:00Z (midnight in Karachi) on the n-th session after as_of's Karachi date (reference.case_deadline)."""
@@ -292,9 +264,8 @@ def world_last_close(ts: str | datetime) -> datetime:
     """The most recent 17:00 ET close at or before ts (UTC). While the market is open this is the previous close."""
     ny = parse_utc(ts).astimezone(NEW_YORK)
     d = ny.date()
-    for _ in range(8):
+    while True:
         close = datetime.combine(d, time(17, 0), tzinfo=NEW_YORK)
         if close <= ny and d.weekday() <= 4:
             return close.astimezone(UTC)
         d -= timedelta(days=1)
-    raise AssertionError("no close in the last week")  # unreachable

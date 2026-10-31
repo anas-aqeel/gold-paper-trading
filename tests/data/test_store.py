@@ -35,13 +35,6 @@ def test_schema_versions(tmp_path, conn, settings):
         db.connect_ro(tmp_path / "nothing.sqlite3")
 
 
-def test_replay_store_is_a_separate_file(settings):
-    assert settings.for_replay().db_path == settings.replay_db_path != settings.db_path
-    live, replay = db.connect_rw(settings.db_path), db.connect_rw(settings.replay_db_path)
-    replay.execute("INSERT INTO state (kind, key, data, stored_at) VALUES ('x', 'y', '{}', ?)", (AT,))
-    assert live.execute("SELECT COUNT(*) FROM state").fetchone()[0] == 0
-
-
 @pytest.fixture
 def filled(writer, make_obs, settings):
     """One row in every table, written by the writer."""

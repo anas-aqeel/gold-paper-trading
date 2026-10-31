@@ -27,7 +27,7 @@ from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter, alert_state
 from goldpaper.ids import new_id
 from goldpaper.timeutil import Clock, parse_utc, to_utc_str
-from goldpaper.types import FetchLog, UtcStr
+from goldpaper.types import FetchLog
 
 ROBOTS_MAX_AGE = timedelta(hours=24)
 ROBOTS_MAX_BYTES = 512 * 1024      # RFC 9309: rules beyond 500 KiB may be ignored
@@ -40,12 +40,10 @@ Rules = dict[str, list[tuple[bool, str]]]
 @dataclass(frozen=True, slots=True)
 class RobotsVerdict:
     """allowed: may this URL be fetched now. reason: 'allowed', 'disallowed', 'robots_unreachable', 'source_paused'
-    or 'source_inactive'. robots_sha256 pins the robots.txt the verdict came from."""
+    or 'source_inactive'."""
     url: str
     allowed: bool
     reason: str
-    checked_at: UtcStr
-    robots_sha256: str | None = None
 
 
 def parse_robots(text: str) -> Rules:
@@ -155,8 +153,7 @@ class RobotsGuard:
                 "SOURCE_FAILED", f"robots.txt answered HTTP {resp.status}.", source=source_id))])
         text = resp.body[:ROBOTS_MAX_BYTES].decode("utf-8", errors="replace") if ok else ""
         return {"status": status, "checked_at": resp.fetched_at, "robots_sha256": sha, "http_status": resp.status,
-                "text": text, "allowed": status in ("ok", "missing"),
-                "final_url": final if final != url else None}, resp
+                "text": text, "allowed": status in ("ok", "missing")}, resp
 
     def _robots(self, host: str, source_id: str) -> dict[str, Any]:
         """The robots state of a host: from this process, else the store (≤ 24 h old), else a fresh fetch."""
@@ -186,25 +183,23 @@ class RobotsGuard:
     def check(self, url: str, source_id: str, *, user_agents: Sequence[str] = ()) -> RobotsVerdict:
         """Refuses when the source is not active, is paused, or robots.txt (≤ 24 h old) disallows the URL for our user
         agent or any of `user_agents`; a newly disallowed or blocked source is paused and alerted (once)."""
-        now = to_utc_str(self.clock.now())
         if not self.registries.source_active(source_id):
-            return RobotsVerdict(url, False, "source_inactive", now)
+            return RobotsVerdict(url, False, "source_inactive")
         if self.is_paused(source_id):
-            return RobotsVerdict(url, False, "source_paused", now)
+            return RobotsVerdict(url, False, "source_paused")
         parts = urlsplit(url)
         if parts.scheme != "https" or not parts.hostname:
-            return RobotsVerdict(url, False, "disallowed", now)
+            return RobotsVerdict(url, False, "disallowed")
         host = parts.hostname.lower()
         state = self._robots(host, source_id)
-        sha, at = state.get("robots_sha256"), state["checked_at"]
         if state["status"] == "unreachable":
-            return RobotsVerdict(url, False, "robots_unreachable", at, sha)
+            return RobotsVerdict(url, False, "robots_unreachable")
         if state["status"] == "blocked":
             self.pause(source_id, f"{host} refuses us (robots.txt answered HTTP {state['http_status']}).", url)
-            return RobotsVerdict(url, False, "disallowed", at, sha)
+            return RobotsVerdict(url, False, "disallowed")
         rules = parse_robots(state.get("text") or "")
         for ua in (self.settings.user_agent, *user_agents):
             if not is_allowed(rules, url, ua):
                 self.pause(source_id, f"robots.txt of {host} disallows {url} for {ua!r}.", url)
-                return RobotsVerdict(url, False, "disallowed", at, sha)
-        return RobotsVerdict(url, True, "allowed", at, sha)
+                return RobotsVerdict(url, False, "disallowed")
+        return RobotsVerdict(url, True, "allowed")

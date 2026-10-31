@@ -16,18 +16,18 @@ import shutil
 import stat
 import time
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 
 from goldpaper import RELEASE_TAG
-from goldpaper.agent.budget import BudgetGovernor
+from goldpaper.agent.budget import BudgetGovernor, _utc_from_unix
 from goldpaper.agent.gateway import Gateway, allowed_tool_ids
 from goldpaper.config import (AGENT_TOKEN_ENV, RULES, SECRET_ENV, Settings, forbidden_agent_env,
                               is_forbidden_agent_env, read_secret, rules_hash)
 from goldpaper.contracts import Registries, bytes_hash, content_hash
 from goldpaper.data.db import SqliteStoreReader
-from goldpaper.data.writer import StoreWriter, alert_state
+from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
 from goldpaper.knowledge import context
 from goldpaper.knowledge import reports as rp
@@ -36,7 +36,6 @@ from goldpaper.knowledge.registries import predictor_tools
 from goldpaper.decision.scoreboard import compute
 from goldpaper.output import compose
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.snapshot import provenance
 from goldpaper.records.write_tools import WriteTools, calls_on
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, pkt_at, to_utc_str
 from goldpaper.types import Brief, Cutoff, DataGate, Problem, Run, RunState, SessionResult, to_dict
@@ -80,9 +79,7 @@ MAX_ATTEMPT_LOOPS = 6
 P_ENV_FORBIDDEN, P_BARE_MODE, P_TOKEN_MISSING = "AGENT_ENV_FORBIDDEN", "AGENT_BARE_MODE", "AGENT_TOKEN_MISSING"
 P_TOKEN_IS_API_KEY, P_MODEL_MISSING, P_ROOT = "AGENT_TOKEN_IS_API_KEY", "AGENT_MODEL_MISSING", "AGENT_RUNS_AS_ROOT"
 P_HOME_MISSING, P_HOME_WRITABLE, P_VERSION = "AGENT_HOME_MISSING", "AGENT_HOME_WRITABLE", "AGENT_VERSION_MISMATCH"
-P_CLI_MISSING, P_STARTUP = "AGENT_CLI_MISSING", "STARTUP_MISMATCH"
-RUNNER_PROBLEM_CODES = (P_ENV_FORBIDDEN, P_BARE_MODE, P_TOKEN_MISSING, P_TOKEN_IS_API_KEY, P_MODEL_MISSING, P_ROOT,
-                        P_HOME_MISSING, P_HOME_WRITABLE, P_VERSION, P_CLI_MISSING, P_STARTUP)
+P_STARTUP = "STARTUP_MISMATCH"
 
 ToolDispatch = Callable[[str, Mapping[str, Any]], dict]
 
@@ -107,7 +104,6 @@ class SessionSpec:
     env: Mapping[str, str] = field(default_factory=dict)
     config_dir: Path | None = None    # a fresh CLAUDE_CONFIG_DIR, wiped after the run is archived
     blocked_tool_limit: int = RULES.blocked_tool_limit
-    cli_path: Path | None = None
     on_init: Callable[[Mapping[str, Any]], list[Problem]] | None = None
     on_message: Callable[[str, Mapping[str, Any]], None] | None = None
     on_rate_limit: Callable[[Any], None] | None = None
@@ -127,11 +123,11 @@ class ModelBackend(Protocol):
 def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | None = None) -> list[Problem]:
     """Every reason not to start a session, in plain English (never a secret's value); empty = may start."""
     out = [_p(P_ENV_FORBIDDEN, f"{name} is set in the agent's environment. The agent runs only on your Max plan login "
-              f"(CLAUDE_CODE_OAUTH_TOKEN), never on an API key or another provider: remove {name} from the claude "
-              "service.", name) for name in forbidden_agent_env(environ)]
+              f"(CLAUDE_CODE_OAUTH_TOKEN), never on an API key or another provider: remove {name} from "
+              "goldpaper-run@.service.", name) for name in forbidden_agent_env(environ)]
     if environ.get(BARE_MODE_ENV):
         out.append(_p(P_BARE_MODE, f"{BARE_MODE_ENV} is set, which switches Claude Code to bare mode; bare mode "
-                                   "ignores your login token. Remove it from the claude service.", BARE_MODE_ENV))
+                                   "ignores your login token. Remove it from goldpaper-run@.service.", BARE_MODE_ENV))
     token = read_secret("claude_oauth_token", environ)
     if not token:
         out.append(_p(P_TOKEN_MISSING, "The Claude login token is missing. Create it with `claude setup-token` on "
@@ -145,7 +141,7 @@ def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | Non
                                        "(or GOLDPAPER_MODEL); the model name is never kept in the repo.", "model"))
     uid = os.geteuid() if euid is None else euid
     if uid == 0:
-        out.append(_p(P_ROOT, "The runner is running as root. Run it as the 'claude' service user.", "euid"))
+        out.append(_p(P_ROOT, "The runner is running as root. Run it as the goldpaper-agent service user.", "euid"))
     return out + _agent_home_problems(settings, uid) + _version_problems(settings)
 
 
@@ -161,7 +157,7 @@ def _agent_home_problems(settings: Settings, uid: int) -> list[Problem]:
     writable = [str(p.relative_to(home)) or "." for p in [home, *sorted(home.rglob("*"))]
                 if (st := p.lstat()).st_uid == uid or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
                 or stat.S_ISLNK(st.st_mode)]
-    return [_p(P_HOME_WRITABLE, "The agent home must be admin-owned and read-only for the claude user; these are owned "
+    return [_p(P_HOME_WRITABLE, "The agent home must be admin-owned and read-only for goldpaper-agent; these are owned "
                f"by it, group/world-writable or symlinks: {', '.join(writable[:8])}.", "agent_home")] if writable \
         else []
 
@@ -174,12 +170,9 @@ def _version_problems(settings: Settings) -> list[Problem]:
     if (sdk := version("claude-agent-sdk")) != PINNED_SDK_VERSION:
         out.append(_p(P_VERSION, f"The Claude Agent SDK is {sdk}, but the pinned version is {PINNED_SDK_VERSION}.",
                       "claude-agent-sdk"))
-    if settings.claude_cli_path is None and cli != PINNED_CLI_VERSION:
+    if cli != PINNED_CLI_VERSION:
         out.append(_p(P_VERSION, f"The bundled Claude Code is {cli}, but the pinned version is {PINNED_CLI_VERSION}.",
                       "claude_code_version"))
-    p = settings.claude_cli_path
-    if p is not None and not (Path(p).is_file() and os.access(p, os.X_OK)):
-        out.append(_p(P_CLI_MISSING, f"The pinned Claude Code binary {p} is missing or not executable.", "claude_cli"))
     return out
 
 
@@ -279,9 +272,8 @@ def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[
         system_prompt={"type": "file", "path": str(Path(spec.agent_home) / "CLAUDE.md")},
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])]}, mcp_servers={"gold": mcp_server},
         strict_mcp_config=True, max_turns=spec.max_turns, cwd=str(spec.agent_home), env=dict(spec.env),
-        model=spec.model, cli_path=str(spec.cli_path) if spec.cli_path else None, continue_conversation=False,
-        resume=None, verbatim_prompts=True, settings=json.dumps(FLAG_SETTINGS, sort_keys=True),
-        extra_args=dict(EXTRA_ARGS))
+        model=spec.model, continue_conversation=False, resume=None, verbatim_prompts=True,
+        settings=json.dumps(FLAG_SETTINGS, sort_keys=True), extra_args=dict(EXTRA_ARGS))
 
 
 def startup_check(init: Mapping[str, Any], spec: SessionSpec, *, expected_cli_version: str | None) -> list[Problem]:
@@ -326,13 +318,10 @@ def startup_check(init: Mapping[str, Any], spec: SessionSpec, *, expected_cli_ve
 
 # ------------------------------------------------------------------ error classes
 
-def classify_assistant_error(error: str | None, api_error_status: int | None = None) -> str | None:
+def classify_assistant_error(error: str | None) -> str | None:
     """AssistantMessage.error → our error class."""
-    if not error:
-        return None
     return {"authentication_failed": "auth", "billing_error": "billing", "rate_limit": "rate_limit",
-            "server_error": "overloaded"}.get(error) or (
-        "model_not_found" if error == "invalid_request" and api_error_status == 404 else "unknown")
+            "server_error": "overloaded"}.get(error, "unknown") if error else None
 
 
 _STATUS_CLASSES = {429: "rate_limit", 500: "overloaded", 502: "overloaded", 503: "overloaded", 504: "overloaded",
@@ -437,7 +426,7 @@ class _SdkSession:
         if self.spec.on_rate_limit:
             self.spec.on_rate_limit(info)
         if info.resets_at:
-            self.r["resets_at"] = to_utc_str(datetime.fromtimestamp(int(info.resets_at), tz=timezone.utc))
+            self.r["resets_at"] = _utc_from_unix(info.resets_at)
         if info.status == "rejected" or (info.rate_limit_type == "overage" and info.status != "rejected"):
             self.fail("rate_limit")
             return True
@@ -551,15 +540,12 @@ class DailyRunner:
         self.sleep, self.euid = sleep or time.sleep, euid
         self.last_gateway: Gateway | None = None    # the last attempt's gateway, spec and result (tests, the CLI)
         self.last_spec: SessionSpec | None = None
-        self.last_result: SessionResult | None = None
 
     # ------------------------------------------------------------------ the day
 
     def run(self, *, kind: str = "daily") -> Run:
         """Holiday or Sunday → 'skipped_holiday'; at or past 21:00 PKT → 'missed'; else one attempt, a retry after a
         crash and a wait for a usage reset when both still fit before 21:00. Nothing is backdated."""
-        if kind not in ("daily", "retry"):
-            raise ValueError(f"run kind must be 'daily' or 'retry', not {kind!r}")
         now = self.clock.now()
         day, attempt = karachi_date(now), 1
         if today := self._runs_today(day):
@@ -568,7 +554,7 @@ class DailyRunner:
                     or now >= self._deadline(day) or calls_on(self.store, to_utc_str(now)):
                 return last     # the day has its run; a stored call is never followed by a session (Q13)
             attempt = last.attempt + 1
-        if not self.calendar.run_day(day):
+        if not self.calendar.is_session(day):
             return self._closed_run(kind, "skipped_holiday", f"{day:%a %d %b %Y} is not a run day (Sunday or a "
                                                              "listed holiday).")
         if now >= self._deadline(day):
@@ -709,7 +695,7 @@ class DailyRunner:
             reason = "No decision today (data): " + " ".join(gate.reasons)
             self._no_decision_message(log, state.cutoff, reason, list(gate.reasons))
             return _Attempt(self._finish(run, "no_decision_data", reason))
-        budget = self.governor.allow("retry" if kind == "retry" else "daily")
+        budget = self.governor.allow()
         log.log("precheck", "runner", data={"check": "budget", "ok": budget.allowed, "reason": budget.reason,
                                             "sessions_today": budget.sessions_today,
                                             "weekly_utilization_pct": budget.weekly_utilization_pct,
@@ -756,10 +742,10 @@ class DailyRunner:
         spec = SessionSpec(run_id=run.run_id, prompt=brief.text, agent_home=Path(s.agent_home), model=str(s.model),
                            allowed_tools=allowed_tool_ids(), max_turns=self.rules.max_turns,
                            timeout_seconds=self.rules.session_timeout_seconds, config_dir=config_dir,
-                           env=agent_env(s, self.environ, config_dir=config_dir), cli_path=s.claude_cli_path,
+                           env=agent_env(s, self.environ, config_dir=config_dir),
                            blocked_tool_limit=self.rules.blocked_tool_limit)
-        prov = provenance(session_id=None, model=str(s.model), claude_code_version=PINNED_CLI_VERSION,
-                          policy_hash=policy_hash(spec), release_tag=RELEASE_TAG)
+        prov = {"session_id": None, "model": str(s.model), "claude_code_version": PINNED_CLI_VERSION,
+                "policy_hash": policy_hash(spec), "release_tag": RELEASE_TAG}
         common = {"state": state, "store": self.store, "writer": self.writer, "registries": self.registries,
                   "calendar": self.calendar, "clock": self.clock, "rules": self.rules}
         gateway = Gateway(state=state, readers=Readers(**common, article_text=article_text), runlog=log,
@@ -788,7 +774,7 @@ class DailyRunner:
         brief, spec, gateway = self._setup(run, log, state, gate)
         self.last_gateway, self.last_spec = gateway, spec
         self.governor.record_start(run.run_id)
-        result = self.last_result = self._run_backend(spec, gateway)
+        result = self._run_backend(spec, gateway)
         verdict = self.governor.record_result(result)
         log.log("session_end", "runner", data={
             "ok": result.ok, "error_class": result.error_class, "num_turns": result.num_turns,
@@ -921,14 +907,7 @@ class DailyRunner:
                                                             scoreboard_lines=self._scoreboard(cutoff)))
 
     def _alert(self, log: RunLog, key: str, text: str) -> None:
-        """Open the alert row (writer.alert_state, marked notified: the health relay leaves it to us) and queue the
-        message at once."""
-        now = to_utc_str(self.clock.now())
-        try:
-            if row := alert_state(self.store, key, text, is_open=True, at=now, notified_at=now):
-                self.writer.append_state(*row)
-        except Exception as exc:
-            log.log("error", "runner", data={"where": "alert row", "error": type(exc).__name__})
+        """Queue the alert at once (the agent's writer role writes no alert rows)."""
         self._send(log, lambda: compose.alert_message(key=key, text=text, cleared=False, clock=self.clock))
 
 

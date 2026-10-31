@@ -345,12 +345,12 @@ def test_gmail_saying_too_many_logins_gets_fewer_logins(settings, gmail_settings
 # ------------------------------------------------------------------ the one recipient and the settings
 
 @pytest.mark.parametrize("to, why", [
-    ("you@example.org, me@example.org", "more than one address"), (["you@example.org", "me@example.org"], "exactly"),
-    ([], "exactly one recipient"), ("Me <you@example.org>", "display name"), ("you@example.org (me)", "display name"),
+    ("you@example.org, me@example.org", "more than one address"),
+    ("Me <you@example.org>", "display name"), ("you@example.org (me)", "display name"),
     ('"you@example.org" <evil@example.net>', "more than one address"), ("friends: a@example.org;", "more than one"),
     ("you@example.org\r\nBcc: evil@example.net", "line break"), ("you@exampleorg", "not one plain email address"),
     ("yoü@example.org", "not one plain email address"), ("+923001234567", "not one plain email address"),
-    ("1203630@g.us", "WhatsApp group"), ("", "not set"), (None, "not set"),
+    ("", "not set"), (None, "not set"),
 ])
 def test_the_email_recipient_must_be_exactly_one_plain_address(gmail_settings, frozen_clock, to, why):
     with pytest.raises(NotConfigured, match=why) as e:
@@ -358,9 +358,7 @@ def test_the_email_recipient_must_be_exactly_one_plain_address(gmail_settings, f
     assert "evil@example.net" not in str(e.value)                                # the address is never echoed
     with pytest.raises(NotConfigured):
         _gmail(dataclasses.replace(gmail_settings, notify_to=to), frozen_clock)
-    assert check_email_recipient(" you@example.org ", configured="You@Example.org") == RECIPIENT
-    with pytest.raises(NotConfigured, match="other than the configured recipient"):
-        check_email_recipient("someone@example.net", configured=RECIPIENT)
+    assert check_email_recipient(" you@example.org ") == RECIPIENT
 
 
 def test_not_configured_without_the_app_password_or_a_sender(gmail_settings, frozen_clock, tmp_path, monkeypatch):
@@ -386,7 +384,7 @@ def test_not_configured_without_the_app_password_or_a_sender(gmail_settings, fro
 
 def test_no_real_email_address_in_the_repo():
     """The real addresses are personal data: only the VPS admin config holds them."""
-    allowed = re.compile(r"@(?:[\w-]+\.)*example\.(?:com|org|net)$|@[\w.-]+\.example$|@g\.us$|@newsletter$|"
+    allowed = re.compile(r"@(?:[\w-]+\.)*example\.(?:com|org|net)$|@[\w.-]+\.example$|"
                          r"\.(?:service|timer)$", re.I)                       # systemd template instances
     found = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
     files = [p for r in ("src", "tests", "deploy", "agent_home", "contracts", "docs") for p in (REPO / r).rglob("*")
@@ -562,10 +560,10 @@ def test_health_fails_when_a_message_waits_too_long_with_a_sender(cli_env, monke
     set up; in live mode the check reads [notifier] adapter past the unit's GOLDPAPER_NOTIFIER=outbox pin."""
     OutboxNotifier(cli_env.outbox_dir, frozen_clock).send(_alert(frozen_clock))
     frozen_clock.advance(minutes=31)
-    c = health._notify_delivery(cli_env, frozen_clock.now(), adapter="gmail_smtp")
+    c = health._notify_delivery(dataclasses.replace(cli_env, notifier="gmail_smtp"), frozen_clock.now())
     assert not c.ok and "have waited more than 30 minutes" in c.message and "journalctl -u goldpaper-notify" in \
         c.message
-    assert health._notify_delivery(cli_env, frozen_clock.now(), adapter="outbox").ok   # no sender yet: it waits
+    assert health._notify_delivery(cli_env, frozen_clock.now()).ok                      # no sender yet: it waits
     _admin(monkeypatch, cli_env, pin=True)
     live = load_settings()
     assert (live.mode, live.notifier) == ("live", "outbox") and not health._notify_delivery(live, frozen_clock.now()).ok

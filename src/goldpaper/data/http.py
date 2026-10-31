@@ -92,7 +92,7 @@ def get(url: str, *, settings: Settings, clock: Clock, transport: Transport, con
 
     def answer(status: int | None, headers: Mapping[str, str], body: bytes | None, why: str | None = None,
                not_modified: bool = False) -> HttpResponse:
-        return HttpResponse(url=url, final_url=url, status=status, headers=dict(headers), body=body,
+        return HttpResponse(url=url, status=status, headers=dict(headers), body=body,
                             fetched_at=to_utc_str(clock.now()), not_modified=not_modified,
                             problem=problem("SOURCE_FAILED", why, source=source_id) if why else None)
 

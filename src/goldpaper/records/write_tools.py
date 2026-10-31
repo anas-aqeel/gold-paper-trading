@@ -30,7 +30,7 @@ from goldpaper.knowledge.readers import Handle, HandleTable, model_time
 from goldpaper.records import receipts as rc
 from goldpaper.records.baseline import BASELINE_METHOD, avoid_baseline, buy_baseline
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.snapshot import PLACEHOLDER_HASH, agent_file_paths, build_snapshot, file_hashes
+from goldpaper.records.snapshot import PLACEHOLDER_HASH, PROVENANCE_KEYS, agent_file_paths, build_snapshot, file_hashes
 from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Call, MarketValue, Observation, PendingRecord, Problem, Receipt, RunState, StoredRecord
 
@@ -367,8 +367,7 @@ class WriteTools:
                                   for (n, s), o in rows.items() if o is not None],
             "rationale": call.rationale, "origin": "planned",
             "predictor_version": self.registries.card("predictor")["version"],
-            "provenance": {k: self.provenance[k] for k in ("session_id", "model", "claude_code_version", "policy_hash",
-                                                           "release_tag")},
+            "provenance": {k: self.provenance[k] for k in PROVENANCE_KEYS},
             "snapshot_ref": ids[1], "journal": None, "note": note[:500], "prev_hash": None, "hash": PLACEHOLDER_HASH,
         }
 

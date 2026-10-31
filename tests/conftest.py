@@ -20,9 +20,8 @@ import pytest
 from goldpaper.config import EXAMPLE_MODEL_ID, Settings, is_forbidden_agent_env, load_settings
 from goldpaper.contracts import Registries
 from goldpaper.timeutil import FrozenClock, MarketCalendar
-from goldpaper.types import Cutoff, RunState
 
-from kfixtures import kclock, kstate, kstore  # noqa: F401  (pytest fixtures for tests/knowledge and tests/records)
+from kfixtures import kstore  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
@@ -30,10 +29,6 @@ CONTRACT_TESTS = REPO_ROOT / "tests" / "contract"
 
 RUN_AT = "2026-10-27T13:00:00Z"
 """18:00 PKT on Tuesday 27 Oct 2026, the day of the sample outputs: the default frozen time (the daily run time)."""
-SAMPLE_READ_AT = "2026-10-27T17:50:28Z"
-"""When your live_gold_rate sample was read (its retrieved_at)."""
-TEST_RUN_ID = "run_01M5Z80K90E4M2JBPP4EF0ZKYE"
-"""A fixed run id (from contracts/examples) for tests that need a stable one."""
 
 
 # ------------------------------------------------------------------ guards (autouse)
@@ -93,7 +88,9 @@ def settings(tmp_data_dir: Path, db_path: Path) -> Settings:
     s = load_settings({"GOLDPAPER_DATA_DIR": str(tmp_data_dir), "GOLDPAPER_DB": str(db_path),
                        "GOLDPAPER_MODE": "test", "GOLDPAPER_MODEL": EXAMPLE_MODEL_ID,
                        "GOLDPAPER_CONFIG": str(tmp_data_dir / "no-admin-config.toml")}, repo_root=REPO_ROOT)
-    s.ensure_dirs()
+    for d in (s.raw_dir, s.articles_dir, s.packs_dir, s.runs_dir, s.outbox_dir, s.locks_dir, s.backups_dir,
+              s.db_path.parent, s.writer_socket.parent):
+        d.mkdir(parents=True, exist_ok=True)
     return s
 
 
@@ -111,17 +108,6 @@ def calendar(registries: Registries) -> MarketCalendar:
 def frozen_clock() -> FrozenClock:
     """FrozenClock at RUN_AT (18:00 PKT, 27 Oct 2026). Move it with .set(...) or .advance(minutes=...)."""
     return FrozenClock(RUN_AT)
-
-
-@pytest.fixture
-def cutoff() -> Cutoff:
-    """A live cutoff at RUN_AT for TEST_RUN_ID (root = itself)."""
-    return Cutoff(run_id=TEST_RUN_ID, root_run_id=TEST_RUN_ID, mode="live", as_of=RUN_AT)
-
-
-@pytest.fixture
-def run_state(cutoff: Cutoff) -> RunState:
-    return RunState(cutoff=cutoff)
 
 
 @pytest.fixture(scope="session")
@@ -142,13 +128,13 @@ def load_fixture_json(rel: str) -> Any:
 @pytest.fixture
 def sample_live_gold_rate() -> dict:
     """Your live_gold_rate v3 output of 27 Oct 2026 (TT-bar sell 422,156 / buy 420,956; world spot 4,061.16)."""
-    return load_fixture_json("prices/live_gold_rate-v3-2026-10-27.json")
+    return json.loads((REPO_ROOT / "src/prices/sample-output-v3-2026-10-27.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
 def sample_sarafa_card() -> dict:
     """Your sarafa.pk card (association_rate v2) output of 27 Oct 2026 (Rs 418,800)."""
-    return load_fixture_json("prices/association_rate-v2-2026-10-27.json")
+    return json.loads((REPO_ROOT / "src/prices/sample-output-association-2026-10-27.json").read_text(encoding="utf-8"))
 
 
 class FixtureTransport:

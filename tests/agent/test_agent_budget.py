@@ -39,18 +39,18 @@ def info(status, wtype, *, resets="2026-10-30T00:00:00Z", utilization=None, over
 
 
 def test_fresh_day_is_allowed(gov):
-    d = gov.allow("daily")
+    d = gov.allow()
     assert d.allowed and d.sessions_today == 0 and d.weekly_utilization_pct is None and d.wait_until is None
 
 
 def test_two_sessions_a_day_then_refused_and_a_new_day_resets(gov, frozen_clock):
     gov.record_start("run_A")
-    assert gov.allow("retry").allowed
+    assert gov.allow().allowed
     gov.record_start("run_B")
-    d = gov.allow("retry")
+    d = gov.allow()
     assert not d.allowed and d.sessions_today == 2 and "limit is 2" in d.reason
     frozen_clock.advance(days=1)
-    assert gov.allow("daily").allowed and gov.sessions_today() == 0
+    assert gov.allow().allowed and gov.sessions_today() == 0
 
 
 def test_survives_a_restart(gov, kstore, mem_store, frozen_clock, settings):

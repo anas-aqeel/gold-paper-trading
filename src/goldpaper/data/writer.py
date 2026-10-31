@@ -5,7 +5,7 @@ news, appends records to the one chain.
 - ``WriterServer``: serves a LocalWriter on settings.writer_socket (JSON lines), checking each peer's uid (SO_PEERCRED)
   against its least-privilege role;
 - ``WriterClient``: the StoreWriter every other service uses, over that socket.
-A writer on the live store refuses rows and records whose mode is not 'live' (they belong in the replay store).
+A writer on the live store refuses rows and records whose mode is not 'live'.
 Article text (Q6) is a content-addressed file under settings.articles_dir; rows hold only text_ref and text_sha256.
 """
 
@@ -26,21 +26,19 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence
+from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence, get_args
 
 from goldpaper.config import Rules
 from goldpaper.contracts import (ContractError, Registries, bytes_hash, canonical_bytes, chain_hash, content_hash, dec,
                                  problem, validate)
 from goldpaper.data import checks, dedupe
-from goldpaper.data.db import SqliteStoreReader, from_plain, insert, read_article
+from goldpaper.data.db import SqliteStoreReader, insert, read_article
 from goldpaper.ids import is_id
 from goldpaper.timeutil import Clock, MarketCalendar, is_utc_str, parse_utc, to_utc_str, world_market_open
-from goldpaper.types import (OBS_FLAGS, FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, Run, RunEvent,
-                             StoredRecord, UtcStr, WriteAck, to_dict)
+from goldpaper.types import (OBS_FLAGS, FetchLog, FetchOutcome, NewsItem, Observation, PendingRecord, PriceQuote, Run,
+                             RunEvent, RunMode, StoredRecord, UtcStr, WriteAck, from_plain, to_dict)
 
-FETCH_OUTCOMES = ("ok", "not_modified", "http_error", "network_error", "bad_content", "robots_disallowed",
-                  "source_inactive", "source_paused", "rate_limited", "skipped_overlap")
-RUN_MODES = ("live", "replay", "backfill", "test")
+FETCH_OUTCOMES, RUN_MODES = get_args(FetchOutcome), get_args(RunMode)
 STATE_KIND = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 CLOCK_OFFSET_MAX_AGE = timedelta(hours=1)   # an older clock measurement no longer flags new rows
 HELD_LOOKBACK_ROWS = 200                    # how far back the 'held on two readings' rule looks
@@ -85,12 +83,19 @@ class StoreWriter(Protocol):
 def alert_state(store: Any, key: str, text: str, *, is_open: bool, at: UtcStr,
                 **extra: Any) -> tuple[str, str, dict] | None:
     """The ('alert', key, data) state row that opens (is_open) or clears an alert, or None when it is already so.
-    Ops relays alert rows to you (health.relay_state_alerts)."""
+    Ops relays alert rows to you (health.relay)."""
     current = store.state("alert", key) or {}
     if bool(current.get("open")) == is_open:
         return None
     return "alert", key, {"open": is_open, "text": text, "opened_at": at if is_open else current.get("opened_at"),
                           "cleared_at": None if is_open else at, **extra}
+
+
+def clock_offset(st: Mapping[str, Any] | None, now: datetime,
+                 max_age: timedelta = CLOCK_OFFSET_MAX_AGE) -> float | None:
+    """The offset of a ('clock', 'offset') row measured at most max_age before now; else None."""
+    ok = st and st.get("offset_seconds") is not None and timedelta(0) <= now - parse_utc(st["measured_at"]) <= max_age
+    return float(st["offset_seconds"]) if ok else None
 
 
 # ------------------------------------------------------------------ article text files (Q6)
@@ -151,7 +156,7 @@ class LocalWriter:
     def _mode_problem(self, mode: str) -> str | None:
         if mode not in RUN_MODES:
             return f"unknown mode {mode!r}"
-        return f"a {mode} row or record never goes to the live store (use the replay store)" \
+        return f"a {mode} row or record never goes to the live store" \
             if self.live_store and mode != "live" else None
 
     def _reject(self, row: Any, code: str, message: str, field: str | None = None) -> WriteAck:
@@ -239,12 +244,6 @@ class LocalWriter:
         hold = timedelta(minutes=self.rules.change_hold_minutes)
         return earliest if earliest and parse_utc(earliest.observed_at) <= parse_utc(obs.observed_at) - hold else None
 
-    def _clock_offset(self, now: datetime) -> float | None:
-        st = self.reader.state("clock", "offset") or {}
-        if st.get("offset_seconds") is None or now - parse_utc(st["measured_at"]) > CLOCK_OFFSET_MAX_AGE:
-            return None
-        return float(st["offset_seconds"])
-
     def _context(self, obs: Observation) -> dict[str, Observation | None]:
         """What the checks compare a new row with: its series' last usable value, world spot and the dollar now and
         at that value, and another source's reading of the same thing."""
@@ -268,7 +267,8 @@ class LocalWriter:
         """The row as stored: the checks, market-closed flags, freshness at the write time, stored_at."""
         now = parse_utc(stored_at)
         verdict = checks.check_observation(obs, **self._context(obs), held_since=self._held_since(obs), now=now,
-                                           clock_skew_seconds=self._clock_offset(now), rules=self.rules)
+                                           clock_skew_seconds=clock_offset(self.reader.state("clock", "offset"), now),
+                                           rules=self.rules)
         flags, status, reason = list(verdict.flags), verdict.status, verdict.reason
         if (obs.name in checks.COUNTER_SERIES and not self.calendar.in_counter_hours(obs.observed_at)) or \
                 (obs.name == checks.WORLD_SERIES[0] and not world_market_open(obs.observed_at)):
@@ -492,12 +492,10 @@ class WriterServer:
     {"op": ..., "items": [...]} ("item" for a run or event; "kind", "key", "data" for state) → {"ok": true, "result"}
     or {"ok": false, "error": {"type", "message"}}. A stale socket file is replaced, any other file refused."""
 
-    def __init__(self, socket_path: Path, writer: LocalWriter, allowed_uids: Sequence[int] = (),
-                 roles: Mapping[int, WriterRole] | None = None):
-        """roles: peer uid → WriterRole (production, from the service users); allowed_uids get the admin role."""
+    def __init__(self, socket_path: Path, writer: LocalWriter, roles: Mapping[int, WriterRole]):
+        """roles: peer uid → WriterRole (from the service users)."""
         self.socket_path, self.writer = Path(socket_path), writer
-        self.roles = {int(u): WRITER_ROLES["admin"] for u in allowed_uids} | \
-            {int(u): r for u, r in (roles or {}).items()}
+        self.roles = {int(u): r for u, r in roles.items()}
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
         if self.socket_path.is_symlink() or self.socket_path.exists():
             if not stat.S_ISSOCK(self.socket_path.lstat().st_mode):

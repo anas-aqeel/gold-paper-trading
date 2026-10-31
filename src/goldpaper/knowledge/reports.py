@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from goldpaper.config import RULES, Rules
-from goldpaper.contracts import Registries, assert_valid, content_hash, dec_str, problem
-from goldpaper.data.checks import freshness
+from goldpaper.contracts import Registries, assert_valid, content_hash, dec, dec_str, problem
+from goldpaper.data.checks import (ASSOCIATION_SERIES as ASSOCIATION_METRICS, FX_SERIES as _FX, RAWA, SARAFA,
+                                   TT_BAR as TT_SERIES, WORLD_SERIES as _W, freshness)
+from goldpaper.data.collectors.news import NEWS_FEED_KINDS
 from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.dedupe import group_stories
 from goldpaper.ids import new_id
@@ -24,23 +26,18 @@ from goldpaper.timeutil import PKT, Clock, MarketCalendar, age_seconds, fmt_pkt,
 from goldpaper.types import FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState, StoredRecord
 
 ASSET = "gold.pk.24k"
-TT_SERIES = "gold.pk.rwp.tt_bar.tola_24k"
-WORLD_SERIES = "gold.world.spot.usd_oz"
-FX_SERIES = "fx.usdpkr.open_market"
-ASSOCIATION_METRICS = ("gold.pk.khi.association.tola_24k", "gold.pk.khi.association.g10_24k")
-NEWS_FEED_KINDS = ("rss", "wp_rest", "gdelt_doc")
+WORLD_SERIES, FX_SERIES = _W[0], _FX[0]
 OK_FETCH = ("ok", "not_modified", "skipped_overlap")
 SERIES_LABELS = {
     TT_SERIES: "TT-bar (Rawalpindi/Islamabad)",
-    "gold.pk.rwp.rawa.tola_24k": "Rawa (Rawalpindi/Islamabad)",
-    "gold.pk.khi.sarafa_card.tola_24k": "sarafa.pk Karachi card",
-    "gold.pk.khi.association.tola_24k": "Association rate (Karachi, per tola)",
-    "gold.pk.khi.association.g10_24k": "Association rate (Karachi, per 10 g)",
+    RAWA: "Rawa (Rawalpindi/Islamabad)",
+    SARAFA: "sarafa.pk Karachi card",
+    ASSOCIATION_METRICS[0]: "Association rate (Karachi, per tola)",
+    ASSOCIATION_METRICS[1]: "Association rate (Karachi, per 10 g)",
     WORLD_SERIES: "World spot",
     FX_SERIES: "Open-market dollar",
 }
-DISPLAY_ORDER = (TT_SERIES, WORLD_SERIES, FX_SERIES, "gold.pk.rwp.rawa.tola_24k", *ASSOCIATION_METRICS,
-                 "gold.pk.khi.sarafa_card.tola_24k")
+DISPLAY_ORDER = (TT_SERIES, WORLD_SERIES, FX_SERIES, RAWA, *ASSOCIATION_METRICS, SARAFA)
 """The TT-bar (the paper fill price) first, the rest as context."""
 RESULT_WORDS = {"came_true": "came true", "false": "did not come true", "not_filled": "not filled",
                 "unresolved": "unresolved", "void": "void"}
@@ -67,6 +64,17 @@ def fmt_amount(value: Decimal | str, unit: str) -> str:
     if unit == "USD/oz":
         return f"${d:,.2f}/oz"
     return f"Rs {d:,.0f}" if unit != "PKR/USD" and d == d.to_integral_value() else f"Rs {d:,.2f}"
+
+
+def fmt_rs(value: Any, signed: bool = False) -> str:
+    """'Rs 422,136', '-Rs 2,000' (or '+Rs 6,200' when signed); floats are refused (contracts.dec)."""
+    d = dec(value)
+    return ("-" if d < 0 else "+" if signed and d > 0 else "") + fmt_amount(abs(d), "PKR")
+
+
+def fmt_pct(p: Any) -> str:
+    """A probability or rate as a whole percent: '0.42' → '42%'."""
+    return f"{(Decimal(str(p)) * 100).quantize(Decimal(1))}%"
 
 
 def article_text_loader(articles_dir: Path) -> ArticleText:
@@ -284,7 +292,7 @@ def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | Non
     """Tagged news readable at the cutoff: every item first stored after `since`, or with a query older ones too."""
     c = state.cutoff
     items = (store.news_search(query, stored_by=c.as_of, since=since, limit=limit) if query else
-             store.news_first_stored_between(since, c.as_of, categories=list(categories or []) or None, mode="live"))
+             store.news_first_stored_between(since, c.as_of, mode="live"))
     return [i for i in items if i.categories and readable(news_gate(i), c.gate_run())
             and (not categories or any(covers(s, cat) for s in categories for cat in i.categories))]
 
@@ -439,7 +447,7 @@ def evidence_from_record(stored: StoredRecord, *, evidence_id: str) -> dict:
             "document_ref": stored.record_id, "captured_by": "tool", "reliability": None, "credibility": None}
 
 
-def _memory_finding(p: StoredRecord, o: StoredRecord, clock: Clock, rules: Rules) -> tuple[dict, list[dict]]:
+def _memory_finding(p: StoredRecord, o: StoredRecord, clock: Clock) -> tuple[dict, list[dict]]:
     b, ob = p.body, o.body
     evs = [evidence_from_record(x, evidence_id=new_id("evd", clock.now())) for x in (p, o)]
     er, price, result = b["exit_rules"], called_price(b), RESULT_WORDS.get(ob["result"], ob["result"])
@@ -473,7 +481,7 @@ def memory_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
              and all(w in f"{p.body['rationale']} {p.body['call']}".lower() for w in words)]
     tally: dict[str, int] = {}
     for p, o in found[:cap]:
-        finding, evs = _memory_finding(p, o, clock, rules)
+        finding, evs = _memory_finding(p, o, clock)
         r["findings"].append(finding)
         r["evidence"] += evs
         tally[o.body["result"]] = tally.get(o.body["result"], 0) + 1

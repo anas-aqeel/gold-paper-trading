@@ -237,7 +237,7 @@ class Cycle:
     # --- after the run (PHASE1 flow 13–14)
     def resolve(self, at: str):
         self.clock.set(at)
-        return ChecksEngine(store=self.store, writer=self.writer, registries=self.registries, calendar=self.calendar,
+        return ChecksEngine(store=self.store, writer=self.writer, calendar=self.calendar,
                             rules=self.settings.rules, clock=self.clock).resolve()
 
     def outbox(self, settings=None) -> list[str]:

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
@@ -118,7 +118,6 @@ class Settings:
     agent_home: Path                # the agent's read-only home: CLAUDE.md and .claude/skills/*
     data_dir: Path
     db_path: Path                   # the live store; one writer service owns it
-    replay_db_path: Path            # replays and tests: a separate file, never read by a live run
     raw_dir: Path
     articles_dir: Path              # article text, 90 days, never in backups or run archives (Q6)
     packs_dir: Path                 # prompt packs by hash
@@ -127,33 +126,19 @@ class Settings:
     locks_dir: Path
     backups_dir: Path
     writer_socket: Path
-    mode: str = "live"              # 'live' or 'test'; a replay gets mode 'replay' (for_replay)
+    mode: str = "live"              # 'live' or 'test'
     model: str | None = None        # None → the runner refuses to start
-    claude_cli_path: Path | None = None  # None → the SDK's bundled CLI
     notifier: str = "outbox"        # notifier.ADAPTERS
     notify_to: str | None = None    # your inbox, one plain address; admin config only
     notify_from: str | None = None  # the AI's own Gmail address; admin config only
     user_agent: str = "goldpaper/0.1 (personal non-commercial research; paper trading only)"
     rules: Rules = field(default_factory=Rules)
 
-    def ensure_dirs(self) -> None:
-        for p in (self.data_dir, self.raw_dir, self.articles_dir, self.packs_dir, self.runs_dir, self.outbox_dir,
-                  self.locks_dir, self.backups_dir, self.db_path.parent, self.replay_db_path.parent,
-                  self.writer_socket.parent):
-            p.mkdir(parents=True, exist_ok=True)
-
-    def for_replay(self) -> "Settings":
-        """The replay store and its own packs, runs and outbox under data_dir/replay (PHASE1 Store): never mixed with
-        the live ones, and the sender (live outbox only) never delivers a replay's message."""
-        base = self.data_dir / "replay"
-        return replace(self, db_path=self.replay_db_path, mode="replay", packs_dir=base / "packs",
-                       runs_dir=base / "runs", outbox_dir=base / "outbox")
-
 
 def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path | None = None) -> Settings:
-    """Environment (GOLDPAPER_DATA_DIR, _DB, _REPLAY_DB, _MODE, _MODEL, _CLAUDE_CLI, _NOTIFIER, _NOTIFY_TO,
-    _NOTIFY_FROM, _AGENT_HOME, _TOOLS_DIR, _WRITER_SOCKET, _CONFIG), then the admin TOML ([paths], [agent], [notifier], [run]), then
-    defaults (data_dir <repo>/var; the installer sets /var/lib/goldpaper)."""
+    """Environment (GOLDPAPER_DATA_DIR, _DB, _MODE, _MODEL, _NOTIFIER, _NOTIFY_TO, _NOTIFY_FROM, _AGENT_HOME,
+    _TOOLS_DIR, _WRITER_SOCKET, _CONFIG), then the admin TOML ([paths], [agent], [notifier], [run]), then defaults
+    (data_dir <repo>/var; the installer sets /var/lib/goldpaper)."""
     env = os.environ if environ is None else environ
     root = (repo_root or REPO_ROOT).resolve()
     path = Path(env.get("GOLDPAPER_CONFIG") or DEFAULT_ADMIN_CONFIG)
@@ -167,7 +152,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
         return default
 
     data = Path(pick("GOLDPAPER_DATA_DIR", paths, "data_dir", root / "var"))
-    model, cli = pick("GOLDPAPER_MODEL", agent, "model", None), pick("GOLDPAPER_CLAUDE_CLI", agent, "claude_cli", None)
+    model = pick("GOLDPAPER_MODEL", agent, "model", None)
     to, sender = pick("GOLDPAPER_NOTIFY_TO", notif, "to", None), pick("GOLDPAPER_NOTIFY_FROM", notif, "from", None)
     return Settings(
         repo_root=root,
@@ -175,13 +160,11 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
         agent_home=Path(pick("GOLDPAPER_AGENT_HOME", paths, "agent_home", root / "agent_home")),
         data_dir=data,
         db_path=Path(pick("GOLDPAPER_DB", paths, "db", data / "store" / "live.sqlite3")),
-        replay_db_path=Path(pick("GOLDPAPER_REPLAY_DB", paths, "replay_db", data / "store" / "replay.sqlite3")),
         raw_dir=data / "raw", articles_dir=data / "articles", packs_dir=data / "packs", runs_dir=data / "runs",
         outbox_dir=data / "outbox", locks_dir=data / "locks", backups_dir=data / "backups",
         writer_socket=Path(pick("GOLDPAPER_WRITER_SOCKET", paths, "writer_socket", data / "run" / "writer.sock")),
         mode=str(pick("GOLDPAPER_MODE", run, "mode", "live")),
         model=str(model) if model else None,
-        claude_cli_path=Path(cli) if cli else None,
         notifier=str(pick("GOLDPAPER_NOTIFIER", notif, "adapter", "outbox")),
         notify_to=None if to is None else str(to),            # TOML could hold a bare number
         notify_from=None if sender is None else str(sender),

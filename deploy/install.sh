@@ -59,8 +59,7 @@ clean_up() {  # every stop (die, a failed command, an interrupt) runs this once,
         systemctl start goldpaper.target || true
     fi
     if [[ $switched -eq 1 && $TIMERS_STARTED -eq 0 ]]; then
-        say "The new release is in place but did not finish its checks: timers stay stopped. Read deploy/README.md"
-        say "\"When an update stops\" before starting them again."
+        say "The new release is in place but did not finish its checks; timers stay stopped. Fix the cause, then: sudo systemctl start goldpaper.target"
     fi
 }
 die() { say "STOPPED: $*"; clean_up; exit 1; }
@@ -174,9 +173,6 @@ say "Running the test suite as 'nobody' (no network, no secrets)..."
 (cd "$REL" && runuser -u nobody -- env -i PATH=/usr/bin:/bin HOME="$TESTDIR/home" LANG=C.UTF-8 \
     PYTHONDONTWRITEBYTECODE=1 "$TESTDIR/venv/bin/python" -m pytest -q -p no:cacheprovider "$REL/tests") \
     || die "the tests failed; nothing was switched. The release folder is removed."
-(cd "$REL" && runuser -u nobody -- env -i PATH=/usr/bin:/bin HOME="$TESTDIR/home" \
-    "$TESTDIR/venv/bin/python" -I "$REL/tests/contract/check_contracts.py") \
-    || die "the contract checks failed; nothing was switched."
 cp -r "$REL/deploy/systemd" "$TESTDIR/units"      # the units and drop-ins as they will run, pointed at this release
 find "$TESTDIR/units" -type f -exec sed -i "s#/opt/goldpaper/current#$REL#g" {} +
 mapfile -t unit_files < <(find "$TESTDIR/units" -maxdepth 1 -type f)

@@ -18,18 +18,18 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from goldpaper.config import Settings
-from goldpaper.contracts import Registries
-from goldpaper.knowledge.reports import NEWS_FEED_KINDS
+from goldpaper.contracts import registries
+from goldpaper.data import checks
+from goldpaper.data.collectors.news import NEWS_FEED_KINDS
+from goldpaper.data.writer import clock_offset
 from goldpaper.output.compose import alert_message
 from goldpaper.output.notifier import Outbox, delivery_adapter
-from goldpaper.timeutil import (UTC, Clock, fmt_pkt, karachi_date, parse_utc, to_utc_str, world_last_close,
-                                world_market_open)
+from goldpaper.timeutil import UTC, Clock, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import HealthCheck
 
 log = logging.getLogger("goldpaper.health")
 
-TT_SERIES = ("gold.pk.rwp.tt_bar.tola_24k", "sell")
-WORLD_SERIES = ("gold.world.spot.usd_oz", "spot")
+TT_SERIES, WORLD_SERIES = (checks.TT_BAR, "sell"), checks.WORLD_SERIES
 CLOCK_MEASURE_MAX_HOURS = 2
 CHAIN_CHECK_MAX_HOURS = 26
 NOTIFY_FAILED_ATTEMPTS = 3
@@ -75,33 +75,24 @@ def _tt_bar_age(settings: Settings, store: Any, now: datetime, calendar: Any) ->
                   f"{fmt_pkt(obs.observed_at)}. A run now would make no decision.", now)
 
 
-def _world_spot_age(settings: Settings, store: Any, now: datetime) -> HealthCheck:
-    """Fresh if ≤ 5 min old while its market is open; when it is shut the last close counts."""
+def _world_spot_age(settings: Settings, store: Any, now: datetime, calendar: Any) -> HealthCheck:
+    """Fresh as data.checks.freshness says: ≤ 5 min old while its market is open, else read near its last close."""
     limit_s = settings.rules.world_fresh_seconds
     obs = store.latest_observation(*WORLD_SERIES, stored_by=to_utc_str(now))
     if obs is None:
         return _check("world_spot_age", False, "none", _minutes(limit_s), "No world gold price has been stored yet.",
                       now)
-    seen = parse_utc(obs.observed_at)
-    age = (now - seen).total_seconds()
-    if world_market_open(now):
-        ok = age <= limit_s
-        return _check("world_spot_age", ok, _minutes(age), _minutes(limit_s),
-                      f"World gold read {_minutes(age)} ago." if ok else
-                      f"World gold is {_minutes(age)} old while its market is open (limit {_minutes(limit_s)}); "
-                      f"last read {fmt_pkt(obs.observed_at)}.", now)
-    close = world_last_close(now)
-    ok = seen >= close - timedelta(seconds=limit_s)
-    return _check("world_spot_age", ok, _minutes(age), "last close",
-                  f"World gold market is closed; the last close ({fmt_pkt(close)}) was read." if ok else
-                  f"World gold market is closed, but no price was read near its last close ({fmt_pkt(close)}); "
-                  f"last read {fmt_pkt(obs.observed_at)}.", now)
+    age = (now - parse_utc(obs.observed_at)).total_seconds()
+    ok = checks.freshness(obs, at=now, calendar=calendar, rules=settings.rules) != "stale"
+    return _check("world_spot_age", ok, _minutes(age), _minutes(limit_s),
+                  f"World gold read {_minutes(age)} ago ({fmt_pkt(obs.observed_at)})." if ok else
+                  f"World gold is {_minutes(age)} old: not read within {_minutes(limit_s)} while its market is open, "
+                  f"or near its last close while it is shut; last read {fmt_pkt(obs.observed_at)}.", now)
 
 
 def _news_age(settings: Settings, store: Any, now: datetime) -> HealthCheck:
     """A feed is late after news_late_intervals polling intervals: a reminder; late news never stops a run."""
-    reg = Registries()
-    feeds = [f for f in reg.active_feeds() if f.get("kind") in NEWS_FEED_KINDS and reg.source_active(f["source_id"])]
+    feeds = [f for f in registries().active_feeds() if f["kind"] in NEWS_FEED_KINDS]
     late = []
     for f in feeds:
         last = store.last_good_fetch(f["feed_id"])
@@ -129,10 +120,11 @@ def _clock_offset(settings: Settings, store: Any, now: datetime) -> HealthCheck:
     if st.get("offset_seconds") is None:
         return _check("clock_offset", False, "unknown", f"{limit} s",
                       "The clock has not been compared with internet time yet.", now)
-    off, measured = float(st["offset_seconds"]), st["measured_at"]
-    if (now - parse_utc(measured)).total_seconds() > CLOCK_MEASURE_MAX_HOURS * 3600:
-        return _check("clock_offset", False, f"{off:+.1f} s", f"{limit} s",
-                      f"The clock was last compared with internet time {fmt_pkt(measured)}; no newer measurement.", now)
+    off = clock_offset(st, now, max_age=timedelta(hours=CLOCK_MEASURE_MAX_HOURS))
+    if off is None:
+        return _check("clock_offset", False, f"{float(st['offset_seconds']):+.1f} s", f"{limit} s",
+                      f"The clock was last compared with internet time {fmt_pkt(st['measured_at'])}; no newer "
+                      "measurement.", now)
     ok = abs(off) < limit
     return _check("clock_offset", ok, f"{off:+.1f} s", f"{limit} s",
                   f"Clock is {abs(off):.1f} s from internet time." if ok else
@@ -198,10 +190,10 @@ def _token_expiry(settings: Settings, store: Any, now: datetime) -> HealthCheck:
                   + "Make a new one with claude setup-token on your own device and enter it on the VPS.", now)
 
 
-def _notify_delivery(settings: Settings, now: datetime, adapter: str | None = None) -> HealthCheck:
+def _notify_delivery(settings: Settings, now: datetime) -> HealthCheck:
     """Delivery on hold, a message that failed NOTIFY_FAILED_ATTEMPTS times, or (with a sender set up) one waiting
     NOTIFY_WAITING_MAX_MINUTES. A failing check pings '/fail', so healthchecks.io tells you when email is broken.
-    adapter: the sender's (default: read past the unit's GOLDPAPER_NOTIFIER=outbox pin, in live mode)."""
+    The sender's adapter is read past the unit's GOLDPAPER_NOTIFIER=outbox pin, in live mode."""
     ob = Outbox(settings.outbox_dir)
     if (held := ob.held()) is not None:
         since = fmt_pkt(held["at"]) if held.get("at") else "an unknown time"
@@ -210,8 +202,7 @@ def _notify_delivery(settings: Settings, now: datetime, adapter: str | None = No
                       "cause, then run sudo goldpaper notify-test (it lifts the hold and sends a test email).", now)
     if not ob.dir("queue").is_dir():
         return _check("notify_delivery", True, "0 stuck", "0 stuck", "No messages are waiting.", now)
-    if adapter is None:
-        adapter = settings.notifier if settings.mode != "live" or settings.notifier != "outbox" else delivery_adapter()
+    adapter = settings.notifier if settings.mode != "live" or settings.notifier != "outbox" else delivery_adapter()
     waiting = ob.waiting()
     stuck = [w for w in waiting if len(ob.attempts(w.name)) >= NOTIFY_FAILED_ATTEMPTS]
     late = [w for w in waiting if adapter != "outbox"
@@ -281,7 +272,7 @@ def run_health(settings: Settings, *, store: Any, clock: Clock, calendar: Any) -
     now = clock.now()
     plan: list[tuple[str, Callable[[], HealthCheck]]] = [
         ("tt_bar_age", lambda: _tt_bar_age(settings, store, now, calendar)),
-        ("world_spot_age", lambda: _world_spot_age(settings, store, now)),
+        ("world_spot_age", lambda: _world_spot_age(settings, store, now, calendar)),
         ("news_age", lambda: _news_age(settings, store, now)),
         ("disk_free", lambda: _disk_free(settings, now)),
         ("clock_offset", lambda: _clock_offset(settings, store, now)),
@@ -309,14 +300,13 @@ def run_health(settings: Settings, *, store: Any, clock: Clock, calendar: Any) -
 def relay(checks: Sequence[HealthCheck], *, store: Any, writer: Any, notifier: Any, clock: Clock) -> int:
     """Send every alert once when it opens (again at a new limit, e.g. the token bands) and once when it clears: the
     health checks ('health:<name>') and the alert rows other parts write with writer.alert_state (a paused source,
-    clock skew seen by a collector, a re-based offset). Rows the runner sent itself (notified_at) are left to it; a row
-    a failing check of the same name already covers is not sent twice. Bookkeeping: ('alert', 'relay:<key>').
+    clock skew seen by a collector, a re-based offset). A row a failing check of the same name already covers is not
+    sent twice. Bookkeeping: ('alert', 'relay:<key>').
     An alert is queued before it is recorded (the writer may be the thing that is down); an all-clear is recorded
     first (a writer outage never repeats all-clears). Returns the number of messages queued."""
     states = store.states("alert") or {}
     failing = {c.name for c in checks if not c.ok}
-    rows = {k: v for k, v in states.items() if not k.startswith(RELAY) and not v.get("notified_at")
-            and k not in failing}
+    rows = {k: v for k, v in states.items() if not k.startswith(RELAY) and k not in failing}
     rows |= {f"health:{c.name}": {"open": not c.ok, "text": c.message, "limit": c.limit} for c in checks}
     sent = 0
     for key, row in sorted(rows.items()):

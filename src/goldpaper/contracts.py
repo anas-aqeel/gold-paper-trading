@@ -5,8 +5,7 @@ Every rule here matches tests/contract/reference.py exactly and is tested agains
 bytes as the reference for the same input. Production code imports these, never the reference.
 
 Schemas are the JSON files under contracts/<name>/<major.minor>/. A record says which one it follows with
-``contract`` and ``schema_version``. Producers are strict (``validate``); readers are lenient (``read_lenient``):
-unknown fields, longer text, more items and unknown enum values are readable; a new major is not (SCHEMA §7).
+``contract`` and ``schema_version``. Producers are strict (``validate``).
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ REGISTRY_FILES = ("categories", "vocabularies", "metrics", "producers", "resolut
 
 
 class ContractError(ValueError):
-    """A record failed its strict schema, or a reader met a major version it does not know."""
+    """A record failed its strict schema."""
 
 
 # ------------------------------------------------------------------ canonical bytes and hashes (reference.py)
@@ -52,7 +51,7 @@ def bytes_hash(data: bytes) -> str:
 
 
 def chain_hash(prev_hash: str | None, record: Mapping[str, Any]) -> str:
-    """DESIGN §3: SHA-256(prev_hash ‖ canonical bytes of the record without its 'hash' field). prev_hash is its UTF-8
+    """SHA-256(prev_hash ‖ canonical bytes of the record without its 'hash' field). prev_hash is its UTF-8
     text ('' for the first record). Identical to reference.chain_hash."""
     body = {k: v for k, v in record.items() if k != "hash"}
     return "sha256:" + hashlib.sha256((prev_hash or "").encode("utf-8") + canonical_bytes(body)).hexdigest()
@@ -99,18 +98,9 @@ def load_schema(contract: str, version: str, part: str | None = None, contracts_
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def known_versions(contract: str, contracts_dir: Path = CONTRACTS_DIR) -> list[str]:
-    """The schema versions on disk for a contract, oldest first ('1.0', '1.1', ...)."""
-    d = Path(contracts_dir) / contract
-    vs = [p.name for p in d.iterdir() if p.is_dir() and re.fullmatch(r"[0-9]+\.[0-9]+", p.name)] if d.is_dir() else []
-    return sorted(vs, key=lambda v: tuple(int(x) for x in v.split(".")))
-
-
 @lru_cache(maxsize=None)
-def _validator(contract: str, version: str, part: str | None, contracts_dir: Path, lenient_view: bool) -> Draft7Validator:
+def _validator(contract: str, version: str, part: str | None, contracts_dir: Path) -> Draft7Validator:
     schema = load_schema(contract, version, part, contracts_dir)
-    if lenient_view:
-        schema = lenient(schema)
     Draft7Validator.check_schema(schema)
     return Draft7Validator(schema)
 
@@ -123,7 +113,7 @@ def validate(doc: Mapping[str, Any], contract: str | None = None, version: str |
     version = version or doc.get("schema_version")
     if not contract or not version:
         return ["record has no contract or schema_version"]
-    v = _validator(contract, version, part, Path(contracts_dir), False)
+    v = _validator(contract, version, part, Path(contracts_dir))
     return [f"{'/'.join(map(str, e.path)) or '<root>'}: {e.message[:300]}"
             for e in sorted(v.iter_errors(doc), key=lambda e: list(map(str, e.path)))]
 
@@ -136,7 +126,7 @@ def assert_valid(doc: Mapping[str, Any], contract: str | None = None, version: s
 
 
 def lenient(schema: Mapping[str, Any]) -> dict:
-    """The reader's view of a strict schema (SCHEMA §5): unknown fields, longer text, more items and unknown enum values
+    """The reader's view of a strict schema: unknown fields, longer text, more items and unknown enum values
     are all readable; a new major is not. Identical to reference.lenient."""
     s = copy.deepcopy(dict(schema))
 
@@ -159,23 +149,6 @@ def lenient(schema: Mapping[str, Any]) -> dict:
 
     walk(s)
     return s
-
-
-def read_lenient(doc: Mapping[str, Any], *, contracts_dir: Path = CONTRACTS_DIR) -> list[str]:
-    """Reader check: validate against the lenient view of the record's own schema version when this code knows it,
-    else of the newest known version of the same major (a 1.9 record read by 1.2 code). Fields added after the
-    record's version take their documented defaults in the reader (e.g. a 1.0 Report: stored_at = created_at,
-    opinion_stage = final). Raises ContractError for a major version this code does not know (readers refuse a 2.0)."""
-    contract, version = doc.get("contract"), str(doc.get("schema_version", ""))
-    if not contract or not re.fullmatch(r"[0-9]+\.[0-9]+", version):
-        raise ContractError("record has no contract or schema_version")
-    major = version.split(".")[0]
-    known = known_versions(contract, contracts_dir)
-    same_major = [v for v in known if v.split(".")[0] == major]
-    if not same_major:
-        raise ContractError(f"unknown major version {contract} {version}: readers refuse it")
-    v = _validator(contract, version if version in known else same_major[-1], None, Path(contracts_dir), True)
-    return [f"{'/'.join(map(str, e.path)) or '<root>'}: {e.message[:300]}" for e in v.iter_errors(doc)]
 
 
 # ------------------------------------------------------------------ registries

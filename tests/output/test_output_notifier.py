@@ -244,8 +244,7 @@ def test_unreadable_queue_file_is_skipped(settings, frozen_clock):
     assert _names(settings.outbox_dir / "queue") == ["00000000T000000Z_broken.json"]   # left for you to look at
 
 
-@pytest.mark.parametrize("to", ["120363012345678901@newsletter", "1203630@g.us", "channel:test", "+923001234567",
-                                "a@example.org, b@example.org", "Me <you@example.org>"])
+@pytest.mark.parametrize("to", ["channel:test", "a@example.org, b@example.org", "Me <you@example.org>"])
 def test_only_your_own_inbox_even_for_the_outbox(settings, frozen_clock, to):
     """PHASE1: the notifier posts only to you; Q4: pakgold's numbers are shown only to you. A list, channel or group
     would republish them, so it is refused before a sender is ever switched on."""

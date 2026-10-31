@@ -34,8 +34,7 @@ OK, FAILED, NOT_BUILT, SKIPPED = 0, 1, 2, 3
 PRICE_TOOLS = ("live-gold-rate", "sarafa", "gold-api", "association")
 WRITER_USER_ROLES = {"goldpaper-collector": "collector", "goldpaper-agent": "agent", "goldpaper-sender": "sender",
                      "goldpaper-writer": "admin"}
-"""Each service user's role at the writer socket (data.writer.WRITER_ROLES); GOLDPAPER_WRITER_CLIENTS overrides the
-list of names."""
+"""Each service user's role at the writer socket (data.writer.WRITER_ROLES)."""
 RUN_EXIT = {"decided": OK, "no_decision_data": OK, "no_decision_agent": OK, "skipped_holiday": SKIPPED,
             "no_decision_budget": SKIPPED, "missed": SKIPPED}
 UNIT_NAME = re.compile(r"^[A-Za-z0-9@._:-]{1,200}$")
@@ -64,20 +63,20 @@ def _clock():
     return SystemClock()
 
 
-def _registries(settings: Settings):
+def _registries():
     from goldpaper.contracts import Registries
     return Registries()
 
 
 def _calendar(settings: Settings):
     from goldpaper.timeutil import MarketCalendar
-    return MarketCalendar.from_registry(_registries(settings).root)
+    return MarketCalendar.from_registry(_registries().root)
 
 
 def _store(settings: Settings):
-    """A read-only reader over the live store (the replay store when settings.mode is not 'live')."""
+    """A read-only reader over the store."""
     from goldpaper.data.db import SqliteStoreReader, connect_ro
-    return SqliteStoreReader(connect_ro(settings.db_path if settings.mode == "live" else settings.replay_db_path))
+    return SqliteStoreReader(connect_ro(settings.db_path))
 
 
 def _writer(settings: Settings):
@@ -114,7 +113,7 @@ def _collect_context(settings: Settings, clock, store, writer):
     from goldpaper.data.collectors.base import CollectContext
     from goldpaper.data.http import HostThrottle
     from goldpaper.data.robots import RobotsGuard
-    reg, transport = _registries(settings), _transport()
+    reg, transport = _registries(), _transport()
     return CollectContext(settings=settings, registries=reg, calendar=_calendar(settings), clock=clock,
                           transport=transport, store=store, throttle=HostThrottle(clock, state_dir=settings.locks_dir),
                           robots=RobotsGuard(settings=settings, registries=reg, transport=transport, clock=clock,
@@ -125,12 +124,12 @@ def _collectors(what: str, settings: Settings) -> list[Any] | None:
     """A price tool, or every active news feed of one source in turn, then the association-rate reader when one of
     them carries the rate (PHASE1 flow 5). None: neither a tool nor a known source; []: the source is not active."""
     from goldpaper.data.collectors import association, gold_api, news, prices
-    from goldpaper.knowledge.reports import NEWS_FEED_KINDS
+    from goldpaper.data.collectors.news import NEWS_FEED_KINDS
     tools = {"live-gold-rate": prices.LiveGoldRateCollector, "sarafa": prices.SarafaCardCollector,
              "gold-api": gold_api.GoldApiCollector, "association": association.AssociationReader}
     if what in tools:
         return [tools[what]()]
-    reg = _registries(settings)
+    reg = _registries()
     if not reg.source(what):
         return None
     if not reg.source_active(what):
@@ -172,11 +171,7 @@ def _writer_roles() -> dict[int, Any]:
     """peer uid → WriterRole: the writer's own user is admin; each listed service user gets its own role."""
     from goldpaper.data.writer import WRITER_ROLES
     roles = {os.getuid(): WRITER_ROLES["admin"]}
-    names = os.environ.get("GOLDPAPER_WRITER_CLIENTS") or ",".join(WRITER_USER_ROLES)
-    for n in filter(None, (n.strip() for n in names.split(","))):
-        if n not in WRITER_USER_ROLES:
-            log.info("writer: user %s has no writer role; not allowed", n)
-            continue
+    for n in WRITER_USER_ROLES:
         try:
             uid = pwd.getpwnam(n).pw_uid
         except KeyError:
@@ -193,7 +188,7 @@ def cmd_writer(args: argparse.Namespace, settings: Settings) -> int:
 
     def body() -> int:
         settings.writer_socket.parent.mkdir(parents=True, exist_ok=True)
-        local = LocalWriter(connect_rw(settings.db_path), clock=_clock(), registries=_registries(settings),
+        local = LocalWriter(connect_rw(settings.db_path), clock=_clock(), registries=_registries(),
                             rules=settings.rules, calendar=_calendar(settings), articles_dir=settings.articles_dir,
                             live_store=settings.mode == "live")
         roles = _writer_roles()
@@ -210,7 +205,7 @@ def cmd_init_db(args: argparse.Namespace, settings: Settings) -> int:
     from goldpaper.data.store_schema import migrate
 
     def body() -> int:
-        path = settings.replay_db_path if args.replay else settings.db_path
+        path = settings.db_path
         path.parent.mkdir(parents=True, exist_ok=True)
         conn = connect_rw(path)
         try:
@@ -245,7 +240,7 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     def body() -> int:
         clock, store, writer = _clock(), _store(settings), _writer(settings)
         run = DailyRunner(settings=settings, clock=clock, backend=SdkBackend(), environ=os.environ, store=store,
-                          writer=writer, registries=_registries(settings), calendar=_calendar(settings),
+                          writer=writer, registries=_registries(), calendar=_calendar(settings),
                           notifier=_outbox(settings, clock),
                           governor=BudgetGovernor(store=store, writer=writer, rules=settings.rules, clock=clock)
                           ).run(kind=args.kind)
@@ -262,8 +257,8 @@ def cmd_resolve(args: argparse.Namespace, settings: Settings) -> int:
 
     def body() -> int:
         clock = _clock()
-        outcomes = ChecksEngine(store=_store(settings), writer=_writer(settings), registries=_registries(settings),
-                                calendar=_calendar(settings), rules=settings.rules, clock=clock).resolve(clock.now())
+        outcomes = ChecksEngine(store=_store(settings), writer=_writer(settings), calendar=_calendar(settings),
+                                rules=settings.rules, clock=clock).resolve(clock.now())
         emit({"outcomes": [{"outcome_id": o.outcome_id, "target_id": o.target_id, "component": o.component,
                             "result": o.result} for o in outcomes]})
         return OK
@@ -462,7 +457,7 @@ def _await_delivery(outbox: Any, name: str, since: str, wait: int, hint: str) ->
         waited += NOTIFY_TEST_POLL_SECONDS
 
 
-# ------------------------------------------------------------------ health, heartbeat, backups, chain
+# ------------------------------------------------------------------ health, backups, chain
 
 def cmd_health(args: argparse.Namespace, settings: Settings) -> int:
     from goldpaper.ops import health
@@ -486,22 +481,12 @@ def cmd_health(args: argparse.Namespace, settings: Settings) -> int:
     return _locked("health", settings, body)
 
 
-def cmd_heartbeat(args: argparse.Namespace, settings: Settings) -> int:
-    from goldpaper.ops.health import heartbeat
-    if not (url := read_secret("healthchecks_ping_url")):
-        say("No heartbeat URL is configured (secret healthchecks_ping_url).")
-        return NOT_BUILT
-    ok = heartbeat(url, ok=True, transport=_transport())
-    say("Heartbeat sent." if ok else "Heartbeat failed.")
-    return OK if ok else FAILED
-
-
 def cmd_backup(args: argparse.Namespace, settings: Settings) -> int:
     from goldpaper.ops.backup import BackupError, make_backup
 
     def body() -> int:
         try:
-            path = make_backup(settings, _clock(), age_binary=os.environ.get("GOLDPAPER_AGE", "age"))
+            path = make_backup(settings, _clock())
         except BackupError as e:
             say(f"Backup failed: {e}")
             return FAILED
@@ -515,8 +500,7 @@ def cmd_restore_test(args: argparse.Namespace, settings: Settings) -> int:
     from goldpaper.ops.backup import restore_test
     work = Path(args.work_dir) if args.work_dir else Path(tempfile.mkdtemp(prefix="goldpaper-restore-"))
     try:
-        report = restore_test(Path(args.backup), Path(args.identity), work,
-                              age_binary=os.environ.get("GOLDPAPER_AGE", "age"))
+        report = restore_test(Path(args.backup), Path(args.identity), work)
     finally:
         if not args.work_dir:
             shutil.rmtree(work, ignore_errors=True)
@@ -566,7 +550,7 @@ def cmd_source(args: argparse.Namespace, settings: Settings) -> int:
     """Clear a source's pause after you have looked at it; robots.txt is still checked before the next fetch."""
     from goldpaper.data.writer import alert_state
     from goldpaper.timeutil import to_utc_str
-    if not _registries(settings).source(args.source_id):
+    if not _registries().source(args.source_id):
         say(f"Unknown source {args.source_id!r}.")
         return NOT_BUILT
     store, writer = _store(settings), _writer(settings)
@@ -604,7 +588,7 @@ def cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
 COMMANDS: dict[str, Callable[[argparse.Namespace, Settings], int]] = {
     "collect": cmd_collect, "writer": cmd_writer, "init-db": cmd_init_db, "run": cmd_run, "resolve": cmd_resolve,
     "scoreboard": cmd_scoreboard, "weekly": cmd_weekly, "notify": cmd_notify, "notify-test": cmd_notify_test,
-    "health": cmd_health, "heartbeat": cmd_heartbeat, "backup": cmd_backup, "restore-test": cmd_restore_test,
+    "health": cmd_health, "backup": cmd_backup, "restore-test": cmd_restore_test,
     "verify-chain": cmd_verify_chain, "prune-articles": cmd_prune_articles, "token": cmd_token, "source": cmd_source,
     "budget": cmd_budget,
 }
@@ -616,7 +600,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("collect", help="one price tool, or the news feeds of one source").add_argument(
         "what", metavar="|".join(PRICE_TOOLS) + "|SOURCE_ID")
     sub.add_parser("writer", help="the single store writer").add_argument("action", choices=["serve"])
-    sub.add_parser("init-db", help="create or migrate the store").add_argument("--replay", action="store_true")
+    sub.add_parser("init-db", help="create or migrate the store")
     sub.add_parser("run", help="the daily predictor run").add_argument("kind", choices=["daily", "retry"])
     sub.add_parser("resolve", help="checks engine: resolve due calls and views")
     sub.add_parser("scoreboard", help="print the scoreboard").add_argument("--json", action="store_true")
@@ -627,7 +611,6 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--limit", type=int, default=0, help="with 'list': only the newest N")
     sub.add_parser("notify-test", help="send one test email").add_argument("--wait", type=int, default=120)
     sub.add_parser("health", help="health checks and alerts").add_argument("--no-alerts", action="store_true")
-    sub.add_parser("heartbeat", help="ping the heartbeat")
     sub.add_parser("backup", help="encrypted backup")
     rt = sub.add_parser("restore-test", help="restore a backup and verify it")
     rt.add_argument("backup")
@@ -648,12 +631,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from goldpaper.output.notifier import NotConfigured
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s")
     try:
         return COMMANDS[args.command](args, load_settings())
-    except NotImplementedError as e:
-        say(f"{'Not configured' if type(e).__name__ == 'NotConfigured' else 'Not built yet'}: {e}")
+    except NotConfigured as e:
+        say(f"Not configured: {e}")
         return NOT_BUILT
     except KeyboardInterrupt:
         return FAILED

@@ -56,7 +56,7 @@ ask_address() {  # key, what it is: ask until [notifier] key holds one plain add
     local key=$1 what=$2 value=""
     if is_email "$(notifier_value "$key")"; then return 0; fi
     if [[ -n $(notifier_line "$key") ]]; then
-        say "[notifier] $key in $CONFIG is not one plain email address (a WhatsApp number left from before?)."
+        say "[notifier] $key in $CONFIG is not one plain email address."
     fi
     if ! interactive; then
         say "Set [notifier] $key in $CONFIG: $what."
@@ -133,8 +133,7 @@ for key in from to; do
     what="your own inbox, one address"
     [[ $key == to ]] || what="the AI's own Gmail address, the sender"
     if [[ -n $(notifier_line "$key") ]]; then
-        say "Email stays off: [notifier] $key in $CONFIG is not one plain email address (a WhatsApp number left"
-        say "  from before?). Put $what there."
+        say "Email stays off: [notifier] $key in $CONFIG is not one plain email address. Put $what there."
     else
         say "Email stays off: [notifier] $key is not set in $CONFIG. Put $what there."
     fi

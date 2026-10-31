@@ -12,13 +12,13 @@ import re
 import unicodedata
 from collections import Counter
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Any, Mapping, Sequence
 
 from goldpaper.config import Rules
 from goldpaper.contracts import dec, registries
 from goldpaper.ids import new_id
-from goldpaper.knowledge.reports import SERIES_LABELS, cut, deadline_day, fmt_amount, resolved_calls, stored_baseline
+from goldpaper.knowledge.reports import (SERIES_LABELS, cut, deadline_day, fmt_amount, fmt_pct as _pct, fmt_rs as _rs,
+                                         resolved_calls, stored_baseline)
 from goldpaper.records.write_tools import deadline_of
 from goldpaper.timeutil import PKT, UTC, Clock, fmt_pkt, karachi_date, to_utc_str
 from goldpaper.types import Cutoff, Notification, NotificationKind, PriceQuote, RunState
@@ -118,12 +118,6 @@ _RESULT_WORD = {"came_true": "came true", "false": "did not come true", "void": 
                 "unresolved": "unresolved (no TT-bar price near the deadline; never guessed)"}
 
 
-def _rs(value: Any, signed: bool = False) -> str:
-    """'Rs 422,136', '-Rs 2,000' (or '+Rs 6,200' when signed); floats are refused (contracts.dec)."""
-    d = dec(value)
-    return ("-" if d < 0 else "+" if signed and d > 0 else "") + fmt_amount(abs(d), "PKR")
-
-
 def _value(value: Any, name: str) -> str:
     unit = registries().metric(name)["unit"]
     return fmt_amount(dec(value), unit) + _UNIT_WORDS.get(unit, "")
@@ -141,10 +135,6 @@ def _day(value: str | datetime | date, year: bool = True) -> str:
 def _when(ts: str, today: date) -> str:
     """'17:50 PKT' on the message's own Karachi date, else '26 Oct 2026, 21:00 PKT'."""
     return fmt_pkt(ts, with_date=karachi_date(ts) != today)
-
-
-def _pct(p: Any) -> str:
-    return f"{(Decimal(str(p)) * 100).quantize(Decimal(1))}%"
 
 
 def _price_line(q: PriceQuote, today: date) -> str:

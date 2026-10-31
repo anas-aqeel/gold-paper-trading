@@ -67,7 +67,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `contracts/registry/calendar.json` | Holidays and counter hours | you | Q1 |
 | `contracts/` schemas, `registry.schema.json`, `tests/contract/*` | Contracts, their checks, the reference twins | scaffolder | Q19 |
 | `tests/conftest.py`, `tests/fixtures/`, `tests/test_*.py` | Shared fixtures, repo-wide tests | scaffolder | — |
-| `tests/kfixtures.py` | Real-store test rig (`KStore`; `make_rig`: readers, write tools, gateway), fixtures `kstore`, `kstate`, `kclock` | knowledge | — |
+| `tests/kfixtures.py` | Real-store test rig (`KStore`; `make_rig`: readers, write tools, gateway), fixture `kstore` | knowledge | — |
 | `tests/<area>/` | Each owner's tests | that owner | — |
 | `tests/integration/` | The cycle end to end | integrator | The flow |
 | `pyproject.toml`, `requirements*` | Pins, pytest settings | scaffolder | — |
@@ -79,7 +79,7 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 1. **Paper only.** No order, broker or trade tool exists anywhere (`tests/test_repo_rules.py`).
 2. **No network in tests.** Sockets other than Unix sockets raise. Pass the `fake_transport` fixture wherever code
    takes a `Transport`; add a URL to `tests/fixtures/http_map.json` with a small fixture file.
-3. **Fixtures only.** Prices come from your tools' sample outputs (`tests/fixtures/prices/`), news from hand-made
+3. **Fixtures only.** Prices come from your tools' sample outputs (`src/prices/`), news from hand-made
    RSS/JSON files. Invented items say "(Illustrative)" and link to example.org.
 4. **No secrets** in the repo, logs, URLs or test data. Secrets come from `config.read_secret()` (systemd
    `LoadCredential=`), one per service.
@@ -114,16 +114,17 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    `RunState.blind_receipt_id`; dispatch then returns stage 2 (`context.build_stage2`) in the same answer.
 5. `write_prediction` (one call per Karachi day, `write_tools.calls_on`) writes the prediction and its decision
    snapshot in one writer batch (`PendingRecord.links`); the deadline is fixed in its note (`write_tools.deadline_of`).
-6. After the session: archive the run; message via `output.compose` and `output.notifier`. The runner's alerts go out
-   at once (row via `writer.alert_state`, marked sent); all others and the health checks through `ops.health.relay`.
-7. After each TT-bar reading: `cli resolve` → `ChecksEngine.resolve` → outcome records; `scoreboard.compute`.
-8. Ops: `health`, `heartbeat`, `backup`, `verify-chain` (no new call while not ok), `notify retry`, `weekly`.
-   Replays: `Settings.for_replay()` and `init-db --replay`; the live writer refuses them.
+6. After the session: archive the run; message via `output.compose` and `output.notifier`. The runner queues its
+   alerts directly; the alert rows of other parts and the health checks go out through `ops.health.relay`.
+7. After each TT-bar reading: `cli resolve` → `ChecksEngine.resolve` → outcome records (the scoreboard is computed
+   whenever it is shown: daily, weekly, `scoreboard`).
+8. Ops: `health` (also pings the heartbeat), `backup`, `verify-chain` (no new call while not ok), `notify retry`,
+   `weekly`.
 
 **CLI wiring.** `collect live-gold-rate|sarafa|gold-api|association|SOURCE_ID` (a source: its active feeds in turn)
 → the collector plus `run_collector`, with `HostThrottle(state_dir=settings.locks_dir)`; `writer serve` →
 `WriterServer`; `run daily|retry` → `DailyRunner(..., backend=SdkBackend())`; `resolve`, `scoreboard`, `weekly`;
-`notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender; `health`, `heartbeat`, `backup`,
+`notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender; `health`, `backup`,
 `restore-test`, `verify-chain`, `prune-articles` (after each news run); admin: `token`, `source resume`, `budget`.
 
 **Read-only store access.** Every job but the writer opens the store with `db.connect_ro` as a user that cannot write
@@ -139,7 +140,8 @@ its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit h
 - `claude-agent-sdk` 0.2.176 bundles CLI 2.1.316 (`claude_agent_sdk/_bundled/claude`); the runner refuses any other.
 - `ClaudeAgentOptions` used: `tools`, `allowed_tools`, `disallowed_tools`, `permission_mode` (`'dontAsk'`),
   `setting_sources` (`['project']`), `skills`, `hooks`, `max_turns`, `cwd`, `env`, `model`, `mcp_servers`,
-  `strict_mcp_config`, `cli_path`, `system_prompt`; never `continue_conversation` or `resume`.
+  `strict_mcp_config`, `system_prompt`, `verbatim_prompts`, `settings`, `extra_args`; never `continue_conversation`
+  or `resume`.
 - `skills=[names]` adds `Skill(<name>)` to `allowed_tools`. The pinned CLI defers MCP tools behind ToolSearch unless
   `ENABLE_TOOL_SEARCH=false`; it answers tools the session doesn't offer "No such tool" before any hook.
 - `agent_home/CLAUDE.md` is passed as `system_prompt={'type': 'file', ...}`; `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops

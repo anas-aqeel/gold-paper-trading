@@ -25,7 +25,6 @@ from goldpaper.knowledge.context import build_stage1, build_stage2
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import predictor_tools
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.snapshot import provenance
 from goldpaper.records.write_tools import WriteTools
 from goldpaper.timeutil import FrozenClock, MarketCalendar, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, FetchLog, NewsItem, Observation, Run, RunEvent, RunState
@@ -162,12 +161,6 @@ class KStore:
 
 
 @pytest.fixture
-def kclock() -> FrozenClock:
-    """The run's clock (tools stamp created_at and ids with it): the cutoff."""
-    return FrozenClock(RUN_AT)
-
-
-@pytest.fixture
 def kstore(tmp_path: Path, registries: Registries, calendar: MarketCalendar) -> KStore:
     conn = connect_rw(tmp_path / "store.sqlite3")
     clock = FrozenClock("2026-10-20T00:00:00Z")
@@ -182,11 +175,6 @@ def kstore(tmp_path: Path, registries: Registries, calendar: MarketCalendar) -> 
 
 def make_state(run_id: str = RUN_ID, as_of: str = RUN_AT, mode: str = "live", signals: str = "shown") -> RunState:
     return RunState(cutoff=Cutoff(run_id=run_id, root_run_id=run_id, mode=mode, as_of=as_of, signals=signals))
-
-
-@pytest.fixture
-def kstate() -> RunState:
-    return make_state()
 
 
 @dataclass
@@ -207,8 +195,8 @@ def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = Non
     clk = clock or FrozenClock(st.cutoff.as_of)
     kstore.at(st.cutoff.as_of)
     runlog = RunLog(run_id=st.cutoff.run_id, writer=kstore.writer, clock=clk)
-    prov = provenance(session_id="session-test-0001", model=EXAMPLE_MODEL_ID, claude_code_version="2.1.316",
-                      policy_hash="sha256:" + "a" * 64, release_tag="p1-test")
+    prov = {"session_id": "session-test-0001", "model": EXAMPLE_MODEL_ID, "claude_code_version": "2.1.316",
+            "policy_hash": "sha256:" + "a" * 64, "release_tag": "p1-test"}
     readers = Readers(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries,
                       calendar=kstore.calendar, clock=clk, article_text=article_text)
     tools = WriteTools(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries,

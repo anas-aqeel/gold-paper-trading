@@ -19,7 +19,6 @@ from goldpaper.agent.gateway import allowed_tool_ids
 from goldpaper.agent.runner import DailyRunner
 from goldpaper.contracts import bytes_hash
 from goldpaper.knowledge import context
-from goldpaper.ops.health import relay
 from goldpaper.timeutil import FrozenClock, parse_utc
 
 from kfixtures import RUN_AT, buy_call, opinion, shift
@@ -84,7 +83,7 @@ def test_an_archive_failure_is_alerted(make_runner, agent):
     shutil.rmtree(ns.settings.runs_dir)
     Path(ns.settings.runs_dir).write_text("not a folder")
     run = runner.run()
-    assert run.status == "decided" and ns.store.state("alert", "archive-failed")["open"] is True
+    assert run.status == "decided"
     assert [m.dedupe_key for m in ns.notifier.sent if m.kind == "alert"] == ["archive-failed"]
 
 
@@ -106,8 +105,6 @@ def test_holidays_missed_runs_and_a_second_start_the_same_day(make_runner, agent
     assert first.status == "decided" and runner.run().run_id == first.run_id == runner.run(kind="retry").run_id
     day.clock.set("2026-10-28T16:30:00Z")                                # a stray timer start at 21:30 PKT
     assert runner.run().run_id == first.run_id and fake.sessions == 1
-    with pytest.raises(ValueError):
-        runner.run(kind="weekly")
 
 
 def test_preflight_refusal_aborts_and_alerts_without_a_session(make_runner, agent, day):
@@ -117,8 +114,6 @@ def test_preflight_refusal_aborts_and_alerts_without_a_session(make_runner, agen
     assert run.status == "aborted" and "ANTHROPIC_API_KEY" in run.reason and fake.sessions == 0
     assert "nope-k" not in json.dumps([e.data for e in ns.store.run_events(run.run_id)])
     assert [m.dedupe_key for m in ns.notifier.sent] == ["agent-preflight"] and ns.governor.sessions_today() == 0
-    assert ns.store.state("alert", "agent-preflight")["notified_at"], "the row is the runner's, already sent"
-    assert relay([], store=ns.store, writer=day.writer, notifier=ns.notifier, clock=day.clock) == 0
     assert make_runner(FakeModel([]), euid=0)[0].run().status == "aborted", "root is refused"
 
 

@@ -179,8 +179,7 @@ def _verify_chain(conn: sqlite3.Connection) -> tuple[bool, str | None, str]:
     from goldpaper.data.db import SqliteStoreReader
     from goldpaper.records.chain import verify_chain
     v = verify_chain(SqliteStoreReader(conn))
-    return bool(v.ok), v.head_hash, (v.message or (f"{v.checked} records checked" if v.ok else
-                                                   f"chain breaks at record {v.first_bad_seq}"))
+    return bool(v.ok), v.head_hash, v.message
 
 
 def restore_test(backup: Path, identity_file: Path, work_dir: Path, *, age_binary: str = "age") -> RestoreReport:

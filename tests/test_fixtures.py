@@ -39,9 +39,7 @@ def test_fake_transport(fake_transport):
     assert len(fake_transport.requests) == 5
 
 
-def test_samples_are_your_tool_outputs(repo_root, fixtures_dir, sample_live_gold_rate, sample_sarafa_card):
-    assert (fixtures_dir / "prices/live_gold_rate-v3-2026-10-27.json").read_bytes() == \
-        (repo_root / "src/prices/sample-output-v3-2026-10-27.json").read_bytes()
+def test_samples_are_your_tool_outputs(sample_live_gold_rate, sample_sarafa_card):
     assert sample_live_gold_rate["local"]["tt_bar"]["sell"] == "422156.0000"
     assert sample_live_gold_rate["local"]["tt_bar"]["buy"] == "420956.0000"
     assert sample_sarafa_card["status"] == "success"

@@ -49,7 +49,7 @@ class SequenceBackend:
 
 @pytest.fixture
 def agent_env_vars() -> dict:
-    """The claude service's environment: only the login token (as systemd would pass it)."""
+    """goldpaper-run@.service's environment: only the login token (as systemd would pass it)."""
     return {"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN}
 
 

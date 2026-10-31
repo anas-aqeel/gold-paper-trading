@@ -54,12 +54,6 @@ def test_ask_hidden_signals_setting_is_obeyed(kstore, settings):
     assert out["digest"]["signals"] == "hidden" and rig.state.seen[0]["signals"] == "hidden"
 
 
-@pytest.mark.parametrize("producer", ["memory_analyst", "scoreboard", "predictor", "web"])
-def test_ask_anything_else_is_unknown(rig, producer):
-    out = rig.readers.ask(producer, {})
-    assert out["problems"][0]["code"] == "UNKNOWN_VALUE" and rig.state.read_ids == []
-
-
 def test_ask_drops_unknown_categories_and_reads_since_as_karachi_midnight(rig):
     out = rig.readers.ask("news", {"categories": ["local.pk", "made.up"], "since": "2026-10-27"})
     assert out["problems"][0]["code"] == "UNKNOWN_VALUE" and "made.up" in out["problems"][0]["message"]

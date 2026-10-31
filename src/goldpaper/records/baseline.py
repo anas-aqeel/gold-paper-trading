@@ -17,13 +17,13 @@ import math
 from decimal import Decimal
 
 from goldpaper.config import Rules
+from goldpaper.data.checks import TT_BAR as TT_SERIES
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.knowledge.gate import observation_gate, readable
 from goldpaper.timeutil import MarketCalendar, karachi_date
 from goldpaper.types import Cutoff, Observation
 
 BASELINE_METHOD = "p1.random_walk_barrier.v1+avoid_share.v1"
-TT_SERIES = "gold.pk.rwp.tt_bar.tola_24k"
 MAX_TERMS = 10_000
 
 

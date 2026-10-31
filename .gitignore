@@ -1,13 +1,7 @@
 # Python
 __pycache__/
 *.py[cod]
-*.egg-info/
-build/
-dist/
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
 
 # Virtual environment
 .venv/
@@ -32,7 +26,6 @@ venv/
 secrets/
 credentials/
 config.toml
-!tests/fixtures/**/config.toml
 
 # Editors and OS
 .DS_Store

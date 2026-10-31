@@ -18,7 +18,7 @@ from typing import Any, Mapping, Sequence
 from goldpaper.config import Rules
 from goldpaper.contracts import q4
 from goldpaper.knowledge.gate import gate_view, readable
-from goldpaper.knowledge.reports import stored_baseline
+from goldpaper.knowledge.reports import fmt_pct, stored_baseline
 from goldpaper.timeutil import count_independent
 from goldpaper.types import Cutoff
 
@@ -66,10 +66,6 @@ def rate(hits: int, n: int) -> str:
     return q4(Decimal(hits) / Decimal(n))
 
 
-def _percent(r: str) -> str:
-    return f"{(Decimal(r) * 100).quantize(Decimal(1))}%"
-
-
 def _line(kind: str, outcomes: Sequence[Mapping[str, Any]], preds: Mapping[str, Mapping[str, Any]],
           run: Mapping[str, Any]) -> CallLine:
     scored = [o for o in outcomes if o["result"] in SCORED_RESULTS]
@@ -86,8 +82,8 @@ def _text(line: CallLine, min_ind: int) -> str:
     if line.n == 0:
         text = f"{line.kind}: no results yet"
     else:
-        base = f"baseline {_percent(line.baseline)}" if line.baseline is not None else "baseline not yet available"
-        text = f"{line.kind} came true {line.came_true} of {line.n} ({_percent(line.rate or '0')}; {base})"
+        base = f"baseline {fmt_pct(line.baseline)}" if line.baseline is not None else "baseline not yet available"
+        text = f"{line.kind} came true {line.came_true} of {line.n} ({fmt_pct(line.rate or '0')}; {base})"
     text += "".join(f"; {n} {what}" for n, what in ((line.not_filled, "not filled"), (line.unresolved, "unresolved"))
                     if n)
     return text + (" – too few to judge" if line.n and line.n_ind < min_ind else "")

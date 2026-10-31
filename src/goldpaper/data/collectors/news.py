@@ -34,6 +34,7 @@ CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}encoded"
 PUBDATE_IS_MODIFIED = frozenset({"src_brecorder"})
 RSS_TYPES = ("application/rss+xml", "application/xml", "text/xml", "application/atom+xml")
 KINDS = {"rss": "rss", "wp_rest": "wp_rest", "gdelt_doc": "gdelt"}
+NEWS_FEED_KINDS = tuple(KINDS)
 GDELT_LANGUAGES = {"english": "en", "urdu": "ur"}
 CURSOR_KIND = "cursor"
 MAX_REQUESTS_PER_COLLECT = 8                 # each through the host throttle (GDELT 5 s apart)

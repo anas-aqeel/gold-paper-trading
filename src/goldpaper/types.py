@@ -2,8 +2,8 @@
 
 - Stored times are UTC strings 'YYYY-MM-DDTHH:MM:SSZ' (UtcStr); Karachi time is for display only (rule 7).
 - Money and prices are decimal strings (DecStr), never floats (rule 8); probabilities are floats in [0, 1].
-- Ids are '<prefix>_<ULID>' (goldpaper.ids). ``to_dict`` gives the plain JSON form that gets hashed; ``from_dict`` is a
-  lenient reader (unknown keys ignored).
+- Ids are '<prefix>_<ULID>' (goldpaper.ids). ``to_dict`` gives the plain JSON form that gets hashed; ``from_plain``
+  reads it back (unknown keys ignored).
 Contract records (Report, Receipt, prediction@1, snapshot@1) travel as dicts validated against contracts/; these
 dataclasses cover the rows and messages without a JSON schema.
 """
@@ -11,6 +11,7 @@ dataclasses cover the rows and messages without a JSON schema.
 from __future__ import annotations
 
 import dataclasses
+import json
 from dataclasses import dataclass, field
 from typing import Any, Literal, Mapping, TypeVar
 
@@ -62,12 +63,27 @@ def to_dict(obj: Any) -> Any:
     return obj
 
 
-def from_dict(cls: type[T], data: Mapping[str, Any]) -> T:
-    """A dataclass from a dict, ignoring unknown keys; lists for tuple fields become tuples (nested dataclasses are
-    not rebuilt)."""
-    names = {f.name: f for f in dataclasses.fields(cls)}  # type: ignore[arg-type]
-    return cls(**{k: tuple(v) if isinstance(v, list) and "tuple" in str(names[k].type) else v
-                  for k, v in data.items() if k in names})  # type: ignore[call-arg]
+_NESTED = ("Problem", "RegistryStamp", "RunRef")
+
+
+def from_plain(cls: type[T], data: Mapping[str, Any]) -> T:
+    """A dataclass from a store row or its JSON wire form: JSON text columns parsed, tuples, bools and nested
+    dataclasses (Problem, RegistryStamp, RunRef) rebuilt, unknown keys ignored."""
+    out = {}
+    for f in dataclasses.fields(cls):  # type: ignore[arg-type]
+        if f.name not in data.keys():
+            continue
+        v, tp = data[f.name], str(f.type)
+        if isinstance(v, str) and tp.startswith(("tuple", "Mapping", *_NESTED)):
+            v = json.loads(v)
+        if v is not None and tp.startswith("tuple"):
+            v = tuple(v)
+        elif v is not None and tp.startswith("bool"):
+            v = bool(v)
+        elif isinstance(v, Mapping) and tp.split(" ")[0] in _NESTED:
+            v = from_plain(globals()[tp.split(" ")[0]], v)
+        out[f.name] = v
+    return cls(**out)
 
 
 # ------------------------------------------------------------------ run identity and the cutoff
@@ -209,7 +225,6 @@ class FetchLog:
 class HttpResponse:
     """What data.http returns; body is None for not-modified and failures (problem says why)."""
     url: str
-    final_url: str
     status: int | None
     headers: Mapping[str, str]
     body: bytes | None
@@ -371,20 +386,6 @@ class BriefNewsLine:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class OpenCallLine:
-    """Stage 2: an open call as 'call of <date>' with its levels and today's prices; never 'your view'."""
-    prediction_id: RecordId
-    called_on_pkt: str
-    call: CallKind
-    entry: DecStr | None
-    target: DecStr
-    stop: DecStr
-    today_tt_buy: DecStr | None
-    today_tt_sell: DecStr | None
-    deadline_session: str
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
 class Brief:
     """A stored prompt pack (PHASE1 Context builder): text is exactly what the model gets; pack_hash = 'sha256:' +
     sha256(text) under packs/<hash>."""
@@ -396,9 +397,8 @@ class Brief:
     prices: tuple[PriceQuote, ...] = ()
     cost_line: str | None = None
     news: tuple[BriefNewsLine, ...] = ()
-    open_calls: tuple[OpenCallLine, ...] = ()
+    open_calls: tuple[RecordId, ...] = ()   # stage 2: the open calls shown, by prediction id
     read_ids: tuple[RecordId, ...] = ()
-    seen: tuple[Mapping[str, Any], ...] = ()
     token_estimate: int = 0
     problems: tuple[Problem, ...] = ()
     quote_nonce: str | None = None   # this run's quote-fence code (knowledge.context.fence_nonce)

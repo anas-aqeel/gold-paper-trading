@@ -18,13 +18,6 @@ PLACEHOLDER_HASH = "sha256:" + "0" * 64
 PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", "release_tag")
 
 
-def provenance(*, session_id: str | None, model: str, claude_code_version: str, policy_hash: str,
-               release_tag: str) -> dict:
-    """prediction@1 and snapshot@1 provenance; model is what the runtime reports, never a literal in code."""
-    return {"session_id": session_id, "model": model, "claude_code_version": claude_code_version,
-            "policy_hash": policy_hash, "release_tag": release_tag}
-
-
 def agent_file_paths(agent_home: Path) -> list[str]:
     """CLAUDE.md, GOAL.md and every file under .claude/skills, as absolute paths."""
     home = Path(agent_home)

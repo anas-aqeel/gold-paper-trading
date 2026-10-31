@@ -6,7 +6,6 @@ read by short handle (m1.. prices and metrics, e1.. news and evidence, c1.. find
 
 from __future__ import annotations
 
-import copy
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping
 
@@ -96,7 +95,7 @@ def opinion_input_schema(reg: Registries) -> dict:
     card = reg.card("predictor")
     if card is None:
         raise ValueError("producers.json has no predictor card")
-    output = copy.deepcopy(render_llm_schema(load_schema("report", "1.1", "llm-output"), reg, card))
+    output = render_llm_schema(load_schema("report", "1.1", "llm-output"), reg, card)
     output.pop("$schema", None)
     return {"type": "object", "additionalProperties": False, "required": ["stage", "output"],
             "properties": {"stage": {"type": "string", "enum": ["blind", "final"]}, "output": output},

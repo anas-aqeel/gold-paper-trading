@@ -104,39 +104,34 @@ class BudgetGovernor:
             return max(until)
         return "unknown" if unknown else None
 
-    def allow(self, kind: Literal["daily", "retry"] = "daily") -> BudgetDecision:
+    def allow(self) -> BudgetDecision:
         """Refused when: a stop-all is in force (terminal error not yet cleared by you); sessions today (Karachi date)
         ≥ rules.sessions_per_day; the last seen seven-day utilization > rules.weekly_usage_skip_pct; a usage limit is in
         force (wait_until = its reset, or skip when the reset is after 21:00 PKT)."""
-        n = self.sessions_today()
-        pct = self.weekly_utilization_pct()
-        stop = self.stop_all_in_force()
+        n, pct, stop = self.sessions_today(), self.weekly_utilization_pct(), self.stop_all_in_force()
+
+        def no(reason: str, wait: str | None = None) -> BudgetDecision:
+            return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct, reason=reason,
+                                  wait_until=wait)
         if stop:
-            return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct,
-                                  reason=f"Claude runs are stopped since {fmt_pkt(stop['since'])}: {stop['reason']} "
-                                         "Fix it, then clear the stop.")
+            return no(f"Claude runs are stopped since {fmt_pkt(stop['since'])}: {stop['reason']} Fix it, then clear "
+                      "the stop.")
         if n >= self.rules.sessions_per_day:
-            return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct,
-                                  reason=f"{n} Claude sessions have already run today; the limit is "
-                                         f"{self.rules.sessions_per_day} (the run plus one retry).")
+            return no(f"{n} Claude sessions have already run today; the limit is {self.rules.sessions_per_day} (the "
+                      "run plus one retry).")
         until = self.usage_limit_until()
         if until == "unknown":
-            return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct,
-                                  reason="A Claude usage limit is in force with no reset time, so today is skipped.")
+            return no("A Claude usage limit is in force with no reset time, so today is skipped.")
         if until:
             reset = parse_utc(until)
             if reset < self._deadline():
-                return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct, wait_until=until,
-                                      reason=f"The Claude usage limit is reached; it resets at "
-                                             f"{fmt_pkt(reset, with_date=False)}, so the run waits for it.")
-            return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct,
-                                  reason=f"The Claude usage limit is reached until {fmt_pkt(reset)}, after "
-                                         f"{self.rules.rerun_until_pkt} PKT, so today is skipped.")
+                return no(f"The Claude usage limit is reached; it resets at {fmt_pkt(reset, with_date=False)}, so the "
+                          "run waits for it.", until)
+            return no(f"The Claude usage limit is reached until {fmt_pkt(reset)}, after {self.rules.rerun_until_pkt} "
+                      "PKT, so today is skipped.")
         if pct is not None and pct > self.rules.weekly_usage_skip_pct:
-            return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct,
-                                  reason=f"Weekly Max use is at {pct:.0f}%, above the "
-                                         f"{self.rules.weekly_usage_skip_pct}% "
-                                         "limit, so the run is skipped to keep your own Claude use from running short.")
+            return no(f"Weekly Max use is at {pct:.0f}%, above the {self.rules.weekly_usage_skip_pct}% limit, so the "
+                      "run is skipped to keep your own Claude use from running short.")
         return BudgetDecision(allowed=True, sessions_today=n, weekly_utilization_pct=pct,
                               reason=f"Allowed: {n} of {self.rules.sessions_per_day} sessions used today.")
 

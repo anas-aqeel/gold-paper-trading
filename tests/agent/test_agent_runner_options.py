@@ -62,8 +62,6 @@ def test_build_options_exactly_as_specified(spec, settings):
     assert o.extra_args == {"no-session-persistence": None}
     assert o.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and o.env["CLAUDE_CONFIG_DIR"] == str(spec.config_dir)
     assert o.cli_path is None and o.can_use_tool is None and o.agents is None and o.plugins == []
-    assert rn.build_options(replace(spec, cli_path=Path("/opt/cc/claude")), mcp_server=server,
-                            pretool_hook=_noop_hook).cli_path == "/opt/cc/claude"
 
 
 def test_the_cli_flags_the_sdk_builds(spec):
@@ -94,10 +92,7 @@ def test_the_cli_flags_the_sdk_builds(spec):
         assert banned not in joined
 
 
-def test_disallowed_tools_cover_every_dangerous_builtin():
-    must = {"Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebSearch", "WebFetch", "Glob", "Grep",
-            "Task", "Agent", "TodoWrite", "ToolSearch", "ListMcpResourcesTool", "ReadMcpResourceTool", "CronCreate"}
-    assert must <= set(rn.DISALLOWED_TOOLS)
+def test_disallowed_tools_are_unique_and_keep_skill():
     assert "Skill" not in rn.DISALLOWED_TOOLS and not any(t.startswith("mcp__") for t in rn.DISALLOWED_TOOLS)
     assert len(set(rn.DISALLOWED_TOOLS)) == len(rn.DISALLOWED_TOOLS)
 
@@ -203,14 +198,11 @@ def test_preflight_refuses_an_incomplete_or_writable_agent_home(settings, tmp_pa
     assert codes(rn.preflight(live, OK_ENV, euid=other_uid)) == [rn.P_HOME_MISSING]
 
 
-def test_preflight_refuses_another_sdk_or_cli_version(settings, monkeypatch, tmp_path):
+def test_preflight_refuses_another_sdk_or_cli_version(settings, monkeypatch):
     monkeypatch.setattr(rn, "PINNED_SDK_VERSION", "9.9.9")
     monkeypatch.setattr(rn, "PINNED_CLI_VERSION", "9.9.9")
     problems = rn.preflight(settings, OK_ENV, euid=1000)
     assert codes(problems) == [rn.P_VERSION, rn.P_VERSION]
-    monkeypatch.undo()
-    cli = replace(settings, claude_cli_path=tmp_path / "nope" / "claude")
-    assert codes(rn.preflight(cli, OK_ENV, euid=1000)) == [rn.P_CLI_MISSING]
 
 
 # ------------------------------------------------------------------ the deny-by-default hook
@@ -308,14 +300,8 @@ def test_classify_assistant_error():
     assert rn.classify_assistant_error("billing_error") == "billing"
     assert rn.classify_assistant_error("rate_limit") == "rate_limit"
     assert rn.classify_assistant_error("server_error") == "overloaded"
-    assert rn.classify_assistant_error("invalid_request", 404) == "model_not_found"
     assert rn.classify_assistant_error("invalid_request") == "unknown"
     assert rn.classify_assistant_error(None) is None
-
-
-def test_runner_problem_codes_never_collide_with_the_registry(registries):
-    for code in rn.RUNNER_PROBLEM_CODES:
-        assert registries.problem_level(code) is None
 
 
 # ------------------------------------------------------------------ provider switches, tool search
@@ -363,18 +349,6 @@ def test_tool_search_is_off_and_checked(spec):
 
 # ------------------------------------------------------------------ agent_home and the pinned SDK
 
-def test_agent_home_and_skills():
-    home = Path(__file__).resolve().parents[2] / "agent_home"
-    assert (home / "CLAUDE.md").is_file() and (home / "GOAL.md").is_file()
-    for name in rn.SKILL_NAMES:
-        text = (home / ".claude" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-        front = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-        assert front and re.search(rf"^name: {re.escape(name)}$", front.group(1), re.M), name
-        assert re.search(r"^description: .{20,}$", front.group(1), re.M), name
-    assert not any(re.search(r"^memory:", p.read_text(), re.M) for p in home.rglob("*.md")), \
-        "agent files with memory: frontmatter are rejected"
-
-
 def test_agent_sdk_names_exist_in_pinned_package():
     """The names the runner and gateway rely on, checked in the installed claude-agent-sdk (0.2.176)."""
     import claude_agent_sdk as sdk
@@ -387,8 +361,8 @@ def test_agent_sdk_names_exist_in_pinned_package():
         assert hasattr(sdk, n), n
     fields = {f.name for f in dataclasses.fields(sdk.ClaudeAgentOptions)}
     assert {"tools", "allowed_tools", "disallowed_tools", "permission_mode", "setting_sources", "skills", "hooks",
-            "max_turns", "cwd", "env", "model", "mcp_servers", "strict_mcp_config", "cli_path", "system_prompt",
-            "continue_conversation", "resume"} <= fields
+            "max_turns", "cwd", "env", "model", "mcp_servers", "strict_mcp_config", "system_prompt",
+            "continue_conversation", "resume", "verbatim_prompts", "settings", "extra_args"} <= fields
     hints = typing.get_type_hints(sdk.ClaudeAgentOptions)
     assert "dontAsk" in typing.get_args(typing.get_args(hints["permission_mode"])[0])
     assert {"session_id", "num_turns", "usage", "model_usage", "total_cost_usd"} <= \

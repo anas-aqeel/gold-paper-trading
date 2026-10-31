@@ -62,8 +62,7 @@ def verify_chain(store: SqliteStoreReader) -> ChainVerdict:
             why = "its prev_hash is not the hash of the record before it."
         elif rec.hash != expected_hash(rec):
             why = "its stored bytes no longer give its hash (the record was changed)."
-        elif rec.content_hash not in (content_hash(rec.body),
-                                      content_hash({k: v for k, v in rec.body.items() if k != "hash"})):
+        elif rec.content_hash != content_hash({k: v for k, v in rec.body.items() if k != "hash"}):
             why = "its content_hash does not match its stored body."
         elif rec.body.get("prev_hash", rec.prev_hash) != rec.prev_hash:
             why = "the prev_hash inside the record differs from the chain's."

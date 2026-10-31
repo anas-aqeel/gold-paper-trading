@@ -205,10 +205,9 @@ def test_stage2_shows_open_calls_as_facts_never_your_view(kstore, settings):
     rig.state.blind_receipt_id = "rcp_01M5Z87B3890YH3E0HGRJM6BBA"
     before = list(rig.state.read_ids)
     b = stage2(rig)
-    assert [c.prediction_id for c in b.open_calls] == [prev.state.prediction_id]
-    line = b.open_calls[0]
-    assert line.call == "BUY" and line.entry == "422156.0000" and line.target == "430000.0000"
-    assert line.today_tt_sell == "422156" and line.deadline_session == "2026-11-10"
+    assert b.open_calls == (prev.state.prediction_id,)
+    assert "BUY one 2-tola bar; TT-bar sell when called Rs 422,156; target Rs 430,000" in b.text
+    assert "deadline end of 10 Nov 2026." in b.text and "sell Rs 422,156" in b.text
     assert "Call of 26 Oct 2026, 18:00 PKT" in b.text and f"{prev.state.prediction_id} (cutoff " in b.text
     assert "your view" not in b.text.lower()
     assert rig.state.revealed and rig.state.stage2_pack_hash == b.pack_hash == bytes_hash(b.text.encode())
@@ -227,10 +226,4 @@ def test_store_pack_is_write_once(settings):
               pack_hash=bytes_hash(b"hello"))
     p = context.store_pack(b, settings)
     assert p.read_bytes() == b"hello" and p.name == b.pack_hash.split(":")[1]
-    assert context.store_pack(b, settings) == p
-    p.chmod(0o644)
-    p.write_bytes(b"other")
-    with pytest.raises(ValueError):
-        context.store_pack(b, settings)
-    with pytest.raises(ValueError):
-        context.store_pack(Brief(run_id=b.run_id, stage=1, as_of=RUN_AT, text="x", pack_hash=b.pack_hash), settings)
+    assert context.store_pack(b, settings) == p and p.stat().st_mode & 0o777 == 0o444

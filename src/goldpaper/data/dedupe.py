@@ -15,7 +15,6 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import timedelta
-from decimal import Decimal
 from functools import lru_cache
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit, urlunsplit
@@ -139,7 +138,7 @@ def outlet(item: NewsItem) -> str:
 def group_stories(items: Sequence[NewsItem], rules: Rules) -> list[StoryGroup]:
     """Items taken earliest first join the first group whose lead overlaps their title by ≥ story_title_overlap
     within story_window_hours, without conflicting; groups are ordered as their leads were in `items`."""
-    threshold, window = float(Decimal(str(rules.story_title_overlap))), timedelta(hours=rules.story_window_hours)
+    threshold, window = float(rules.story_title_overlap), timedelta(hours=rules.story_window_hours)
     seen = [parse_utc(i.first_stored_at or i.stored_at or i.fetched_at) for i in items]
     groups: list[list[int]] = []
     for i in sorted(range(len(items)), key=lambda i: (seen[i], i)):

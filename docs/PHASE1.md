@@ -6,7 +6,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 
 ## The flow
 1. Timers start the collectors: your price tools every 15 min, world spot every 60 s, news feeds every 15 min, GDELT hourly.
-2. Each collector checks that the source is active and allowed by robots.txt; news feeds also ask "changed since last time?".
+2. Each collector checks that the source is active and allowed by robots.txt; RSS feeds also ask "changed since last time?".
 3. It sends one row per price or news item to the store writer; every request gets a fetch-log row.
 4. The writer checks values, sets a status and appends each row with its stored time; a repeated news item is skipped, a repeated price is stored as a new reading.
 5. After each news fetch, the rate reader looks for today's association rate in stored Business Recorder and APP articles (Q3).
@@ -18,7 +18,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 11. It makes one BUY or AVOID call; code checks it, fills in ids, times and prices, and links it into the record chain.
 12. The run is archived with its transcript; the notifier emails the daily message.
 13. After each new TT-bar reading, the checks engine marks due calls and views as came true, failed or unresolved.
-14. The scoreboard is recomputed; a weekly summary goes out on Sunday.
+14. The scoreboard is computed from the stored outcomes whenever it is shown; a weekly summary goes out on Sunday.
 15. Encrypted backup every hour, GitHub pull every 3 h, restore test daily, heartbeat every 15 min.
 
 ## Components
@@ -45,7 +45,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 
 ### News collector
 - No web search for the model (Q17). Sources: Business Recorder, APP, Fed press releases, GDELT (six fixed searches, at most one request per 5 s) (Q5).
-- Each fetch asks "changed since last time?" (ETag, Last-Modified); "not changed" adds only a fetch-log row; APP and GDELT ask from the last good fetch minus 30 min.
+- RSS feeds ask "changed since last time?" (ETag, Last-Modified); "not changed" adds only a fetch-log row. APP's WordPress feed and GDELT ask for items since the last good fetch minus 30 min.
 - Each item gets a fixed id and a fingerprint of title and text: known id and fingerprint → skipped; new fingerprint → stored as an update.
 - "New" means first stored after the cutoff of the last run whose brief was shown; a failed run doesn't use up news; the first run gets the last 24 h.
 - One story at several outlets (80%+ shared title words, within 48 h) is grouped; items 48 h older than first seen are "old"; untagged items stay out of the brief.
@@ -64,7 +64,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 - Every row has its source, the source's time, our fetch time and our stored time.
 - One writer service owns it; collectors send rows over a local socket; everything else only reads.
 - Pages are not archived, only hashes, extracted values and fetch details; article text is kept 90 days, outside backups and run archives (Q6).
-- Replays and tests use a separate database file; the live writer refuses their records.
+- Tests use a separate database file; the live writer refuses any record that is not live.
 
 ### Readers (the predictor's only view of data)
 - Every read goes through the local tool server, which applies the run's cutoff.
@@ -112,7 +112,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 - No TT-bar price in the last 3 trading days before a deadline → unresolved; outcomes are new records.
 
 ### Scoreboard v1
-- Recomputed after each outcome: calls made and resolved, BUY and AVOID came-true rates beside their baselines.
+- Computed from the stored outcomes whenever it is shown: calls made and resolved, BUY and AVOID came-true rates beside their baselines.
 - Shown in the daily message.
 - Fewer than 10 non-overlapping 12-trading-day results → "too few to judge" (Q15).
 

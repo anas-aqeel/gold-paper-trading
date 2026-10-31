@@ -123,4 +123,11 @@ def test_agent_home_has_only_production_skills():
     """Exactly the predictor's own skills; nothing from dev tooling (ponytail)."""
     home = REPO / "agent_home"
     assert sorted(p.name for p in (home / ".claude" / "skills").iterdir()) == sorted(SKILL_NAMES)
+    for name in SKILL_NAMES:
+        text = (home / ".claude" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        front = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+        assert front and re.search(rf"^name: {re.escape(name)}$", front.group(1), re.M), name
+        assert re.search(r"^description: .{20,}$", front.group(1), re.M), name
+    assert not any(re.search(r"^memory:", p.read_text(), re.M) for p in home.rglob("*.md")), \
+        "agent files with memory: frontmatter are rejected"
     assert [p for p in home.rglob("*") if p.is_file() and "ponytail" in p.read_text(errors="ignore").lower()] == []

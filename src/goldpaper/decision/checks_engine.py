@@ -22,9 +22,9 @@ from decimal import Decimal
 from typing import Any, Literal, Mapping, Sequence
 
 from goldpaper.config import RULES, Rules
-from goldpaper.contracts import Registries, dec, q4
+from goldpaper.contracts import dec, q4
 from goldpaper.ids import new_id
-from goldpaper.knowledge.reports import deadline_day, stored_baseline
+from goldpaper.knowledge.reports import deadline_day, fmt_pct as _pct, fmt_rs as _rs, stored_baseline
 from goldpaper.records.write_tools import deadline_of
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Observation, Outcome, PendingRecord, RunRef, StoredRecord, to_dict
@@ -101,16 +101,6 @@ def classify_dir3(start: Decimal, end: Decimal, flat_band_pct: Decimal) -> Liter
     return "up" if e > s * (1 + band) else "down" if e < s * (1 - band) else "flat"
 
 
-def _rs(x: Decimal) -> str:
-    d = dec(x)
-    return f"{'-' if d < 0 else ''}Rs {abs(d):,.0f}" if d == d.to_integral_value() else \
-        f"{'-' if d < 0 else ''}Rs {abs(d):,.2f}"
-
-
-def _pct(p: float) -> str:
-    return f"{Decimal(str(p)) * 100:.0f}%"
-
-
 def _at(fill: Fill) -> str:
     return fmt_pkt(fill.observed_at)
 
@@ -123,10 +113,9 @@ def _day(ts: str) -> str:
 # ------------------------------------------------------------------ the engine
 
 class ChecksEngine:
-    def __init__(self, *, store: Any, writer: Any, registries: Registries, calendar: MarketCalendar, rules: Rules,
-                 clock: Clock):
+    def __init__(self, *, store: Any, writer: Any, calendar: MarketCalendar, rules: Rules, clock: Clock):
         """store: data.db.SqliteStoreReader; writer: data.writer.StoreWriter."""
-        self.store, self.writer, self.registries = store, writer, registries
+        self.store, self.writer = store, writer
         self.calendar, self.rules, self.clock = calendar, rules, clock
 
     def resolve(self, now: datetime | None = None) -> list[Outcome]:
@@ -253,7 +242,7 @@ class ChecksEngine:
             note = (f"No TT-bar sell in the last {window} trading days before {_day(ends)}, so the view is "
                     f"unresolved, never guessed.")
             return [self._outcome(**common, component=c, result="unresolved", notes=note) for c in todo]
-        e, start, probs = Fill.of(end), dec(v["reference_value"]), v["probabilities"]
+        e, start, probs = end, dec(v["reference_value"]), v["probabilities"]
         cls = classify_dir3(start, e.value, dec(v["flat_band_pct"]))
         said = (f"TT-bar sell {_rs(e.value)} ({_at(e)}) against {_rs(start)} at the cutoff: "
                 f"{(e.value / start - 1) * 100:+.2f}%")
@@ -317,16 +306,12 @@ class ChecksEngine:
         return sorted((o for o in rows if o.observed_at > after and o.status in USABLE_STATUSES
                        and self.calendar.in_counter_hours(o.observed_at) and "market_closed" not in o.flags), key=_key)
 
-    def _end_value(self, name: str, side: str, ends_at: str, mode: str) -> Observation | None:
+    def _end_value(self, name: str, side: str, ends_at: str, mode: str) -> Fill | None:
         """res.view.dir3.v1's end value: the last usable value observed and stored by ends_at; None without one in the
         last unresolved_window_sessions sessions (reference.end_value)."""
         rows = [o for o in self.store.observations(name, side, observed_to=ends_at, stored_by=ends_at, mode=mode)
                 if o.status in USABLE_STATUSES]
-        last = max(rows, key=_key, default=None)
-        if last is None or self.calendar.sessions_between(last.observed_at, deadline_day(ends_at)) \
-                >= self.rules.unresolved_window_sessions:
-            return None
-        return last
+        return _deadline_exit(rows, ends_at, self.calendar, self.rules.unresolved_window_sessions)[0]
 
     def _outcome(self, *, target_id: str, target_as_of: str, component: str, rule: str, resolves_at: str,
                  at: datetime, run: Mapping[str, Any], result: str, baseline: float | None, tags: tuple[str, ...],
