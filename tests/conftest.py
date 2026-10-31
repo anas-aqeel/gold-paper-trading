@@ -22,6 +22,8 @@ from goldpaper.contracts import Registries
 from goldpaper.timeutil import FrozenClock, MarketCalendar
 from goldpaper.types import Cutoff, RunState
 
+from kfixtures import kclock, kstate, kstore  # noqa: F401  (pytest fixtures for tests/knowledge and tests/records)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 CONTRACT_TESTS = REPO_ROOT / "tests" / "contract"

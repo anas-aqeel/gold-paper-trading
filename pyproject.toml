@@ -1,6 +1,6 @@
 # goldpaper: Phase 1 of a paper-trading research system for physical 24K gold in Karachi (PKR per tola).
 # Dependencies are pinned exactly; the VPS installs from requirements.lock with --require-hashes.
-# Third-party packages allowed (31 Oct 2026): claude-agent-sdk, jsonschema; pytest for tests. Anything else needs
+# Third-party packages allowed: claude-agent-sdk, jsonschema; pytest for tests. Anything else needs
 # the user's approval first. The build backend below is only needed for `pip install .` (console entry points); it is
 # NOT installed yet and needs the user's approval (setuptools, MIT, build-time only). Until then run
 # `python -m goldpaper.cli` and pytest (which reads src/ through pythonpath below).
@@ -36,7 +36,7 @@ include = ["goldpaper*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "tests"]
 addopts = "-ra --strict-markers --import-mode=importlib"
 xfail_strict = true
 markers = [

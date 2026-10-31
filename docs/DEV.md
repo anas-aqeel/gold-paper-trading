@@ -67,6 +67,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `contracts/registry/calendar.json` | Holidays and counter hours | you | Q1 |
 | `contracts/` schemas, `registry.schema.json`, `tests/contract/*` | Contracts, their checks, the reference twins | scaffolder | Q19 |
 | `tests/conftest.py`, `tests/fixtures/`, `tests/test_*.py` | Shared fixtures, repo-wide tests | scaffolder | — |
+| `tests/kfixtures.py` | Real-store test rig (`KStore`, `make_rig`), fixtures `kstore`, `kstate`, `kclock` | knowledge | — |
 | `tests/<area>/` | Each owner's tests | that owner | — |
 | `tests/integration/` | The cycle end to end | integrator | The flow |
 | `pyproject.toml`, `requirements*` | Pins, pytest settings | scaffolder | — |

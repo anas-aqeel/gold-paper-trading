@@ -1,4 +1,4 @@
-"""Shared fixtures for the knowledge builder's tests (tests/knowledge and tests/records). Owner: builder 'knowledge'.
+"""Shared fixtures for the knowledge and records tests: the real store and a run rig. Owner: builder 'knowledge'.
 
 The store is the real one: goldpaper.data's LocalWriter over a temporary SQLite file and a SqliteStoreReader on the
 same connection, so these tests exercise the same writer rules (stored_at, the chain, links, contract validation,
