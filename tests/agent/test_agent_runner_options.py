@@ -18,7 +18,7 @@ import pytest
 from goldpaper.agent import runner as rn
 from goldpaper.agent.fake_model import default_init
 from goldpaper.agent.gateway import allowed_tool_ids
-from goldpaper.config import EXAMPLE_MODEL_ID, FORBIDDEN_AGENT_ENV, SECRET_ENV
+from goldpaper.config import EXAMPLE_MODEL_ID, SECRET_ENV, is_forbidden_agent_env
 
 GOLD = [t for t in allowed_tool_ids() if t != "Skill"]
 
@@ -132,7 +132,7 @@ def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, agent
     assert "AWS_SECRET_ACCESS_KEY" not in env and "CLAUDE_CODE_SIMPLE" not in env, "never bare mode"
     merged = {**parent, **env}   # the SDK hands the CLI {**os.environ, **options.env}: every forbidden name is blank
     assert [k for k, v in merged.items()
-            if v and (k in FORBIDDEN_AGENT_ENV or k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_")))] == []
+            if v and is_forbidden_agent_env(k)] == []
     with pytest.raises(ValueError):
         rn.agent_env(settings, {}, config_dir=tmp_path / "cfg")
 
@@ -173,8 +173,10 @@ def test_preflight_refusals_in_plain_english(settings, change, env, euid, expect
     assert all(p.level == "error" and p.source == "runner" and p.message.endswith(".") for p in problems)
 
 
-@pytest.mark.parametrize("var", list(FORBIDDEN_AGENT_ENV) + [
-    "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_MODEL",
+@pytest.mark.parametrize("var", [
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_GATEWAY_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_MODEL",
     "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_USE_SOMETHING_NEW", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"])
 def test_preflight_refuses_api_keys_other_auth_and_other_providers(settings, var):
     problems = rn.preflight(settings, OK_ENV | {var: "secret-value-123"}, euid=1000)

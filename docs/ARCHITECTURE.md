@@ -14,7 +14,7 @@
 | 2 Tools | Readers, time gate, blind lock, digest, context builder | `knowledge/` |
 | 3 Agents | Tool gateway, session runner, budget governor, predictor v1 | `agent/`, `agent_home/` |
 | 4 Decisions and records | Write tools, receipts, hash chain, snapshot, baseline, run log, checks engine | `records/`, `decision/` |
-| 5 Learning | Scoreboard v1 | `learning/` |
+| 5 Learning | Scoreboard v1 | `decision/scoreboard.py` |
 | 6 Interfaces | Messages, outbox, Gmail sender | `output/` |
 | Shared | Rules and settings, contracts and registries, time, ids, types | `config.py`, `contracts.py`, `timeutil.py`, `ids.py`, `types.py` |
 

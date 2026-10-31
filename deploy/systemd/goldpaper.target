@@ -1,8 +1,6 @@
-# Everything goldpaper runs: the writer service and every timer. `systemctl stop goldpaper.target` stops the timers
-# (they are PartOf it) before an update; `systemctl start goldpaper.target` starts them again.
+# Everything goldpaper runs: `systemctl stop goldpaper.target` stops the timers (PartOf) before an update.
 [Unit]
 Description=goldpaper: paper-trading research system (all jobs)
-Documentation=file:///opt/goldpaper/current/deploy/README.md
 Wants=goldpaper-writer.service
 
 [Install]

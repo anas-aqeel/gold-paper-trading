@@ -1,7 +1,5 @@
-# Failed sends stay queued; the sender retries them with a growing pause (1 min to 1 h).
 [Unit]
-Description=goldpaper timer: retry failed sends every 5 min
-Documentation=file:///opt/goldpaper/current/deploy/README.md
+Description=goldpaper timer: retry failed sends every 5 min (the sender pauses 1 min to 1 h after failures)
 PartOf=goldpaper.target
 
 [Timer]

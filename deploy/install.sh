@@ -1,25 +1,17 @@
 #!/usr/bin/env bash
-# goldpaper installer and updater (PHASE1 "Install and updates"). Owner: builder 'ops'.
+# goldpaper installer and updater (PHASE1 "Install and updates").
 #
-#   sudo deploy/install.sh            install, or update to, the reviewed tag checked out in this repo
-#   sudo deploy/install.sh --check    only the checks before installing (nothing is changed)
-#   sudo deploy/install.sh --allow-open-egress
-#                                     also enable the predictor's run timers although its egress allowlist (the
-#                                     drop-in deploy/egress/agent-egress.conf) is not installed: only for a first
-#                                     run you watch. Without it the run timers stay off until the drop-in is in place.
+#   sudo deploy/install.sh                       install, or update to, the reviewed tag checked out here
+#   sudo deploy/install.sh --check               only the checks before installing (nothing is changed)
+#   sudo deploy/install.sh --allow-open-egress   also enable the run timers without the egress allowlist (a first run
+#                                                you watch); without it they stay off until the drop-in is in place
 #
-# Run it on the VPS (Ubuntu 24.04) from a checkout of a reviewed, tagged release (the VPS has a read-only deploy key).
-# It installs everything read-only and root-owned under /opt/goldpaper/releases/<tag>, with packages from the
-# hash-locked list, creates the service users, folders, permissions and systemd units, runs the full test suite and
-# the contract checks as an unprivileged user, and STOPS AT THE FIRST FAILURE, leaving the running release untouched.
-#
-# An update (an install when /opt/goldpaper/current exists) also: refuses while a predictor run is in progress, stops
-# the timers, takes a backup, verifies the record chain, switches to the new release, migrates the store forward only,
-# verifies the chain again and restarts the timers. Nothing here contains a secret, an email address, a phone number
-# or a model name: you enter those on the VPS (deploy/set-secret.sh, /etc/goldpaper/config.toml). It asks for the two
-# email addresses (the AI's Gmail sender and your inbox) when they are missing or not one plain address, and leaves
-# [notifier] adapter on "outbox": email starts when you enter the Gmail app password
-# (sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password).
+# From a checkout of a reviewed, tagged release on the VPS (Ubuntu 24.04): a read-only, root-owned release under
+# /opt/goldpaper/releases/<tag> with hash-locked packages, service users, folders, systemd units; the tests and the
+# contract checks run as 'nobody'; it STOPS AT THE FIRST FAILURE and cleans up once, leaving the running release as it
+# was. An update also refuses during a run, stops the timers, backs up, verifies the chain, switches, migrates the
+# store forward only, verifies again and restarts. No secret, address or model name is in here: it asks for the two
+# email addresses and leaves [notifier] adapter on "outbox" until you enter the Gmail app password.
 set -Eeuo pipefail
 umask 022
 
@@ -33,6 +25,7 @@ GROUP=goldpaper
 USERS=(goldpaper-collector goldpaper-writer goldpaper-agent goldpaper-sender)
 SECRETS=(claude_oauth_token healthchecks_ping_url backup_age_recipient gmail_app_password)
 NEWS_SOURCES=(src_brecorder src_app src_fed)
+PRICE_TOOLS=(live-gold-rate sarafa)
 KEEP_RELEASES=3
 MIN_SYSTEMD=249   # OnSuccess= in units
 
@@ -40,8 +33,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CHECK_ONLY=0
 ALLOW_OPEN_EGRESS=0
 RUN_TIMERS=(goldpaper-run-daily.timer goldpaper-run-retry.timer)
-EGRESS_DROPINS=(/etc/systemd/system/goldpaper-run-daily.service.d/egress.conf
-                /etc/systemd/system/goldpaper-run-retry.service.d/egress.conf)
+EGRESS_DROPINS=(/etc/systemd/system/goldpaper-run@.service.d/egress.conf)
 REL=""
 CREATED_REL=0
 TIMERS_STOPPED=0
@@ -91,8 +83,8 @@ done
 
 # The [notifier] helpers (is_email, notifier_value, set_notifier_key, ask_address) act on CONFIG.
 CONFIG=$ETC/config.toml
-# shellcheck source=deploy/notifier-config.sh
-source "$SRC/deploy/notifier-config.sh"
+# shellcheck source=deploy/set-secret.sh
+source "$SRC/deploy/set-secret.sh"
 
 as_user() {  # run the goldpaper CLI of the new release as one service user, with the admin config
     local user=$1; shift
@@ -120,7 +112,7 @@ UPDATE=0
 if [[ -L $PREFIX/current ]]; then
     UPDATE=1
     PREV=$(readlink -f "$PREFIX/current")
-    if systemctl is-active --quiet goldpaper-run-daily.service goldpaper-run-retry.service; then
+    if systemctl is-active --quiet goldpaper-run@daily.service goldpaper-run@retry.service; then
         die "a predictor run is in progress; update after it has finished (after 21:00 PKT is safest)."
     fi
 fi
@@ -185,12 +177,10 @@ say "Running the test suite as 'nobody' (no network, no secrets)..."
 (cd "$REL" && runuser -u nobody -- env -i PATH=/usr/bin:/bin HOME="$TESTDIR/home" \
     "$TESTDIR/venv/bin/python" -I "$REL/tests/contract/check_contracts.py") \
     || die "the contract checks failed; nothing was switched."
-install -d -m 0755 "$TESTDIR/units"                # the units as they will run, pointed at this release
-for unit in "$REL"/deploy/systemd/goldpaper*; do
-    sed "s#/opt/goldpaper/current#$REL#g" "$unit" > "$TESTDIR/units/$(basename "$unit")"
-done
-verify_out=$(systemd-analyze verify --man=no "$TESTDIR"/units/goldpaper* 2>&1) \
-    || die "a systemd unit does not verify: $verify_out"
+cp -r "$REL/deploy/systemd" "$TESTDIR/units"      # the units and drop-ins as they will run, pointed at this release
+find "$TESTDIR/units" -type f -exec sed -i "s#/opt/goldpaper/current#$REL#g" {} +
+mapfile -t unit_files < <(find "$TESTDIR/units" -maxdepth 1 -type f)
+verify_out=$(systemd-analyze verify --man=no "${unit_files[@]}" 2>&1) || die "a systemd unit does not verify: $verify_out"
 [[ -z $verify_out ]] || die "systemd-analyze warns about a unit (a warning means a line is ignored): $verify_out"
 chown -R root:root "$REL"
 chmod -R a-w "$REL"                             # read-only and admin-owned (agent_home included)
@@ -200,9 +190,8 @@ if [[ ! -f $ETC/config.toml ]]; then
     install -o root -g "$GROUP" -m 0640 "$REL/deploy/config.example.toml" "$ETC/config.toml"
     say "Wrote $ETC/config.toml from the example: set [agent] model before the first run."
 fi
-# Email through Gmail: the two addresses go only into the admin config. The adapter stays "outbox" until the app
-# password is entered (set-secret.sh gmail_app_password switches it on and lifts any hold). An address that is set but
-# is not one plain address (a WhatsApp number from the old design, say) is asked for again and replaced in place.
+# Email through Gmail: the two addresses go only into the admin config; the adapter stays "outbox" until the app
+# password is entered. An address that is not one plain address is asked for again and replaced in place.
 PROMPTING=1
 ask_address from "the AI's own Gmail address, the sender (its app password is entered with set-secret.sh)"
 ask_address to "your own inbox, where the messages go (exactly one address)"
@@ -232,11 +221,11 @@ if [[ $UPDATE -eq 1 ]]; then
 fi
 
 # ------------------------------------------------------------------ 7. units, switch, migrate forward, verify, start
-for f in "$UNIT_DIR"/goldpaper*; do                 # remove units the new release no longer ships
-    [[ -f $f ]] || continue
+for f in "$UNIT_DIR"/goldpaper*; do                 # remove units the new release no longer ships (drop-in folders
+    [[ -f $f ]] || continue                         # such as the admin's egress.conf stay)
     [[ -f $REL/deploy/systemd/$(basename "$f") ]] || rm -f -- "$f"
 done
-install -o root -g root -m 0644 "$REL"/deploy/systemd/goldpaper* "$UNIT_DIR"/
+(cd "$REL/deploy/systemd" && find . -type f -exec install -D -o root -g root -m 0644 {} "$UNIT_DIR"/{} \;)
 systemctl daemon-reload
 
 ln -sfn "$REL" "$PREFIX/current.new"
@@ -253,32 +242,24 @@ for _ in $(seq 1 20); do [[ -S /run/goldpaper/writer.sock ]] && break; sleep 0.5
 say "Verifying the record chain after the update..."
 systemctl start goldpaper-verify-chain.service || die "the record chain check failed after the migration."
 
-timers=()
-for t in "$REL"/deploy/systemd/*.timer; do
-    name=$(basename "$t")
-    [[ $name == *@.timer ]] && continue
-    timers+=("$name")
-done
+timers=()      # every plain timer, plus one instance per news source and price tool
+for t in "$REL"/deploy/systemd/*.timer; do [[ $t == *@.timer ]] || timers+=("$(basename "$t")"); done
 for s in "${NEWS_SOURCES[@]}"; do timers+=("goldpaper-news@$s.timer"); done
-# GO-LIVE BLOCKER (PHASE1 Guardrails): the predictor's sessions may reach only Anthropic's hosts, through a local
-# proxy, with everything else blocked. Until that drop-in is installed for both run units, their timers stay off.
+for p in "${PRICE_TOOLS[@]}"; do timers+=("goldpaper-prices@$p.timer"); done
+# GO-LIVE BLOCKER (PHASE1 Guardrails): the predictor reaches only Anthropic's hosts through a local proxy. Until that
+# drop-in is installed for goldpaper-run@, its timers stay off.
 egress_missing=()
 for d in "${EGRESS_DROPINS[@]}"; do [[ -f $d ]] || egress_missing+=("$d"); done
-if [[ ${#egress_missing[@]} -gt 0 ]]; then
-    if [[ $ALLOW_OPEN_EGRESS -eq 1 ]]; then
-        say "WARNING: the predictor's egress allowlist is NOT installed (${egress_missing[*]}); its sessions can reach"
-        say "WARNING: the whole internet. Run timers enabled anyway (--allow-open-egress): watch the first runs."
-    else
-        say "The predictor's egress allowlist is not installed (${egress_missing[*]}): the daily and retry run timers"
-        say "stay OFF. Install deploy/egress/agent-egress.conf as those drop-ins once the local proxy is approved"
-        say "(deploy/README.md \"Egress\"), or re-run with --allow-open-egress for a run you watch."
-        keep=()
-        for t in "${timers[@]}"; do
-            [[ " ${RUN_TIMERS[*]} " == *" $t "* ]] || keep+=("$t")
-        done
-        timers=("${keep[@]}")
-        systemctl disable --now "${RUN_TIMERS[@]}" >/dev/null 2>&1 || true
-    fi
+if [[ ${#egress_missing[@]} -gt 0 && $ALLOW_OPEN_EGRESS -eq 1 ]]; then
+    say "WARNING: the predictor's egress allowlist is NOT installed (${egress_missing[*]}); its sessions can reach"
+    say "WARNING: the whole internet. Run timers enabled anyway (--allow-open-egress): watch the first runs."
+elif [[ ${#egress_missing[@]} -gt 0 ]]; then
+    say "The predictor's egress allowlist is not installed (${egress_missing[*]}): the run timers stay OFF. Install"
+    say "deploy/agent-egress.conf there once the local proxy is approved, or use --allow-open-egress for a run you watch."
+    keep=()
+    for t in "${timers[@]}"; do [[ " ${RUN_TIMERS[*]} " == *" $t "* ]] || keep+=("$t"); done
+    timers=("${keep[@]}")
+    systemctl disable --now "${RUN_TIMERS[@]}" >/dev/null 2>&1 || true
 fi
 systemctl enable "${timers[@]}" goldpaper-notify.path >/dev/null
 systemctl start goldpaper.target
@@ -294,17 +275,12 @@ done
 install -o root -g root -m 0755 "$REL/deploy/goldpaper-admin.sh" /usr/local/sbin/goldpaper
 
 say "Installed goldpaper $TAG. Timers: $(systemctl list-timers --no-legend 'goldpaper-*' | wc -l) active."
-if [[ ${#missing[@]} -gt 0 ]]; then
-    say "Still to enter on the VPS (sudo $PREFIX/current/deploy/set-secret.sh NAME): ${missing[*]}"
-fi
+[[ ${#missing[@]} -eq 0 ]] || say "Still to enter (sudo $PREFIX/current/deploy/set-secret.sh NAME): ${missing[*]}"
 if [[ ! -s $CRED/gmail_app_password ]]; then
-    say "Email: messages wait in the outbox until you enter the Gmail app password of the AI's account:"
-    say "  sudo $PREFIX/current/deploy/set-secret.sh gmail_app_password"
-    say "  (with [notifier] from and to set, [notifier] adapter then becomes \"gmail_smtp\")"
-    if [[ $(notifier_value adapter) == gmail_smtp ]]; then
-        say "WARNING: [notifier] adapter is already \"gmail_smtp\" without the app password: the sender stops with"
-        say "'not configured' and every message stays queued until you enter it."
-    fi
+    say "Email: messages wait in the outbox until you enter the AI account's Gmail app password:"
+    say "  sudo $PREFIX/current/deploy/set-secret.sh gmail_app_password   (then [notifier] adapter is \"gmail_smtp\")"
+    [[ $(notifier_value adapter) != gmail_smtp ]] || say "WARNING: [notifier] adapter is already \"gmail_smtp\"" \
+        "without the app password: the sender stops with 'not configured' and every message stays queued."
 fi
 say "Check email delivery: sudo goldpaper notify-test   (one email with the subject \"goldpaper test\")"
 grep -Eq '^[[:space:]]*model[[:space:]]*=' "$ETC/config.toml" \

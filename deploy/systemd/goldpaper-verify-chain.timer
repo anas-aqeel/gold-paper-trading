@@ -1,6 +1,5 @@
 [Unit]
-Description=goldpaper timer: daily 17:30 PKT
-Documentation=file:///opt/goldpaper/current/deploy/README.md
+Description=goldpaper timer: daily 17:30 PKT, before the run
 PartOf=goldpaper.target
 
 [Timer]

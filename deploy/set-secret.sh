@@ -1,44 +1,101 @@
 #!/usr/bin/env bash
-# Enter one secret on the VPS (PHASE1 Install: "You enter the tokens on the VPS; they never go in the repo").
+# Enter one secret on the VPS; it never goes in the repo, a log or a command line.
 #
-#   sudo /opt/goldpaper/current/deploy/set-secret.sh claude_oauth_token    (or deploy/set-secret.sh in the checkout)
-#                                                       then paste the token from `claude setup-token`, press Enter
+#   sudo /opt/goldpaper/current/deploy/set-secret.sh NAME     paste the value, press Enter (not shown)
+#   sudo /opt/goldpaper/current/deploy/set-secret.sh --addresses
+#                                         ask for [notifier] from and to (one plain email address each)
 #
-# The value is read from the terminal without echo (or from stdin when piped) and written root-only (0600) to
-# /etc/goldpaper/credentials/<name>. Only the one service that needs it loads it, with systemd LoadCredential=:
-#   claude_oauth_token     goldpaper-run-daily/-retry (the agent)    from `claude setup-token` on your own device
-#   healthchecks_ping_url  goldpaper-health                          https://hc-ping.com/<your check's id>
-#   backup_age_recipient   goldpaper-backup                          the age PUBLIC key (age1...); never the private key
-#   gmail_app_password     goldpaper-notify (the sender)             the Google app password of the AI's own Gmail
-#                                                                    account: 16 letters (spaces are dropped)
-# The value is never printed, logged or put in a command line.
+# NAME and the one service that loads it (LoadCredential=):
+#   claude_oauth_token     goldpaper-run@     from `claude setup-token` on your own device
+#   healthchecks_ping_url  goldpaper-health   https://hc-ping.com/<your check's id>
+#   backup_age_recipient   goldpaper-backup   the age PUBLIC key (age1...), never the private key
+#   gmail_app_password     goldpaper-notify   the 16-letter Google app password of the AI's own Gmail account
+# Values are written root-only (0600) to /etc/goldpaper/credentials/NAME. A new gmail_app_password lifts a hold on
+# email and, with both addresses set, switches [notifier] adapter to "gmail_smtp"; check with: sudo goldpaper notify-test
 #
-# After gmail_app_password it also lifts a hold on email delivery (and the sender's pause after failed tries), and,
-# when [notifier] from and to in /etc/goldpaper/config.toml are each one plain email address, switches [notifier]
-# adapter from "outbox" to "gmail_smtp". Check with:
-#   sudo goldpaper notify-test
-# (WhatsApp was skipped for now; whatsapp_token comes back only if it is chosen later.)
+# Sourced by install.sh, it only defines the [notifier] helpers (CONFIG is the admin TOML; the caller defines say).
+# Only lines inside [notifier] count; a key is replaced where it stands (a duplicate TOML key would stop every service)
+# and the file keeps its owner and mode. The addresses are personal data: nothing here prints them.
 set -Eeuo pipefail
-umask 077
 
+# One plain email address (the same rule as goldpaper.output.notifier.EMAIL_ADDRESS): no name, no list, ASCII only.
+EMAIL_RE='^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$'
+
+is_email() { [[ ${#1} -le 254 && $1 =~ $EMAIL_RE ]]; }
+
+notifier_line() {  # key: the line number of 'key = ...' inside [notifier]; empty when there is none
+    [[ -f $CONFIG ]] || return 0
+    awk -v key="$1" '/^[[:space:]]*\[/ { inside = ($0 ~ /^[[:space:]]*\[notifier\][[:space:]]*(#.*)?$/) }
+        inside && $0 ~ ("^[[:space:]]*" key "[[:space:]]*=") { print NR; exit }' "$CONFIG"
+}
+
+notifier_value() {  # key: its "..." value inside [notifier]; empty when absent or not a plain string
+    local n
+    n=$(notifier_line "$1")
+    [[ -n $n ]] || return 0
+    sed -n "${n}p" "$CONFIG" | sed -nE 's/^[^=]*=[[:space:]]*"([^"]*)"[[:space:]]*(#.*)?$/\1/p'
+}
+
+set_notifier_key() {  # key value: replace that line, else add it under [notifier], else add a [notifier] section
+    local key=$1 value=$2 n edited
+    n=$(notifier_line "$key")
+    if [[ -n $n ]]; then
+        edited=$(awk -v n="$n" -v line="$key = \"$value\"" 'NR == n {print line; next} {print}' "$CONFIG")
+    elif grep -Eq '^[[:space:]]*\[notifier\][[:space:]]*(#.*)?$' "$CONFIG"; then
+        edited=$(awk -v line="$key = \"$value\"" \
+                 '{print} /^[[:space:]]*\[notifier\][[:space:]]*(#.*)?$/ && !done {print line; done = 1}' "$CONFIG")
+    else
+        edited=$(cat "$CONFIG"; printf '\n[notifier]\n%s = "%s"\n' "$key" "$value")
+    fi
+    printf '%s\n' "$edited" > "$CONFIG"
+}
+
+interactive() { [[ -t 0 ]]; }   # someone can answer (the tests replace this)
+
+ask_address() {  # key, what it is: ask until [notifier] key holds one plain address
+    local key=$1 what=$2 value=""
+    if is_email "$(notifier_value "$key")"; then return 0; fi
+    if [[ -n $(notifier_line "$key") ]]; then
+        say "[notifier] $key in $CONFIG is not one plain email address (a WhatsApp number left from before?)."
+    fi
+    if ! interactive; then
+        say "Set [notifier] $key in $CONFIG: $what."
+        return 0
+    fi
+    while :; do
+        if ! IFS= read -r -p "Email address: $what? " value; then
+            say "No address entered; set [notifier] $key in $CONFIG later."
+            return 0
+        fi
+        value=${value#"${value%%[![:space:]]*}"}
+        value=${value%"${value##*[![:space:]]}"}
+        if is_email "$value"; then break; fi
+        say "That is not one plain email address (like name@example.com: no name, no list); try again."
+    done
+    set_notifier_key "$key" "$value"
+    say "Saved [notifier] $key in $CONFIG."
+}
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0      # sourced: the helpers only
+
+umask 077
 # Fixed paths on the VPS; the overrides exist for the tests only (they run this script against a temp folder).
 CRED=${GOLDPAPER_CREDENTIALS_DIR:-/etc/goldpaper/credentials}
 CONFIG=${GOLDPAPER_CONFIG:-/etc/goldpaper/config.toml}
 DATA=${GOLDPAPER_DATA_DIR:-/var/lib/goldpaper}
 NAMES=(claude_oauth_token healthchecks_ping_url backup_age_recipient gmail_app_password)
-
 die() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*" >&2; }
-# shellcheck source=deploy/notifier-config.sh
-source "$(dirname "${BASH_SOURCE[0]}")/notifier-config.sh"
 
 [[ $EUID -eq 0 ]] || die "run as root (sudo)."
-[[ $# -eq 1 ]] || die "usage: $0 NAME   (one of: ${NAMES[*]})"
+[[ $# -eq 1 ]] || die "usage: $0 NAME | --addresses   (NAME: ${NAMES[*]})"
+if [[ $1 == --addresses ]]; then
+    ask_address from "the AI's own Gmail address, the sender (its app password is entered with set-secret.sh)"
+    ask_address to "your own inbox, where the messages go (exactly one address)"
+    exit 0
+fi
 name=$1
-ok=0
-for n in "${NAMES[@]}"; do [[ $n == "$name" ]] && ok=1; done
-[[ $ok -eq 1 ]] || die "unknown secret '$name' (one of: ${NAMES[*]})."
-
+[[ " ${NAMES[*]} " == *" $name "* ]] || die "unknown secret '$name' (one of: ${NAMES[*]})."
 if [[ -t 0 ]]; then
     IFS= read -r -s -p "Value for $name (not shown): " value
     printf '\n' >&2
@@ -57,7 +114,6 @@ case $name in
         [[ $value =~ ^[A-Za-z]{16}$ ]] \
             || die "a Gmail app password is 16 letters (Google shows it as four groups of four); nothing changed." ;;
 esac
-
 install -d -o root -g root -m 0700 "$CRED"
 tmp=$(mktemp "$CRED/.$name.XXXXXX")
 printf '%s\n' "$value" > "$tmp"
@@ -65,39 +121,32 @@ chmod 0600 "$tmp"
 mv -f -- "$tmp" "$CRED/$name"
 unset value
 say "Saved $name (root-only). It is loaded by its service on the next start."
-if [[ $name == claude_oauth_token ]]; then
-    say 'Now record its expiry date (one year from today): sudo goldpaper token expires-on YYYY-MM-DD'
-fi
+[[ $name != claude_oauth_token ]] || say 'Now record its expiry date (one year from today): sudo goldpaper token expires-on YYYY-MM-DD'
+[[ $name == gmail_app_password ]] || exit 0
 
-if [[ $name == gmail_app_password ]]; then
-    # A new password lifts a hold on delivery (a refused login stops all sending until you act) and the sender's pause.
-    rm -f -- "$DATA/outbox/attempts/held.json" "$DATA/outbox/attempts/channel.json"
-    bad=0
-    for key in from to; do
-        is_email "$(notifier_value "$key")" && continue
-        bad=1
-        what="your own inbox, one address"
-        [[ $key == to ]] || what="the AI's own Gmail address, the sender"
-        if [[ -n $(notifier_line "$key") ]]; then
-            say "Email stays off: [notifier] $key in $CONFIG is not one plain email address (a WhatsApp number left"
-            say "  from before?). Put $what there."
-        else
-            say "Email stays off: [notifier] $key is not set in $CONFIG. Put $what there."
-        fi
-    done
-    if [[ ! -f $CONFIG ]]; then
-        say "There is no $CONFIG yet: run the installer first."
-    elif [[ $bad -eq 1 ]]; then
-        say "Then run this again (it switches email on), or set [notifier] adapter = \"gmail_smtp\" yourself."
+rm -f -- "$DATA/outbox/attempts/held.json" "$DATA/outbox/attempts/channel.json"   # a new password lifts the hold
+[[ -f $CONFIG ]] || { say "There is no $CONFIG yet: run the installer first."; exit 0; }
+bad=0
+for key in from to; do
+    is_email "$(notifier_value "$key")" && continue
+    bad=1
+    what="your own inbox, one address"
+    [[ $key == to ]] || what="the AI's own Gmail address, the sender"
+    if [[ -n $(notifier_line "$key") ]]; then
+        say "Email stays off: [notifier] $key in $CONFIG is not one plain email address (a WhatsApp number left"
+        say "  from before?). Put $what there."
     else
-        adapter=$(notifier_value adapter)
-        case $adapter in
-            gmail_smtp) say "Email is on ([notifier] adapter = \"gmail_smtp\")." ;;
-            ""|outbox)
-                set_notifier_key adapter gmail_smtp          # in place: the file keeps its owner and mode
-                say "Email is on: [notifier] adapter = \"gmail_smtp\" in $CONFIG." ;;
-            *) say "[notifier] adapter is \"$adapter\" in $CONFIG; left as it is (email needs \"gmail_smtp\")." ;;
-        esac
-        say 'Check delivery now: sudo goldpaper notify-test   (one email with the subject "goldpaper test")'
+        say "Email stays off: [notifier] $key is not set in $CONFIG. Put $what there."
     fi
+done
+if [[ $bad -eq 1 ]]; then
+    say "Then run this again (it switches email on), or: sudo $0 --addresses"
+    exit 0
 fi
+case $(notifier_value adapter) in
+    gmail_smtp) say "Email is on ([notifier] adapter = \"gmail_smtp\")." ;;
+    ""|outbox) set_notifier_key adapter gmail_smtp
+               say "Email is on: [notifier] adapter = \"gmail_smtp\" in $CONFIG." ;;
+    *) say "[notifier] adapter is \"$(notifier_value adapter)\" in $CONFIG; left as it is (email needs \"gmail_smtp\")." ;;
+esac
+say 'Check delivery now: sudo goldpaper notify-test   (one email with the subject "goldpaper test")'

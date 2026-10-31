@@ -9,12 +9,9 @@
 #   sudo goldpaper source resume src_app       clear a paused source after you have checked it
 #   sudo goldpaper scoreboard                  the scoreboard as of now
 #
-# It runs the CLI of the current release as a service user (never as root), with the admin config. Commands that
-# change what the system may do (token, source resume, budget clear-stop, verify-chain) run as 'goldpaper-writer',
-# the store writer's own user: the writer lets only that user clear a stop, resume a source or record the chain
-# check (each service user may write only its own kind of rows). Everything else runs as 'goldpaper-sender'.
-# Jobs that need their own user or secret (backup, the daily run) are started through systemd instead:
-#   sudo systemctl start goldpaper-backup.service
+# The current release's CLI as a service user, never root: token, source, budget and verify-chain as goldpaper-writer
+# (the writer lets only it write those rows), everything else as goldpaper-sender. Jobs with their own user or secret
+# start through systemd: sudo systemctl start goldpaper-backup.service
 set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { printf 'run with sudo\n' >&2; exit 2; }
 user=goldpaper-sender

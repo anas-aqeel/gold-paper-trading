@@ -1,6 +1,5 @@
 [Unit]
 Description=goldpaper timer: Sunday 19:00 PKT
-Documentation=file:///opt/goldpaper/current/deploy/README.md
 PartOf=goldpaper.target
 
 [Timer]

@@ -1,6 +1,5 @@
-"""The notifier (goldpaper.output.notifier): the file outbox, dedupe of alerts and daily messages, the sender's
-retry of queued messages (and its hold), adapter selection and the WhatsApp stub. The Gmail adapter is tested in
-test_output_gmail.py. Frozen clock, temp folders, no network."""
+"""The notifier: the file outbox, dedupe of alerts and daily messages, the sender's retries (and its hold) and the
+recipient rule. The Gmail adapter is tested in test_output_gmail.py."""
 
 from __future__ import annotations
 
@@ -11,9 +10,7 @@ from pathlib import Path
 import pytest
 
 from goldpaper.output import compose
-from goldpaper.output.notifier import (ADAPTERS, NotConfigured, Outbox, OutboxNotifier, WhatsAppCloudNotifier,
-                                       get_notifier, retry_queued)
-from goldpaper.timeutil import FrozenClock
+from goldpaper.output.notifier import ADAPTERS, NotConfigured, Outbox, OutboxNotifier, get_notifier, retry_queued
 from goldpaper.types import Notification, SendResult
 
 
@@ -53,15 +50,14 @@ def _names(folder: Path, pattern="*.json") -> list[str]:
 
 def test_outbox_writes_json_and_text(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
-    n = compose.daily_message(prediction={"call": "AVOID", "as_of": "2026-10-27T13:00:00Z"}, prices=[], resolved=[],
-                              scoreboard_lines=[], clock=frozen_clock)
+    n = compose.weekly_message(calls=[], scoreboard_lines=[], data_gaps=[], lesson_proposals=[], clock=frozen_clock)
     r = ob.send(n)
     assert r == SendResult(msg_id=n.msg_id, ok=True, adapter="outbox", queued=True, detail="queued in the outbox")
     q = settings.outbox_dir / "queue"
     name = f"20261027T130000Z_{n.msg_id}"
     assert _names(q, "*") == [f"{name}.json", f"{name}.txt"]
     data = json.loads((q / f"{name}.json").read_text(encoding="utf-8"))
-    assert data["msg_id"] == n.msg_id and data["kind"] == "daily" and data["text"] == n.text
+    assert data["msg_id"] == n.msg_id and data["kind"] == "weekly" and data["text"] == n.text
     assert data["queued_at"] == "2026-10-27T13:00:00Z"
     assert (q / f"{name}.txt").read_text(encoding="utf-8") == n.text + "\n"
     assert list((settings.outbox_dir / "tmp").iterdir()) == []      # no temp file left behind
@@ -231,79 +227,29 @@ def test_pause_is_capped_at_an_hour(settings, frozen_clock):
     assert outbox.due("x", frozen_clock.now())
 
 
-# ------------------------------------------------------------------ adapters
+# ------------------------------------------------------------------ adapters and the recipient rule
 
-def test_get_notifier_outbox_by_default(settings, frozen_clock):
+def test_get_notifier_outbox_by_default_and_unknown_names(settings, frozen_clock):
     n = get_notifier(settings, frozen_clock)
-    assert isinstance(n, OutboxNotifier) and n.name == "outbox"
-    assert set(ADAPTERS) == {"outbox", "gmail_smtp", "whatsapp_cloud"}
-
-
-def test_get_notifier_unknown_name(settings, frozen_clock):
+    assert isinstance(n, OutboxNotifier) and n.name == "outbox" and set(ADAPTERS) == {"outbox", "gmail_smtp"}
     with pytest.raises(ValueError, match="Unknown notifier 'telegram'"):
         get_notifier(dataclasses.replace(settings, notifier="telegram"), frozen_clock)
-
-
-def test_whatsapp_adapter_is_not_configured_yet(settings, frozen_clock):
-    with pytest.raises(NotConfigured, match="not configured yet"):
-        get_notifier(dataclasses.replace(settings, notifier="whatsapp_cloud"), frozen_clock)
-    with pytest.raises(NotImplementedError):          # NotConfigured is a NotImplementedError (CLI exit 2)
-        WhatsAppCloudNotifier()
-    stub = object.__new__(WhatsAppCloudNotifier)
-    with pytest.raises(NotConfigured):
-        stub.send(_msg(frozen_clock))
-
-
-def test_a_broken_adapter_never_loses_a_message(settings, frozen_clock):
-    """The WhatsApp stub raises on send: the message stays queued with the attempt recorded."""
-    ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
-    m = _msg(frozen_clock)
-    ob.send(m)
-    stub = object.__new__(WhatsAppCloudNotifier)
-    r = retry_queued(stub, settings.outbox_dir, frozen_clock)
-    assert len(r) == 1 and not r[0].ok and r[0].queued and r[0].adapter == "whatsapp_cloud"
-    assert "NotConfigured" in r[0].detail
-    assert len(_names(settings.outbox_dir / "queue")) == 1
 
 
 def test_unreadable_queue_file_is_skipped(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
     ob.send(_msg(frozen_clock))
     (settings.outbox_dir / "queue" / "00000000T000000Z_broken.json").write_text("{not json", encoding="utf-8")
-    sender = FakeSender(frozen_clock)
-    assert len(retry_queued(sender, settings.outbox_dir, frozen_clock)) == 1
+    assert len(retry_queued(FakeSender(frozen_clock), settings.outbox_dir, frozen_clock)) == 1
     assert _names(settings.outbox_dir / "queue") == ["00000000T000000Z_broken.json"]   # left for you to look at
 
 
-def test_frozen_clock_fixture_time(frozen_clock):
-    assert isinstance(frozen_clock, FrozenClock)
-
-
-# ------------------------------------------------------------------ review finding 8: your own number only
-
-@pytest.mark.parametrize("to, kind", [("+923001234567", "number"), ("923001234567", "number"),
-                                      ("+92 300 123-4567", "number"),
-                                      ("120363012345678901@newsletter", "channel"),
-                                      ("https://whatsapp.com/channel/0029VaABCDEF", "channel"),
-                                      ("channel:test", "channel"), ("1203630@g.us", "group"),
-                                      ("https://chat.whatsapp.com/AbCdEf", "group"), ("someone", "unknown")])
-def test_recipient_kind(to, kind):
-    from goldpaper.output.notifier import recipient_kind
-    assert recipient_kind(to) == kind
-
-
-@pytest.mark.parametrize("to", ["120363012345678901@newsletter", "https://whatsapp.com/channel/0029VaABCDEF",
-                                "1203630@g.us", "my-channel"])
-def test_get_notifier_refuses_a_channel_or_group_recipient(settings, frozen_clock, to):
-    """PHASE1: the notifier posts only to you; Q4: pakgold's numbers are shown only to you. A channel (anyone can
-    follow it) or a group would republish pakgold-derived prices, so it is refused for every adapter."""
-    from goldpaper.output.notifier import get_notifier
-    for adapter in ("outbox", "whatsapp_cloud"):
-        with pytest.raises(NotConfigured, match="only to your own number"):
-            get_notifier(dataclasses.replace(settings, notifier=adapter, notify_to=to), frozen_clock)
-
-
-def test_get_notifier_accepts_your_own_number(settings, frozen_clock):
-    from goldpaper.output.notifier import get_notifier
-    n = get_notifier(dataclasses.replace(settings, notify_to="+923001234567"), frozen_clock)
-    assert isinstance(n, OutboxNotifier)
+@pytest.mark.parametrize("to", ["120363012345678901@newsletter", "1203630@g.us", "channel:test", "+923001234567",
+                                "a@example.org, b@example.org", "Me <you@example.org>"])
+def test_only_your_own_inbox_even_for_the_outbox(settings, frozen_clock, to):
+    """PHASE1: the notifier posts only to you; Q4: pakgold's numbers are shown only to you. A list, channel or group
+    would republish them, so it is refused before a sender is ever switched on."""
+    with pytest.raises(NotConfigured, match="only to your\\s+own inbox"):
+        get_notifier(dataclasses.replace(settings, notify_to=to), frozen_clock)
+    assert isinstance(get_notifier(dataclasses.replace(settings, notify_to="you@example.org"), frozen_clock),
+                      OutboxNotifier)

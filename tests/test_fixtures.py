@@ -1,4 +1,5 @@
-"""The shared fixtures behave as documented (tests/conftest.py, tests/fixtures/README.md). Owner: scaffolder."""
+"""The shared fixtures (tests/conftest.py): no network but Unix sockets, a clean environment, the recorded HTTP
+answers, your tools' samples (exact copies), the frozen clock and test settings."""
 
 from __future__ import annotations
 
@@ -7,12 +8,9 @@ import socket
 import pytest
 
 
-def test_network_is_blocked():
+def test_network_is_blocked_but_unix_sockets_work(tmp_path):
     with pytest.raises(RuntimeError, match="network disabled"):
         socket.create_connection(("127.0.0.1", 9), timeout=1)
-
-
-def test_unix_sockets_still_work(tmp_path):
     path = str(tmp_path / "s.sock")
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(path)
@@ -21,11 +19,9 @@ def test_unix_sockets_still_work(tmp_path):
     cli.connect(path)
     cli.close()
     srv.close()
-
-
-def test_env_is_clean():
     import os
-    assert not [k for k in os.environ if k.startswith("GOLDPAPER_") or k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")]
+    assert not [k for k in os.environ if k.startswith("GOLDPAPER_") or k in ("ANTHROPIC_API_KEY",
+                                                                           "CLAUDE_CODE_OAUTH_TOKEN")]
 
 
 def test_fake_transport(fake_transport):
@@ -51,13 +47,10 @@ def test_samples_are_your_tool_outputs(repo_root, fixtures_dir, sample_live_gold
     assert sample_sarafa_card["status"] == "success"
 
 
-def test_every_mapped_fixture_exists(fixtures_dir):
+def test_frozen_clock_settings_and_mapped_fixtures(frozen_clock, settings, tmp_data_dir, fixtures_dir):
     import json
     for r in json.loads((fixtures_dir / "http_map.json").read_text())["routes"]:
         assert (fixtures_dir / r["file"]).is_file(), r["file"]
-
-
-def test_frozen_clock_and_settings(frozen_clock, settings, tmp_data_dir):
     from goldpaper.config import EXAMPLE_MODEL_ID
     from goldpaper.timeutil import fmt_pkt
     assert fmt_pkt(frozen_clock.now()) == "27 Oct 2026, 18:00 PKT"

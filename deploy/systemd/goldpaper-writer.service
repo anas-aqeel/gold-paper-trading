@@ -1,46 +1,17 @@
-# The only process that writes the store. Clients: the uids of the four service users (SO_PEERCRED).
+# The only process that writes the store; clients are the four service users (SO_PEERCRED).
 [Unit]
 Description=goldpaper: the single store writer (Unix socket)
-Documentation=file:///opt/goldpaper/current/deploy/README.md
 OnFailure=goldpaper-alert@%n.service
 
 [Service]
 Type=simple
 User=goldpaper-writer
-Group=goldpaper
-Slice=goldpaper.slice
-WorkingDirectory=/opt/goldpaper/current
-Environment=GOLDPAPER_CONFIG=/etc/goldpaper/config.toml
 ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli writer serve
 Restart=on-failure
 RestartSec=5s
 RuntimeDirectory=goldpaper
 RuntimeDirectoryMode=0750
 MemoryMax=400M
-# --- hardening (deploy/README.md "Hardening"): read-only system, only the folders below are writable
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
-ProtectProc=invisible
-RestrictNamespaces=yes
-RestrictRealtime=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-RemoveIPC=yes
-CapabilityBoundingSet=
-AmbientCapabilities=
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
-SystemCallErrorNumber=EPERM
-UMask=0027
 MemoryDenyWriteExecute=yes
 ReadWritePaths=/var/lib/goldpaper/store /var/lib/goldpaper/locks
 RestrictAddressFamilies=AF_UNIX

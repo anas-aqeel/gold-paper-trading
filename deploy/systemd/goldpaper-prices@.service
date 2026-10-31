@@ -1,0 +1,18 @@
+[Unit]
+Description=goldpaper: your %i price tool (live-gold-rate: TT-bar, Rawa, world spot, dollar; sarafa: the sarafa.pk card)
+Wants=goldpaper-writer.service network-online.target
+After=goldpaper-writer.service network-online.target
+OnFailure=goldpaper-alert@%n.service
+# after every price reading the checks engine resolves due calls and views (PHASE1 flow 13)
+OnSuccess=goldpaper-resolve.service
+
+[Service]
+Type=oneshot
+User=goldpaper-collector
+Environment=GOLDPAPER_NOTIFIER=outbox
+ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli collect %i
+TimeoutStartSec=5min
+SuccessExitStatus=3
+MemoryDenyWriteExecute=yes
+ReadWritePaths=/var/lib/goldpaper/raw /var/lib/goldpaper/locks
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

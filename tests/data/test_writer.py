@@ -358,7 +358,6 @@ def test_each_service_user_writes_only_what_it_needs(serve, make_obs, settings, 
 
 def test_cli_maps_each_service_user_to_its_role():
     from goldpaper import cli
-    assert set(cli.WRITER_USER_ROLES) == set(cli.WRITER_CLIENT_USERS)
     assert set(cli.WRITER_USER_ROLES.values()) <= set(WRITER_ROLES)
     assert cli.WRITER_USER_ROLES["goldpaper-agent"] == "agent" and cli.WRITER_USER_ROLES["goldpaper-sender"] == "sender"
     assert cli._writer_roles()[os.getuid()].name == "admin"

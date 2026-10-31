@@ -1,7 +1,5 @@
-# Holidays are skipped by the runner (calendar.json); a missed run is never backdated (Persistent=false).
 [Unit]
 Description=goldpaper timer: the retry slots (the runner decides if a retry is allowed)
-Documentation=file:///opt/goldpaper/current/deploy/README.md
 PartOf=goldpaper.target
 
 [Timer]
@@ -11,6 +9,7 @@ OnCalendar=Mon..Sat *-*-* 20:00:00 Asia/Karachi
 OnCalendar=Mon..Sat *-*-* 20:40:00 Asia/Karachi
 AccuracySec=1s
 Persistent=false
+Unit=goldpaper-run@retry.service
 
 [Install]
 WantedBy=goldpaper.target

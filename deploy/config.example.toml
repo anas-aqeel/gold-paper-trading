@@ -1,32 +1,17 @@
-# /etc/goldpaper/config.toml: the admin config (root:goldpaper 0640). Copied here by deploy/install.sh on the first
-# install and never overwritten (the installer only adds [notifier] from and to when they are missing). No secrets
-# in this file: they go in /etc/goldpaper/credentials (deploy/set-secret.sh).
-
+# /etc/goldpaper/config.toml (root:goldpaper 0640): written by install.sh once, never overwritten. No secrets here.
 [paths]
 data_dir = "/var/lib/goldpaper"
 writer_socket = "/run/goldpaper/writer.sock"
-# agent_home and tools_dir default to the current release (read-only): /opt/goldpaper/current/agent_home, .../src/tools
 
 [agent]
-# The model name is kept here, on the VPS only, never in the repo. Use the most capable model on your plan.
-# The runner refuses to start until it is set.
+# The model name lives only here, on the VPS (the most capable on your plan); runs refuse to start without it.
 # model = ""
-# A pinned Claude Code binary; leave unset to use the one bundled with the pinned claude-agent-sdk.
-# claude_cli = "/opt/claude-code/<version>/claude"
 
 [notifier]
-# Messages go by email through Gmail (WhatsApp may come later). Who delivers them:
-# "outbox"     nobody yet: messages wait in /var/lib/goldpaper/outbox/queue; read them with `sudo goldpaper notify list`.
-# "gmail_smtp" the sender service sends each message as a plain-text email from the AI's own Gmail account, logging in
-#              to smtp.gmail.com:465 with a Google app password (`sudo /opt/goldpaper/current/deploy/set-secret.sh
-#              gmail_app_password`; with from and to each one plain address, that switches this line to
-#              "gmail_smtp"). Check with `sudo goldpaper notify-test`.
-# Only the sender service reads this; every other service always queues in the outbox.
+# "outbox": messages wait in the outbox; set-secret.sh gmail_app_password switches this to "gmail_smtp".
 adapter = "outbox"
-# The two addresses are personal data: they live only here, on the VPS (deploy/install.sh asks for them).
-# from = "ai-sender@example.com"   # the AI's own Gmail account, the one the app password belongs to
-# to = "you@example.org"           # your main inbox: exactly ONE plain address (no name, no list, no group); messages
-#                                  # carry pakgold's TT-bar prices, which may be shown only to you (PHASE1 Q4)
+# from = "ai-sender@example.com"   # the AI's own Gmail account
+# to = "you@example.org"           # your inbox: exactly one plain address (Q4: the prices are shown only to you)
 
 [run]
 mode = "live"

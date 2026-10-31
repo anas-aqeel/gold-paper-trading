@@ -1,6 +1,5 @@
 [Unit]
 Description=goldpaper timer: nightly catch-up of the checks engine
-Documentation=file:///opt/goldpaper/current/deploy/README.md
 PartOf=goldpaper.target
 
 [Timer]

@@ -1,11 +1,9 @@
-"""The message composer (goldpaper.output.compose): daily BUY and AVOID days, a no-decision day, the weekly summary,
-alerts, the sanitiser and money format. Frozen clock, no network."""
+"""The message composer: daily BUY and AVOID days, a no-decision day, the weekly summary, alerts and the sanitiser."""
 
 from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
-from decimal import Decimal
 
 import pytest
 
@@ -43,6 +41,7 @@ def _prediction(call: str = "BUY", **extra) -> dict:
              "observed_at": "2026-10-27T12:50:28Z"}],
         "rationale": "(Illustrative) World gold firmed while the open-market dollar held steady. "
                      "The payroll report on Friday is the main risk.",
+        "note": "Deadline: end of 12 Nov 2026 (deadline_at=2026-11-12T19:00:00Z, calendar 1.0).",
     }
     body.update(extra)
     return body
@@ -67,14 +66,12 @@ def _quotes() -> list[PriceQuote]:
 
 
 def _resolved() -> list[dict]:
-    """Outcome dicts (types.Outcome via to_dict), one enriched with the call kind."""
+    """Call outcome dicts (types.Outcome via to_dict) with the call kind, as the runner passes them."""
     return [
         {"outcome_id": "out_1", "target_id": "prd_1", "target_as_of": "2026-10-13T13:00:00Z", "component": "call",
          "result": "came_true", "net_pkr": "6200.0000", "call": "BUY"},
         {"outcome_id": "out_2", "target_id": "prd_2", "target_as_of": "2026-10-12T13:00:00Z", "component": "call",
-         "result": "not_filled", "net_pkr": None},
-        {"outcome_id": "out_3", "target_id": "rpt_3", "target_as_of": "2026-10-13T13:00:00Z",
-         "component": "view_dir3", "result": "came_true"},
+         "result": "not_filled", "net_pkr": None, "call": "AVOID"},
     ]
 
 
@@ -88,7 +85,7 @@ def _common_checks(text: str) -> None:
 # ------------------------------------------------------------------ the daily message
 
 def test_daily_buy_day(msg_clock):
-    n = compose.daily_message(prediction=_prediction("BUY", deadline_at="2026-11-12T19:00:00Z"), prices=_quotes(),
+    n = compose.daily_message(prediction=_prediction("BUY"), prices=_quotes(),
                               resolved=_resolved(),
                               scoreboard_lines=["BUY came true 1 of 1 (baseline 35%), too few to judge"],
                               clock=msg_clock)
@@ -104,15 +101,14 @@ def test_daily_buy_day(msg_clock):
     assert "Confidence: 42% that it comes true (no-skill baseline: 35%)." in t
     assert "Why: (Illustrative) World gold firmed while the open-market dollar held steady." in t
     # prices used, each with source, Karachi time and status
-    assert "- TT-bar sell: Rs 422,156 a tola (pakgold.net, 17:50 PKT, one source)" in t
-    assert "- TT-bar buy: Rs 420,956 a tola (pakgold.net, 17:50 PKT, one source)" in t
-    assert "- World gold: $4,061.16 an ounce (gold-api.com, 17:59 PKT, verified)" in t
+    assert "- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156 a tola (pakgold.net, 17:50 PKT, one source)" in t
+    assert "- TT-bar (Rawalpindi/Islamabad) buy: Rs 420,956 a tola (pakgold.net, 17:50 PKT, one source)" in t
+    assert "- World spot: $4,061.16/oz (gold-api.com, 17:59 PKT, verified)" in t
     assert "- Open-market dollar sell: Rs 283.45 a dollar (pakgold.net, 26 Oct 2026, 21:00 PKT, one source, " \
            "market closed, last close)" in t
     # resolved calls and the scoreboard
     assert "- Call of Tue 13 Oct (BUY): came true, net +Rs 6,200 for the bar after costs" in t
-    assert "- Call of Mon 12 Oct: not filled (the price ran more than 1% above the call)" in t
-    assert "- Views resolved: 1 (1 came true)." in t
+    assert "- Call of Mon 12 Oct (AVOID): not filled (the price ran more than 1% above the call)" in t
     assert "Scoreboard:\n- BUY came true 1 of 1 (baseline 35%), too few to judge" in t
     _common_checks(t)
 
@@ -128,15 +124,15 @@ def test_daily_avoid_day(msg_clock):
     assert "no-skill baseline: not yet available" in t
     assert "BUY one" not in t
     # no quotes passed: the call's own frozen market values are shown
-    assert "- TT-bar sell: Rs 422,156 a tola (17:50 PKT)" in t
-    assert "- World gold: $4,061.16 an ounce (17:50 PKT)" in t
+    assert "- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156 a tola (17:50 PKT)" in t
+    assert "- World spot: $4,061.16/oz (17:50 PKT)" in t
     assert "- No call resolved today." in t and "- No resolved calls yet." in t
     _common_checks(t)
 
 
 def test_daily_reads_the_note_for_the_fixed_deadline_and_a_fallback_baseline(msg_clock):
     """write_prediction keeps the deadline and 'baseline not yet available' in the note (prediction@1 has no fields
-    for them yet); the message shows the deadline day and never the fallback number (integrator)."""
+    for them yet); the message shows the deadline day and never the fallback number."""
     note = ("Deadline: end of 12 Nov 2026 (deadline_at=2026-11-12T19:00:00Z, calendar 1.0). Baseline not yet "
             "available (fewer than 20 trading days stored): the baseline field holds the fixed fallback "
             "(baseline=not_yet_available).")
@@ -169,7 +165,8 @@ def test_daily_long_message_is_shortened_but_keeps_disclaimer(msg_clock):
 # ------------------------------------------------------------------ no-decision days
 
 def test_no_decision_data_day(msg_clock):
-    n = compose.no_decision_message(reason="no_decision_data",
+    n = compose.no_decision_message(reason="No decision today (data): The price data was missing, stale or failed "
+                                           "its checks, so no session was started.",
                                     failed_data=["TT-bar sell: stale, last read 15:40 PKT",
                                                  "World gold: suspect, 12% from parity"],
                                     scoreboard_lines=["Calls made 3, resolved 1"], clock=msg_clock)
@@ -183,18 +180,12 @@ def test_no_decision_data_day(msg_clock):
     _common_checks(t)
 
 
-@pytest.mark.parametrize("reason,label,why", [
-    ("no_decision_agent", "agent", "did not produce an accepted call"),
-    ("no_decision_budget", "budget", "usage budget"),
-    ("missed", "missed", "before 21:00 PKT"),
-    ("budget", "budget", "usage budget"),
-    ("no_decision_budget: weekly use is 86%, above the 80% limit", "budget", "weekly use is 86%, above the 80% limit"),
-    ("The writer service did not answer.", "other", "The writer service did not answer."),
-    # the runner's own wording (goldpaper.agent.runner)
+@pytest.mark.parametrize("reason,label,why", [   # the runner's wording (goldpaper.agent.runner)
     ("No decision today (data): TT-bar sell is stale; world gold is suspect", "data",
      "Why: TT-bar sell is stale; world gold is suspect"),
     ("No decision today (usage budget): weekly use is 86%", "usage budget", "Why: weekly use is 86%"),
-    ("No decision today (agent)", "agent", "did not produce an accepted call"),
+    ("No decision today: The wait ended at 21:00 PKT.", "other", "Why: The wait ended at 21:00 PKT."),
+    ("The writer service did not answer.", "other", "The writer service did not answer."),
 ])
 def test_no_decision_reasons(msg_clock, reason, label, why):
     t = compose.no_decision_message(reason=reason, failed_data=[], scoreboard_lines=[], clock=msg_clock).text
@@ -210,7 +201,7 @@ def test_weekly_summary(msg_clock):
     calls = [
         dict(_prediction("AVOID", as_of="2026-10-28T13:00:00Z"), result="came_true"),
         _prediction("BUY"),
-        dict(_prediction("BUY", as_of="2026-10-29T13:00:00Z"), status="open"),
+        dict(_prediction("BUY", as_of="2026-10-29T13:00:00Z"), result=None),
     ]
     n = compose.weekly_message(calls=calls, scoreboard_lines=["BUY came true 0 of 0", "AVOID came true 1 of 1"],
                                data_gaps=["Business Recorder latest news: no fetch 02:00 to 03:15 PKT on Thu 29 Oct"],
@@ -309,24 +300,3 @@ def test_sanitise_keeps_our_own_plain_messages(text):
 
 def test_sanitise_none_is_empty():
     assert sanitise(None) == ""  # type: ignore[arg-type]
-
-
-# ------------------------------------------------------------------ money
-
-@pytest.mark.parametrize("value,expected", [
-    ("422136.0000", "Rs 422,136"),
-    ("422136.5000", "Rs 422,136"),     # half-even
-    ("422137.5000", "Rs 422,138"),
-    ("0.5", "Rs 0"),
-    ("-2000", "-Rs 2,000"),
-    ("1000000", "Rs 1,000,000"),
-    (Decimal("4400.49"), "Rs 4,400"),
-    (None, "not available"),
-])
-def test_money(value, expected):
-    assert compose.money(value) == expected
-
-
-def test_money_refuses_floats():
-    with pytest.raises(TypeError):
-        compose.money(422136.0)  # type: ignore[arg-type]

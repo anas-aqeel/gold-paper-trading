@@ -13,7 +13,7 @@ Paper only: nothing in it can place a real order. Research, not advice.
 ## Layout
 | Path | Contents |
 | --- | --- |
-| `src/goldpaper/` | The system: data, knowledge, records, agent, decision, learning, output, ops |
+| `src/goldpaper/` | The system: data, knowledge, records, agent, decision, output, ops |
 | `agent_home/` | The predictor's system prompt and its 5 skills |
 | `contracts/` | Record schemas and registries |
 | `deploy/` | VPS installer, systemd units, secrets ([deploy/README.md](deploy/README.md)) |

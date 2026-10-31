@@ -1,7 +1,5 @@
-# Same schedule as the live gold rate tool.
 [Unit]
-Description=goldpaper timer: your sarafa.pk tool
-Documentation=file:///opt/goldpaper/current/deploy/README.md
+Description=goldpaper timer: your %i tool: every 15 min Mon-Sat 10:00-22:00 PKT, hourly otherwise, and 17:55
 PartOf=goldpaper.target
 
 [Timer]

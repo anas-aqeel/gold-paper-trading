@@ -31,7 +31,7 @@ from goldpaper.data.http import HostThrottle
 from goldpaper.data.robots import RobotsGuard
 from goldpaper.data.writer import LocalWriter
 from goldpaper.decision.checks_engine import ChecksEngine, net_pkr
-from goldpaper.learning.scoreboard import compute
+from goldpaper.decision.scoreboard import compute
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
@@ -529,7 +529,7 @@ def test_all_news_feeds_down_day_then_partial_news(cycle):
     assert len(c.outbox()) == 2 and all("Call: BUY" in m for m in c.outbox())
 
     # the Sunday summary lists the failed fetches as data gaps
-    from goldpaper.cli import weekly_inputs
+    from goldpaper.output.compose import weekly_inputs
     gaps = weekly_inputs(c.store, parse_utc("2026-11-01T14:00:00Z"), c.settings.rules)["data_gaps"]
     assert any(g.startswith("feed_brecorder_latest:") for g in gaps)
     assert any(g.startswith("feed_gdelt_gold:") for g in gaps)

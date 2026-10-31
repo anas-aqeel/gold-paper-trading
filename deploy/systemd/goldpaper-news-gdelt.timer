@@ -1,7 +1,5 @@
-# PHASE1: GDELT hourly, at most one request per 5 s (the collector's host throttle).
 [Unit]
-Description=goldpaper timer: GDELT's six searches, hourly
-Documentation=file:///opt/goldpaper/current/deploy/README.md
+Description=goldpaper timer: GDELT's six searches, hourly (one request per 5 s)
 PartOf=goldpaper.target
 
 [Timer]

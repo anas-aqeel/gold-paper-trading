@@ -33,7 +33,7 @@ from goldpaper.knowledge import context
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import predictor_tools
-from goldpaper.learning.scoreboard import compute
+from goldpaper.decision.scoreboard import compute
 from goldpaper.output import compose
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.snapshot import provenance

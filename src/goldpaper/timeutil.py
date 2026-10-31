@@ -1,16 +1,12 @@
-"""Time: UTC storage, Karachi display, market sessions, holidays and market hours. Implemented by the scaffolder.
+"""Time (rule 7; PHASE1 Scheduler, Data checks): UTC storage, Karachi display, sessions, holidays, market hours.
 
-Rules (SCHEMA §8, PHASE1 Scheduler and Data checks):
-- Every stored time is UTC, whole seconds, ending in Z (``to_utc_str``). Karachi time (PKT, +05:00, no daylight
-  saving) is for display only (``fmt_pkt``).
-- A source time with no time zone is stored as null with NO_TIMEZONE, never guessed (``parse_source_time``).
-- A market session is a Karachi date, Monday to Saturday, that is not an active holiday in
-  contracts/registry/calendar.json (``MarketCalendar``). ``sessions_between`` and ``session_deadline`` match
-  tests/contract/reference.py's ``sessions_between`` and ``case_deadline``; ``session_index`` and
-  ``count_independent`` match the reference's n_ind (12-session blocks), which does not subtract holidays yet.
-- World gold follows New York time: open Sunday 18:00 ET to Friday 17:00 ET, with a daily break 17:00–18:00 ET
-  (``world_market_open``). US clocks go back on 1 Nov 2026, so the Friday close moves to Saturday 03:00 PKT.
-- Code never calls ``datetime.now`` directly: it takes a ``Clock`` (``SystemClock`` live, ``FrozenClock`` in tests).
+- Stored times are UTC, whole seconds, ending in Z (``to_utc_str``); Karachi time (+05:00) is display only.
+- A source time without a zone is null with NO_TIMEZONE, never guessed (``parse_source_time``).
+- A session is a Karachi date, Monday to Saturday, not an active holiday in calendar.json (``MarketCalendar``).
+  ``sessions_between``, ``session_deadline``, ``session_index`` and ``count_independent`` are the twins of
+  reference.sessions_between, case_deadline, session_index and count_independent.
+- World gold follows New York: Sunday 18:00 ET to Friday 17:00 ET, a daily break 17:00–18:00 ET.
+- Code takes a ``Clock`` (``SystemClock`` live, ``FrozenClock`` in tests), never ``datetime.now``.
 """
 
 from __future__ import annotations
@@ -48,14 +44,11 @@ class Clock(Protocol):
 
 
 class SystemClock:
-    """The real clock (UTC, whole seconds)."""
-
     def now(self) -> datetime:
         return datetime.now(UTC).replace(microsecond=0)
 
     def precise_now(self) -> datetime:
-        """The current time with its fraction of a second (aware, UTC). Only for waiting and spacing (the cutoff
-        barrier, request throttles); never stored: stored times are whole seconds."""
+        """With its fraction of a second: only for waiting and spacing, never stored."""
         return datetime.now(UTC)
 
 
@@ -63,13 +56,13 @@ class FrozenClock:
     """A clock for tests: stays where it is put. ``FrozenClock("2026-10-27T13:00:00Z")``."""
 
     def __init__(self, at: datetime | str):
-        self._at = parse_utc(at) if isinstance(at, str) else _aware(at).astimezone(UTC).replace(microsecond=0)
+        self.set(at)
 
     def now(self) -> datetime:
         return self._at
 
     def set(self, at: datetime | str) -> None:
-        self._at = parse_utc(at) if isinstance(at, str) else _aware(at).astimezone(UTC).replace(microsecond=0)
+        self._at = parse_utc(at).replace(microsecond=0)
 
     def advance(self, **delta: float) -> datetime:
         """advance(minutes=15) etc.; returns the new time."""
@@ -101,10 +94,6 @@ def parse_utc(value: str | datetime) -> datetime:
     if not is_utc_str(value):
         raise ValueError(f"not a stored UTC time (YYYY-MM-DDTHH:MM:SSZ): {value!r}")
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-
-
-def utc_now_str(clock: Clock) -> str:
-    return to_utc_str(clock.now())
 
 
 def to_pkt(value: str | datetime) -> datetime:
@@ -145,15 +134,9 @@ _GDELT = re.compile(r"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$")
 
 def parse_source_time(text: str | None, *, source: str | None = None, field: str | None = None
                       ) -> tuple[str | None, Problem | None]:
-    """A publisher's time to a stored UTC string, or (None, problem). Never guesses a zone.
-
-    Accepts ISO 8601 with Z or an offset ('2026-10-27T18:41:06+05:00'), RFC 2822 as in RSS pubDate
-    ('Tue, 27 Oct 2026 18:41:06 +0500') and GDELT's seendate ('20261027T134106Z').
-    - missing or empty → (None, NO_PUBLISH_TIME)
-    - no zone (ISO without offset, RFC 2822 with -0000, '5:37 pm') → (None, NO_TIMEZONE)
-    - anything unparseable → (None, UNKNOWN_VALUE)
-    A time in the future is returned as is; the caller compares it with its clock (``is_future``) and marks the row
-    suspect (PHASE1 Data checks)."""
+    """A publisher's time (ISO 8601 with a zone, RFC 2822, GDELT's seendate) as UTC, or (None, problem): missing →
+    NO_PUBLISH_TIME; no zone (ISO without offset, RFC 2822 with -0000, '5:37 pm') → NO_TIMEZONE; else UNKNOWN_VALUE.
+    A future time is returned as is (the caller marks the row suspect)."""
     def prob(code: str, msg: str) -> Problem:
         return Problem(code=code, message=msg, field=field, source=source, level="warning")
 
@@ -169,19 +152,15 @@ def parse_source_time(text: str | None, *, source: str | None = None, field: str
             return to_utc_str(datetime.fromisoformat(s.replace("Z", "+00:00"))), None
         except ValueError:
             return None, prob("UNKNOWN_VALUE", f"Unreadable time {s[:40]!r}; left null.")
-    if _ISO_NAIVE.match(s):
-        return None, prob("NO_TIMEZONE", f"Time {s[:40]!r} has no time zone; stored as null, never guessed.")
     try:
-        dt = parsedate_to_datetime(s)
+        dt = None if _ISO_NAIVE.match(s) else parsedate_to_datetime(s)
     except (TypeError, ValueError, IndexError):
         dt = None
-    if dt is None:
-        if re.search(r"\d{1,2}:\d{2}", s):
-            return None, prob("NO_TIMEZONE", f"Time {s[:40]!r} has no time zone; stored as null, never guessed.")
-        return None, prob("UNKNOWN_VALUE", f"Unreadable time {s[:40]!r}; left null.")
-    if dt.tzinfo is None:
+    if dt is not None and dt.tzinfo is not None:
+        return to_utc_str(dt), None
+    if dt is not None or _ISO_NAIVE.match(s) or re.search(r"\d{1,2}:\d{2}", s):
         return None, prob("NO_TIMEZONE", f"Time {s[:40]!r} has no time zone; stored as null, never guessed.")
-    return to_utc_str(dt), None
+    return None, prob("UNKNOWN_VALUE", f"Unreadable time {s[:40]!r}; left null.")
 
 
 def is_future(ts: str, now: datetime, tolerance_seconds: int = 0) -> bool:
@@ -206,10 +185,7 @@ class Holiday:
 
 
 class MarketCalendar:
-    """Sessions of the TT-bar counter: Karachi dates Monday to Saturday minus active holidays (calendar.json).
-
-    Build with ``MarketCalendar.from_registry(registry_dir)``; pass ``holidays=`` directly in unit tests. ``version``
-    is the calendar registry version; a call stores it, and its deadline never moves when the list changes later."""
+    """Sessions of the TT-bar counter. ``version``: the calendar.json version a call's deadline was fixed with."""
 
     def __init__(self, holidays: Iterable[date | str] = (), *, weekdays: Iterable[int] = range(6),
                  open_hhmm: str = "11:00", close_hhmm: str = "21:00", version: str = "test",
@@ -223,8 +199,7 @@ class MarketCalendar:
 
     @classmethod
     def from_registry(cls, registry_dir: Path) -> "MarketCalendar":
-        """Load contracts/registry/calendar.json. Only items with status 'active' are holidays; 'planned' estimates are
-        listed in ``items`` but not in force."""
+        """calendar.json; only 'active' items are holidays ('planned' estimates are listed in ``items``)."""
         data = json.loads((Path(registry_dir) / "calendar.json").read_text(encoding="utf-8"))
         items = tuple(Holiday(day=date.fromisoformat(i["date"]), name=i["name"], kind=i["kind"],
                               estimated=bool(i["estimated"]), status=i["status"]) for i in data["items"])
@@ -241,13 +216,11 @@ class MarketCalendar:
         d = karachi_date(day)
         return d.weekday() in self.weekdays and d not in self.holidays
 
-    def run_day(self, day: date | str) -> bool:
-        """Does the daily run happen on this Karachi date? Mon–Sat except listed holidays (PHASE1 Scheduler, Q1, Q2)."""
-        return self.is_session(day)
+    run_day = is_session
+    """Does the daily run happen on this Karachi date (Q1, Q2)?"""
 
     def sessions_between(self, start: str | date | datetime, end: str | date | datetime) -> int:
-        """Sessions after the Karachi date of start, up to and including the Karachi date of end; 0 when end is not on a
-        later date. Identical to reference.sessions_between(start, end, holidays)."""
+        """Sessions after start's Karachi date up to and including end's (reference.sessions_between)."""
         d, last, n = karachi_date(start), karachi_date(end), 0
         while d < last:
             d += timedelta(days=1)
@@ -267,8 +240,7 @@ class MarketCalendar:
         return d
 
     def sessions_up_to(self, day: str | date | datetime, n: int) -> list[date]:
-        """The last n sessions up to and including the Karachi date of `day` (if it is a session), oldest first. The
-        checks engine uses n = 3: no TT-bar price in the last 3 trading days before a deadline → unresolved."""
+        """The last n sessions up to and including `day`'s Karachi date, oldest first."""
         d, out = karachi_date(day), []
         while len(out) < n:
             if self.is_session(d):
@@ -277,14 +249,10 @@ class MarketCalendar:
         return list(reversed(out))
 
     def session_deadline(self, as_of: str | datetime, n_sessions: int) -> str:
-        """19:00:00Z (midnight in Karachi) on the n-th session after the Karachi date of as_of: the stored, fixed
-        deadline. Same rule as reference.case_deadline (without the case window's 1–24 limit)."""
+        """19:00:00Z (midnight in Karachi) on the n-th session after as_of's Karachi date (reference.case_deadline)."""
         return f"{self.nth_session_after(as_of, n_sessions).isoformat()}T{DEADLINE_UTC_TIME}"
 
     # --- hours
-    def counter_open_at(self, day: date) -> datetime:
-        return datetime.combine(day, self.open, tzinfo=PKT)
-
     def counter_close_at(self, day: date) -> datetime:
         return datetime.combine(day, self.close, tzinfo=PKT)
 
@@ -295,8 +263,7 @@ class MarketCalendar:
 
 
 def session_index(ts: str | datetime) -> int:
-    """Market sessions (Mon–Sat, Karachi date) from SESSION_EPOCH to ts; a Sunday counts with Saturday. Identical to
-    reference.session_index (holidays are not subtracted there yet; keep them equal until the reference changes)."""
+    """Mon–Sat Karachi dates from SESSION_EPOCH to ts, a Sunday with Saturday (reference.session_index: no holidays)."""
     weeks, rest = divmod((parse_utc(ts).astimezone(PKT).date() - SESSION_EPOCH).days, 7)
     return weeks * 6 + min(rest, 5)
 

@@ -1,4 +1,5 @@
-"""Repo-wide rules every builder must keep (docs/DEV.md "The rules"). Owner: scaffolder."""
+"""Repo-wide rules (docs/DEV.md §4): no model ids or secrets, your tools unchanged, no order tool, contracts checked,
+nothing needed is git-ignored, signatures resolve, dev files never ship, agent_home holds only its skills."""
 
 from __future__ import annotations
 
@@ -48,19 +49,11 @@ def repo_text_files():
             yield p
 
 
-def test_no_model_identifiers_in_repo():
-    hits = [f"{p.relative_to(REPO)}: {m.group(0)}" for p in repo_text_files()
-            for m in MODEL_ID.finditer(p.read_text(encoding="utf-8", errors="replace"))]
-    assert hits == [], "model ids belong in admin config (GOLDPAPER_MODEL), never in the repo"
-
-
-def test_no_secrets_in_repo():
-    hits = [f"{p.relative_to(REPO)}: {m.group(0)[:12]}…" for p in repo_text_files()
-            for m in SECRET.finditer(p.read_text(encoding="utf-8", errors="replace"))]
-    assert hits == []
-
-
-def test_user_tools_unchanged():
+def test_no_model_identifiers_or_secrets_and_your_tools_unchanged():
+    texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in repo_text_files()}
+    assert [f"{p.relative_to(REPO)}: {m.group(0)}" for p, t in texts.items() for m in MODEL_ID.finditer(t)] == [], \
+        "model ids belong in the admin config (GOLDPAPER_MODEL), never in the repo"
+    assert [f"{p.relative_to(REPO)}: {m.group(0)[:12]}…" for p, t in texts.items() for m in SECRET.finditer(t)] == []
     for rel, digest in USER_TOOLS.items():
         assert hashlib.sha256((REPO / rel).read_bytes()).hexdigest() == digest, f"{rel} must not be rewritten"
 
@@ -81,7 +74,6 @@ def test_no_order_tool_anywhere():
 
 
 def test_contract_checks_pass():
-    """tests/contract/check_contracts.py must keep passing (run isolated, as `python3 -I ...`)."""
     r = subprocess.run([sys.executable, "-I", str(REPO / "tests/contract/check_contracts.py")],
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
@@ -89,8 +81,7 @@ def test_contract_checks_pass():
 
 
 def test_gitignore_keeps_every_source_file():
-    """No file the system needs may be git-ignored (an unanchored 'data/' would ignore src/goldpaper/data). Checked
-    against .gitignore in a throwaway repo, so it works whether or not this checkout is a git repo."""
+    """An unanchored 'data/' would ignore src/goldpaper/data: checked against .gitignore in a throwaway repo."""
     if shutil.which("git") is None:
         pytest.skip("git is not installed")
     tracked_roots = ("src", "tests", "agent_home", "contracts", "deploy", "docs")
@@ -109,24 +100,18 @@ def test_gitignore_keeps_every_source_file():
 
 
 def test_typed_signatures_resolve():
-    """Every public function's annotations resolve in every goldpaper module (no typo'd names in signatures)."""
+    """Every public annotation resolves in every goldpaper module (no typo'd names in signatures)."""
     for info in pkgutil.walk_packages(goldpaper.__path__, "goldpaper."):
         mod = importlib.import_module(info.name)
         for name, obj in vars(mod).items():
-            if name.startswith("_") or getattr(obj, "__module__", None) != info.name:
-                continue
-            if inspect.isfunction(obj):
-                typing.get_type_hints(obj)
-            elif inspect.isclass(obj):
-                if is_dataclass(obj):
-                    typing.get_type_hints(obj)
-                for m in vars(obj).values():
-                    if inspect.isfunction(m):
-                        typing.get_type_hints(m)
+            if not name.startswith("_") and getattr(obj, "__module__", None) == info.name:
+                for f in [obj] if inspect.isfunction(obj) else ([obj] * is_dataclass(obj) + [
+                        m for m in vars(obj).values() if inspect.isfunction(m)]) if inspect.isclass(obj) else []:
+                    typing.get_type_hints(f)
 
 
 def test_dev_only_files_never_ship():
-    """Dev tooling (CLAUDE.md, .claude/ with the ponytail skills) is kept out of every release by .gitattributes."""
+    """CLAUDE.md and .claude/ (the ponytail skills) stay out of every release (.gitattributes)."""
     if not (REPO / ".git").exists():
         pytest.skip("not a git checkout")
     tar = subprocess.run(["git", "-C", str(REPO), "archive", "HEAD"], capture_output=True, check=True).stdout
@@ -135,7 +120,7 @@ def test_dev_only_files_never_ship():
 
 
 def test_agent_home_has_only_production_skills():
-    """The predictor's home holds exactly its own skills; nothing from dev tooling (ponytail) leaks in."""
+    """Exactly the predictor's own skills; nothing from dev tooling (ponytail)."""
     home = REPO / "agent_home"
     assert sorted(p.name for p in (home / ".claude" / "skills").iterdir()) == sorted(SKILL_NAMES)
     assert [p for p in home.rglob("*") if p.is_file() and "ponytail" in p.read_text(errors="ignore").lower()] == []

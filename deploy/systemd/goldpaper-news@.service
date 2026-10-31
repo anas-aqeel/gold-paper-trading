@@ -1,7 +1,5 @@
-# One instance per source (src_brecorder, src_app, src_fed, src_gdelt): its feeds run in turn, one host throttle, robots.txt checked first.
 [Unit]
-Description=goldpaper: collect the news feeds of source %i (then the association-rate reader)
-Documentation=file:///opt/goldpaper/current/deploy/README.md
+Description=goldpaper: the news feeds of source %i, then the association-rate reader
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target
 OnFailure=goldpaper-alert@%n.service
@@ -9,40 +7,12 @@ OnFailure=goldpaper-alert@%n.service
 [Service]
 Type=oneshot
 User=goldpaper-collector
-Group=goldpaper
-Slice=goldpaper.slice
-WorkingDirectory=/opt/goldpaper/current
-Environment=GOLDPAPER_CONFIG=/etc/goldpaper/config.toml
-# producers only queue messages in the outbox; only the sender service delivers them
 Environment=GOLDPAPER_NOTIFIER=outbox
-ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli collect source %i
+# article text older than 90 days goes after each collection (Q6)
+ExecStartPost=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli prune-articles
+ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli collect %i
 TimeoutStartSec=10min
-# exit 3 = skipped (lock busy, holiday, budget): not a failure
 SuccessExitStatus=3
-# --- hardening (deploy/README.md "Hardening"): read-only system, only the folders below are writable
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
-ProtectProc=invisible
-RestrictNamespaces=yes
-RestrictRealtime=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-RemoveIPC=yes
-CapabilityBoundingSet=
-AmbientCapabilities=
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
-SystemCallErrorNumber=EPERM
-UMask=0027
 MemoryDenyWriteExecute=yes
 ReadWritePaths=/var/lib/goldpaper/articles /var/lib/goldpaper/raw /var/lib/goldpaper/locks
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

@@ -17,7 +17,7 @@ from typing import Any, Mapping
 
 import pytest
 
-from goldpaper.config import EXAMPLE_MODEL_ID, FORBIDDEN_AGENT_ENV, Settings, is_forbidden_agent_env, load_settings
+from goldpaper.config import EXAMPLE_MODEL_ID, Settings, is_forbidden_agent_env, load_settings
 from goldpaper.contracts import Registries
 from goldpaper.timeutil import FrozenClock, MarketCalendar
 from goldpaper.types import Cutoff, RunState
@@ -56,7 +56,7 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     import os
     for k in list(os.environ):
-        if k.startswith("GOLDPAPER_") or k in FORBIDDEN_AGENT_ENV or is_forbidden_agent_env(k) or k in ("CLAUDE_CODE_OAUTH_TOKEN",
+        if k.startswith("GOLDPAPER_") or is_forbidden_agent_env(k) or k in ("CLAUDE_CODE_OAUTH_TOKEN",
                                                                             "CREDENTIALS_DIRECTORY"):
             monkeypatch.delenv(k, raising=False)
 

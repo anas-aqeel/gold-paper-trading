@@ -58,11 +58,11 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/agent/runner.py`, `fake_model.py` | Session runner, SDK options, guardrail hook, fake model | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor | agent | Session runner and budget governor |
 | `agent_home/` | System prompt, goal, 5 skills | agent | Predictor v1 |
-| `src/goldpaper/decision/checks_engine.py` | Resolves calls and views | decision | Checks engine |
-| `src/goldpaper/learning/scoreboard.py` | Scoreboard v1 | decision | Scoreboard v1 |
-| `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient check, messages | ops | Notifier |
-| `src/goldpaper/ops/*` | Locks, health, heartbeat, backup, restore test | ops | Scheduler; Logs, health and backups |
-| `src/goldpaper/cli.py`, `deploy/` | Job commands, systemd units and timers, installer | ops | Scheduler, Install and updates |
+| `src/goldpaper/decision/checks_engine.py` | Resolves calls and views at their fixed deadlines | decision | Checks engine |
+| `src/goldpaper/decision/scoreboard.py` | Scoreboard v1 (`record`, `rate`: reference twins) | decision | Scoreboard v1 |
+| `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages, `weekly_inputs` | ops | Notifier |
+| `src/goldpaper/ops/*` | Locks; health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
+| `src/goldpaper/cli.py`, `deploy/` | Job commands; units, templates and the shared hardening drop-in; installer, `set-secret.sh` | ops | Scheduler, Install and updates |
 | `src/tools/*`, `src/prices/*` | Your price tools and samples (rule 11) | you | Price collectors |
 | `contracts/registry/calendar.json` | Holidays and counter hours | you | Q1 |
 | `contracts/` schemas, `registry.schema.json`, `tests/contract/*` | Contracts, their checks, the reference twins | scaffolder | Q19 |
@@ -114,17 +114,17 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    `RunState.blind_receipt_id`; dispatch then returns stage 2 (`context.build_stage2`) in the same answer.
 5. `write_prediction` (one call per Karachi day, `write_tools.calls_on`) writes the prediction and its decision
    snapshot in one writer batch (`PendingRecord.links`); the deadline is fixed in its note (`write_tools.deadline_of`).
-6. After the session: archive `settings.runs_dir/<run_id>/`; message via `output.compose` and `output.notifier`. The
-   runner's alerts open an alert row (`writer.alert_state`, marked sent) and queue the message at once.
+6. After the session: archive the run; message via `output.compose` and `output.notifier`. The runner's alerts go out
+   at once (row via `writer.alert_state`, marked sent); all others and the health checks through `ops.health.relay`.
 7. After each TT-bar reading: `cli resolve` → `ChecksEngine.resolve` → outcome records; `scoreboard.compute`.
-8. Ops: `health`, `heartbeat`, `backup`, `verify-chain` (state `('chain','verify')`; no new call while not ok),
-   `notify retry`, `weekly`. Replays: `Settings.for_replay()` and `init-db --replay`; the live writer refuses them.
+8. Ops: `health`, `heartbeat`, `backup`, `verify-chain` (no new call while not ok), `notify retry`, `weekly`.
+   Replays: `Settings.for_replay()` and `init-db --replay`; the live writer refuses them.
 
-**CLI wiring.** `collect live-gold-rate|sarafa|gold-api|feed ID|source SOURCE_ID|association` → the collector plus
-`run_collector`, with `HostThrottle(state_dir=settings.locks_dir)`; `writer serve` → `WriterServer`; `run daily|retry`
-→ `DailyRunner(..., backend=SdkBackend())`; `resolve`, `scoreboard`, `weekly`; `notify retry|list|unit-failed|skip`
-and `notify-test` → the outbox and sender; `health`, `heartbeat`, `backup`, `restore-test`, `verify-chain`,
-`prune-articles`; admin: `token expires-on`, `source resume`, `budget show|clear-stop`.
+**CLI wiring.** `collect live-gold-rate|sarafa|gold-api|association|SOURCE_ID` (a source: its active feeds in turn)
+→ the collector plus `run_collector`, with `HostThrottle(state_dir=settings.locks_dir)`; `writer serve` →
+`WriterServer`; `run daily|retry` → `DailyRunner(..., backend=SdkBackend())`; `resolve`, `scoreboard`, `weekly`;
+`notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender; `health`, `heartbeat`, `backup`,
+`restore-test`, `verify-chain`, `prune-articles` (after each news run); admin: `token`, `source resume`, `budget`.
 
 **Read-only store access.** Every job but the writer opens the store with `db.connect_ro` as a user that cannot write
 its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit has `Wants=`/`After=` the writer.

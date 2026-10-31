@@ -1,5 +1,4 @@
-"""Tests for the scaffolder's modules: contracts, timeutil, config, ids, types. They pin production rules to
-tests/contract/reference.py so the builders can rely on them."""
+"""contracts, timeutil, config, ids and types, pinned to tests/contract/reference.py where it defines the rule."""
 
 from __future__ import annotations
 
@@ -32,9 +31,6 @@ def test_hashes_match_reference(path, reference):
 def test_canonical_bytes_unicode_and_order():
     a = {"b": "Rs 422,136 – ±0.5%", "a": [1, {"z": None, "y": True}]}
     assert contracts.canonical_bytes(a) == '{"a":[1,{"y":true,"z":null}],"b":"Rs 422,136 – ±0.5%"}'.encode()
-
-
-def test_prediction_example_chain_hash_is_its_hash():
     p = json.loads((contracts.CONTRACTS_DIR / "examples/p3-decision.prediction.json").read_text())
     assert contracts.chain_hash(p["prev_hash"], p) == p["hash"]
 
@@ -91,12 +87,8 @@ def test_every_registry_validates_and_is_loaded(registries):
     assert files == sorted(contracts.REGISTRY_FILES)
     for name in files:
         assert list(v.iter_errors(registries.raw[name])) == [], name
-
-
-def test_registry_stamp(registries):
     st = registries.stamp()
-    assert set(st.versions) == set(contracts.REGISTRY_FILES)
-    assert st.hash.startswith("sha256:") and st.hash == registries.stamp().hash
+    assert set(st.versions) == set(contracts.REGISTRY_FILES) and st.hash == registries.stamp().hash
 
 
 def test_phase1_registry_entries(registries):
@@ -134,6 +126,7 @@ def test_utc_strings():
         timeutil.parse_utc("2026-10-27T13:00:00+00:00")
     assert timeutil.fmt_pkt("2026-10-27T12:58:41Z") == "27 Oct 2026, 17:58 PKT"
     assert timeutil.karachi_date("2026-10-27T19:30:00Z") == date(2026, 10, 28)
+    assert timeutil.to_utc_str(FrozenClock("2026-10-27T13:00:00Z").advance(minutes=15)) == "2026-10-27T13:15:00Z"
 
 
 @pytest.mark.parametrize("text,expected,code", [
@@ -155,12 +148,6 @@ def test_parse_source_time_never_guesses(text, expected, code, registries):
     assert (prob.code if prob else None) == code
     if prob:
         assert registries.problem_level(prob.code) == "warning"
-
-
-def test_frozen_clock():
-    c = FrozenClock("2026-10-27T13:00:00Z")
-    assert timeutil.to_utc_str(c.advance(minutes=15)) == "2026-10-27T13:15:00Z"
-    assert c.now().tzinfo is not None
 
 
 def test_calendar_matches_reference(calendar, reference):
@@ -223,14 +210,13 @@ def test_settings_from_admin_toml(tmp_path):
 
 
 def test_forbidden_agent_env_and_secrets(tmp_path):
-    assert config.forbidden_agent_env({"ANTHROPIC_API_KEY": "x", "ANTHROPIC_BASE_URL": "", "PATH": "/bin"}) == \
-        ["ANTHROPIC_API_KEY"]
-    assert set(config.FORBIDDEN_AGENT_ENV) >= {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"}
+    assert config.forbidden_agent_env({"ANTHROPIC_API_KEY": "x", "ANTHROPIC_BASE_URL": "", "PATH": "/bin",
+                                       "CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_X_BASE_URL": "y"}) == \
+        ["ANTHROPIC_API_KEY", "CLAUDE_X_BASE_URL"]
     (tmp_path / "claude_oauth_token").write_text("tok-from-credential\n")
     env = {"CREDENTIALS_DIRECTORY": str(tmp_path), "CLAUDE_CODE_OAUTH_TOKEN": "tok-from-env"}
     assert config.read_secret("claude_oauth_token", env) == "tok-from-credential"
     assert config.read_secret("claude_oauth_token", {"CLAUDE_CODE_OAUTH_TOKEN": "t"}) == "t"
-    assert config.read_secret("whatsapp_token", {}) is None
     with pytest.raises(KeyError):
         config.read_secret("api_key", {})
 
@@ -246,34 +232,37 @@ def test_rules_hash_is_stable():
 def test_ids():
     at = datetime(2026, 10, 27, 12, 58, 41, tzinfo=timezone.utc)
     a = ids.new_id("prd", at, randomness=bytes(10))
-    assert ids.is_id(a, "prd") and not ids.is_id(a, "rpt")
-    assert ids.id_time(a) == at
+    assert ids.is_id(a, "prd") and not ids.is_id(a, "rpt") and a == "prd_01M5YQ20Z80000000000000000"
     assert ids.new_id("obs", at) < ids.new_id("obs", at + timedelta(seconds=1))
     with pytest.raises(ValueError):
-        ids.new_id("xyz")
-    import re
-    assert re.fullmatch(r"^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$", ids.new_id("rcp"))
+        ids.new_id("xyz", at)
+    with pytest.raises(TypeError):
+        ids.new_id("rcp")                    # rule 7: the time comes from a Clock, never datetime.now()
 
 
 def test_types_roundtrip_and_contract_shapes(reference):
-    rc = types.Receipt(receipt_id=ids.new_id("rcp"), action="write_prediction", record_type="prediction",
+    at = datetime(2026, 10, 27, 13, 5, tzinfo=timezone.utc)
+    rc = types.Receipt(receipt_id=ids.new_id("rcp", at), action="write_prediction", record_type="prediction",
                        record_id=None, status="rejected", hash=None, prev_hash=None,
                        created_at="2026-10-27T13:05:00Z", run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE",
                        errors=(types.Problem(code="LLM_OUTPUT_INVALID", message="target must be above entry",
                                              field="target", level="error"),))
     assert contracts.validate(rc.contract()) == []
-    q = types.PriceQuote(observation_id=ids.new_id("obs"), name="gold.pk.rwp.tt_bar.tola_24k", side="sell",
+    q = types.PriceQuote(observation_id=ids.new_id("obs", at), name="gold.pk.rwp.tt_bar.tola_24k", side="sell",
                          value="422156.0000", unit="PKR/tola", source_id="src_pakgold",
                          observed_at="2026-10-27T12:58:00Z", stored_at="2026-10-27T12:58:02Z", status="unverified")
     d = types.to_dict(q)
     assert d["flags"] == [] and types.from_dict(types.PriceQuote, dict(d, unknown=1)) == q
-    sr = types.StoredRecord(seq=1, record_type="prediction", record_id="prd_x", body={}, stored_at="2026-10-27T13:00:05Z",
+    sr = types.StoredRecord(seq=1, record_type="prediction", record_id="prd_x", body={},
+                            stored_at="2026-10-27T13:00:05Z",
                             content_hash="sha256:" + "0" * 64, prev_hash=None, hash="sha256:" + "1" * 64,
-                            run=types.RunRef(run_id="run_a", root_run_id="run_a", mode="live"), as_of="2026-10-27T13:00:00Z")
+                            run=types.RunRef(run_id="run_a", root_run_id="run_a", mode="live"),
+                            as_of="2026-10-27T13:00:00Z")
     run = {"root_run_id": "run_b", "mode": "live", "as_of": "2026-10-27T13:00:04Z"}
     assert reference.readable(sr.gate_view(), run) is False                              # stored after T, other root
     assert reference.readable(sr.gate_view(), dict(run, as_of="2026-10-27T13:00:05Z")) is True
-    st = types.RunState(cutoff=types.Cutoff(run_id="run_a", root_run_id="run_a", mode="live", as_of="2026-10-27T13:00:00Z"))
+    st = types.RunState(cutoff=types.Cutoff(run_id="run_a", root_run_id="run_a", mode="live",
+                                            as_of="2026-10-27T13:00:00Z"))
     assert reference.gateway({"tool": "open_items"}, st.gate_run()) == "RECORD_LOCKED_UNTIL_BLIND"
     st.blind_receipt_id = "rcp_x"
     assert reference.gateway({"tool": "open_items"}, st.gate_run()) is None

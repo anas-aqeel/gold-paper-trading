@@ -11,23 +11,18 @@ import pytest
 from goldpaper.ops.locks import JobBusy, job_lock
 
 
-def test_second_start_is_refused_and_lock_is_released(settings):
-    with job_lock("daily", settings.locks_dir):
-        assert (settings.locks_dir / "daily.lock").is_file()
-        with pytest.raises(JobBusy, match="'daily' is already running"):
-            with job_lock("daily", settings.locks_dir):
+def test_second_start_is_refused_and_the_lock_is_released_even_after_a_crash(tmp_path):
+    d = tmp_path / "new" / "locks"                         # the folder is created
+    with job_lock("run", d):
+        with pytest.raises(JobBusy, match="'run' is already running"):
+            with job_lock("run", d):
                 pass
-        with job_lock("backup", settings.locks_dir):    # another job is independent
+        with job_lock("backup", d):                        # another job is independent
             pass
-    with job_lock("daily", settings.locks_dir):          # released on exit
-        pass
-
-
-def test_lock_is_released_when_the_job_fails(settings):
     with pytest.raises(RuntimeError):
-        with job_lock("resolve", settings.locks_dir):
+        with job_lock("run", d):
             raise RuntimeError("job crashed")
-    with job_lock("resolve", settings.locks_dir):
+    with job_lock("run", d):                               # released on exit
         pass
 
 
@@ -54,12 +49,6 @@ def test_job_names_are_checked(settings, bad):
     with pytest.raises(ValueError):
         with job_lock(bad, settings.locks_dir):
             pass
-
-
-def test_lock_folder_is_created(tmp_path):
-    d = tmp_path / "new" / "locks"
-    with job_lock("collect-source-src_app", d):
-        assert d.is_dir()
 
 
 def test_lock_file_of_another_user_is_opened_read_only(settings, monkeypatch):

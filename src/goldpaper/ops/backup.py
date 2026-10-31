@@ -1,19 +1,10 @@
-"""Encrypted backups and the restore test. Owner: builder 'ops'.
+"""Encrypted backups and the restore test (PHASE1 Logs, health and backups; Q6, Q8, Q16).
 
-PHASE1 Logs, health and backups: backups hourly, encrypted with age to a key the VPS doesn't hold (Q8, Q16); every 3 h
-a GitHub job in a separate private repo pulls the latest backup over Tailscale (the VPS has no GitHub write access); a
-daily GitHub job restores the newest backup and re-checks the record chain. Store: article text is left out of backups
-and run archives (Q6). DESIGN §8: SQLite backup API (or VACUUM INTO), plus raw files and timestamp proofs, compressed,
-encrypted to a PUBLIC key (config.read_secret('backup_age_recipient')).
-age (BSD-3) is an external binary approved with Q8; it is called with subprocess and an explicit argument list, never
-through a shell. The restore test runs anywhere with the private key (the GitHub job), not on the VPS.
-
-A backup file, backups_dir/<YYYYMMDDTHHMMSSZ>.tar.gz.age, decrypts to a gzip tar with one folder:
-  goldpaper-backup/store.sqlite3      a consistent copy of the live store (online backup API, quick_check passed)
-  goldpaper-backup/raw/ packs/ runs/  the raw-value files, prompt packs and run archives (never articles/)
-  goldpaper-backup/MANIFEST.json      what is inside, with the SHA-256 of every file, the release and the time
-backups_dir/latest.tar.gz.age is a hard link to the newest one (what the GitHub pull job copies). Only the newest
-LOCAL_KEEP backups stay on the VPS; long-term copies live in the backup repo, pruned there, never by the VPS.
+Hourly, encrypted with age (an external binary, run with an argument list, never a shell) to a PUBLIC key
+(config.read_secret('backup_age_recipient')); the private key never is on the VPS. backups_dir/<UTC stamp>.tar.gz.age
+holds goldpaper-backup/store.sqlite3 (online backup API, quick_check passed), raw/, packs/, runs/ (never articles/)
+and MANIFEST.json (SHA-256 of every file). latest.tar.gz.age is a hard link to the newest (what the GitHub job pulls);
+the newest LOCAL_KEEP stay on the VPS. The restore test runs where the private key is (the GitHub job).
 """
 
 from __future__ import annotations
@@ -30,7 +21,6 @@ import tarfile
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from goldpaper import RELEASE_TAG, __version__
 from goldpaper.config import Settings, read_secret
@@ -72,10 +62,7 @@ def _sha256(path: Path) -> str:
 
 
 def snapshot_database(src: Path, dest: Path) -> None:
-    """A consistent copy with the SQLite online backup API (sqlite3.Connection.backup).
-
-    The source is opened read-only; the copy must not exist yet. The copy is checked with PRAGMA quick_check and
-    raises BackupError if it fails."""
+    """A consistent copy with the SQLite online backup API from a read-only source; checked with quick_check."""
     src, dest = Path(src), Path(dest)
     if not src.is_file():
         raise BackupError(f"There is no store at {src} to back up.")
@@ -132,21 +119,9 @@ def _add_tree(tf: tarfile.TarFile, folder: Path, arcname: str, articles_dir: Pat
         files.append({"path": f"{arcname}/{rel}", "sha256": _sha256(p), "bytes": p.stat().st_size})
 
 
-def _prune(backups_dir: Path, keep: int) -> list[Path]:
-    stamped = sorted(p for p in backups_dir.iterdir() if STAMPED.match(p.name))
-    old = stamped[:-keep] if keep > 0 else []
-    for p in old:
-        p.unlink(missing_ok=True)
-    return old
-
-
 def make_backup(settings: Settings, clock: Clock, *, age_binary: str = "age") -> Path:
-    """Build backups_dir/<UTC stamp>.tar.gz.age: the database copy, raw_dir, packs_dir and runs_dir (never
-    articles_dir), encrypted to the recipient; update backups_dir/latest.tar.gz.age atomically. Raises when no
-    recipient is configured (a backup is never written unencrypted).
-
-    The unencrypted tar only ever exists inside a private (0700) temp folder in backups_dir, removed at the end
-    whatever happens. Old local backups beyond LOCAL_KEEP are removed after a successful one."""
+    """Build, encrypt and link the backup; never written unencrypted (no key → BackupError). The plain tar only exists
+    in a private (0700) temp folder in backups_dir, removed whatever happens."""
     recipient = read_secret("backup_age_recipient")
     if not recipient:
         raise BackupError("No backup key is configured (secret backup_age_recipient, an age public key); a backup is "
@@ -192,14 +167,15 @@ def make_backup(settings: Settings, clock: Clock, *, age_binary: str = "age") ->
         os.replace(tmp_latest, backups_dir / LATEST)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    _prune(backups_dir, LOCAL_KEEP)
+    for old in sorted(p for p in backups_dir.iterdir() if STAMPED.match(p.name))[:-LOCAL_KEEP]:
+        old.unlink(missing_ok=True)
     return final
 
 
 # ------------------------------------------------------------------ the restore test
 
 def _verify_chain(conn: sqlite3.Connection) -> tuple[bool, str | None, str]:
-    """(ok, head_hash, message) from the knowledge builder's verifier over the restored store."""
+    """(ok, head_hash, message) from records.chain over the restored store."""
     from goldpaper.data.db import SqliteStoreReader
     from goldpaper.records.chain import verify_chain
     v = verify_chain(SqliteStoreReader(conn))
@@ -207,26 +183,9 @@ def _verify_chain(conn: sqlite3.Connection) -> tuple[bool, str | None, str]:
                                                    f"chain breaks at record {v.first_bad_seq}"))
 
 
-def _tables(conn: sqlite3.Connection) -> dict[str, int]:
-    names = [r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
-    return {n: conn.execute(f'SELECT count(*) FROM "{n}"').fetchone()[0] for n in names}
-
-
-def _newest_price_at(conn: sqlite3.Connection) -> str | None:
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(observation)")}
-    if "observed_at" not in cols:
-        return None
-    row = conn.execute("SELECT max(observed_at) FROM observation").fetchone()
-    return row[0] if row else None
-
-
 def restore_test(backup: Path, identity_file: Path, work_dir: Path, *, age_binary: str = "age") -> RestoreReport:
-    """Decrypt into work_dir, PRAGMA integrity_check, re-verify the record chain (goldpaper.records.chain), count rows,
-    and report the newest price time.
-
-    Also checks every file against MANIFEST.json. The tar is extracted with Python's 'data' filter (no absolute
-    paths, no '..', no links out of work_dir). Never raises for a bad backup: the report says what failed."""
+    """Decrypt into work_dir (tar 'data' filter: no absolute paths, '..' or links out), check every file against
+    MANIFEST.json, PRAGMA integrity_check, re-verify the record chain, count rows. Never raises for a bad backup."""
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -271,12 +230,11 @@ def restore_test(backup: Path, identity_file: Path, work_dir: Path, *, age_binar
         integrity_ok = integrity == [("ok",)]
         if not integrity_ok:
             problems.append(f"integrity check: {integrity[0][0] if integrity else 'no answer'}")
-        rows = _tables(conn)
-        newest = _newest_price_at(conn)
+        rows = {n: conn.execute(f'SELECT count(*) FROM "{n}"').fetchone()[0] for (n,) in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")}
+        newest = conn.execute("SELECT max(observed_at) FROM observation").fetchone()[0]
         try:
             chain_ok, head, chain_msg = _verify_chain(conn)
-        except NotImplementedError as e:
-            chain_ok, head, chain_msg = False, None, f"chain verifier not built yet ({e})"
         except Exception as e:  # noqa: BLE001 - a broken store must give a report, not a crash
             chain_ok, head, chain_msg = False, None, f"chain verify could not run ({type(e).__name__}: {e})"
         if not chain_ok:
@@ -289,9 +247,3 @@ def restore_test(backup: Path, identity_file: Path, work_dir: Path, *, age_binar
                f"{newest or 'none'}." if ok else "Restore test FAILED: " + "; ".join(problems) + ".")
     return RestoreReport(ok=ok, integrity_ok=integrity_ok, chain_ok=chain_ok, head_hash=head, newest_price_at=newest,
                          rows=rows, message=message, manifest_ok=manifest_ok, problems=tuple(problems))
-
-
-def _report_dict(r: RestoreReport) -> dict[str, Any]:
-    return {"ok": r.ok, "integrity_ok": r.integrity_ok, "chain_ok": r.chain_ok, "manifest_ok": r.manifest_ok,
-            "head_hash": r.head_hash, "newest_price_at": r.newest_price_at, "rows": r.rows, "message": r.message,
-            "problems": list(r.problems)}
