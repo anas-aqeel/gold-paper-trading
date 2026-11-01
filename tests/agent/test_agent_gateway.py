@@ -10,18 +10,12 @@ from goldpaper.agent import gateway as gw
 from goldpaper.agent.gateway import Gateway
 from goldpaper.knowledge.registries import PREDICTOR_TOOLS, predictor_tools
 
-from kfixtures import PREV_RUN_ID, buy_call, full_run, make_rig, opinion, stage1, stage_events
+from kfixtures import PREV_RUN_ID, buy_call, full_run, make_rig, opinion, seeded_rig, stage_events
 
 
 @pytest.fixture
 def rig(kstore, settings):
-    kstore.prices()
-    kstore.news("(Illustrative) Gold price falls by Rs1,300 per tola in Karachi markets today",
-                categories=("local.pk.gold_market",))
-    kstore.fetches()
-    r = make_rig(kstore, settings)
-    stage1(r)
-    return r
+    return seeded_rig(kstore, settings)
 
 
 def events(rig):
@@ -86,8 +80,12 @@ def test_refusals_and_failures_are_plain_answers_never_exceptions(kstore, settin
     assert [e.data for e in events(rig) if e.type == "error"] == [{"tool": "ask", "error": "RuntimeError"}]
 
 
-def test_the_blind_view_unlocks_and_reveals_stage_two_in_the_same_answer(rig, reference):
+def test_the_blind_view_unlocks_and_reveals_stage_two_in_the_same_answer(kstore, settings, reference):
+    prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z")
+    rig = seeded_rig(kstore, settings)
     g = rig.gateway
+    locked = g.dispatch("get_prediction", {"decision_id": prev.state.prediction_id})
+    assert locked["problems"][0]["code"] == "RECORD_LOCKED_UNTIL_BLIND"
     a = g.dispatch("write_opinion", {"stage": "blind", "output": opinion()})
     assert a["receipt"]["status"] == "accepted" and a["stage2"].startswith("Stage 2")
     assert rig.state.blind_receipt_id == a["receipt"]["receipt_id"] and rig.state.revealed
@@ -98,7 +96,10 @@ def test_the_blind_view_unlocks_and_reveals_stage_two_in_the_same_answer(rig, re
     assert second["status"] == "rejected" and "stage2" not in second
     assert g.dispatch("write_opinion", {"stage": "final", "output": opinion()})["status"] == "accepted"
     assert g.dispatch("write_prediction", buy_call())["status"] == "accepted"
-    assert reference.stage_problems(stage_events(rig.runlog), rig.state.gate_run()) == []
+    staged = stage_events(rig.runlog)
+    assert reference.stage_problems(staged, rig.state.gate_run()) == []
+    lie = [dict(e, answer="ok") if e.get("answer") == "RECORD_LOCKED_UNTIL_BLIND" else e for e in staged]
+    assert reference.stage_problems(lie, rig.state.gate_run()), "a locked read logged as 'ok' is caught"
     assert [r["status"] for r in g.receipts] == ["accepted", "rejected", "accepted", "accepted"]
 
 

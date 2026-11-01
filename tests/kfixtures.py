@@ -8,7 +8,7 @@ the writer has its own frozen clock (`kstore.at(...)`), so each row's stored_at 
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -153,11 +153,13 @@ class KStore:
 
     # --- runs
     def shown_run(self, run_id: str, as_of: str) -> None:
-        """A past run whose stage-1 brief was shown (it has a session_start event): news before it is used up."""
+        """A past run that showed its stage-1 brief (session_start) and decided: news before it is used up."""
         self.at(as_of)
-        self.writer.append_run(Run(run_id=run_id, root_run_id=run_id, mode="live", kind="daily",
-                                   scheduled_for=as_of, as_of=as_of, started_at=as_of))
+        run = Run(run_id=run_id, root_run_id=run_id, mode="live", kind="daily", scheduled_for=as_of, as_of=as_of,
+                  started_at=as_of)
+        self.writer.append_run(run)
         self.writer.append_run_event(RunEvent(run_id=run_id, seq=1, ts=as_of, actor="runner", type="session_start"))
+        self.writer.append_run(replace(run, status="decided", finished_at=as_of))
 
 
 @pytest.fixture
@@ -264,6 +266,20 @@ def stage1(rig: Rig, *, article_text: Any = None):
 
 def stage2(rig: Rig):
     return build_stage2(rig.state, rig.store.reader)
+
+
+def seeded_rig(kstore: KStore, settings: Settings, *, brief: bool = True) -> Rig:
+    """27 Oct prices, one news item, every feed fetched; then the stage-1 brief, or (brief=False) the store's clock two
+    seconds past the cutoff, where the cycle's children are stored."""
+    kstore.prices()
+    kstore.news("(Illustrative) Gold price falls by Rs1,300 per tola", categories=("local.pk.gold_market",))
+    kstore.fetches()
+    rig = make_rig(kstore, settings)
+    if brief:
+        stage1(rig)
+    else:
+        kstore.at(shift(RUN_AT, seconds=2))
+    return rig
 
 
 def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT,

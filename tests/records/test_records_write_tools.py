@@ -8,20 +8,15 @@ from goldpaper.config import RULES
 from goldpaper.contracts import chain_hash, content_hash, validate
 from goldpaper.records import write_tools as wt
 
-from kfixtures import PREV_RUN_ID, RUN_AT, add_outcome, buy_call, full_run, make_rig, make_state, opinion, shift, \
-    stage1, stage2
+from kfixtures import (PREV_RUN_ID, RUN_AT, add_outcome, buy_call, full_run, make_rig, make_state, opinion, seeded_rig,
+                       shift, stage1, stage2)
 
 ENTRY, BUY_SIDE = Decimal("422156"), Decimal("420956")   # the TT-bar sell and buy of 27 Oct 2026
 
 
 @pytest.fixture
 def rig(kstore, settings):
-    kstore.prices()
-    kstore.news("(Illustrative) Gold price falls by Rs1,300 per tola", categories=("local.pk.gold_market",))
-    kstore.fetches()
-    r = make_rig(kstore, settings)
-    stage1(r)
-    return r
+    return seeded_rig(kstore, settings)
 
 
 def write(rig, tool, **tool_input):

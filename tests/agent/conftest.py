@@ -60,11 +60,12 @@ def day(kstore):
 
 
 @pytest.fixture
-def make_runner(day, settings, agent_env_vars):
+def make_runner(day, settings, agent_env_vars, agent_home):
     """DailyRunner over the seeded store (its clock is the writer's). Returns (runner, ns)."""
     def make(backend: Any, *, environ: Mapping[str, str] | None = None, euid: int | None = None,
              **rules: Any) -> tuple[DailyRunner, SimpleNamespace]:
-        s = replace(settings, mode="live", articles_dir=day.articles_dir, rules=replace(settings.rules, **rules))
+        s = replace(settings, mode="live", agent_home=agent_home, articles_dir=day.articles_dir,
+                    rules=replace(settings.rules, **rules))
         gov = BudgetGovernor(store=day.reader, writer=day.writer, rules=s.rules, clock=day.clock)
         ns = SimpleNamespace(notifier=CollectingNotifier(), governor=gov, sleeps=[], store=day.reader, settings=s)
 

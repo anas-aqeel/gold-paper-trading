@@ -104,6 +104,16 @@ def test_news_new_since_the_last_shown_run_newest_first(kstore):
     assert "since 26 Oct 2026, 18:00 PKT" in r["summary"]
 
 
+def test_news_after_a_weekend_reaches_back_to_the_last_shown_run(kstore):
+    saturday = "2026-10-24T13:00:00Z"                     # 18:00 PKT; this run is Tuesday's, 72 h later
+    kstore.shown_run(new_id("run", parse_utc(saturday)), saturday)
+    sunday = kstore.news("(Illustrative) Sunday story", stored_at="2026-10-25T08:00:00Z")
+    kstore.fetches()
+    r = news(kstore)
+    assert kstore.reader.last_shown_cutoff(RUN_AT) == saturday
+    assert sunday.title in [f["title"] for f in r["findings"]] and "since 24 Oct 2026, 18:00 PKT" in r["summary"]
+
+
 def test_the_first_run_gets_the_last_24_hours_and_untagged_items_are_left_out(kstore):
     kstore.news("(Illustrative) Two days ago", stored_at="2026-10-25T12:00:00Z")
     kstore.news("(Illustrative) This morning", stored_at="2026-10-27T05:00:00Z")
@@ -226,8 +236,9 @@ def test_memory_cap_is_ten(kstore, settings):
     for i, pid in enumerate(ids):
         add_outcome(kstore, pid, stored_at=shift("2026-10-26T00:00:00Z", minutes=i),
                     result="false" if i % 2 else "came_true")
-    r = memory(kstore)
-    assert len(r["findings"]) == 10 and r["warnings"][0]["code"] == "TRUNCATED"
+    for asked in ({}, {"max_findings": 15}):          # the model may ask for up to 50; memory stops at 10
+        r = memory(kstore, **asked)
+        assert len(r["findings"]) == 10 and r["warnings"][0]["code"] == "TRUNCATED", asked
     assert r["findings"][0]["title"].startswith(ids[-1]), "newest resolved first"
 
 

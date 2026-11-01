@@ -429,6 +429,7 @@ class _Handler(socketserver.StreamRequestHandler):
         uid = struct.unpack("3i", self.connection.getsockopt(socket.SOL_SOCKET, opt, struct.calcsize("3i")))[1] \
             if opt else None
         if (role := owner.roles.get(uid)) is None:
+            self.rfile.readline(MAX_LINE_BYTES + 1)     # take the request first, so the client reads the refusal
             self.wfile.write(_error("PermissionError", "this user may not write to the store"))
             return
         while line := self.rfile.readline(MAX_LINE_BYTES + 1):

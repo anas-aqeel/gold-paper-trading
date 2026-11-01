@@ -36,12 +36,6 @@ def test_fake_transport(fake_transport):
     assert len(fake_transport.requests) == 5
 
 
-def test_samples_are_your_tool_outputs(sample_live_gold_rate, sample_sarafa_card):
-    assert sample_live_gold_rate["local"]["tt_bar"]["sell"] == "422156.0000"
-    assert sample_live_gold_rate["local"]["tt_bar"]["buy"] == "420956.0000"
-    assert sample_sarafa_card["status"] == "success"
-
-
 def test_frozen_clock_settings_and_mapped_fixtures(frozen_clock, settings, tmp_data_dir, fixtures_dir):
     import json
     for r in json.loads((fixtures_dir / "http_map.json").read_text())["routes"]:

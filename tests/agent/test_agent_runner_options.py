@@ -169,13 +169,10 @@ def test_preflight_refuses_api_keys_other_auth_and_other_providers(settings, var
     assert "secret-value-123" not in problems[0].message and "Max plan" in problems[0].message
 
 
-def test_preflight_refuses_an_incomplete_or_writable_agent_home(settings, tmp_path):
-    home = tmp_path / "home"
-    assert codes(rn.preflight(replace(settings, agent_home=home), OK_ENV, euid=1000)) == [rn.P_HOME_MISSING]
-    import shutil
-    shutil.copytree(settings.agent_home, home)
-    for p in [home, *home.rglob("*")]:
-        p.chmod(0o755 if p.is_dir() else 0o644)
+def test_preflight_refuses_an_incomplete_or_writable_agent_home(settings, tmp_path, agent_home):
+    assert codes(rn.preflight(replace(settings, agent_home=tmp_path / "none"), OK_ENV, euid=1000)) == \
+        [rn.P_HOME_MISSING]
+    home = agent_home
     live = replace(settings, agent_home=home, mode="live")
     other_uid = os.stat(home).st_uid + 4242
     assert rn.preflight(live, OK_ENV, euid=other_uid) == []                      # admin-owned, read-only: fine

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -372,8 +373,13 @@ while :; do sleep 0.1; done
         err = b""
         while b"Email address" not in err:
             err += os.read(p.stderr.fileno(), 1024)
-        p.send_signal(sig)
-        assert p.wait(timeout=30) == 1
+        for _ in range(30):     # a signal landing just before bash blocks in `read` waits there unseen: resend
+            p.send_signal(sig)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(timeout=1)
+            if p.returncode is not None:
+                break
+        assert p.returncode == 1
         err = (err + p.stderr.read()).decode()
     finally:
         os.close(master)

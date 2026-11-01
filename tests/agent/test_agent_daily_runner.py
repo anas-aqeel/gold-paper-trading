@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -35,9 +36,10 @@ def statuses(ns):
 
 def test_a_decided_day(make_runner, agent, reference, settings):
     fake = FakeModel(agent.steps())
-    runner, ns = make_runner(fake)
+    runner, ns = make_runner(fake, max_turns=25, session_timeout_seconds=900)
     run = runner.run()
     assert fake.expect_failures == [] and run.status == "decided" and (run.attempt, run.kind) == (1, "daily")
+    assert (runner.last_spec.max_turns, runner.last_spec.timeout_seconds) == (25, 900), "the caps come from Rules"
     assert run.session_id == f"fake-session-{run.run_id}" and run.model == "example-model-id"
     assert run.as_of == RUN_AT == run.scheduled_for and run.registry_stamp is not None
     t = events(ns, run)
@@ -171,7 +173,12 @@ def test_a_crash_gets_one_retry_before_2100(make_runner, agent):
 def test_two_crashes_end_the_day_failed_with_a_message_and_an_alert(make_runner, agent, day):
     backend = agent.Sequence(FakeModel([], error_class="crash"), FakeModel([], error_class="hang"))
     runner, ns = make_runner(backend, session_timeout_seconds=1)
-    run = runner.run()
+    done: list = []
+    worker = threading.Thread(target=lambda: done.append(runner.run()), daemon=True)
+    worker.start()
+    worker.join(10)
+    assert not worker.is_alive(), "the session timeout ends a hung session"
+    run = done[0]
     assert run.status == "failed" and run.attempt == 2 and "No retry is possible" in run.reason
     assert ns.notifier.kinds() == ["no_decision", "alert"]
     day.clock.advance(minutes=30)

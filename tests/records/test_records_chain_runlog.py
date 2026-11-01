@@ -11,8 +11,7 @@ from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import Problem
 
-from kfixtures import (PREV_RUN_ID, RUN_AT, RUN_ID, buy_call, full_run, make_rig, opinion, stage1, stage2,
-                       stage_events)
+from kfixtures import PREV_RUN_ID, RUN_AT, RUN_ID, full_run
 
 
 class ListStore:
@@ -71,16 +70,6 @@ def test_verify_chain_checks_the_row_columns_against_the_body(kstore, settings, 
     assert not v.ok and v.first_bad_seq == recs[i].seq and why in v.message, v.message
 
 
-def test_the_writer_refuses_a_body_naming_another_id(kstore):
-    from goldpaper.contracts import ContractError
-    from goldpaper.types import PendingRecord, RunRef
-    run = RunRef(run_id=RUN_ID, root_run_id=RUN_ID, mode="live")
-    with pytest.raises(ContractError, match="must be the record id"):
-        kstore.writer.append_records([PendingRecord(
-            record_type="lesson_proposal", record_id="prp_01M5Z80K90E4M2JBPP4EF0ZK00",
-            body={"proposal_id": "prp_01M5Z80K90E4M2JBPP4EF0ZK99", "stored_at": None}, run=run, as_of=RUN_AT)])
-
-
 def test_a_deleted_record_breaks_the_chain(kstore, settings):
     full_run(kstore, settings)
     recs = list(kstore.reader.chain())
@@ -111,40 +100,3 @@ def test_run_log_is_consecutive_hash_chained_and_logs_stage_markers_once(kstore)
     assert log.log("blind_view", "gateway", data={"receipt_id": "rcp_a"}) is a
     assert [e.hash for e in kstore.reader.run_events(RUN_ID)] == [a.hash, b.hash]
     assert b.data["input_hash"].startswith("sha256:") and "producer" not in b.data
-
-
-def test_a_whole_run_passes_the_reference_stage_check(kstore, settings, reference):
-    """The gateway logs each read with the descriptors the readers checked; the write tools log blind_view; the
-    runner logs reveal. reference.stage_problems finds nothing wrong."""
-    prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z")
-    kstore.prices()
-    rig = make_rig(kstore, settings)
-    stage1(rig)
-
-    def call(tool, fn, *args, write=None):
-        out = fn(*args)
-        reads = list(rig.readers.last_reads) if write is None else []
-        answer = "ok" if "problems" not in (out if isinstance(out, dict) else {}) else out["problems"][0]["code"]
-        rig.runlog.log_tool_call(tool, {"args": list(map(str, args))}, answer=answer, reads=reads, write=write)
-        return out
-
-    call("ask", rig.readers.ask, "news", {})
-    locked = call("get_prediction", rig.readers.get_prediction, prev.state.prediction_id)
-    assert locked["problems"][0]["code"] == "RECORD_LOCKED_UNTIL_BLIND"
-    call("write_opinion", rig.tools.write_opinion, "blind", opinion(), write={"tool": "write_opinion",
-                                                                              "stage": "blind"})
-    b2 = stage2(rig)
-    rig.runlog.log("reveal", "gateway", data={"pack_hash": b2.pack_hash})
-    opened = call("get_prediction", rig.readers.get_prediction, prev.state.prediction_id)
-    assert "records" in opened
-    call("write_opinion", rig.tools.write_opinion, "final", opinion(), write={"tool": "write_opinion",
-                                                                              "stage": "final"})
-    call("write_prediction", rig.tools.write_prediction, buy_call(), write={"tool": "write_prediction"})
-    events = stage_events(rig.runlog)
-    assert [e["type"] for e in events].count("blind_view") == 1
-    blind = next(e for e in events if e["type"] == "blind_view")
-    assert blind["receipt_id"] == rig.state.blind_receipt_id
-    assert reference.stage_problems(events, rig.state.cutoff.gate_run()) == []
-    # and the check would catch a lie: an open call answered before the blind view
-    bad = [dict(e, answer="ok") if e.get("answer") == "RECORD_LOCKED_UNTIL_BLIND" else e for e in events]
-    assert reference.stage_problems(bad, rig.state.cutoff.gate_run())

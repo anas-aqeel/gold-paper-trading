@@ -15,11 +15,6 @@ def frozen_clock(kstore):
 
 
 @pytest.fixture
-def mem_store(kstore):
-    return kstore.reader
-
-
-@pytest.fixture
 def gov(kstore, frozen_clock, settings):
     return BudgetGovernor(store=kstore.reader, writer=kstore.writer, rules=settings.rules, clock=frozen_clock)
 
@@ -49,12 +44,12 @@ def test_two_sessions_a_day_then_refused_and_a_new_day_resets(gov, frozen_clock)
     assert gov.allow().allowed and gov.sessions_today() == 0
 
 
-def test_survives_a_restart(gov, kstore, mem_store, frozen_clock, settings):
+def test_survives_a_restart(gov, kstore, frozen_clock, settings):
     gov.record_start("run_A")
     gov.record_start("run_B")
-    again = BudgetGovernor(store=mem_store, writer=kstore.writer, rules=settings.rules, clock=frozen_clock)
+    again = BudgetGovernor(store=kstore.reader, writer=kstore.writer, rules=settings.rules, clock=frozen_clock)
     assert not again.allow().allowed
-    assert mem_store.state("budget", "sessions")["run_ids"] == ["run_A", "run_B"]
+    assert kstore.reader.state("budget", "sessions")["run_ids"] == ["run_A", "run_B"]
 
 
 @pytest.mark.parametrize("util,allowed", [(0.85, False), (0.81, False), (0.80, True), (0.5, True)])
@@ -90,16 +85,16 @@ def test_usage_limit_after_2100_skips_the_day(gov, frozen_clock):
 @pytest.mark.parametrize("event", [info("allowed", "overage", resets="2026-10-27T15:00:00Z"),
                                    info("rejected", "five_hour", resets="2026-10-27T15:00:00Z",
                                         overage_status="allowed")])
-def test_paid_extra_usage_counts_as_refused(gov, mem_store, event):
+def test_paid_extra_usage_counts_as_refused(gov, kstore, event):
     gov.record_rate_limit(event)
-    assert mem_store.state("budget", "limit")["reason"].startswith("extra (paid) usage") and not gov.allow().allowed
+    assert kstore.reader.state("budget", "limit")["reason"].startswith("extra (paid) usage") and not gov.allow().allowed
 
 
 def result(ec=None, **kw):
     return SessionResult(session_id="s", ok=ec is None, error_class=ec, **kw)
 
 
-def test_record_result_verdicts(gov, frozen_clock, mem_store):
+def test_record_result_verdicts(gov, frozen_clock):
     assert gov.record_result(result()) == "ok"
     assert gov.record_result(result("guardrail")) == "ok"          # no retry: the day is 'no decision (agent)'
     for ec in ("crash", "timeout", "max_turns"):
@@ -119,7 +114,7 @@ def test_a_rate_limit_without_reset_time_holds_for_the_rest_of_the_day_only(gov,
 
 
 @pytest.mark.parametrize("ec", ["auth", "billing", "model_not_found", "unknown", "startup_check", "weird"])
-def test_terminal_errors_stop_all_runs_until_cleared(gov, mem_store, frozen_clock, ec):
+def test_terminal_errors_stop_all_runs_until_cleared(gov, kstore, frozen_clock, ec):
     assert gov.record_result(result(ec)) == "stop_all"
     stop = gov.stop_all_in_force()
     assert stop and stop["error_class"] == (ec if ec != "weird" else "unknown")
@@ -128,7 +123,7 @@ def test_terminal_errors_stop_all_runs_until_cleared(gov, mem_store, frozen_cloc
     assert not d.allowed and "stopped since 27 Oct 2026" in d.reason and "clear the stop" in d.reason
     gov.clear_stop_all("token renewed")
     assert gov.stop_all_in_force() is None and gov.allow().allowed
-    assert mem_store.state("budget", "stop_all")["note"] == "token renewed"
+    assert kstore.reader.state("budget", "stop_all")["note"] == "token renewed"
 
 
 def test_auth_message_says_how_to_fix_it(gov):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import socket
 import sys
 from pathlib import Path
@@ -79,6 +80,16 @@ def settings(tmp_data_dir: Path, db_path: Path) -> Settings:
               s.db_path.parent, s.writer_socket.parent):
         d.mkdir(parents=True, exist_ok=True)
     return s
+
+
+@pytest.fixture
+def agent_home(tmp_path: Path, settings: Settings) -> Path:
+    """A copy of agent_home with modes 0755/0644: the live-mode check passes whatever the checkout's umask."""
+    home = tmp_path / "agent_home"
+    shutil.copytree(settings.agent_home, home)
+    for p in [home, *home.rglob("*")]:
+        p.chmod(0o755 if p.is_dir() else 0o644)
+    return home
 
 
 @pytest.fixture(scope="session")

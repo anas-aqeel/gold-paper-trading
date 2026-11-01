@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -211,7 +212,8 @@ class Cycle:
         r = DailyRunner(settings=s, clock=c, backend=backend, environ={"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN},
                         store=st, writer=w, registries=self.registries, calendar=self.calendar,
                         notifier=OutboxNotifier(outbox or s.outbox_dir, c),
-                        governor=BudgetGovernor(store=st, writer=w, rules=s.rules, clock=c), euid=1000,
+                        governor=BudgetGovernor(store=st, writer=w, rules=s.rules, clock=c),
+                        euid=os.stat(s.agent_home).st_uid + 4242,
                         sleep=lambda sec: c.advance(seconds=sec))
         self.runners.append(r)
         return r
@@ -238,8 +240,9 @@ class Cycle:
 
 
 @pytest.fixture
-def cycle(settings, registries, calendar, fake_transport, fixtures_dir, sample_live_gold_rate, sample_sarafa_card):
-    c = Cycle(settings=settings, registries=registries, calendar=calendar, transport=fake_transport,
+def cycle(settings, agent_home, registries, calendar, fake_transport, fixtures_dir, sample_live_gold_rate,
+          sample_sarafa_card):
+    c = Cycle(settings=replace(settings, agent_home=agent_home), registries=registries, calendar=calendar, transport=fake_transport,
               fixtures_dir=fixtures_dir, live_sample=sample_live_gold_rate, sarafa_sample=sample_sarafa_card)
     yield c
     c.conn.close()

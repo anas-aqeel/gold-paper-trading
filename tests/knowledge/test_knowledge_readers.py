@@ -6,7 +6,7 @@ from goldpaper.contracts import content_hash, validate
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 from goldpaper.knowledge.readers import HandleTable
 
-from kfixtures import NEXT_RUN_ID, PREV_RUN_ID, RUN_AT, add_outcome, full_run, make_rig, make_state, shift
+from kfixtures import NEXT_RUN_ID, PREV_RUN_ID, RUN_AT, add_outcome, full_run, make_rig, make_state, seeded_rig, shift
 
 YESTERDAY = "2026-10-26T13:00:00Z"
 
@@ -18,12 +18,7 @@ def assert_answers_match_reference(rig, reference):
 
 @pytest.fixture
 def rig(kstore, settings):
-    kstore.prices()
-    kstore.news("(Illustrative) Gold price falls by Rs1,300 per tola", categories=("local.pk.gold_market",))
-    kstore.fetches()
-    r = make_rig(kstore, settings)
-    kstore.at(shift(RUN_AT, seconds=2))   # the cycle's children are stored a second or two after the cutoff
-    return r
+    return seeded_rig(kstore, settings, brief=False)
 
 
 def test_ask_returns_the_digest_and_handles_and_records_what_was_seen(rig, reference):
