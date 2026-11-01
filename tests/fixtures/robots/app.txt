@@ -1,5 +1,0 @@
-User-agent: *
-Allow: /
-
-User-agent: *
-Disallow: /wp-content/uploads/wp-import-export-lite/

@@ -1,3 +1,0 @@
-# (Illustrative) test fixture
-User-agent: *
-Allow: /

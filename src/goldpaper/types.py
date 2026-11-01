@@ -30,8 +30,8 @@ OBS_FLAGS = (
     "chain_break",          # association rate: yesterday + stated change != today (flag only)
     "offset_rebased",       # two agreeing outlets break the formula: alert, held as one-source
 )
-FetchOutcome = Literal["ok", "not_modified", "http_error", "network_error", "bad_content", "robots_disallowed",
-                       "source_inactive", "source_paused", "rate_limited", "skipped_overlap"]
+FetchOutcome = Literal["ok", "not_modified", "http_error", "network_error", "bad_content", "source_inactive",
+                       "source_paused", "rate_limited", "skipped_overlap"]
 RunKind = Literal["daily", "retry", "weekly", "replay", "test"]
 RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent", "no_decision_budget",
                     "skipped_holiday", "missed", "aborted", "failed"]

@@ -21,7 +21,7 @@ DISCLAIMER = "Paper test, not advice."
 MAX_CHARS = 4000
 REMOVED = "[text removed]"
 LIST_MAX_ITEMS = 15
-FAILED_FETCH = ("http_error", "network_error", "bad_content", "robots_disallowed", "source_paused", "rate_limited")
+FAILED_FETCH = ("http_error", "network_error", "bad_content", "source_paused", "rate_limited")
 
 
 _SCRIPT = re.compile(r"(?is)<(script|style)\b.*?</\1\s*>")

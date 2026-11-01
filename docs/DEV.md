@@ -44,11 +44,11 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/timeutil.py` | UTC/PKT, clocks, sessions, holidays, world market hours | scaffolder | Scheduler, Data checks |
 | `src/goldpaper/contracts.py` | Registries, schema validation, canonical bytes, hashes, decimals | scaffolder | Registries, Store |
 | `src/goldpaper/ids.py` | Record ids | scaffolder | Write tools and record chain |
-| `src/goldpaper/data/http.py`, `robots.py` | HTTP helper, robots.txt guard, source pausing | data | Price collectors, News collector, Guardrails |
+| `src/goldpaper/data/http.py` | HTTP helper | data | Price collectors, News collector, Guardrails |
 | `src/goldpaper/data/db.py`, `writer.py` | Schema and triggers, row mapper and read repository; single writer, its socket roles, alert rows (`alert_state`) | data | Store |
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
-| `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds, association-rate reader | data | Price collectors, News collector |
+| `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds, association-rate reader, source pausing | data | Price collectors, News collector |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | The predictor's tool specs from `producers.json` | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, blind lock, digest (twins of `reference.py`) | knowledge | Readers |
@@ -98,8 +98,9 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 10. **Same rules as the reference.** Where `tests/contract/reference.py` defines a rule (hashing, the gate, the lock,
     the digest, sessions, n_ind), production code gives the same answer and is tested against it.
 11. **Plain English** in every message, refusal and problem text.
-12. **robots.txt and site terms are obeyed; blocks are never worked around.** Collectors fetch only `feeds.json`
-    endpoints of active `sources.json` sources.
+12. **Blocks are never worked around.** A 401/403 pauses the source until you resume it. Collectors fetch only
+    `feeds.json` endpoints of active `sources.json` sources. robots.txt is not checked during private paper testing;
+    permission is sought before going public.
 13. **Standard library first.** Third-party: claude-agent-sdk, jsonschema, pytest only. Anything else needs your
     approval first.
 

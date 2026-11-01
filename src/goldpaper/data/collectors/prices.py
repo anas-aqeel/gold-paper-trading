@@ -1,7 +1,6 @@
 """Price collectors: the live gold rate and sarafa.pk page readers, and gold-api.com (the second world source and our
-clock check). robots.txt is checked for every page a reader reads, for our user agent and the reader's; while it runs,
-redirects stay on the same host and nothing is stored from a page that tried to leave it. Failures are logged, never
-guessed; the readers' own codes pass through verbatim."""
+clock check). While a reader runs, redirects stay on the same host and nothing is stored from a page that tried to
+leave it. Failures are logged, never guessed; the readers' own codes pass through verbatim."""
 
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from goldpaper.contracts import content_hash, dec, dec_str, problem
 from goldpaper.data import http
 from goldpaper.data.checks import ASSET, FX_SERIES, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
 from goldpaper.data.collectors import live_gold_rate, sarafa
-from goldpaper.data.collectors.base import CollectContext, backoff_state, fetch, refused
+from goldpaper.data.collectors.base import CollectContext, backoff_state, fetch, pause_on_block, refused
 from goldpaper.data.writer import alert_state
 from goldpaper.ids import new_id
 from goldpaper.timeutil import Clock, karachi_date, parse_source_time, parse_utc, to_utc_str
@@ -148,7 +147,7 @@ def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId,
 
 class _ToolCollector:
     """One guarded run of a page reader; one FetchLog per page it read, from its own per-page report."""
-    name = feed_id = user_agent = ""
+    name = feed_id = ""
     pages: Mapping[str, tuple[str, str]] = {}
     read: Callable[[Clock], Mapping[str, Any]]
 
@@ -169,7 +168,7 @@ class _ToolCollector:
 
     def collect(self, ctx: CollectContext) -> CollectResult:
         feed = ctx.registries.feed(self.feed_id)
-        if no := refused(ctx, feed, self.name, list(self.pages.values()), (self.user_agent,)):
+        if no := refused(ctx, feed, self.name, list(self.pages.values())):
             return no
         started = ctx.clock.now()
         raw, failure, redirects = self._run_tool(ctx)
@@ -202,12 +201,11 @@ class _ToolCollector:
             left.setdefault(key, new)
         return left
 
-    @staticmethod
-    def _page_log(ctx: CollectContext, log: FetchLog, rep: Mapping[str, Any], left_to: str | None) -> FetchLog:
+    def _page_log(self, ctx: CollectContext, log: FetchLog, rep: Mapping[str, Any], left_to: str | None) -> FetchLog:
         code, status = (rep.get("error") or {}).get("code"), rep.get("http_status")
         log = replace(log, http_status=status if isinstance(status, int) else None)
-        if code and log.http_status in http.BLOCK_STATUSES:
-            ctx.robots.report_block(log.source_id, log.url, log.http_status)
+        if code:
+            pause_on_block(self, ctx, log.source_id, log.url, log.http_status)
         if left_to:
             return replace(log, outcome="bad_content", problem=problem(
                 "SOURCE_FAILED", f"{log.url} redirected the reader to another host ({left_to}); the redirect was not "
@@ -222,7 +220,7 @@ class _ToolCollector:
 
 class LiveGoldRateCollector(_ToolCollector):
     name, feed_id, pages = "live_gold_rate", "feed_live_gold_rate", LIVE_GOLD_RATE_PAGES
-    user_agent, read = live_gold_rate.USER_AGENT, staticmethod(live_gold_rate.live_gold_rate)
+    read = staticmethod(live_gold_rate.live_gold_rate)
 
     def _map(self, raw, fetch_ids, fetched_at, mode):
         return observations_from_live_gold_rate(raw, fetch_id=fetch_ids["local_pkr"], fetched_at=fetched_at,
@@ -234,7 +232,7 @@ class LiveGoldRateCollector(_ToolCollector):
 
 class SarafaCardCollector(_ToolCollector):
     name, feed_id, pages = "association_rate", "feed_sarafa_card", SARAFA_CARD_PAGES
-    user_agent, read = sarafa.USER_AGENT, staticmethod(sarafa.read)
+    read = staticmethod(sarafa.read)
 
     def _map(self, raw, fetch_ids, fetched_at, mode):
         return observations_from_sarafa_card(raw, fetch_id=fetch_ids["sarafa"], fetched_at=fetched_at, mode=mode)

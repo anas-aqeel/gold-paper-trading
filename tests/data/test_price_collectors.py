@@ -84,22 +84,20 @@ def test_live_gold_rate_collector(ctx, writer, reader, frozen_clock, fake_transp
     assert len(result.observations) == 7
     assert sorted((f.source_id, f.outcome, f.items_new) for f in result.fetch_logs) == \
         [("src_livepriceofgold", "ok", 0), ("src_livepriceofgold", "ok", 1), ("src_pakgold", "ok", 6)]
-    assert {"https://www.livepriceofgold.com/robots.txt", "https://www.pakgold.net/robots.txt"} <= \
-        {u for u, _ in fake_transport.requests}
     tt = reader.latest_observation("gold.pk.rwp.tt_bar.tola_24k", "sell", mode="test")
     assert (tt.value, tt.status) == ("422156.0000", "unverified") and "market_closed" in tt.flags    # 22:50 PKT
     assert base.interval_seconds(Registries().feed("feed_live_gold_rate"), parse_utc("2026-10-27T18:30:00Z")) == 3600
 
 
-def test_disallowed_page_means_the_tool_never_runs(ctx, writer, reader, fake_transport, sample_live_gold_rate):
-    fake_transport.add("https://www.pakgold.net/robots.txt", headers={"Content-Type": "text/plain"},
-                       body=b"User-agent: GoldMarketReader\nDisallow: /\n\nUser-agent: *\nAllow: /\n")
+def test_a_blocked_page_pauses_its_source_and_the_tool_never_runs_again(ctx, writer, reader, sample_live_gold_rate):
     calls = []
-    for outcome in ("robots_disallowed", "source_paused"):               # then refused as paused
-        result = run_collector(prices.LiveGoldRateCollector(tool=lambda: calls.append(1) or sample_live_gold_rate),
-                               ctx, writer)
-        assert calls == [] and result.observations == () and [f.outcome for f in result.fetch_logs] == [outcome]
+    tool = prices.LiveGoldRateCollector(tool=lambda: calls.append(1) or page_error(sample_live_gold_rate, "local_pkr",
+                                                                                   403))
+    pak = [f for f in run_collector(tool, ctx, writer).fetch_logs if f.source_id == "src_pakgold"][0]
+    assert (pak.outcome, pak.http_status) == ("http_error", 403) and reader.state("source", "src_pakgold")["paused"]
     assert reader.state("alert", "source_paused:src_pakgold")["open"] is True
+    result = run_collector(tool, ctx, writer)                            # then refused as paused
+    assert calls == [1] and result.observations == () and [f.outcome for f in result.fetch_logs] == ["source_paused"]
 
 
 def test_tool_failures_are_logged_never_guessed(ctx, writer, reader, sample_live_gold_rate, frozen_clock):
@@ -108,10 +106,6 @@ def test_tool_failures_are_logged_never_guessed(ctx, writer, reader, sample_live
     result = run_collector(prices.SarafaCardCollector(tool=broken), ctx, writer)
     assert result.observations == () and [f.outcome for f in result.fetch_logs] == ["bad_content"]
     assert "TimeoutError" in result.fetch_logs[0].problem.message
-    result = run_collector(prices.LiveGoldRateCollector(tool=lambda: page_error(sample_live_gold_rate, "local_pkr",
-                                                                                403)), ctx, writer)
-    pak = [f for f in result.fetch_logs if f.source_id == "src_pakgold"][0]
-    assert (pak.outcome, pak.http_status) == ("http_error", 403) and reader.state("source", "src_pakgold")["paused"]
 
 
 def test_a_page_answering_429_stops_the_tool_until_the_back_off_passes(ctx, writer, reader, sample_live_gold_rate,

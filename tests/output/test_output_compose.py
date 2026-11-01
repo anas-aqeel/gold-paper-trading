@@ -221,8 +221,8 @@ def test_alert_and_all_clear_share_the_key(msg_clock):
 
 
 def test_alert_text_from_a_source_is_cleaned(msg_clock):
-    a = compose.alert_message(key="source:src_app", text="Source paused: robots.txt at https://www.app.com.pk/robots"
-                                                          ".txt now disallows the feed.", cleared=False,
+    a = compose.alert_message(key="source:src_app", text="Source paused: https://www.app.com.pk/business/feed/ "
+                                                          "answered HTTP 403.", cleared=False,
                               clock=msg_clock)
     assert not LINK.search(a.text)
 

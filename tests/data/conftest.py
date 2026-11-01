@@ -9,7 +9,6 @@ from goldpaper.contracts import registries as repo_registries
 from goldpaper.data import db
 from goldpaper.data.collectors.base import CollectContext
 from goldpaper.data.http import HostThrottle
-from goldpaper.data.robots import RobotsGuard
 from goldpaper.data.writer import LocalWriter
 from goldpaper.ids import new_id
 from goldpaper.timeutil import parse_utc
@@ -46,20 +45,14 @@ def reader(writer) -> db.SqliteStoreReader:
 
 
 @pytest.fixture
-def robots(settings, registries, fake_transport, frozen_clock, reader, writer) -> RobotsGuard:
-    return RobotsGuard(settings=settings, registries=registries, transport=fake_transport, clock=frozen_clock,
-                       store=reader, writer=writer)
-
-
-@pytest.fixture
 def sleeps() -> list:
     return []
 
 
 @pytest.fixture
-def ctx(settings, registries, frozen_clock, fake_transport, robots, reader, sleeps) -> CollectContext:
-    return CollectContext(settings=settings, registries=registries, clock=frozen_clock,
-                          transport=fake_transport, robots=robots, store=reader,
+def ctx(settings, registries, frozen_clock, fake_transport, reader, sleeps) -> CollectContext:
+    return CollectContext(settings=settings, registries=registries, clock=frozen_clock, transport=fake_transport,
+                          store=reader,
                           throttle=HostThrottle(frozen_clock, sleep=sleeps.append, state_dir=settings.locks_dir))
 
 

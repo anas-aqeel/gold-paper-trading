@@ -4,7 +4,7 @@ Paper-trading research for physical 24K gold in Karachi (PKR per tola, 1–2 wee
 Paper only: nothing in it can place a real order. Research, not advice.
 
 ## How it works
-1. Collectors store prices (pakgold.net, livepriceofgold.com, sarafa.pk, gold-api.com) and news (Business Recorder, APP, Fed, GDELT): checked, de-duplicated, append-only.
+1. Collectors store prices (pakgold.net, livepriceofgold.com, sarafa.pk, gold-api.com) and news (Business Recorder, APP, Fed, GDELT): checked, de-duplicated, append-only. robots.txt is not checked during private paper testing; permission is sought before going public.
 2. 18:00 PKT Mon–Sat: one Claude session (Agent SDK, your Max plan) reads them through a gated tool server; nothing stored after the cutoff is visible.
 3. It writes a blind view, sees its open calls, then writes a final view and one BUY or AVOID call on one 2-tola bar.
 4. Code checks the call, stores it write-once with a snapshot of what it saw, and settles it on the TT-bar price within 12 trading days.

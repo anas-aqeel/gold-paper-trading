@@ -251,17 +251,17 @@ def test_a_failed_send_is_tried_again_and_a_dead_writer_never_repeats_all_clears
 
 
 def test_relay_sends_other_parts_alert_rows_once(settings, healthy, frozen_clock, calendar):
-    """The robots guard and the collectors write ('alert', key) rows with writer.alert_state; health relays them; a
+    """The collectors write ('alert', key) rows with writer.alert_state; health relays them; a
     row a failing check of the same name covers is not sent again."""
     w = healthy.writer
     w.append_state("alert", "source_paused:src_app", {"open": True, "opened_at": "2026-10-27T12:00:00Z",
-                                                      "text": "APP is paused: robots.txt now disallows the feed."})
+                                                      "text": "APP is paused: the site answered HTTP 403."})
     w.append_state("clock", "offset", {"offset_seconds": 3.0, "measured_at": "2026-10-27T12:55:00Z"})
     w.append_state("alert", "clock_offset", {"open": True, "opened_at": "2026-10-27T12:55:00Z", "text": "+3 s"})
     assert _relay(settings, healthy, frozen_clock, calendar) == 2              # the paused source and the clock check
     assert _relay(settings, healthy, frozen_clock, calendar) == 0              # once per opening
     assert sorted(t.split(".")[0] for t in _queue(settings) if t.startswith("Alert:")) == \
-        ["Alert: APP is paused: robots", "Alert: Clock is 3"]
+        ["Alert: APP is paused: the site answered HTTP 403", "Alert: Clock is 3"]
     w.append_state("alert", "source_paused:src_app", {"open": False, "opened_at": "2026-10-27T12:00:00Z",
                                                       "text": "APP is active again."})
     assert _relay(settings, healthy, frozen_clock, calendar) == 1

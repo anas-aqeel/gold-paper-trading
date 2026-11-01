@@ -1,5 +1,5 @@
 {
-  "comment": "URL \u2192 fixture served by the fake_transport fixture (tests/conftest.py). match 'prefix' ignores the query string and anything after the URL. A request whose If-None-Match equals the route's ETag gets 304 with an empty body. Unlisted URLs raise OSError: tests never use the network. Robots files for pakgold, livepriceofgold, sarafa.pk, GDELT and gold-api are illustrative allow-all.",
+  "comment": "URL \u2192 fixture served by the fake_transport fixture (tests/conftest.py). match 'prefix' ignores the query string and anything after the URL. A request whose If-None-Match equals the route's ETag gets 304 with an empty body. Unlisted URLs raise OSError: tests never use the network.",
   "routes": [
     {
       "url": "https://www.brecorder.com/feeds/latest-news",
@@ -62,62 +62,6 @@
       "headers": {
         "Content-Type": "application/json",
         "Date": "Tue, 27 Oct 2026 17:48:31 GMT"
-      }
-    },
-    {
-      "url": "https://www.brecorder.com/robots.txt",
-      "file": "robots/brecorder.txt",
-      "headers": {
-        "Content-Type": "text/plain"
-      }
-    },
-    {
-      "url": "https://www.app.com.pk/robots.txt",
-      "file": "robots/app.txt",
-      "headers": {
-        "Content-Type": "text/plain"
-      }
-    },
-    {
-      "url": "https://www.federalreserve.gov/robots.txt",
-      "file": "robots/federalreserve.txt",
-      "headers": {
-        "Content-Type": "text/plain"
-      }
-    },
-    {
-      "url": "https://api.gdeltproject.org/robots.txt",
-      "file": "robots/allow-all.txt",
-      "headers": {
-        "Content-Type": "text/plain"
-      }
-    },
-    {
-      "url": "https://api.gold-api.com/robots.txt",
-      "file": "robots/allow-all.txt",
-      "headers": {
-        "Content-Type": "text/plain"
-      }
-    },
-    {
-      "url": "https://www.pakgold.net/robots.txt",
-      "file": "robots/allow-all.txt",
-      "headers": {
-        "Content-Type": "text/plain"
-      }
-    },
-    {
-      "url": "https://www.livepriceofgold.com/robots.txt",
-      "file": "robots/allow-all.txt",
-      "headers": {
-        "Content-Type": "text/plain"
-      }
-    },
-    {
-      "url": "https://sarafa.pk/robots.txt",
-      "file": "robots/allow-all.txt",
-      "headers": {
-        "Content-Type": "text/plain"
       }
     }
   ]

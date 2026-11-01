@@ -54,7 +54,7 @@ def pages(monkeypatch, frozen_clock):
 
     def https_open(handler, req):
         ua = sarafa.USER_AGENT if req.full_url == sarafa.SOURCE_URL else live_gold_rate.USER_AGENT
-        assert (req.get_header("User-agent"), req.timeout) == (ua, 20)   # the UA robots.txt was checked for
+        assert (req.get_header("User-agent"), req.timeout) == (ua, 20)
         if isinstance(page := routes[req.full_url], Exception):
             raise page
         status, extra = page if isinstance(page, tuple) else (200, {})

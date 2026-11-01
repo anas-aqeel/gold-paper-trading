@@ -149,6 +149,7 @@ def test_old_items_late_catch_up_and_gaps(ctx, writer, reader, frozen_clock):
 
 @pytest.mark.parametrize("route,outcome,paused", [
     (dict(status=503, body=b""), "http_error", False), (dict(status=403, body=b""), "http_error", True),
+    (dict(status=401, body=b""), "http_error", True),
     (dict(headers={"Content-Type": "text/html"}, body=b"<html>Just a moment...</html>"), "bad_content", False)])
 def test_feed_failures_are_logged_never_retried(ctx, writer, reader, fake_transport, route, outcome, paused):
     fake_transport.add(BR, **route)
@@ -157,13 +158,18 @@ def test_feed_failures_are_logged_never_retried(ctx, writer, reader, fake_transp
     assert bool((reader.state("source", "src_brecorder") or {}).get("paused")) is paused
 
 
-def test_robots_disallow_means_no_feed_request(ctx, writer, reader, fake_transport):
-    fake_transport.add("https://www.federalreserve.gov/robots.txt", file="robots/disallow-all.txt",
-                       headers={"Content-Type": "text/plain"})
-    r = collect("feed_fed_monetary", ctx, writer)
-    assert [f.outcome for f in r.fetch_logs] == ["robots_disallowed"] and r.news == ()
-    assert requests_to(fake_transport, "https://www.federalreserve.gov/feeds") == []
-    assert reader.state("source", "src_fed")["paused"] is True
+def test_a_blocked_source_stays_paused_until_you_resume_it(ctx, writer, reader, fake_transport):
+    fed = "https://www.federalreserve.gov/feeds"
+    fake_transport.add(fed + "/press_monetary.xml", status=403, body=b"")
+    assert [f.outcome for f in collect("feed_fed_monetary", ctx, writer).fetch_logs] == ["http_error"]
+    alert = reader.state("alert", "source_paused:src_fed")
+    assert alert["open"] and "is paused: the site answered HTTP 403" in alert["text"]
+    r = collect("feed_fed_monetary", ctx, writer)                       # no request while paused; one alert
+    assert [f.outcome for f in r.fetch_logs] == ["source_paused"] and len(requests_to(fake_transport, fed)) == 1
+    assert reader.conn.execute("SELECT COUNT(*) FROM state WHERE kind = 'alert'").fetchone()[0] == 1
+    writer.append_state("source", "src_fed", {"paused": False, "reason": "resumed by you"})
+    fake_transport.routes.pop(0)
+    assert [f.outcome for f in collect("feed_fed_monetary", ctx, writer).fetch_logs] == ["ok"]
     with pytest.raises(ValueError):
         news.FeedCollector("feed_gold_api_xau").collect(ctx)           # not a news feed
     assert [news.FeedCollector(f).name for f in ("feed_gdelt_gold", "feed_app_wp_tola", "feed_fed_monetary")] == \
@@ -183,6 +189,7 @@ def test_a_429_backs_the_feed_off(ctx, writer, reader, fake_transport, frozen_cl
     fake_transport.add(GDELT, status=429, headers={"Retry-After": "7200"}, body=b"", match="prefix")
     assert [f.outcome for f in collect("feed_gdelt_gold", ctx, writer).fetch_logs] == ["rate_limited"]
     assert reader.state("backoff", "feed_gdelt_gold")["until"] == "2026-10-27T15:00:00Z"
+    assert reader.state("source", "src_gdelt") is None                   # slow down is not a block
     frozen_clock.advance(hours=1)                                        # the next poll: no request at all
     n = len(requests_to(fake_transport, GDELT))
     log = collect("feed_gdelt_gold", ctx, writer).fetch_logs[0]

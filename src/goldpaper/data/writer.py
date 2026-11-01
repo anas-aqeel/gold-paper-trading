@@ -371,7 +371,7 @@ _ERRORS: dict[str, type[Exception]] = {"WriteRefused": WriteRefused, "ContractEr
 WRITER_ROLES: dict[str, WriterRole] = {
     "collector": WriterRole("collector", frozenset(set(_OPS) - {"append_run", "append_run_event"}),
                             frozenset({"outcome"}),
-                            frozenset({"source", "robots", "clock", "alert", "backoff", "cursor"}),
+                            frozenset({"source", "clock", "alert", "backoff", "cursor"}),
                             lambda k, _key, d: "a collector may pause a source, never resume one (you resume it with "
                             "`goldpaper source resume`)" if k == "source" and not d.get("paused") else None),
     "agent": WriterRole("agent", frozenset({"append_records", "append_run", "append_run_event", "append_state"}),

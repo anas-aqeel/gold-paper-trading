@@ -1,5 +1,5 @@
-"""What every collector shares: a fetch only for an active feed and source, not backing off after a 429, and allowed
-by robots.txt; one FetchLog per request; rows go to the single writer."""
+"""What every collector shares: a fetch only for an active, unpaused feed and source, not backing off after a 429; a
+401/403 pauses the source; one FetchLog per request; rows go to the single writer."""
 
 from __future__ import annotations
 
@@ -16,8 +16,7 @@ from goldpaper.contracts import Registries, bytes_hash, problem
 from goldpaper.data import http
 from goldpaper.data.checks import price_tool_interval_seconds
 from goldpaper.data.db import SqliteStoreReader
-from goldpaper.data.robots import RobotsGuard
-from goldpaper.data.writer import StoreWriter
+from goldpaper.data.writer import StoreWriter, alert_state
 from goldpaper.ids import new_id
 from goldpaper.timeutil import UTC, Clock, parse_utc, to_utc_str
 from goldpaper.types import CollectResult, FetchLog, HttpResponse
@@ -27,9 +26,6 @@ RETRY_AFTER_MAX_SECONDS = 24 * 3600
 _REFUSED = {
     "source_inactive": ("source_inactive", "The feed or its source is not active; nothing was fetched."),
     "source_paused": ("source_paused", "The source is paused; nothing was fetched until you clear the pause."),
-    "disallowed": ("robots_disallowed", "robots.txt disallows this address (or the site blocks us); nothing fetched."),
-    "robots_unreachable": ("robots_disallowed", "robots.txt could not be read, so nothing was fetched (never guessed); "
-                                                "retried next time."),
 }
 
 
@@ -39,7 +35,6 @@ class CollectContext:
     registries: Registries
     clock: Clock
     transport: http.Transport
-    robots: RobotsGuard
     store: SqliteStoreReader
     throttle: http.HostThrottle
 
@@ -79,7 +74,7 @@ def interval_seconds(feed: Mapping[str, Any], at: datetime) -> int:
 
 def refused_log(ctx: CollectContext, feed: Mapping[str, Any], collector: str, url: str | None, reason: str,
                 message: str | None = None, source_id: str | None = None) -> FetchLog:
-    """The FetchLog of a request not made (reason: a RobotsGuard.check reason, or 'rate_limited')."""
+    """The FetchLog of a request not made (reason: a _REFUSED key, or 'rate_limited')."""
     outcome, text = _REFUSED.get(reason, (reason, message))
     now, sid = to_utc_str(ctx.clock.now()), source_id or feed["source_id"]
     return FetchLog(fetch_id=new_id("fch", ctx.clock.now()), feed_id=feed["feed_id"], source_id=sid,
@@ -88,8 +83,8 @@ def refused_log(ctx: CollectContext, feed: Mapping[str, Any], collector: str, ur
 
 
 def refused(ctx: CollectContext, feed: Mapping[str, Any] | None, collector: str,
-            pages: Sequence[tuple[str | None, str]], user_agents: Sequence[str] = ()) -> CollectResult | None:
-    """The result of a fetch not made (inactive, backing off, paused or disallowed for any page), else None."""
+            pages: Sequence[tuple[str | None, str]]) -> CollectResult | None:
+    """The result of a fetch not made (inactive, backing off, or a page's source paused), else None."""
     if not feed or feed.get("status") != "active" or not all(
             ctx.registries.source_active(s) for s in (feed["source_id"], *(feed.get("also_sources") or ()))):
         return CollectResult(fetch_logs=(refused_log(ctx, feed or {"feed_id": "unknown", "source_id": "unknown"},
@@ -100,10 +95,22 @@ def refused(ctx: CollectContext, feed: Mapping[str, Any] | None, collector: str,
             f"Not fetched: the site asked us to slow down (HTTP 429), so the next request waits until "
             f"{backoff['until']}.")),))
     for url, source_id in pages:
-        if (reason := ctx.robots.check(url, source_id, user_agents=user_agents)) != "allowed":
-            log = refused_log(ctx, feed, collector, url, reason, source_id=source_id)
+        if (ctx.store.state("source", source_id) or {}).get("paused"):
+            log = refused_log(ctx, feed, collector, url, "source_paused", source_id=source_id)
             return CollectResult(fetch_logs=(log,), problems=(log.problem,))
     return None
+
+
+def pause_on_block(collector: Collector, ctx: CollectContext, source_id: str, url: str, status: int | None) -> None:
+    """A 401/403 pauses the source, with one alert, until you resume it; a block is never worked around."""
+    if status not in http.BLOCK_STATUSES or ("source", source_id) in [r[:2] for r in collector.pending_states]:
+        return
+    now, name = to_utc_str(ctx.clock.now()), (ctx.registries.source(source_id) or {}).get("name", source_id)
+    reason = f"the site answered HTTP {status} to {url} (blocked)."
+    collector.pending_states.append(("source", source_id, {"paused": True, "reason": reason, "since": now, "url": url}))
+    if row := alert_state(ctx.store, f"source_paused:{source_id}", f"{name} is paused: {reason} Nothing is fetched "
+                          "from it until you clear the pause.", is_open=True, at=now):
+        collector.pending_states.append(row)
 
 
 def _retry_after(raw: str, now: datetime) -> int | None:
@@ -164,8 +171,7 @@ def fetch(collector: Collector, ctx: CollectContext, feed: Mapping[str, Any], ur
     started = ctx.clock.now()
     resp = http.get(url, settings=ctx.settings, clock=ctx.clock, transport=ctx.transport, conditional=conditional,
                     expect=expect, expect_prefix=prefix, source_id=feed["source_id"])
-    if resp.problem is not None:
-        ctx.robots.report_block(feed["source_id"], url, resp.status)
+    pause_on_block(collector, ctx, feed["source_id"], url, resp.status)
     if row := backoff_state(feed, ctx.store, ctx.clock.now(), resp.status, resp.headers):
         collector.pending_states.append(row)
     return Fetch(feed, collector.name, url, started, new_id("fch", started), resp)

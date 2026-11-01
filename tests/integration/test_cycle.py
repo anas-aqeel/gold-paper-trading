@@ -22,7 +22,6 @@ from goldpaper.data.collectors import association, news, prices
 from goldpaper.data.collectors.base import CollectContext, run_collector
 from goldpaper.data.db import connect_rw
 from goldpaper.data.http import HostThrottle
-from goldpaper.data.robots import RobotsGuard
 from goldpaper.data.writer import LocalWriter
 from goldpaper.decision.checks_engine import ChecksEngine, net_pkr
 from goldpaper.decision.scoreboard import compute
@@ -142,13 +141,11 @@ class Cycle:
         self.writer = LocalWriter(self.conn, clock=self.clock, registries=registries, rules=self.settings.rules,
                                   calendar=calendar, articles_dir=self.settings.articles_dir, live_store=True)
         self.store = self.writer.reader
-        robots = RobotsGuard(settings=self.settings, registries=registries, transport=transport, clock=self.clock,
-                             store=self.store, writer=self.writer)
         # the host throttle's waits move the frozen clock, as real waits would
         throttle = HostThrottle(self.clock, sleep=lambda s: self.clock.advance(seconds=s),
                                 state_dir=self.settings.locks_dir)
         self.ctx = CollectContext(settings=self.settings, registries=registries, clock=self.clock,
-                                  transport=transport, robots=robots, store=self.store, throttle=throttle)
+                                  transport=transport, store=self.store, throttle=throttle)
         self.routes = {r["url"]: r for r in json.loads((fixtures_dir / "http_map.json").read_text())["routes"]}
 
     # --- collectors (PHASE1 flow 1–5)

@@ -29,7 +29,6 @@ from goldpaper.contracts import Registries
 from goldpaper.data import db, writer as wr
 from goldpaper.data.collectors import association, base, news, prices
 from goldpaper.data.http import HostThrottle, urllib_transport
-from goldpaper.data.robots import RobotsGuard
 from goldpaper.decision.checks_engine import ChecksEngine
 from goldpaper.decision.scoreboard import compute
 from goldpaper.ids import new_id
@@ -136,13 +135,9 @@ def locked(job: str) -> Callable[[Command], Command]:
     return wrap
 
 
-def _collect_context(settings: Settings, clock, store, writer):
-    reg, transport = Registries(), _transport()
-    return base.CollectContext(
-        settings=settings, registries=reg, clock=clock, transport=transport, store=store,
-        throttle=HostThrottle(clock, state_dir=settings.locks_dir),
-        robots=RobotsGuard(settings=settings, registries=reg, transport=transport, clock=clock, store=store,
-                           writer=writer))
+def _collect_context(settings: Settings, clock, store):
+    return base.CollectContext(settings=settings, registries=Registries(), clock=clock, transport=_transport(),
+                               store=store, throttle=HostThrottle(clock, state_dir=settings.locks_dir))
 
 
 def _collectors(what: str) -> list[Any] | None:
@@ -168,7 +163,7 @@ def cmd_collect(args: argparse.Namespace, settings: Settings) -> int:
             f"Source {args.what!r} is not active in contracts/sources.json; nothing fetched.")
         return NOT_BUILT if steps is None else SKIPPED
     clock, store, writer = _clock(), _store(settings), _writer(settings)
-    ctx, crashed = _collect_context(settings, clock, store, writer), 0
+    ctx, crashed = _collect_context(settings, clock, store), 0
     for collector in steps:
         name = getattr(collector, "feed_id", None) or collector.name
         try:
@@ -486,10 +481,10 @@ def cmd_source(args: argparse.Namespace, settings: Settings) -> int:
     now = to_utc_str(_clock().now())
     writer.append_state("source", args.source_id, {"paused": False, "reason": "resumed by you", "since": now,
                                                    "resumed_at": now})
-    if row := wr.alert_state(store, f"source_paused:{args.source_id}", f"{args.source_id} is resumed; robots.txt is "
-                             "checked again before the next fetch.", is_open=False, at=now):
+    if row := wr.alert_state(store, f"source_paused:{args.source_id}", f"{args.source_id} is resumed.",
+                             is_open=False, at=now):
         writer.append_state(*row)
-    say(f"Source {args.source_id} resumed. robots.txt and the site's terms are still checked before every fetch.")
+    say(f"Source {args.source_id} resumed.")
     return OK
 
 

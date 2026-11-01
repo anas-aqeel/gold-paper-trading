@@ -6,7 +6,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 
 ## The flow
 1. Timers start the collectors: the price page readers every 15 min, world spot every 60 s, news feeds every 15 min, GDELT hourly.
-2. Each collector checks that the source is active and allowed by robots.txt; RSS feeds also ask "changed since last time?".
+2. Each collector checks that the source is active and not paused; RSS feeds also ask "changed since last time?".
 3. It sends one row per price or news item to the store writer; every request gets a fetch-log row.
 4. The writer checks values, sets a status and appends each row with its stored time; a repeated news item is skipped, a repeated price is stored as a new reading.
 5. After each news fetch, the rate reader looks for today's association rate in stored Business Recorder and APP articles (Q3).
@@ -38,7 +38,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 ### Price collectors
 - Live gold rate reader (pakgold.net, livepriceofgold.com): world spot, TT-bar and Rawa buy/sell, open-market dollar (Q4); sarafa.pk reader: the Karachi sarafa card, stored under its own name (Q3).
 - gold-api.com: world spot every 60 s, cross-checked against the tool's world spot.
-- robots.txt is checked daily; a disallowed or blocked source is paused and you're alerted once; failures are logged, never guessed.
+- A source that answers 401/403 is paused and you're alerted once; failures are logged, never guessed. robots.txt is not checked during private paper testing; permission is sought before going public.
 - Rate reader: keeps a rate dated today only if rate = 100 × the quoted $/oz + Rs 22,536; a chain break (yesterday + change ≠ today) only flags it.
 - Two outlets agree → verified; two agreeing outlets that break the formula → alert "offset re-based"; no rate today → yesterday's, marked "previous day".
 - The association rate is context; the TT-bar prices the calls.
@@ -149,7 +149,7 @@ Paper account, more data, specialists, conversation, decision model, lessons in 
 1. Counter hours Mon–Sat 11:00–21:00 PKT, plus a holiday list you correct.
 2. Daily run at 18:00 PKT.
 3. Association rate read from Business Recorder and APP articles; the sarafa.pk card stays its own figure.
-4. pakgold kept: robots.txt allows the page, only extracted numbers are stored and shown only to you; stop if blocked.
+4. pakgold kept: only extracted numbers are stored and shown only to you; stop if blocked.
 5. News: Business Recorder, APP, Fed press releases, GDELT.
 6. Article text kept 90 days on the VPS only; briefs and snapshots keep news as id and fingerprint.
 7. One-source prices that pass the checks may be used, labelled "unverified".
