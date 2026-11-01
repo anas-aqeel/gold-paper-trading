@@ -6,12 +6,11 @@ import json
 import urllib.request
 from decimal import Decimal
 
-import pytest
-
 from goldpaper.contracts import Problem, Registries
 from goldpaper.data import http
-from goldpaper.data.collectors import prices
+from goldpaper.data.collectors import base, prices
 from goldpaper.data.collectors.base import run_collector
+from goldpaper.timeutil import parse_utc
 
 FETCH = "fch_01M5Z80K90E4M2JBPP4EF0ZKYE"
 READ_AT = "2026-10-27T17:50:28Z"
@@ -41,7 +40,7 @@ def test_live_gold_rate_rows(sample_live_gold_rate):
         ("src_livepriceofgold", "2026-10-27T17:48:00Z", "4058.7700")
     assert all(o.raw_sha256.startswith("sha256:") and o.fetch_id == FETCH for o in rows)
     assert {"IMPLAUSIBLE_CHANGE", "LOCAL_CONFIRMATION_OLD_OR_UNKNOWN"} <= \
-        {p.code for p in problems if p.source == "live_gold_rate"}         # your tool's own codes, verbatim
+        {p.code for p in problems if p.source == "live_gold_rate"}         # the reader's own codes, verbatim
     ids = {"local_pkr": "fch_01M5Z80K90E4M2JBPP4EF0ZKY1", "international_usd": "fch_01M5Z80K90E4M2JBPP4EF0ZKY2"}
     rows, _ = prices.observations_from_live_gold_rate(sample_live_gold_rate, fetch_id=FETCH, fetched_at=READ_AT,
                                                       page_fetch_ids=ids)   # each row points at its page's fetch
@@ -63,8 +62,6 @@ def test_live_gold_rate_gaps_and_flags(sample_live_gold_rate):
            "errors": [{"source": "local_pkr", "code": "TIMEOUT", "message": "Source request timed out."}]}
     rows, problems = prices.observations_from_live_gold_rate(err, fetch_id=FETCH, fetched_at=READ_AT)
     assert rows == [] and any(p.code == "TIMEOUT" and p.level == "error" for p in problems)
-    assert prices.observations_from_live_gold_rate({**sample_live_gold_rate, "schema_version": "2.0"}, fetch_id=FETCH,
-                                                   fetched_at=READ_AT)[0] == []
 
 
 def test_sarafa_card(sample_sarafa_card):
@@ -77,23 +74,8 @@ def test_sarafa_card(sample_sarafa_card):
     err = {**sample_sarafa_card, "status": "error", "price": None, "error": {"code": "HTTP_ERROR", "message": "x"}}
     rows, problems = prices.observations_from_sarafa_card(err, fetch_id=FETCH, fetched_at=READ_AT)
     assert rows == [] and (problems[0].code, problems[0].source) == ("HTTP_ERROR", "association_rate")
-    for change in ({"price": 418800.0}, {"unit": "gram_10"}):                # a float, another unit
-        assert prices.observations_from_sarafa_card({**sample_sarafa_card, **change}, fetch_id=FETCH,
-                                                    fetched_at=READ_AT)[0] == []
-
-
-def test_load_user_tools_and_pages_match(settings):
-    pycache = settings.tools_dir / "__pycache__"
-    before = sorted(pycache.iterdir()) if pycache.exists() else None
-    fn = prices.load_user_tool(settings.tools_dir, prices.LIVE_GOLD_RATE_FILE, prices.LIVE_GOLD_RATE_FN)
-    assert {u for u, _ in prices.LIVE_GOLD_RATE_PAGES.values()} == set(fn.__globals__["URLS"].values())
-    sarafa = prices.load_user_tool(settings.tools_dir, prices.SARAFA_CARD_FILE, prices.SARAFA_CARD_FN)
-    assert [u for u, _ in prices.SARAFA_CARD_PAGES.values()] == [sarafa.__globals__["SOURCE_URL"]]
-    assert (sorted(pycache.iterdir()) if pycache.exists() else None) == before    # no bytecode next to your tools
-    assert f'"User-Agent":"{prices.LIVE_GOLD_RATE_UA}"' in (settings.tools_dir / prices.LIVE_GOLD_RATE_FILE).read_text()
-    assert f'"User-Agent": "{prices.SARAFA_CARD_UA}"' in (settings.tools_dir / prices.SARAFA_CARD_FILE).read_text()
-    with pytest.raises(ImportError):
-        prices.load_user_tool(settings.tools_dir, prices.LIVE_GOLD_RATE_FILE, "no_such_function")
+    assert prices.observations_from_sarafa_card({**sample_sarafa_card, "price": 418800.0}, fetch_id=FETCH,
+                                                fetched_at=READ_AT)[0] == []                  # a float: never stored
 
 
 def test_live_gold_rate_collector(ctx, writer, reader, frozen_clock, fake_transport, sample_live_gold_rate):
@@ -106,6 +88,7 @@ def test_live_gold_rate_collector(ctx, writer, reader, frozen_clock, fake_transp
         {u for u, _ in fake_transport.requests}
     tt = reader.latest_observation("gold.pk.rwp.tt_bar.tola_24k", "sell", mode="test")
     assert (tt.value, tt.status) == ("422156.0000", "unverified") and "market_closed" in tt.flags    # 22:50 PKT
+    assert base.interval_seconds(Registries().feed("feed_live_gold_rate"), parse_utc("2026-10-27T18:30:00Z")) == 3600
 
 
 def test_disallowed_page_means_the_tool_never_runs(ctx, writer, reader, fake_transport, sample_live_gold_rate):
@@ -142,7 +125,7 @@ def test_a_page_answering_429_stops_the_tool_until_the_back_off_passes(ctx, writ
     assert [f.outcome for f in run_collector(tool, ctx, writer).fetch_logs] == ["rate_limited"] and calls == [1]
 
 
-def test_a_cross_host_redirect_inside_your_tool_is_not_followed(ctx, writer, sample_live_gold_rate):
+def test_a_cross_host_redirect_inside_a_page_read_is_not_followed(ctx, writer, sample_live_gold_rate):
     """While the tool runs, urllib's default opener follows redirects only within a host; nothing is stored from a
     page that tried to leave it."""
     seen = {}

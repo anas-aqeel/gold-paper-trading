@@ -63,7 +63,7 @@ def db_path(tmp_data_dir: Path) -> Path:
 @pytest.fixture
 def settings(tmp_data_dir: Path, db_path: Path) -> Settings:
     """Settings with every data path under a temp dir, mode 'test', the placeholder model id and the outbox notifier.
-    The repo paths (contracts, registries, your tools, agent_home) point into the real repo, read-only."""
+    The repo paths (contracts, registries, agent_home) point into the real repo, read-only."""
     s = load_settings({"GOLDPAPER_DATA_DIR": str(tmp_data_dir), "GOLDPAPER_DB": str(db_path),
                        "GOLDPAPER_MODE": "test", "GOLDPAPER_MODEL": EXAMPLE_MODEL_ID,
                        "GOLDPAPER_CONFIG": str(tmp_data_dir / "no-admin-config.toml")})
@@ -120,13 +120,13 @@ def reference():
 
 @pytest.fixture
 def sample_live_gold_rate() -> dict:
-    """Your live_gold_rate v3 output of 27 Oct 2026 (TT-bar sell 422,156 / buy 420,956; world spot 4,061.16)."""
+    """The live_gold_rate v3 output of 27 Oct 2026 (TT-bar sell 422,156 / buy 420,956; world spot 4,061.16)."""
     return json.loads((FIXTURES / "live-gold-rate-2026-10-27.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
 def sample_sarafa_card() -> dict:
-    """Your sarafa.pk card (association_rate v2) output of 27 Oct 2026 (Rs 418,800)."""
+    """The sarafa.pk card (association_rate v2) output of 27 Oct 2026 (Rs 418,800)."""
     return json.loads((FIXTURES / "sarafa-card-2026-10-27.json").read_text(encoding="utf-8"))
 
 

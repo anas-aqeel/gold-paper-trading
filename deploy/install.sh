@@ -149,7 +149,7 @@ install -d -o root -g root -m 0755 "$PREFIX" "$PREFIX/releases"
 CREATED_REL=1
 install -d -o root -g root -m 0755 "$REL"
 git -C "$SRC" archive --format=tar "$TAG" | tar -x --no-same-owner -C "$REL"
-chmod -R a+rX,go-w "$REL"                      # readable by the service users (your tools included), writable by none
+chmod -R a+rX,go-w "$REL"                      # readable by the service users, writable by none
 sed -i -E "s/^RELEASE_TAG = .*/RELEASE_TAG = \"$TAG\"  # stamped by deploy\/install.sh/" "$REL/src/goldpaper/__init__.py"
 "$PYTHON" -m venv "$REL/.venv"
 "$REL/.venv/bin/python" -m pip install --quiet --no-cache-dir --disable-pip-version-check --require-hashes \

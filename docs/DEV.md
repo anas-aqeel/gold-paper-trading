@@ -27,9 +27,11 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 .venv/bin/python -m pytest -q
 ```
 - `tests/integration/test_cycle.py` runs Phase 1 end to end on the real parts, from recorded fixtures to the outbox;
-  only the network, your tools' network calls and the model (`FakeModel`) are replaced. It covers a decided day, a
-  no-decision (data) day, a day with every news feed down, and partial news with an open call locked until the blind view.
-- Your tools' samples were read at 22:50 PKT; `retime` shifts every timestamp in a copy of a sample by the same amount.
+  only the network, the page readers (their sample outputs) and the model (`FakeModel`) are replaced. It covers a
+  decided day, a no-decision (data) day, a day with every news feed down, and partial news with an open call locked
+  until the blind view.
+- The page readers' samples were read on 27 Oct 2026; `retime` shifts every timestamp in a copy of a sample by the same
+  amount.
 - Never run a file in `src/goldpaper/` as a script: `types.py` would shadow the standard library. Use `python -m goldpaper.<module>`.
 
 ## 3. Module map
@@ -46,7 +48,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/data/db.py`, `writer.py` | Schema and triggers, row mapper and read repository; single writer, its socket roles, alert rows (`alert_state`) | data | Store |
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
-| `src/goldpaper/data/collectors/*` | Your tools, gold-api, news feeds, association-rate reader | data | Price collectors, News collector |
+| `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds, association-rate reader | data | Price collectors, News collector |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | The predictor's tool specs from `producers.json` | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, blind lock, digest (twins of `reference.py`) | knowledge | Readers |
@@ -63,7 +65,6 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages, `weekly_inputs` | ops | Notifier |
 | `src/goldpaper/ops/*` | Health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
 | `src/goldpaper/cli.py`, `deploy/` | Job commands and their locks; units, templates and the shared hardening drop-in; installer, `set-secret.sh` | ops | Scheduler, Install and updates |
-| `src/tools/*` | The price tools the collectors wrap (rule 11) | you | Price collectors |
 | `contracts/calendar.json` | Holidays and counter hours | you | Q1 |
 | `contracts/*.schema.json`, `vocabularies.json`, `problems.json`, `tests/contract/*` | Record schemas, vocabularies, problem codes; contract tests and the reference twins | scaffolder | Q19 |
 | `tests/conftest.py`, `tests/fixtures/`, `tests/test_*.py` | Shared fixtures, repo-wide tests | scaffolder | — |
@@ -79,7 +80,7 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 1. **Paper only.** No order, broker or trade tool exists anywhere (`tests/test_repo_rules.py`).
 2. **No network in tests.** Sockets other than Unix sockets raise. Pass the `fake_transport` fixture wherever code
    takes a `Transport`; add a URL to `tests/fixtures/http_map.json` with a small fixture file.
-3. **Fixtures only.** Prices come from your tools' sample outputs (`tests/fixtures/`), news from hand-made
+3. **Fixtures only.** Prices come from the page readers' sample outputs (`tests/fixtures/`), news from hand-made
    RSS/JSON files. Invented items say "(Illustrative)" and link to example.org.
 4. **No secrets** in the repo, logs, URLs or test data. Secrets come from `config.read_secret()` (systemd
    `LoadCredential=`), one per service.
@@ -96,12 +97,11 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    the single writer and the one hash chain (`contracts.chain_hash`).
 10. **Same rules as the reference.** Where `tests/contract/reference.py` defines a rule (hashing, the gate, the lock,
     the digest, sessions, n_ind), production code gives the same answer and is tested against it.
-11. **Your tools are wrapped, never rewritten or deleted** (`src/tools/*`; their hashes are pinned).
+11. **Plain English** in every message, refusal and problem text.
 12. **robots.txt and site terms are obeyed; blocks are never worked around.** Collectors fetch only `feeds.json`
     endpoints of active `sources.json` sources.
 13. **Standard library first.** Third-party: claude-agent-sdk, jsonschema, pytest only. Anything else needs your
     approval first.
-14. **Plain English** in every message, refusal and problem text.
 
 ## 5. How the parts fit
 1. Timers → `cli collect …` → `Collector.collect(CollectContext)` → `CollectResult` → `run_collector` hands rows to a

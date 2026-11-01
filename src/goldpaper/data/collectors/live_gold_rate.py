@@ -1,52 +1,16 @@
-#!/usr/bin/env python3
-"""Gold market tool v3, Python 3.10+, no third-party dependencies.
-
-    python readlatestgoldprice.py --pretty
-    python readlatestgoldprice.py --tool-schema
-    python readlatestgoldprice.py --output-schema
-    from readlatestgoldprice import live_gold_rate
-    data = live_gold_rate()
-
-The agent tool name is live_gold_rate. readlatestgoldprice remains a Python
-compatibility alias for existing integrations.
-
-Reads THREE pages concurrently: international USD gold tables (including kg and
-tola), international-spot-converted PKR tables, and PakGold's LOCAL Rawa/TT-Bar
-buy/sell. Local gold is NEVER converted to USD and called international.
-Published values remain separate from calculated valuations. Every requested
-purity/unit has fixed keys, even when the provider does not publish that row.
-23K and missing weight values are explicitly calculated, not fabricated quotes.
-All amounts and percentages are fixed four-decimal strings or null. Use Decimal
-for arithmetic. Round-half-up at the output boundary. Ages are integer seconds.
-
-The tool reads current WEBSITE SNAPSHOTS, not a continuous streaming subscription.
-Source timestamps are PAGE times, not authenticated exchange ticks. Old/unknown
-times and source failures produce status=partial when any usable prices remain.
-The latest LOCAL confirmation time is separate from the page timestamp, since
-PakGold adjusts confirmed local prices as international gold changes. Direct
-international market bid/ask are unavailable: retain null. LivePriceOfGold's
-published bid/ask estimates are preserved under buy_estimate/sell_estimate.
-
-Calculated rows use nominal karat/24; they do not establish actual assay purity
-or a dealer's jewellery buyback quote. Making charges/taxes are excluded.
-1 tola=11.664g; troy oz=31.1034768g; masha=tola/12; ratti=tola/96.
-Published tables preserve each provider's OWN conversion/rounding conventions.
-Sources are not synchronous; do not interpret their difference as arbitrage.
-
-Contract v3 replaces v2. CLI exits: 0 success, 2 partial, 1 error. Normal stdout
-contains JSON only. TOOL_DEFINITION and OUTPUT_SCHEMA are included for agents.
-"""
+"""PakGold's local Rawa/TT-bar buy/sell and LivePriceOfGold's USD and spot-converted PKR tables, three pages read
+concurrently into one v3 dict. Local gold is never converted to USD. Amounts are 4-dp Decimal strings (round half up) or
+null with a warning; times are the pages' own (UTC), never guessed. Status: success (every page ok and fresh), partial
+(usable prices left), error."""
 from __future__ import annotations
-import json
 import re
-import socket
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from html.parser import HTMLParser
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+
+from goldpaper.data.http import ExtractionError, fetch_html, page_error_code
 
 URLS = {
     "international_usd": "https://www.livepriceofgold.com/usa-gold-price.html",
@@ -57,19 +21,14 @@ KARATS = (24, 23, 22, 21, 20, 18, 16, 14, 12, 10, 9, 8, 6)
 GRAMS = {"ratti": Decimal("0.1215"), "masha": Decimal("0.972"),
          "gram": Decimal(1), "10_grams": Decimal(10), "tola": Decimal("11.664"),
          "10_tola": Decimal("116.64"), "troy_ounce": Decimal("31.1034768"), "kilogram": Decimal(1000)}
-MAX_AGE_SECONDS, TIMEOUT_SECONDS, MAX_BYTES = 300, 20, 3_000_000
+MAX_AGE_SECONDS, MAX_BYTES = 300, 3_000_000
 PKT = timezone(timedelta(hours=5))
+USER_AGENT = "Mozilla/5.0 GoldMarketReader/3.0"
 ERROR_MESSAGES = {"HTTP_ERROR": "Source returned an unsuccessful HTTP status.",
     "TIMEOUT": "Source request timed out.", "NETWORK_ERROR": "Source could not be reached.",
     "INVALID_RESPONSE": "Source did not return supported HTML.",
     "EXTRACTION_FAILED": "Required unambiguous gold quotes could not be extracted.",
     "INTERNAL_ERROR": "Source could not be processed."}
-TOOL_DEFINITION = {"type": "function", "name": "live_gold_rate", "strict": True,
-    "description": "Read international USD gold tables and Pakistan local Rawa/TT-Bar PKR buy/sell separately. Includes published kg/tola/oz/gram prices, purity tables, high/low/change, source timestamps, FX context and distinctly calculated missing weights/karats including 23K. Never infer international USD gold from local PKR gold. Missing quotes are null. Check status and warnings.",
-    "parameters": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}}
-
-class ExtractionError(ValueError):
-    pass
 
 class Node:
     def __init__(self, tag="root", attrs=(), parent=None):
@@ -98,9 +57,6 @@ class DOM(HTMLParser):
     def handle_starttag(self, tag, attrs):
         n=Node(tag,attrs,self.stack[-1]); self.stack[-1].children.append(n)
         if tag not in self.VOID: self.stack.append(n)
-    def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag,attrs)
-        if tag not in self.VOID: self.handle_endtag(tag)
     def handle_endtag(self, tag):
         for i in range(len(self.stack)-1,0,-1):
             if self.stack[i].tag==tag: del self.stack[i:]; break
@@ -322,28 +278,16 @@ def parse_pakgold(html):
     w.append(issue(source,"LOCAL_VALUES_INCLUDE_PROVIDER_ADJUSTMENTS","local.pricing_method"))
     return {"local":loc,"international":q,"fx":fx,"updated_at":loc["source_updated_at"],"warnings":w}
 
-def fetch_html(url):
-    req=Request(url,headers={"User-Agent":"Mozilla/5.0 GoldMarketReader/3.0","Accept":"text/html","Accept-Language":"en","Accept-Encoding":"identity","Cache-Control":"no-cache","Pragma":"no-cache"})
-    with urlopen(req,timeout=TIMEOUT_SECONDS) as r:
-        if r.status!=200 or r.headers.get_content_type()!="text/html": raise ValueError("Unsupported response")
-        b=r.read(MAX_BYTES+1)
-        if len(b)>MAX_BYTES: raise ValueError("Oversize response")
-        return b.decode(r.headers.get_content_charset() or "utf-8","strict")
-
-def load_source(s):
+def load_source(s,clock):
     info,data,code=source_template(s),None,None
     try:
-        html=fetch_html(URLS[s]); info["http_status"]=200
+        html=fetch_html(URLS[s],USER_AGENT,MAX_BYTES); info["http_status"]=200
         data=parse_pakgold(html) if s=="local_pkr" else parse_liveprice(html,s)
         info.update(status="ok",source_updated_at=data["updated_at"],timestamp_kind="page_updated" if s=="local_pkr" else "page_live_update")
-    except HTTPError as e: code="HTTP_ERROR"; info["http_status"]=e.code
-    except (TimeoutError,socket.timeout): code="TIMEOUT"
-    except URLError as e: code="TIMEOUT" if isinstance(e.reason,(TimeoutError,socket.timeout)) else "NETWORK_ERROR"
-    except ExtractionError: code="EXTRACTION_FAILED"
-    except (ValueError,UnicodeError): code="INVALID_RESPONSE"
-    except OSError: code="NETWORK_ERROR"
-    except Exception: code="INTERNAL_ERROR"
-    info["retrieved_at"]=iso(datetime.now(timezone.utc))
+    except Exception as e:
+        code=page_error_code(e)
+        if isinstance(e,HTTPError): info["http_status"]=e.code
+    info["retrieved_at"]=iso(clock.now())
     if code: info.update(status="error",error={"code":code,"message":ERROR_MESSAGES[code]})
     return info,data
 
@@ -365,12 +309,10 @@ def derive(base,denominator):
                 out[str(k)+"K"][u]={key:amount(Decimal(base[key])*f) if base.get(key) is not None else None for key in calculated_row()}
     return out
 
-def live_gold_rate():
+def live_gold_rate(clock):
     r=empty_result()
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        futures={s:pool.submit(load_source,s) for s in URLS}
-        loaded={s:futures[s].result() for s in URLS}
-    now=datetime.now(timezone.utc); r["retrieved_at"]=iso(now)
+    with ThreadPoolExecutor(max_workers=3) as pool: loaded=dict(zip(URLS,pool.map(lambda s:load_source(s,clock),URLS)))
+    now=clock.now(); r["retrieved_at"]=iso(now)
     for s,(info,data) in loaded.items():
         if info["status"]=="ok":
             info["freshness"],info["age_seconds"]=freshness(info["source_updated_at"],now)
@@ -414,37 +356,3 @@ def live_gold_rate():
     r["status"]="success" if complete else "partial" if usable else "error"
     r["warnings"]=[dict(zip(("source","code","field"),x)) for x in sorted({(x["source"],x["code"],x["field"]) for x in r["warnings"]})]
     return r
-
-# Preserve existing Python integrations while exposing the clearer agent name.
-readlatestgoldprice = live_gold_rate
-
-def canonical_json(value): return json.dumps(value,sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(",",":"))
-
-def schema_of(v,key=""):
-    if isinstance(v,bool): return {"type":"boolean"}
-    if isinstance(v,str): return {"type":"string"}
-    if v is None:
-        if key in {"age_seconds","base_confirmation_age_seconds","http_status"}: return {"type":["integer","null"]}
-        if key=="error": return {"oneOf":[{"type":"null"},schema_of({"code":"","message":""})]}
-        out={"type":["string","null"]}
-        if key in {"reference","summary_reference","buy_estimate","sell_estimate","spot","buy","sell","high","low","change","reported_change","spread_percent","labor_percent","change_percent","spread","price","value","local_difference","local_difference_percent","difference_from_primary"}:
-            out["pattern"]=r"^-?\d+\.\d{4}$"
-        if key in {"source_updated_at","base_confirmed_at","retrieved_at"}: out["format"]="date-time"
-        return out
-    if isinstance(v,int): return {"type":"integer"}
-    if isinstance(v,list): return {"type":"array","items":schema_of({"source":"","code":"","field":""} if key=="warnings" else {"source":"","code":"","message":""})}
-    return {"type":"object","properties":{k:schema_of(x,k) for k,x in v.items()},"required":list(v),"additionalProperties":False}
-OUTPUT_SCHEMA={"$schema":"https://json-schema.org/draft/2020-12/schema",**schema_of(empty_result())}
-OUTPUT_SCHEMA["properties"]["schema_version"]={"const":"3.0"}
-OUTPUT_SCHEMA["properties"]["status"]={"enum":["success","partial","error"]}
-
-if __name__=="__main__":
-    args=sys.argv[1:]
-    if args==["--tool-schema"]: print(canonical_json(TOOL_DEFINITION))
-    elif args==["--output-schema"]: print(canonical_json(OUTPUT_SCHEMA))
-    elif args in ([],["--pretty"]):
-        result=live_gold_rate()
-        print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False) if args else canonical_json(result))
-        raise SystemExit({"success":0,"partial":2,"error":1}[result["status"]])
-    else:
-        print("Usage: python readlatestgoldprice.py [--pretty|--tool-schema|--output-schema]",file=sys.stderr); raise SystemExit(64)

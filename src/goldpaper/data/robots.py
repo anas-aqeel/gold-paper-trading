@@ -148,8 +148,8 @@ class RobotsGuard:
         return state
 
     def check(self, url: str, source_id: str, *, user_agents: Sequence[str] = ()) -> str:
-        """'allowed' when our user agent and every one in `user_agents` (your tools' own) may fetch the URL, else why
-        not: disallowed, robots_unreachable, source_paused or source_inactive."""
+        """'allowed' when our user agent and every one in `user_agents` (the page readers' own) may fetch the URL,
+        else why not: disallowed, robots_unreachable, source_paused or source_inactive."""
         if not self.registries.source_active(source_id):
             return "source_inactive"
         if self.is_paused(source_id):

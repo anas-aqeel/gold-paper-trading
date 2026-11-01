@@ -98,7 +98,6 @@ def rules_hash(rules: Rules = RULES) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    tools_dir: Path                 # your price tools (src/tools), wrapped, never rewritten
     agent_home: Path                # the agent's read-only home: CLAUDE.md and .claude/skills/*
     data_dir: Path
     db_path: Path                   # the live store; one writer service owns it
@@ -136,7 +135,6 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
     model = pick("GOLDPAPER_MODEL", agent, "model", None)
     to, sender = pick("GOLDPAPER_NOTIFY_TO", notif, "to", None), pick("GOLDPAPER_NOTIFY_FROM", notif, "from", None)
     return Settings(
-        tools_dir=Path(pick("GOLDPAPER_TOOLS_DIR", paths, "tools_dir", root / "src" / "tools")),
         agent_home=Path(pick("GOLDPAPER_AGENT_HOME", paths, "agent_home", root / "agent_home")),
         data_dir=data,
         db_path=Path(pick("GOLDPAPER_DB", paths, "db", data / "store" / "live.sqlite3")),

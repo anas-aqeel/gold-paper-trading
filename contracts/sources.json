@@ -2,8 +2,8 @@
   "version": "1.0",
   "items": [
     {"source_id": "src_sarafa_pk", "name": "sarafa.pk", "kind": "data_feed", "url": "https://sarafa.pk/en/", "use": "read page; robots allows", "reliability": null, "status": "active"},
-    {"source_id": "src_pakgold", "name": "pakgold.net", "kind": "data_feed", "url": "https://www.pakgold.net/", "use": "read page via your live_gold_rate tool", "reliability": null, "status": "active"},
-    {"source_id": "src_livepriceofgold", "name": "livepriceofgold.com", "kind": "data_feed", "url": "https://www.livepriceofgold.com/", "use": "read page via your live_gold_rate tool", "reliability": null, "status": "active"},
+    {"source_id": "src_pakgold", "name": "pakgold.net", "kind": "data_feed", "url": "https://www.pakgold.net/", "use": "page read by the live_gold_rate reader", "reliability": null, "status": "active"},
+    {"source_id": "src_livepriceofgold", "name": "livepriceofgold.com", "kind": "data_feed", "url": "https://www.livepriceofgold.com/", "use": "page read by the live_gold_rate reader", "reliability": null, "status": "active"},
     {"source_id": "src_brecorder", "name": "Business Recorder", "kind": "news", "url": "https://www.brecorder.com/", "use": "RSS, own non-commercial use", "reliability": null, "status": "active"},
     {"source_id": "src_app", "name": "Associated Press of Pakistan", "kind": "news", "url": "https://www.app.com.pk/", "use": "RSS and WordPress REST API", "reliability": null, "status": "active"},
     {"source_id": "src_gdelt", "name": "GDELT", "kind": "search_service", "url": "https://www.gdeltproject.org/", "use": "DOC API; any use must cite GDELT with a link. Results are attributed to their publisher, not to GDELT.", "reliability": null, "status": "active"},

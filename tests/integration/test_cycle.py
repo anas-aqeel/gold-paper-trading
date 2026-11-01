@@ -34,15 +34,15 @@ from goldpaper.types import Cutoff
 from kfixtures import must, opinion, stage_events
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
-SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when your live_gold_rate sample was read (its retrieved_at)
-SARAFA_READ_AT = "2026-10-27T16:37:30Z"  # when your sarafa.pk sample was read
+SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when the live_gold_rate sample was read (its retrieved_at)
+SARAFA_READ_AT = "2026-10-27T16:37:30Z"  # when the sarafa.pk sample was read
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 WORLD = "gold.world.spot.usd_oz"
 
-# The timeline (UTC; PKT = UTC+5). Tue 27 Oct 2026 is the day of your samples.
+# The timeline (UTC; PKT = UTC+5). Tue 27 Oct 2026 is the day of the samples.
 D1_NEWS = "2026-10-27T12:30:00Z"         # 17:30 PKT: every news feed
-D1_SARAFA = "2026-10-27T12:37:30Z"       # 17:37 PKT: your sarafa.pk card ("5:37 pm" on the card)
-D1_PRICES = "2026-10-27T12:55:28Z"       # 17:55 PKT: your live gold rate tool
+D1_SARAFA = "2026-10-27T12:37:30Z"       # 17:37 PKT: the sarafa.pk card ("5:37 pm" on the card)
+D1_PRICES = "2026-10-27T12:55:28Z"       # 17:55 PKT: the live gold rate reader
 D1_GOLD_API = "2026-10-27T12:57:30Z"     # 17:57 PKT: gold-api.com (every 60 s; the last one before the run)
 D1_CUTOFF = "2026-10-27T13:00:00Z"       # 18:00 PKT: the daily run
 D1_ENTRY = "2026-10-27T13:15:28Z"        # 18:15 PKT: the first TT-bar reading after the call
@@ -81,8 +81,8 @@ def _money4(v: str) -> str:
 
 def live_rate_output(sample: dict, read_at: str, *, tt_sell: str | None = None, tt_buy: str | None = None,
                      pakgold_down: bool = False) -> dict:
-    """Your live_gold_rate v3 sample as if read at read_at, optionally with other TT-bar prices, or with pakgold's
-    page failing (HTTP 503 in the tool's own per-page report, so no local prices at all)."""
+    """The live_gold_rate v3 sample as if read at read_at, optionally with other TT-bar prices, or with pakgold's
+    page failing (HTTP 503 in the reader's own per-page report, so no local prices at all)."""
     raw = retime(copy.deepcopy(sample), parse_utc(read_at) - parse_utc(SAMPLE_READ_AT))
     # pakgold's base confirmation keeps its real clock time (20:19 PKT in the sample), not the shifted one: at 17:55 or
     # 18:15 PKT the latest confirmation is the previous evening's, so those readings carry not_confirmed_today, as
@@ -424,7 +424,7 @@ def test_no_decision_data_day(cycle):
     # Mon 26 Oct: a good reading at 17:55 PKT.
     c.news("2026-10-26T12:30:00Z")
     c.prices("2026-10-26T12:55:28Z")
-    # Tue 27 Oct: pakgold's page fails inside your tool (503); world spot still arrives from both sources.
+    # Tue 27 Oct: pakgold's page fails inside the reader (503); world spot still arrives from both sources.
     c.news(D1_NEWS)
     got = c.prices(D1_PRICES, pakgold_down=True)
     pak = [lg for lg in got.fetch_logs if lg.source_id == "src_pakgold"]

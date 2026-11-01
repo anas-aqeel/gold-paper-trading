@@ -40,7 +40,7 @@ SOURCE_OF = {
     "gold.pk.khi.association.tola_24k": ("src_brecorder", "association_press"),
     "gold.pk.khi.association.g10_24k": ("src_brecorder", "association_press"),
 }
-SAMPLE = {  # 27 Oct 2026 (your sample outputs; the association rate as Business Recorder published it)
+SAMPLE = {  # 27 Oct 2026 (the page readers' sample outputs; the association rate as Business Recorder published it)
     ("gold.world.spot.usd_oz", "spot"): "4061.16",
     ("fx.usdpkr.open_market", "buy"): "277.50",
     ("fx.usdpkr.open_market", "sell"): "280.00",

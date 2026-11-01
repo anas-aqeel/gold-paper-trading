@@ -82,7 +82,6 @@ def test_settings_from_env_and_no_model_default(tmp_path):
     s = config.load_settings({"GOLDPAPER_DATA_DIR": str(tmp_path), "GOLDPAPER_CONFIG": str(tmp_path / "none.toml")})
     assert s.model is None and s.notifier == "outbox" and s.mode == "live"
     assert s.db_path == tmp_path / "store" / "live.sqlite3"
-    assert s.tools_dir.name == "tools" and (s.tools_dir / "live_gold_rate.py").is_file()
     assert (s.agent_home / "CLAUDE.md").is_file()
 
 

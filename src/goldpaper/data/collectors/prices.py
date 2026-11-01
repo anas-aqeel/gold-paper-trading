@@ -1,59 +1,34 @@
-"""Price collectors: your tools in src/tools (wrapped, never rewritten) and gold-api.com (the second world source and
-our clock check). robots.txt is checked for every page a tool reads, for our user agent and the tool's; while it runs,
+"""Price collectors: the live gold rate and sarafa.pk page readers, and gold-api.com (the second world source and our
+clock check). robots.txt is checked for every page a reader reads, for our user agent and the reader's; while it runs,
 redirects stay on the same host and nothing is stored from a page that tried to leave it. Failures are logged, never
-guessed; the tools' own codes pass through verbatim."""
+guessed; the readers' own codes pass through verbatim."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 import urllib.request
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
 from goldpaper.contracts import content_hash, dec, dec_str, problem
 from goldpaper.data import http
 from goldpaper.data.checks import ASSET, FX_SERIES, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
+from goldpaper.data.collectors import live_gold_rate, sarafa
 from goldpaper.data.collectors.base import CollectContext, backoff_state, fetch, refused
 from goldpaper.data.writer import alert_state
 from goldpaper.ids import new_id
-from goldpaper.timeutil import karachi_date, parse_source_time, parse_utc, to_utc_str
+from goldpaper.timeutil import Clock, karachi_date, parse_source_time, parse_utc, to_utc_str
 from goldpaper.types import CollectResult, FetchLog, Observation, Problem, RecordId, RunMode, UtcStr
 
 ToolFn = Callable[[], Mapping[str, Any]]
-# The pages each tool reads (key → url, source) and the user agent it sends, as in the tools (tested).
-LIVE_GOLD_RATE_FILE, LIVE_GOLD_RATE_FN = "live_gold_rate.py", "live_gold_rate"
-LIVE_GOLD_RATE_PAGES = {
-    "international_usd": ("https://www.livepriceofgold.com/usa-gold-price.html", "src_livepriceofgold"),
-    "converted_spot_pkr": ("https://www.livepriceofgold.com/pakistan-gold-price.html", "src_livepriceofgold"),
-    "local_pkr": ("https://www.pakgold.net/", "src_pakgold"),
-}
-LIVE_GOLD_RATE_UA = "Mozilla/5.0 GoldMarketReader/3.0"
-SARAFA_CARD_FILE, SARAFA_CARD_FN = "association_rate.py", "readlatestgoldprice"
-SARAFA_CARD_PAGES = {"sarafa": ("https://sarafa.pk/en/", "src_sarafa_pk")}
-SARAFA_CARD_UA = "GoldPriceReader/1.0"
+LIVE_GOLD_RATE_PAGES = {k: (u, "src_pakgold" if k == "local_pkr" else "src_livepriceofgold")
+                        for k, u in live_gold_rate.URLS.items()}           # page key → (url, source)
+SARAFA_CARD_PAGES = {"sarafa": (sarafa.SOURCE_URL, "src_sarafa_pk")}
 GOLD_API_FEED = "feed_gold_api_xau"
 CLOCK_ALERT_KEY = "clock_offset"
 _TOOL_ERROR_OUTCOME = {"HTTP_ERROR": "http_error", "TIMEOUT": "network_error", "NETWORK_ERROR": "network_error"}
-
-
-def load_user_tool(tools_dir: Path, filename: str, function: str) -> ToolFn:
-    """Import one of your tools by path under a private name, without writing bytecode next to it."""
-    path = Path(tools_dir) / filename
-    spec = importlib.util.spec_from_file_location(f"_goldpaper_user_tool_{path.stem}", path)
-    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    try:
-        spec.loader.exec_module(module)  # type: ignore[union-attr]
-    finally:
-        sys.dont_write_bytecode = saved
-    if not callable(fn := getattr(module, function, None)):
-        raise ImportError(f"{path} has no function {function}")
-    return fn
 
 
 def _passthrough(items: Any, tool: str, level: str | None = None) -> list[Problem]:
@@ -66,7 +41,7 @@ def _passthrough(items: Any, tool: str, level: str | None = None) -> list[Proble
 
 
 def _value(v: Any) -> str | None:
-    """A tool value as its own decimal text; None when null, a float or not a number."""
+    """A reader's value as its own decimal text; None when null, a float or not a number."""
     if isinstance(v, bool) or not isinstance(v, (int, str)):
         return None
     try:
@@ -88,14 +63,9 @@ def _obs(name: str, side: str, value: str, unit: str, source_id: str, *, tool: s
         mode=mode, extra=dict(extra))
 
 
-def _contract(raw: Mapping[str, Any], tool: str, major: str, ok: bool, what: str) -> list[Problem]:
-    if not ok:
-        return [problem("SOURCE_FAILED", f"Your {what} returned status {raw.get('status')!r}; no prices were stored.",
-                        source=tool)]
-    if not (version := str(raw.get("schema_version") or "")).startswith(major + "."):
-        return [problem("UNKNOWN_VALUE", f"Your {what} returned contract {version!r}, not {major}.x; nothing was "
-                        "read.", field="schema_version", source=tool)]
-    return []
+def _failed(raw: Mapping[str, Any], tool: str, what: str) -> Problem:
+    return problem("SOURCE_FAILED", f"The {what} returned status {raw.get('status')!r}; no prices were stored.",
+                   source=tool)
 
 
 def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
@@ -104,15 +74,15 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
     """A v3 result → TT-bar and Rawa buy/sell, world spot, open-market dollar; each row points at its page's fetch."""
     tool = "live_gold_rate"
     problems = _passthrough(raw.get("warnings"), tool) + _passthrough(raw.get("errors"), tool, "error")
-    if bad := _contract(raw, tool, "3", raw.get("status") in ("success", "partial"), "live gold rate tool"):
-        return [], problems + bad
+    if raw.get("status") not in ("success", "partial"):
+        return [], problems + [_failed(raw, tool, "live gold rate reader")]
     pages, rows = dict(page_fetch_ids or {}), []
     meta = {"tool_status": raw.get("status"), "tool_schema_version": raw.get("schema_version"),
             "tool_retrieved_at": raw.get("retrieved_at"), "read_mode": raw.get("read_mode")}
 
     def add(name: str, side: str, v: Any, field: str, unit: str, source_id: str, page: str, **kw: Any) -> None:
         if (value := _value(v)) is None:
-            problems.append(problem("UNKNOWN_VALUE", f"Your live gold rate tool gave no value for {field}; no row was "
+            problems.append(problem("UNKNOWN_VALUE", f"The live gold rate reader gave no value for {field}; no row was "
                                     "stored (never guessed).", field=field, source=tool))
         else:
             rows.append(_obs(name, side, value, unit, source_id, tool=tool, fetched_at=fetched_at, raw=raw, mode=mode,
@@ -133,10 +103,6 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
                                                        "pricing_method")}}
         for block, name in (("tt_bar", TT_BAR), ("rawa", RAWA)):
             b = local.get(block) or {}
-            if str(b.get("purity_karat")) != "24" or b.get("unit") != "tola":
-                problems.append(problem("UNIT_SUSPECT", f"local.{block} is not 24K per tola; not stored.",
-                                        field=f"local.{block}", source=tool))
-                continue
             for side in ("buy", "sell"):
                 add(name, side, b.get(side), f"local.{block}.{side}", "PKR/tola", "src_pakgold", "local_pkr",
                     source_ts=ts, flags=flags, extra=extra, asset=ASSET)
@@ -146,14 +112,11 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
                 "local_pkr", source_ts=ts, flags=[f for f in flags if f == "no_timezone"],
                 extra={**meta, "fx_source": "pakgold_open_market"})
     else:
-        problems.append(problem("SOURCE_FAILED", "Your live gold rate tool has no local (pakgold) prices this time.",
+        problems.append(problem("SOURCE_FAILED", "The live gold rate reader has no local (pakgold) prices this time.",
                                 field="local", source=tool))
     intl = raw.get("international") or {}
     if intl.get("status") != "available":
-        problems.append(problem("SOURCE_FAILED", "Your live gold rate tool has no world spot this time.",
-                                field="international", source=tool))
-    elif str(intl.get("unit")) != "troy_ounce" or intl.get("currency") != "USD":
-        problems.append(problem("UNIT_SUSPECT", "international spot is not USD per troy ounce; not stored.",
+        problems.append(problem("SOURCE_FAILED", "The live gold rate reader has no world spot this time.",
                                 field="international", source=tool))
     else:
         page, cross = intl.get("source") or "international_usd", raw.get("international_cross_check") or {}
@@ -170,12 +133,8 @@ def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId,
                                   mode: RunMode = "live") -> tuple[list[Observation], list[Problem]]:
     """A v2 result → one sarafa_card level row (never the association rate); its zoneless time → NO_TIMEZONE."""
     tool = "association_rate"
-    ok = raw.get("status") == "success"
-    if bad := _contract(raw, tool, "2", ok, "sarafa.pk tool"):
-        return [], ([] if ok else _passthrough([raw.get("error") or {}], tool, "error")) + bad
-    if raw.get("unit") != "tola" or str(raw.get("purity_karat")) != "24" or raw.get("currency") != "PKR":
-        return [], [problem("UNIT_SUSPECT", "The sarafa.pk card is not 24K PKR per tola; not stored.", field="price",
-                            source=tool)]
+    if raw.get("status") != "success":
+        return [], _passthrough([raw.get("error") or {}], tool, "error") + [_failed(raw, tool, "sarafa.pk reader")]
     if (v := _value(raw.get("price"))) is None:
         return [], [problem("UNKNOWN_VALUE", "The sarafa.pk card has no price; nothing was stored.", field="price",
                             source=tool)]
@@ -189,9 +148,10 @@ def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId,
 
 
 class _ToolCollector:
-    """One guarded run of one of your tools; one FetchLog per page it read, from its own per-page report."""
-    name = feed_id = user_agent = tool_file = tool_fn = ""
+    """One guarded run of a page reader; one FetchLog per page it read, from its own per-page report."""
+    name = feed_id = user_agent = ""
     pages: Mapping[str, tuple[str, str]] = {}
+    read: Callable[[Clock], Mapping[str, Any]]
 
     def __init__(self, tool: ToolFn | None = None):
         self._tool = tool
@@ -199,13 +159,12 @@ class _ToolCollector:
 
     def _run_tool(self, ctx: CollectContext) -> tuple[Any, str | None, list[tuple[str, str]]]:
         """(result, failure text, refused redirects)."""
-        self._tool = self._tool or load_user_tool(ctx.settings.tools_dir, self.tool_file, self.tool_fn)
         guard, previous = http.SameHostRedirects(), getattr(urllib.request, "_opener", None)
         urllib.request.install_opener(urllib.request.build_opener(guard))
         try:
-            return self._tool(), None, guard.refused
-        except Exception as e:  # noqa: BLE001 (your tool failing is logged, never guessed)
-            return None, f"Your {self.name} tool failed: {type(e).__name__}: {str(e)[:200]}", guard.refused
+            return self._tool() if self._tool else self.read(ctx.clock), None, guard.refused
+        except Exception as e:  # noqa: BLE001 (a reader failing is logged, never guessed)
+            return None, f"The {self.name} reader failed: {type(e).__name__}: {str(e)[:200]}", guard.refused
         finally:
             urllib.request.install_opener(previous)
 
@@ -221,7 +180,7 @@ class _ToolCollector:
                             started_at=to_utc_str(started), finished_at=to_utc_str(finished), outcome="ok")
                 for k, (url, sid) in self.pages.items()}
         if not isinstance(raw, Mapping):
-            text = failure or f"Your {self.name} tool returned nothing usable."
+            text = failure or f"The {self.name} reader returned nothing usable."
             out = tuple(replace(lg, outcome="bad_content", problem=problem("SOURCE_FAILED", text, source=lg.source_id))
                         for lg in logs.values())
             return CollectResult(fetch_logs=out, problems=tuple(lg.problem for lg in out))
@@ -236,7 +195,7 @@ class _ToolCollector:
         return CollectResult(observations=tuple(rows), fetch_logs=tuple(logs.values()), problems=tuple(problems))
 
     def _left_host(self, redirects: list[tuple[str, str]]) -> dict[str | None, str]:
-        """page → where a redirect tried to send the tool off its host (by the page's URL, else its host)."""
+        """page → where a redirect tried to send the reader off its host (by the page's URL, else its host)."""
         left: dict[str | None, str] = {}
         for old, new in redirects:
             key = next((k for k, (u, _) in self.pages.items() if u == old), None) or next(
@@ -252,19 +211,19 @@ class _ToolCollector:
             ctx.robots.report_block(log.source_id, log.url, log.http_status)
         if left_to:
             return replace(log, outcome="bad_content", problem=problem(
-                "SOURCE_FAILED", f"{log.url} redirected your tool to another host ({left_to}); the redirect was not "
+                "SOURCE_FAILED", f"{log.url} redirected the reader to another host ({left_to}); the redirect was not "
                 "followed and nothing from this page was stored.", source=log.source_id))
         if not code:
             return log
         return replace(log, outcome="rate_limited" if (code, log.http_status) == ("HTTP_ERROR", 429) else
                        _TOOL_ERROR_OUTCOME.get(code, "bad_content"), problem=problem(
-                           "SOURCE_FAILED", f"{log.url} failed in your tool: {code} "
+                           "SOURCE_FAILED", f"{log.url} failed in the reader: {code} "
                            f"({rep['error'].get('message', '')}).", source=log.source_id))
 
 
 class LiveGoldRateCollector(_ToolCollector):
-    name, feed_id, pages, user_agent = "live_gold_rate", "feed_live_gold_rate", LIVE_GOLD_RATE_PAGES, LIVE_GOLD_RATE_UA
-    tool_file, tool_fn = LIVE_GOLD_RATE_FILE, LIVE_GOLD_RATE_FN
+    name, feed_id, pages = "live_gold_rate", "feed_live_gold_rate", LIVE_GOLD_RATE_PAGES
+    user_agent, read = live_gold_rate.USER_AGENT, staticmethod(live_gold_rate.live_gold_rate)
 
     def _map(self, raw, fetch_ids, fetched_at, mode):
         return observations_from_live_gold_rate(raw, fetch_id=fetch_ids["local_pkr"], fetched_at=fetched_at,
@@ -275,8 +234,8 @@ class LiveGoldRateCollector(_ToolCollector):
 
 
 class SarafaCardCollector(_ToolCollector):
-    name, feed_id, pages, user_agent = "association_rate", "feed_sarafa_card", SARAFA_CARD_PAGES, SARAFA_CARD_UA
-    tool_file, tool_fn = SARAFA_CARD_FILE, SARAFA_CARD_FN
+    name, feed_id, pages = "association_rate", "feed_sarafa_card", SARAFA_CARD_PAGES
+    user_agent, read = sarafa.USER_AGENT, staticmethod(sarafa.read)
 
     def _map(self, raw, fetch_ids, fetched_at, mode):
         return observations_from_sarafa_card(raw, fetch_id=fetch_ids["sarafa"], fetched_at=fetched_at, mode=mode)

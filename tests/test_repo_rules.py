@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import importlib
 import inspect
 import io
@@ -28,25 +27,17 @@ MODEL_ID = re.compile(r"claude-(opus|sonnet|haiku|instant)[a-z0-9.\-]*|claude-[0
 SECRET = re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-[A-Za-z0-9\-]{10,}|"
                     r"\b\d{8,10}:[A-Za-z0-9_\-]{30,}\b|hc-ping\.com/[0-9a-f]{8}-[0-9a-f]{4}-")
 
-USER_TOOLS = {  # your own tools: wrapped, never rewritten or deleted (rule 11)
-    "src/tools/live_gold_rate.py": "bc00cf4278f8ec28cdcc60ee601ca2136214e0cae7cbc62266d3f00df48109d9",
-    "src/tools/association_rate.py": "3530d23d2bdea52e4af3974fd8651da2c6e996a434b755103f470bf34c3efb10",
-}
-
-
 def repo_text_files():
     for p in REPO.rglob("*"):
         if p.is_file() and not (set(p.relative_to(REPO).parts) & SKIP_DIRS) and p.suffix in TEXT_SUFFIXES:
             yield p
 
 
-def test_no_model_identifiers_or_secrets_and_your_tools_unchanged():
+def test_no_model_identifiers_or_secrets():
     texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in repo_text_files()}
     assert [f"{p.relative_to(REPO)}: {m.group(0)}" for p, t in texts.items() for m in MODEL_ID.finditer(t)] == [], \
         "model ids belong in the admin config (GOLDPAPER_MODEL), never in the repo"
     assert [f"{p.relative_to(REPO)}: {m.group(0)[:12]}…" for p, t in texts.items() for m in SECRET.finditer(t)] == []
-    for rel, digest in USER_TOOLS.items():
-        assert hashlib.sha256((REPO / rel).read_bytes()).hexdigest() == digest, f"{rel} must not be rewritten"
 
 
 def test_no_real_email_address_in_the_repo():

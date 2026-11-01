@@ -47,6 +47,33 @@ class SameHostRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class ExtractionError(ValueError):
+    """A page lacks the expected, unambiguous data."""
+
+
+def fetch_html(url: str, user_agent: str, max_bytes: int) -> str:
+    """One page for the price page readers, through urllib's installed opener (the collector's same-host guard)."""
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept": "text/html", "Accept-Language": "en",
+                                               "Accept-Encoding": "identity", "Cache-Control": "no-cache",
+                                               "Pragma": "no-cache"})
+    with urllib.request.urlopen(req, timeout=READ_TIMEOUT_S) as r:
+        if r.status != 200 or r.headers.get_content_type() != "text/html":
+            raise ValueError("Unsupported response")
+        if len(body := r.read(max_bytes + 1)) > max_bytes:
+            raise ValueError("Oversize response")
+        return body.decode(r.headers.get_content_charset() or "utf-8", "strict")
+
+
+def page_error_code(e: Exception) -> str:
+    """Why a page read failed, as the page readers report it."""
+    if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError):
+        return "TIMEOUT" if isinstance(e.reason, TimeoutError) else "NETWORK_ERROR"
+    return next(code for kind, code in (
+        (urllib.error.HTTPError, "HTTP_ERROR"), (TimeoutError, "TIMEOUT"), (ExtractionError, "EXTRACTION_FAILED"),
+        ((ValueError, UnicodeError), "INVALID_RESPONSE"), (OSError, "NETWORK_ERROR"), (Exception, "INTERNAL_ERROR"))
+        if isinstance(e, kind))
+
+
 def urllib_transport(url: str, headers: Mapping[str, str], timeout: float) -> tuple[int, Mapping[str, str], bytes]:
     if urlsplit(url).scheme != "https":
         raise ValueError(f"collectors fetch over HTTPS only: {url}")

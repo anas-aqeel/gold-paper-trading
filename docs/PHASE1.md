@@ -5,7 +5,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 **Done when:** it runs 72 hours unattended with a passing restore test, then 2–4 weeks of daily calls, each one traceable and resolved automatically, with every data gap explained (Q15).
 
 ## The flow
-1. Timers start the collectors: your price tools every 15 min, world spot every 60 s, news feeds every 15 min, GDELT hourly.
+1. Timers start the collectors: the price page readers every 15 min, world spot every 60 s, news feeds every 15 min, GDELT hourly.
 2. Each collector checks that the source is active and allowed by robots.txt; RSS feeds also ask "changed since last time?".
 3. It sends one row per price or news item to the store writer; every request gets a fetch-log row.
 4. The writer checks values, sets a status and appends each row with its stored time; a repeated news item is skipped, a repeated price is stored as a new reading.
@@ -29,14 +29,14 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 
 ### Scheduler
 - systemd timers run on Karachi time; every stored time is UTC.
-- Your price tools every 15 min Mon–Sat 10:00–22:00 PKT, hourly otherwise, plus 17:55; gold-api.com every 60 s; news every 15 min; GDELT hourly.
+- Price page readers every 15 min Mon–Sat 10:00–22:00 PKT, hourly otherwise, plus 17:55; gold-api.com every 60 s; news every 15 min; GDELT hourly.
 - Daily run 18:00 PKT Mon–Sat except listed holidays (Q1, Q2); weekly summary Sunday 19:00.
 - One lock per job; a start that overlaps a running job is skipped and logged.
 - After downtime, APP and GDELT fetch back to the last good fetch (marked "late"); unrecoverable gaps are logged.
 - A missed daily run reruns only before 21:00, otherwise it is logged "missed"; nothing is backdated.
 
 ### Price collectors
-- Your live gold rate tool: world spot, TT-bar and Rawa buy/sell, open-market dollar (Q4); your sarafa.pk tool: the Karachi sarafa card, stored under its own name (Q3).
+- Live gold rate reader (pakgold.net, livepriceofgold.com): world spot, TT-bar and Rawa buy/sell, open-market dollar (Q4); sarafa.pk reader: the Karachi sarafa card, stored under its own name (Q3).
 - gold-api.com: world spot every 60 s, cross-checked against the tool's world spot.
 - robots.txt is checked daily; a disallowed or blocked source is paused and you're alerted once; failures are logged, never guessed.
 - Rate reader: keeps a rate dated today only if rate = 100 × the quoted $/oz + Rs 22,536; a chain break (yesterday + change ≠ today) only flags it.

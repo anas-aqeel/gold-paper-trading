@@ -44,7 +44,7 @@ def _prediction(call: str = "BUY", **extra) -> dict:
 
 
 def _quotes() -> list[PriceQuote]:
-    """The 27 Oct sample values (your live_gold_rate v3 output; gold-api fixture)."""
+    """The 27 Oct sample values (the live_gold_rate v3 output; gold-api fixture)."""
     return [
         PriceQuote(observation_id="obs_01M5Z7ZZZZ0000000000000001", name="gold.pk.rwp.tt_bar.tola_24k", side="sell",
                    value="422156.0000", unit="PKR/tola", source_id="src_pakgold",

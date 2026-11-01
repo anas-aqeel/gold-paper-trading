@@ -74,7 +74,7 @@ def run_collector(collector: Collector, ctx: CollectContext, writer: StoreWriter
 
 
 def interval_seconds(feed: Mapping[str, Any], at: datetime) -> int:
-    return price_tool_interval_seconds(at) if feed.get("kind") == "user_tool" else int(feed["every_seconds"])
+    return price_tool_interval_seconds(at) if feed.get("kind") == "page_reader" else int(feed["every_seconds"])
 
 
 def refused_log(ctx: CollectContext, feed: Mapping[str, Any], collector: str, url: str | None, reason: str,

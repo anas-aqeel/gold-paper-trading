@@ -1,8 +1,8 @@
 {
   "version": "1.0",
   "items": [
-    {"feed_id": "feed_live_gold_rate", "source_id": "src_pakgold", "also_sources": ["src_livepriceofgold"], "kind": "user_tool", "tool": "live_gold_rate", "url": null, "params": {}, "every_seconds": 900, "item_id": null, "carries_association_rate": false, "min_interval_seconds": 60, "status": "active"},
-    {"feed_id": "feed_sarafa_card", "source_id": "src_sarafa_pk", "also_sources": [], "kind": "user_tool", "tool": "association_rate", "url": null, "params": {}, "every_seconds": 900, "item_id": null, "carries_association_rate": false, "min_interval_seconds": 60, "status": "active"},
+    {"feed_id": "feed_live_gold_rate", "source_id": "src_pakgold", "also_sources": ["src_livepriceofgold"], "kind": "page_reader", "tool": "live_gold_rate", "url": null, "params": {}, "every_seconds": 900, "item_id": null, "carries_association_rate": false, "min_interval_seconds": 60, "status": "active"},
+    {"feed_id": "feed_sarafa_card", "source_id": "src_sarafa_pk", "also_sources": [], "kind": "page_reader", "tool": "association_rate", "url": null, "params": {}, "every_seconds": 900, "item_id": null, "carries_association_rate": false, "min_interval_seconds": 60, "status": "active"},
     {"feed_id": "feed_gold_api_xau", "source_id": "src_gold_api", "also_sources": [], "kind": "json_price", "tool": null, "url": "https://api.gold-api.com/price/XAU", "params": {}, "every_seconds": 60, "item_id": null, "carries_association_rate": false, "min_interval_seconds": 30, "status": "active"},
     {"feed_id": "feed_brecorder_latest", "source_id": "src_brecorder", "also_sources": [], "kind": "rss", "tool": null, "url": "https://www.brecorder.com/feeds/latest-news", "params": {}, "every_seconds": 900, "item_id": "article_number", "carries_association_rate": true, "min_interval_seconds": 5, "status": "active"},
     {"feed_id": "feed_brecorder_markets", "source_id": "src_brecorder", "also_sources": [], "kind": "rss", "tool": null, "url": "https://www.brecorder.com/feeds/markets", "params": {}, "every_seconds": 900, "item_id": "article_number", "carries_association_rate": true, "min_interval_seconds": 5, "status": "active"},

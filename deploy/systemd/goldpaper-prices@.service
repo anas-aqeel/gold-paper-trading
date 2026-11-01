@@ -1,5 +1,5 @@
 [Unit]
-Description=goldpaper: your %i price tool (live-gold-rate: TT-bar, Rawa, world spot, dollar; sarafa: the sarafa.pk card)
+Description=goldpaper: %i price reader (live-gold-rate: TT-bar, Rawa, world spot, dollar; sarafa: the sarafa.pk card)
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target
 OnFailure=goldpaper-alert@%n.service
