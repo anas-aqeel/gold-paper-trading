@@ -1,5 +1,5 @@
 """News collectors: RSS (conditional GET), APP's WordPress REST API and GDELT. APP and GDELT are asked since the last
-good fetch minus 30 min; an RSS feed shows only its latest items (Business Recorder's: today's). A full GDELT window is halved until it fits; what is left unread is kept in a ('cursor', feed) row. XML with a DOCTYPE or
+good fetch minus 30 min; an RSS feed shows only its latest items (Business Recorder's: today's). GDELT is asked once a run; a full answer keeps its newest maxrecords. XML with a DOCTYPE or
 ENTITY is refused. Business Recorder's pubDate is its last edit: stored as modified_at."""
 
 from __future__ import annotations
@@ -28,8 +28,7 @@ KINDS = {"rss": "rss", "wp_rest": "wp_rest", "gdelt_doc": "gdelt"}
 NEWS_FEED_KINDS = tuple(KINDS)
 GDELT_LANGUAGES = {"english": "en", "urdu": "ur"}
 CURSOR_KIND = "cursor"
-MAX_REQUESTS_PER_COLLECT = 8                 # each through the host throttle (GDELT 5 s apart)
-MIN_SPLIT_WINDOW = timedelta(minutes=2)      # a GDELT window is not halved below 2 minutes
+MAX_REQUESTS_PER_COLLECT = 8                 # WordPress pages, each through the host throttle
 _PROLOG = re.compile(rb"(?:\xef\xbb\xbf)?(?:\s+|<\?.*?\?>|<!--.*?-->)*", re.S)   # what may come before a DTD
 
 
@@ -162,7 +161,6 @@ class _Read:
     problems: list[Problem] = field(default_factory=list)
     fatal: Problem | None = None
     truncated: str | None = None
-    superseded: bool = False        # a full GDELT answer replaced by its halves
 
     @property
     def usable(self) -> bool:
@@ -194,8 +192,7 @@ class FeedCollector:
         interval = max(float(feed["min_interval_seconds"]),
                        float(rules.gdelt_min_interval_seconds) if kind == "gdelt_doc" else 0)
         conditional = http.Conditional(last.etag, last.last_modified) if kind == "rss" and last else None
-        reads, uncovered = (self._gdelt(ctx, feed, since, now, interval) if kind == "gdelt_doc" else
-                            self._wp(ctx, feed, since, now, interval) if kind == "wp_rest" else
+        reads, uncovered = (self._wp(ctx, feed, since, now, interval) if kind == "wp_rest" else
                             ([self._read(ctx, feed, url, interval, conditional)], []))
         if since is not None and uncovered and any(r.usable for r in reads):   # last-good moved: keep what it missed
             self.pending_states.append((CURSOR_KIND, self.feed_id, {"open": True, "since": to_utc_str(min(uncovered)),
@@ -216,36 +213,10 @@ class FeedCollector:
                 r.f.resp.body, feed)
             r.fatal = next((p for p in found if p.field == "body"), None)
             r.problems = [p for p in found if p.field != "body"]
+            if kind == "gdelt_doc" and len(r.raws) + sum(p.field == "item" for p in r.problems) >= \
+                    (limit := int(feed["params"]["maxrecords"])):      # one request a run: the newest are kept
+                r.truncated = f"GDELT returned its maximum of {limit} articles; older ones in this window are skipped."
         return r
-
-    def _gdelt(self, ctx: CollectContext, feed: Mapping[str, Any], since: datetime, now: datetime,
-               interval: float) -> tuple[list[_Read], list[datetime]]:
-        limit, reads, uncovered = int(feed["params"].get("maxrecords") or 250), [], []
-        queue = [(since, now)]
-        while queue:
-            a, b = queue.pop(0)
-            if len(reads) >= MAX_REQUESTS_PER_COLLECT:
-                uncovered.append(a)
-                continue
-            r = self._read(ctx, feed, feed_url(feed, since=a, now=b), interval)
-            reads.append(r)
-            if not r.usable:
-                uncovered += [a] + [w[0] for w in queue]
-                break
-            if len(r.raws) + sum(p.field == "item" for p in r.problems) < limit:   # a skipped item counts too
-                continue
-            if b - a > MIN_SPLIT_WINDOW and len(reads) + 2 <= MAX_REQUESTS_PER_COLLECT:
-                mid = (a + (b - a) / 2).replace(microsecond=0)
-                r.superseded = True
-                queue[:0] = [(a, mid), (mid, b)]
-            elif b - a > MIN_SPLIT_WINDOW:
-                r.truncated = (f"GDELT returned its maximum of {limit} articles for {to_utc_str(a)} to "
-                               f"{to_utc_str(b)}; older ones in that window are read next time.")
-                uncovered.append(a)
-            else:
-                r.truncated = (f"GDELT returned its maximum of {limit} articles for a window of "
-                               f"{int((b - a).total_seconds())} s; articles beyond that can't be read.")
-        return reads, uncovered
 
     def _wp(self, ctx: CollectContext, feed: Mapping[str, Any], since: datetime, now: datetime,
             interval: float) -> tuple[list[_Read], list[datetime]]:
@@ -267,7 +238,7 @@ class FeedCollector:
         for r in reads:
             resp = r.f.resp
             problems += r.problems
-            for raw in [] if r.superseded else r.raws:
+            for raw in r.raws:
                 problems += raw.problems
                 if raw.text:
                     stage_article_text(ctx.settings.articles_dir, normalise_text(raw.text))

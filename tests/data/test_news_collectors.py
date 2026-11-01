@@ -242,39 +242,12 @@ class WindowedGdelt:
         return 200, {"Content-Type": "application/json"}, json.dumps({"articles": arts}).encode()
 
 
-def test_a_full_gdelt_answer_is_halved_until_nothing_is_cut(ctx, writer, reader, fake_transport, frozen_clock):
-    collect("feed_gdelt", ctx, writer)                              # 13:00: the recorded answer
-    t = WindowedGdelt(fake_transport, every=20)
-    frozen_clock.advance(hours=1)
-    r = collect("feed_gdelt", dataclasses.replace(ctx, transport=t), writer)   # 12:30 to 14:00: 270 > 250
-    assert [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in t.windows] == [
-        ("12:30", "14:00"), ("12:30", "13:15"), ("13:15", "14:00")]
-    assert len(r.news) == 270 and {(f.outcome, f.problem) for f in r.fetch_logs} == {("ok", None)}
-    assert r.fetch_logs[0].items_new == 0                                # its cut answer is replaced by the halves
-    assert not (reader.state("cursor", "feed_gdelt") or {}).get("open")
-
-
-def test_refused_items_count_toward_a_full_gdelt_answer(ctx, writer, fake_transport, frozen_clock):
-    collect("feed_gdelt", ctx, writer)
+def test_a_full_gdelt_answer_is_one_request_with_the_newest_kept(ctx, writer, reader, fake_transport, frozen_clock):
     t = WindowedGdelt(fake_transport, every=20, untitled=200)            # every tenth article is refused
-    frozen_clock.advance(hours=1)
-    collect("feed_gdelt", dataclasses.replace(ctx, transport=t), writer)
-    assert len(t.windows) == 3, "250 articles, some refused, is still GDELT's maximum: the window is halved"
-
-
-def test_when_the_request_budget_runs_out_the_rest_is_read_next_time(ctx, writer, reader, fake_transport,
-                                                                       frozen_clock):
-    t = WindowedGdelt(fake_transport, every=5)                           # a busy query: 12 a minute
-    c = dataclasses.replace(ctx, transport=t)
-    r = collect("feed_gdelt", c, writer)                            # 24 h window
-    truncated = [f for f in r.fetch_logs if f.problem is not None and f.problem.code == "TRUNCATED"]
-    assert len(r.fetch_logs) == news.MAX_REQUESTS_PER_COLLECT and len(truncated) == 2
-    assert "read next time" in truncated[0].problem.message
-    assert reader.state("cursor", "feed_gdelt")["since"] == "2026-10-26T13:00:00Z"
-    frozen_clock.advance(hours=1)
-    t.windows.clear()
-    collect("feed_gdelt", c, writer)
-    assert t.windows[0][0].strftime("%Y-%m-%dT%H:%M:%SZ") == "2026-10-26T13:00:00Z"    # asked from the cursor again
+    r = collect("feed_gdelt", dataclasses.replace(ctx, transport=t), writer)              # 24 h: far more than 250
+    assert len(t.windows) == 1 and len(r.news) == 225 and r.fetch_logs[0].problem.code == "TRUNCATED"
+    assert r.news[0].title == f"(Illustrative) story {int(frozen_clock.now().timestamp()) - 20}"   # now: untitled
+    assert not reader.state("cursor", "feed_gdelt")                     # nothing is kept for next time
 
 
 def test_wordpress_pages_are_all_read(ctx, writer, fake_transport):
