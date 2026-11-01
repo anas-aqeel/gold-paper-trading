@@ -58,6 +58,9 @@ def _rule(e: Any) -> str:
     """jsonschema's message, with a list's copy replaced by the rule it broke: 'the list is too short (minItems 3)'."""
     if isinstance(e.instance, list):
         return e.message.replace(repr(e.instance), "the list") + f" ({e.validator} {e.validator_value})"
+    if isinstance(e.instance, str) and e.validator in ("maxLength", "minLength"):
+        too = "long" if e.validator == "maxLength" else "short"
+        return f"the text is too {too} ({len(e.instance)} characters; the limit is {e.validator_value})"
     return e.message
 
 

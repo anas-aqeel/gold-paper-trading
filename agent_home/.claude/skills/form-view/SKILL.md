@@ -15,5 +15,5 @@ suits your holdings.
 2. Adjust for the drivers from `sort-news`, one at a time, each by a modest step, and know why. Fresh, scheduled or
    already-moving drivers earn bigger steps; opinions, old items and repeats earn little.
 3. up + flat + down = 1. Avoid 0 and 1.
-4. reason: one sentence naming the main driver.
+4. reason: one sentence naming the main driver, at most 300 characters.
 5. Write it with `write_opinion` (up, flat, down, reason). Its answer shows your portfolio.

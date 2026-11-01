@@ -54,6 +54,12 @@ def test_invalid_input_is_refused_before_anything_runs(rig):
     assert {e.data["answer"] for e in events(rig) if e.type == "tool_call"} == {"LLM_OUTPUT_INVALID"}
 
 
+def test_a_too_long_text_names_the_limit_not_the_text(rig):
+    long = "The rupee firmed. " * 19   # 342 characters
+    msg = rig.gateway.dispatch("write_opinion", view(reason=long))["problems"][0]["message"]
+    assert "the text is too long (342 characters; the limit is 300)" in msg and "rupee" not in msg
+
+
 def test_an_unknown_tool_is_refused_and_counted_as_a_blocked_attempt(rig):
     a = rig.gateway.dispatch("place_order", {"side": "buy"})
     assert a["problems"][0]["code"] == "UNKNOWN_VALUE" and rig.state.blocked_tools == 1
