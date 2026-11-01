@@ -30,7 +30,7 @@ GDELT_LANGUAGES = {"english": "en", "urdu": "ur"}
 CURSOR_KIND = "cursor"
 MAX_REQUESTS_PER_COLLECT = 8                 # each through the host throttle (GDELT 5 s apart)
 MIN_SPLIT_WINDOW = timedelta(minutes=2)      # a GDELT window is not halved below 2 minutes
-_DTD = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.I)
+_PROLOG = re.compile(rb"(?:\xef\xbb\xbf)?(?:\s+|<\?.*?\?>|<!--.*?-->)*", re.S)   # what may come before a DTD
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +62,7 @@ def _add(items: list[RawItem], problems: list[Problem], feed: Mapping[str, Any],
 
 
 def parse_rss(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list[Problem]]:
-    if _DTD.search(body):
+    if body.startswith(b"<!", _PROLOG.match(body).end()):     # a DTD only comes before the root, never in CDATA
         return [], _failed(feed, "The feed declares a DOCTYPE or ENTITY; refused (never expanded).")
     try:
         root = ET.fromstring(body)

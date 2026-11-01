@@ -102,7 +102,7 @@ def test_fetch_logs_and_last_good_fetch(writer, reader):
                                                      ("F", "2026-10-27T10:15:00Z", "not_modified"),
                                                      ("G", "2026-10-27T10:30:00Z", "http_error"))])
     assert reader.last_good_fetch("feed_app_wp_tola").started_at == "2026-10-27T10:15:00Z"
-    assert reader.last_good_fetch("feed_gdelt_gold") is None
+    assert reader.last_good_fetch("feed_gdelt") is None
     assert len(reader.fetch_logs(feed_id="feed_app_wp_tola", since="2026-10-27T10:15:00Z")) == 2
 
 

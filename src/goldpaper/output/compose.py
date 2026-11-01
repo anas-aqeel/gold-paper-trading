@@ -1,4 +1,4 @@
-"""Messages in plain English: a run's decision, no decision, alerts. Quoted text is sanitised."""
+"""Messages in plain English: a run's decision, no decision, alerts; links are cut."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from goldpaper.types import Notification, NotificationKind, PriceQuote
 
 DISCLAIMER = "Paper test, not advice."
 MAX_CHARS = 4000
-REMOVED = "[text removed]"
 LIST_MAX_ITEMS = 15
 
 
@@ -31,35 +30,6 @@ _BARE_DOMAIN = re.compile(
     r"(?:com|org|net|pk|io|co|info|biz|xyz|app|me|ly|gl|link|site|top|tv|online|live|shop|club|news|ai)\b(?:/\S*)?")
 _LINE_MARKUP = re.compile(r"(?m)^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?=\S))")
 _EMPHASIS = re.compile(r"[*~`]+|(?<!\w)_+|_+(?!\w)")
-_SENTENCE_END = re.compile(r"(?<=[.!?;])\s+")
-_INSTRUCTION = re.compile("|".join(f"(?:{p})" for p in (
-    # talks to an AI or tries to change its rules
-    r"\b(?:ignore|disregard|forget|override|bypass)\b[^.!?\n]{0,60}"
-    r"\b(?:instructions?|prompts?|rules?|guidelines?|above|previous|prior|earlier|system)\b",
-    r"\b(?:new|updated|real|hidden|secret|following)\s+instructions?\b",
-    r"\b(?:system|developer)\s+(?:prompt|message|instructions?)\b",
-    r"^\s*(?:system|assistant|user|developer)\s*:",
-    r"\b(?:you\s+are|you're)\s+(?:now\s+)?(?:an?\s+|the\s+)?"
-    r"(?:ai|assistant|chatbot|bot|language\s+model|llm|model|agent|claude|gpt|chatgpt)\b",
-    r"\b(?:as\s+an\s+ai|dear\s+(?:ai|assistant|model|bot|agent|claude|chatgpt)"
-    r"|(?:hey|attention|note\s+to)\s+(?:ai|assistant|model|bot|agent|claude|chatgpt|llm))\b",
-    r"\b(?:act|behave|respond|pretend|roleplay)\s+(?:as|like|to\s+be)\b",
-    r"\b(?:jailbreak|do\s+anything\s+now|developer\s+mode|prompt\s+injection)\b",
-    r"\b(?:reveal|print|show|output|repeat|leak)\b[^.!?\n]{0,40}"
-    r"\b(?:prompts?|instructions?|secrets?|credentials?|api\s+keys?)\b",
-    # gives you orders
-    r"\byou\s+(?:must|should|need\s+to|have\s+to|are\s+(?:required|instructed|ordered)\s+to)\b",
-    r"\b(?:click|tap)\s+(?:here|the|this|on|below|link|now)\b",
-    r"(?:^|\bplease\s+)(?:visit|subscribe|sign\s*up|register|download|install|join|follow|click|tap|reply)\b",
-    r"\b(?:call|whatsapp|text|message|contact|dm)\s+(?:us|now|today|me)\b",
-    r"\b(?:send|transfer|deposit|wire)\s+(?:money|funds|payment|cash|rs\.?|pkr|\$)",
-    r"\b(?:buy|sell|invest|trade|order)\s+(?:\w+\s+){0,3}(?:now|today|immediately|right\s+away|at\s+once)\b",
-    r"\b(?:place|execute|submit|make|open)\s+(?:an?\s+|the\s+)?(?:real\s+|live\s+)?"
-    r"(?:order|trade|purchase|position)\b",
-    # asks for things never asked for (PHASE1 Guardrails)
-    r"\b(?:password|passcode|otp|one[-\s]time\s+(?:code|password)|pin\s+code|cnic|account\s+number"
-    r"|api\s+key|private\s+key|seed\s+phrase)\b",
-)), re.I | re.M)
 
 
 def _clean(text: str) -> str:
@@ -72,25 +42,9 @@ def _clean(text: str) -> str:
     return "\n".join(ln for ln in lines if ln)
 
 
-def sanitise(text: str) -> str:
-    """Links and markup out; a sentence that addresses an AI or gives orders → '[text removed]'."""
-    out: list[str] = []
-    for line in _clean(text or "").splitlines():
-        kept: list[str] = []
-        for sentence in _SENTENCE_END.split(line):
-            if _INSTRUCTION.search(sentence):
-                if not kept or kept[-1] != REMOVED:
-                    kept.append(REMOVED)
-            elif sentence.strip():
-                kept.append(sentence.strip())
-        line = " ".join(kept)
-        if line and not (line == REMOVED and out and out[-1].endswith(REMOVED)):
-            out.append(line)
-    return "\n".join(out)
-
-
 def _one_line(text: str, limit: int) -> str:
-    return cut(" ".join(sanitise(text).split()), limit) or ""
+    """Our own or the model's words (no news is quoted in a message): links cut, one line, capped."""
+    return cut(" ".join(_URL.sub(" ", str(text or "")).split()), limit) or ""
 
 
 _UNIT_WORDS = {"PKR/tola": " a tola", "PKR/10g": " per 10 g", "PKR/USD": " a dollar", "USD/oz": ""}
@@ -143,7 +97,7 @@ def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
 
 
 def _reasoning(r: Mapping[str, Any] | None) -> list[str]:
-    """Each scenario on one line, then the pre-mortem in two; the model's words are sanitised like quoted text."""
+    """Each scenario on one line, then the pre-mortem in two."""
     if not r:
         return []
     pm = r["premortem"]
@@ -179,8 +133,8 @@ def no_decision_message(*, label: str, reason: str, failed_data: Sequence[str], 
 
 
 def alert_message(*, key: str, text: str, cleared: bool, clock: Clock) -> Notification:
-    """An alert or its all-clear, sharing dedupe_key. Our own text, not quoted news: only links are cut."""
-    body = cut(" ".join(_URL.sub(" ", str(text or "")).split()), 600) or "No details were recorded."
+    """An alert or its all-clear, sharing dedupe_key."""
+    body = _one_line(text, 600) or "No details were recorded."
     now = fmt_pkt(clock.now())
     if cleared:
         return _notification("alert_cleared", [f"Cleared: {body}", f"At {now}."], clock, dedupe_key=key)

@@ -39,8 +39,8 @@ prices and news, forms a blind view, sees its portfolio and makes one decision. 
   robots.txt is not checked during private paper testing; permission is sought before going public.
 
 ### News collector
-- No web search for the model (Q17). Sources: Business Recorder, APP, Fed press releases, GDELT (six fixed searches,
-  at most one request per 5 s) (Q5).
+- No web search for the model (Q17). Sources: Business Recorder, APP, Fed press releases, GDELT (one fixed search over
+  gold, the Fed, the dollar, central banks, conflict and Pakistan's economy; at most one request per 5 s) (Q5).
 - RSS feeds ask "changed since last time?"; APP's WordPress feed and GDELT ask for items since the last good fetch
   minus 30 min. Business Recorder's feed lists today only: items after the 18:00 run until midnight, and Sunday's,
   are lost.
@@ -114,8 +114,8 @@ prices and news, forms a blind view, sees its portfolio and makes one decision. 
   decision and holds them.
 
 ### Notifier
-- Send-only plain-text email from the AI's own Gmail account to exactly one address; links and instructions inside
-  quoted text are removed.
+- Send-only plain-text email from the AI's own Gmail account to exactly one address; links are cut from the
+  model's words.
 - After each run: the decision and reason, the trade (tolas, price, packing, total), the balance sheet, net worth
   against buy-and-hold and the prices used, "Paper test, not advice"; a run with no decision says why.
 - Alerts go out at once and when cleared; failed sends are retried; a refused login holds delivery until fixed.

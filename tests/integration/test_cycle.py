@@ -356,7 +356,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
     assert {lg.outcome for lg in logs} == {"ok", "not_modified"}    # a fetch-log row per request; some unchanged
     assert c.count("SELECT COUNT(*) FROM news_item WHERE title = ?", BR_RATE_TITLE) == 0
     assert c.count("SELECT COUNT(*) FROM news_item WHERE title = ?", APP_RATE_TITLE) >= 1
-    # one story at several outlets: GDELT's six searches return the same links; each is stored once
+    # GDELT's one search: each of its links stored once
     assert c.count("SELECT COUNT(*) FROM news_item WHERE source_id = 'src_gdelt'") == 3
     brief_checks = [FakeStep("ask", {"producer": "news"}, expect=must(
         lambda a: APP_RATE_TITLE in text_of(a) and BR_RATE_TITLE not in text_of(a)))]

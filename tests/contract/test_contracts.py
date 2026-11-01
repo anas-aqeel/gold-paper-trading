@@ -103,7 +103,7 @@ def test_phase1_registry_entries(registries):
     assert not registries.source_active("src_ary")
     assert {f["source_id"] for f in registries.active_feeds()} >= {"src_gold_api", "src_fed", "src_brecorder",
                                                                    "src_app", "src_gdelt"}
-    assert len(registries.active_feeds("gdelt_doc")) == 6                       # six fixed searches (Q5)
+    assert len(registries.active_feeds("gdelt_doc")) == 1                       # one fixed search (Q5)
     assert registries.metric("gold.pk.khi.association.tola_24k") is None          # the sarafa.pk card only (Q3)
     assert registries.reference_series() == ("gold.pk.rwp.tt_bar.tola_24k", "sell", "0.5")
 

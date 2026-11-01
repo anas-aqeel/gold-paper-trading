@@ -50,10 +50,9 @@ SAMPLE = {  # 27 Oct 2026 (the page readers' sample outputs)
     ("gold.pk.khi.sarafa_card.tola_24k", "level"): "418800",
 }
 NEWS_FEEDS = ("feed_brecorder_latest", "feed_brecorder_markets", "feed_app_business", "feed_app_gold_prices",
-              "feed_app_wp_tola", "feed_fed_monetary", "feed_gdelt_gold", "feed_gdelt_fed", "feed_gdelt_dollar",
-              "feed_gdelt_central_banks", "feed_gdelt_conflict", "feed_gdelt_pakistan_economy")
+              "feed_app_wp_tola", "feed_fed_monetary", "feed_gdelt")
 FEED_OF = {"src_brecorder": "feed_brecorder_latest", "src_app": "feed_app_business", "src_fed": "feed_fed_monetary",
-           "src_gdelt": "feed_gdelt_gold"}
+           "src_gdelt": "feed_gdelt"}
 
 
 def shift(ts: str, **delta: float) -> str:

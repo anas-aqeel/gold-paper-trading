@@ -14,7 +14,7 @@ SAME = "Gold hits record high in Karachi market"
 
 
 def item(title: str, first: str, *, url="https://example.org/a", source="src_gdelt", published=None):
-    return NewsItem(item_id="nws_01M5Z80K90E4M2JBPP4EF0ZKYE", source_id=source, feed_id="feed_gdelt_gold",
+    return NewsItem(item_id="nws_01M5Z80K90E4M2JBPP4EF0ZKYE", source_id=source, feed_id="feed_gdelt",
                     fixed_id=url, version=1, fingerprint=dedupe.fingerprint(title, None), title=title, url=url,
                     published_at=published, modified_at=None, fetched_at=first, available_at=first,
                     first_stored_at=first, stored_at=first)
@@ -80,7 +80,7 @@ def test_title_overlap():
 
 
 def test_group_stories_gdelt_fixture(fixtures_dir, registries):
-    raws, _ = news.parse_gdelt((fixtures_dir / "news/gdelt-gold.json").read_bytes(), registries.feed("feed_gdelt_gold"))
+    raws, _ = news.parse_gdelt((fixtures_dir / "news/gdelt-gold.json").read_bytes(), registries.feed("feed_gdelt"))
     items = [item(r.title, first, url=r.url) for r, first in
              zip(raws, ("2026-10-27T11:35:00Z", "2026-10-27T12:10:00Z", "2026-10-27T12:15:00Z"))]
     groups = dedupe.group_stories(items, RULES)

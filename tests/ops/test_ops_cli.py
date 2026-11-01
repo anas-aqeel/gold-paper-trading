@@ -62,18 +62,16 @@ def collected(env, monkeypatch):
     return ran
 
 
-GDELT = ["feed_gdelt_gold", "feed_gdelt_fed", "feed_gdelt_dollar", "feed_gdelt_central_banks", "feed_gdelt_conflict",
-         "feed_gdelt_pakistan_economy"]
 APP = ["feed_app_business", "feed_app_gold_prices", "feed_app_wp_tola"]
 
 
 @pytest.mark.parametrize("what,expected", [
     ("live-gold-rate", ["live_gold_rate"]), ("sarafa", ["association_rate"]), ("gold-api", ["gold_api"]),
     ("src_brecorder", ["feed_brecorder_latest", "feed_brecorder_markets"]),   # a source: its active feeds in turn
-    ("src_app", APP), ("src_fed", ["feed_fed_monetary"]), ("src_gdelt", GDELT),
+    ("src_app", APP), ("src_fed", ["feed_fed_monetary"]), ("src_gdelt", ["feed_gdelt"]),
     # a run's collection: the live gold rate, world spot, the sarafa.pk card, then every active news feed
     ("all", ["live_gold_rate", "gold_api", "association_rate", "feed_brecorder_latest", "feed_brecorder_markets",
-             *APP, "feed_fed_monetary", *GDELT]),
+             *APP, "feed_fed_monetary", "feed_gdelt"]),
 ])
 def test_collect_wiring(collected, what, expected, settings, capsys):
     assert cli.main(["collect", what]) == 0 and collected == expected
@@ -86,7 +84,7 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert cli.main(["collect", "src_ary"]) == 3 and "not active" in capsys.readouterr().err   # a retired source
     assert collected == []
     monkeypatch.setattr(cli, "_collect_context", lambda *a: "boom")
-    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_gdelt_pakistan_economy" and len(collected) == 15
+    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_gdelt" and len(collected) == 10
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
 
