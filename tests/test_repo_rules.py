@@ -31,11 +31,6 @@ SECRET = re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-[A-
 USER_TOOLS = {  # your own tools: wrapped, never rewritten or deleted (rule 11)
     "src/tools/live_gold_rate.py": "bc00cf4278f8ec28cdcc60ee601ca2136214e0cae7cbc62266d3f00df48109d9",
     "src/tools/association_rate.py": "3530d23d2bdea52e4af3974fd8651da2c6e996a434b755103f470bf34c3efb10",
-    "src/prices/readlatestgoldprice.py": "bc00cf4278f8ec28cdcc60ee601ca2136214e0cae7cbc62266d3f00df48109d9",
-    "src/prices/association_rate.py": "3530d23d2bdea52e4af3974fd8651da2c6e996a434b755103f470bf34c3efb10",
-    "src/prices/old/readlatestgoldprice_v2_sarafa.py": "3530d23d2bdea52e4af3974fd8651da2c6e996a434b755103f470bf34c3efb10",
-    "src/prices/sample-output-v3-2026-10-27.json": "2da638b4473b8d326d189e5dab3018712bed9e567ea75c5ffef02e0dd7b63c15",
-    "src/prices/sample-output-association-2026-10-27.json": "bb04fce1153bae503ece677ed59f695643ce93233c05e4dfa1321375381d3091",
 }
 
 

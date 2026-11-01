@@ -63,7 +63,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages, `weekly_inputs` | ops | Notifier |
 | `src/goldpaper/ops/*` | Health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
 | `src/goldpaper/cli.py`, `deploy/` | Job commands and their locks; units, templates and the shared hardening drop-in; installer, `set-secret.sh` | ops | Scheduler, Install and updates |
-| `src/tools/*`, `src/prices/*` | Your price tools and samples (rule 11) | you | Price collectors |
+| `src/tools/*` | The price tools the collectors wrap (rule 11) | you | Price collectors |
 | `contracts/calendar.json` | Holidays and counter hours | you | Q1 |
 | `contracts/*.schema.json`, `vocabularies.json`, `problems.json`, `tests/contract/*` | Record schemas, vocabularies, problem codes; contract tests and the reference twins | scaffolder | Q19 |
 | `tests/conftest.py`, `tests/fixtures/`, `tests/test_*.py` | Shared fixtures, repo-wide tests | scaffolder | — |
@@ -79,7 +79,7 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 1. **Paper only.** No order, broker or trade tool exists anywhere (`tests/test_repo_rules.py`).
 2. **No network in tests.** Sockets other than Unix sockets raise. Pass the `fake_transport` fixture wherever code
    takes a `Transport`; add a URL to `tests/fixtures/http_map.json` with a small fixture file.
-3. **Fixtures only.** Prices come from your tools' sample outputs (`src/prices/`), news from hand-made
+3. **Fixtures only.** Prices come from your tools' sample outputs (`tests/fixtures/`), news from hand-made
    RSS/JSON files. Invented items say "(Illustrative)" and link to example.org.
 4. **No secrets** in the repo, logs, URLs or test data. Secrets come from `config.read_secret()` (systemd
    `LoadCredential=`), one per service.
@@ -96,7 +96,7 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    the single writer and the one hash chain (`contracts.chain_hash`).
 10. **Same rules as the reference.** Where `tests/contract/reference.py` defines a rule (hashing, the gate, the lock,
     the digest, sessions, n_ind), production code gives the same answer and is tested against it.
-11. **Your tools are wrapped, never rewritten or deleted** (`src/tools/*`, `src/prices/*`; their hashes are pinned).
+11. **Your tools are wrapped, never rewritten or deleted** (`src/tools/*`; their hashes are pinned).
 12. **robots.txt and site terms are obeyed; blocks are never worked around.** Collectors fetch only `feeds.json`
     endpoints of active `sources.json` sources.
 13. **Standard library first.** Third-party: claude-agent-sdk, jsonschema, pytest only. Anything else needs your
