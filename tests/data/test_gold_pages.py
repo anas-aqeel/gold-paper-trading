@@ -53,6 +53,8 @@ def pages(monkeypatch, frozen_clock):
               live_gold_rate.URLS["converted_spot_pkr"]: lpg(False), sarafa.SOURCE_URL: sarafa_page()}
 
     def https_open(handler, req):
+        ua = sarafa.USER_AGENT if req.full_url == sarafa.SOURCE_URL else live_gold_rate.USER_AGENT
+        assert (req.get_header("User-agent"), req.timeout) == (ua, 20)   # the UA robots.txt was checked for
         if isinstance(page := routes[req.full_url], Exception):
             raise page
         status, extra = page if isinstance(page, tuple) else (200, {})
@@ -87,6 +89,7 @@ def test_live_gold_rate_reads_its_three_pages(pages, frozen_clock):
     ((200, {"Content-Type": "application/json"}), "INVALID_RESPONSE", None),
     ((203, {}), "INVALID_RESPONSE", None),
     (TimeoutError("read timed out"), "TIMEOUT", None),
+    ("x" * 3_000_001, "INVALID_RESPONSE", None),                              # over the size cap
     (PAKGOLD.replace("422,156", "410,000"), "EXTRACTION_FAILED", 200)])         # crossed buy/sell: fail closed
 def test_a_failed_pakgold_page_is_reported_never_guessed(pages, frozen_clock, page, code, status):
     pages[PAKGOLD_URL] = page
@@ -104,13 +107,14 @@ def test_a_cross_host_redirect_on_a_real_read_stores_nothing_from_that_page(page
     assert [o.name for o in result.observations] == ["gold.world.spot.usd_oz"]
 
 
-def test_sarafa_card(pages, frozen_clock):
+def test_sarafa_card(pages, frozen_clock, ctx, writer):
     raw = sarafa.read(frozen_clock)
     assert (raw["status"], raw["price"], raw["pathoor_price_per_tola"], raw["source_updated_at"], raw["retrieved_at"]) \
         == ("success", 418800, 413200, "27-Oct-2026, 5:37 pm", READ_AT)
     assert raw["detailed_rates_by_purity"]["24K"] == {"ratti": 4400, "masha": 34800, "gram_1": 35800, "gram_10": 359000,
                                                       "ounce": 1123400, "tola": 418800, "tola_10": 4213200,
                                                       "kilogram_1": 35906000}
+    assert [o.value for o in run_collector(prices.SarafaCardCollector(), ctx, writer).observations] == ["418800"]
     pages[sarafa.SOURCE_URL] = sarafa_page(rate=428830)                       # the embedded data disagrees
     assert sarafa.read(frozen_clock)["error"]["code"] == "EXTRACTION_FAILED"
 

@@ -22,7 +22,6 @@ from goldpaper.ids import new_id
 from goldpaper.timeutil import Clock, karachi_date, parse_source_time, parse_utc, to_utc_str
 from goldpaper.types import CollectResult, FetchLog, Observation, Problem, RecordId, RunMode, UtcStr
 
-ToolFn = Callable[[], Mapping[str, Any]]
 LIVE_GOLD_RATE_PAGES = {k: (u, "src_pakgold" if k == "local_pkr" else "src_livepriceofgold")
                         for k, u in live_gold_rate.URLS.items()}           # page key → (url, source)
 SARAFA_CARD_PAGES = {"sarafa": (sarafa.SOURCE_URL, "src_sarafa_pk")}
@@ -153,7 +152,7 @@ class _ToolCollector:
     pages: Mapping[str, tuple[str, str]] = {}
     read: Callable[[Clock], Mapping[str, Any]]
 
-    def __init__(self, tool: ToolFn | None = None):
+    def __init__(self, tool: Callable[[], Mapping[str, Any]] | None = None):
         self._tool = tool
         self.pending_states: list[tuple[str, str, dict]] = []
 

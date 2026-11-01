@@ -92,8 +92,8 @@ def test_live_gold_rate_collector(ctx, writer, reader, frozen_clock, fake_transp
 
 
 def test_disallowed_page_means_the_tool_never_runs(ctx, writer, reader, fake_transport, sample_live_gold_rate):
-    fake_transport.add("https://www.pakgold.net/robots.txt", file="robots/disallow-all.txt",
-                       headers={"Content-Type": "text/plain"})
+    fake_transport.add("https://www.pakgold.net/robots.txt", headers={"Content-Type": "text/plain"},
+                       body=b"User-agent: GoldMarketReader\nDisallow: /\n\nUser-agent: *\nAllow: /\n")
     calls = []
     for outcome in ("robots_disallowed", "source_paused"):               # then refused as paused
         result = run_collector(prices.LiveGoldRateCollector(tool=lambda: calls.append(1) or sample_live_gold_rate),

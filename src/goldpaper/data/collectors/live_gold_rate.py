@@ -2,7 +2,6 @@
 concurrently into one v3 dict. Local gold is never converted to USD. Amounts are 4-dp Decimal strings (round half up) or
 null with a warning; times are the pages' own (UTC), never guessed. Status: success (every page ok and fresh), partial
 (usable prices left), error."""
-from __future__ import annotations
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -312,7 +311,7 @@ def derive(base,denominator):
 def live_gold_rate(clock):
     r=empty_result()
     with ThreadPoolExecutor(max_workers=3) as pool: loaded=dict(zip(URLS,pool.map(lambda s:load_source(s,clock),URLS)))
-    now=clock.now(); r["retrieved_at"]=iso(now)
+    now=getattr(clock,"precise_now",clock.now)(); r["retrieved_at"]=iso(now)   # ages truncate toward zero
     for s,(info,data) in loaded.items():
         if info["status"]=="ok":
             info["freshness"],info["age_seconds"]=freshness(info["source_updated_at"],now)

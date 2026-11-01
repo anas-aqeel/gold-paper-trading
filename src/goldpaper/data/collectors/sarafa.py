@@ -130,9 +130,8 @@ def parse_gold_card(html):
     if len(matches) != 1:
         raise ExtractionError("Missing or ambiguous main price")
     match = matches[0]
-    # The home card ends before the city-by-city prices. Never pick a city rate.
-    card_tail = text[match.end():].split("Pathoor Gold Rates by City", 1)[0]
-    updates = _UPDATED.findall(card_tail)
+    card = text[match.start():].split("Pathoor Gold Rates by City", 1)[0]   # never a city-by-city rate
+    updates = _UPDATED.findall(card)
     if len(updates) != 1:
         raise ExtractionError("Missing or ambiguous update timestamp")
     # Validate the site's timestamp without inventing its timezone or relying
@@ -150,7 +149,6 @@ def parse_gold_card(html):
     except (ValueError, KeyError) as exc:
         raise ExtractionError("Invalid update timestamp") from exc
     price = int(match.group(1).replace(",", ""))
-    card = text[match.start():].split("Pathoor Gold Rates by City", 1)[0]
     summary = {"24K": price}
     for purity in PURITIES[1:]:
         matches = re.findall(re.escape(purity) + r"\s*/\s*Tola\s+Rs\.\s*" + _AMOUNT + r"(?![\d,.])", card)
