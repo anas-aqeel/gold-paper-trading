@@ -114,7 +114,7 @@ def test_avoid_baseline_is_the_share_of_losing_round_trips(kstore, calendar, ste
 
 def test_file_hashes_of_the_agent_home(repo_root):
     home = repo_root / "agent_home"
-    files = sn.file_hashes(sn.agent_file_paths(home), str(home))
+    files = sn.agent_file_hashes(home)
     paths = [f["path"] for f in files]
     assert paths == sorted(paths) and "CLAUDE.md" in paths and "GOAL.md" in paths
     assert sum(p.startswith(".claude/skills/") for p in paths) >= 5
@@ -123,8 +123,6 @@ def test_file_hashes_of_the_agent_home(repo_root):
     named = sn.named_file_hashes(files)
     assert named["prompt"] == claude["hash"] and named["lessons"] == bytes_hash(b"")
     assert named["agent_files"] == content_hash(files)
-    with pytest.raises(FileNotFoundError):
-        sn.file_hashes([str(home / "missing.md")], str(home))
     with pytest.raises(ValueError):
         sn.named_file_hashes([f for f in files if f["path"] != "GOAL.md"])
 
@@ -168,8 +166,7 @@ def test_snapshot_of_a_whole_run_is_complete(kstore, settings):
     assert any(i.startswith("obs_") for i in snap["read_ids"]) and any(i.startswith("rpt_") for i in snap["read_ids"])
     assert snap["market_values"] == pred.body["market_conditions"] and snap["as_of"] == RUN_AT
     assert snap["signals"] == "shown" and snap["run"]["root_run_id"] == st.cutoff.root_run_id
-    home = settings.agent_home
-    files = sn.file_hashes(sn.agent_file_paths(home), str(home))
+    files = sn.agent_file_hashes(settings.agent_home)
     assert snap["provenance"]["file_hashes"] == sn.named_file_hashes(files)
     assert snap["provenance"]["model"] == "example-model-id"
     assert {k: v for k, v in snap["provenance"].items() if k != "file_hashes"} == pred.body["provenance"]

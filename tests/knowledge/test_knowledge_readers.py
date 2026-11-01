@@ -6,7 +6,7 @@ from goldpaper.contracts import content_hash, validate
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 from goldpaper.knowledge.readers import HandleTable
 
-from kfixtures import NEXT_RUN_ID, PREV_RUN_ID, RUN_AT, add_outcome, full_run, make_rig, make_state, seeded_rig, shift
+from kfixtures import NEXT_RUN_ID, PREV_RUN_ID, RUN_AT, add_outcome, full_run, make_rig, make_state, seeded_rig, stage1
 
 YESTERDAY = "2026-10-26T13:00:00Z"
 
@@ -105,6 +105,7 @@ def test_get_finding_with_its_evidence_and_handles(rig, reference):
 def test_an_open_call_is_locked_before_the_blind_view_then_readable(kstore, settings, reference):
     prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=YESTERDAY)
     pid = prev.state.prediction_id
+    add_outcome(kstore, pid, stored_at="2026-10-27T13:00:01Z")   # stored after the cutoff: the call stays open
     kstore.prices()
     rig = make_rig(kstore, settings)
     assert rig.readers.get_prediction(pid)["problems"][0]["code"] == "RECORD_LOCKED_UNTIL_BLIND"
@@ -136,15 +137,6 @@ def test_a_resolved_call_is_readable_in_stage_one_with_its_outcome(kstore, setti
     assert_answers_match_reference(rig, reference)
 
 
-def test_an_outcome_stored_after_the_cutoff_leaves_the_call_open(kstore, settings):
-    prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=YESTERDAY)
-    add_outcome(kstore, prev.state.prediction_id, stored_at=shift(RUN_AT, seconds=1))
-    kstore.prices()
-    rig = make_rig(kstore, settings)
-    status, outs = rig.readers.call_status(prev.state.prediction_id)
-    assert status == "open" and outs == []
-
-
 def test_a_call_from_a_later_cycle_is_not_available_even_before_the_blind_view(kstore, settings, reference):
     nxt = full_run(kstore, settings, run_id=NEXT_RUN_ID, as_of="2026-10-28T13:00:00Z")
     rig = make_rig(kstore, settings)
@@ -154,7 +146,6 @@ def test_a_call_from_a_later_cycle_is_not_available_even_before_the_blind_view(k
 
 
 def test_handles_are_stable_and_rebuilt_from_state(rig):
-    from kfixtures import stage1
     stage1(rig)
     first = HandleTable.build(rig.state, rig.store.reader)
     assert first.get("m1").kind == "observation" and first.get("e1").kind == "news"

@@ -47,14 +47,13 @@ def test_write_opinion_schema_is_the_rendered_llm_output_with_definitions_at_the
     (lambda d: d["producers"].append(dict(d["producers"][1], name="scoreboard")), "scoreboard"),
 ])
 def test_a_live_tool_or_reader_not_on_the_list_fails_the_build(tmp_path, registries, mutate, name):
-    root = tmp_path
     for file, data in registries.raw.items():
         d = copy.deepcopy(data)
         if file == "producers":
             mutate(d)
-        (root / f"{file}.json").write_text(json.dumps(d))
+        (tmp_path / f"{file}.json").write_text(json.dumps(d))
     with pytest.raises(ValueError, match=name):
-        kr.predictor_tools(Registries(root))
+        kr.predictor_tools(Registries(tmp_path))
 
 
 def test_covers_equals_reference(reference):

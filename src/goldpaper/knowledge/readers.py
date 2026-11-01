@@ -56,7 +56,6 @@ class HandleTable:
         self.by_handle: dict[str, Handle] = {}
         self.by_ref: dict[tuple[str, str], Handle] = {}
         self.count = {"m": 0, "e": 0, "c": 0}
-        self.seen_ids: set[str] = set()
 
     @classmethod
     def build(cls, state: RunState, store: SqliteStoreReader) -> "HandleTable":
@@ -74,9 +73,6 @@ class HandleTable:
         return self.by_ref[(kind, ref_id)]
 
     def add_id(self, rid: str, store: SqliteStoreReader) -> str | None:
-        if rid in self.seen_ids:
-            return self.handle_of(rid)
-        self.seen_ids.add(rid)
         kind = {"obs": "observation", "nws": "news", "prd": "record", "snp": "record", "out": "record"}.get(rid[:3])
         if kind:
             return self._add(kind, rid).handle
@@ -89,9 +85,6 @@ class HandleTable:
 
     def get(self, handle: str) -> Handle | None:
         return self.by_handle.get(handle)
-
-    def handle_of(self, ref_id: str) -> str | None:
-        return next((h.handle for (_, r), h in self.by_ref.items() if r == ref_id), None)
 
     def for_report(self, report_id: str) -> dict[str, str]:
         return {h.handle: h.ref_id for h in self.by_handle.values() if h.report_id == report_id}
@@ -192,10 +185,6 @@ class Readers:
                 "handles": self._handles().for_ids(ids)}
 
     # --- get_prediction
-    def call_status(self, prediction_id: str) -> tuple[str, list[StoredRecord]]:
-        o = next((o for p, o in rp.resolved_calls(self.store, self.state) if p.record_id == prediction_id), None)
-        return ("open", []) if o is None else ("void" if o.body["result"] == "void" else "resolved", [o])
-
     def _receipt_id(self, record_id: str) -> str | None:
         rs = self.store.records("receipt", where={"record_id": record_id, "status": "accepted"})
         return rs[0].body["receipt_id"] if rs else None
@@ -207,7 +196,8 @@ class Readers:
         stored = self.store.record(decision_id)
         if stored is None or stored.record_type != "prediction":
             return self._absent("get_prediction", "prediction")
-        status, outcomes = self.call_status(decision_id)
+        o = next((o for p, o in rp.resolved_calls(self.store, self.state) if p.record_id == decision_id), None)
+        status, outcomes = ("open", []) if o is None else ("void" if o.body["result"] == "void" else "resolved", [o])
         if code := self._check({"tool": "get_prediction", "record_type": "prediction", "status": status,
                                 "gate": record_gate(stored)}):
             return self._refuse(code)

@@ -19,10 +19,6 @@ class ChainVerdict:
     message: str = ""
 
 
-def expected_hash(record: StoredRecord) -> str:
-    return chain_hash(record.prev_hash, record.body)
-
-
 def metadata_problem(rec: StoredRecord) -> str | None:
     """Row columns outside the hash must match the body where it carries them."""
     body = rec.body
@@ -54,7 +50,7 @@ def verify_chain(store: SqliteStoreReader) -> ChainVerdict:
             why = f"expected seq {prev.seq + 1 if prev else 1}; a record is missing or out of order."
         elif rec.prev_hash != (prev.hash if prev else None):
             why = "its prev_hash is not the hash of the record before it."
-        elif rec.hash != expected_hash(rec):
+        elif rec.hash != chain_hash(rec.prev_hash, rec.body):
             why = "its stored bytes no longer give its hash (the record was changed)."
         elif rec.content_hash != content_hash({k: v for k, v in rec.body.items() if k != "hash"}):
             why = "its content_hash does not match its stored body."

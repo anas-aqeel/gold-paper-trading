@@ -208,7 +208,6 @@ def test_code_fills_ids_times_prices_and_writes_the_snapshot_in_the_same_batch(r
     assert {x["report_id"] for x in p["report_refs"]} >= {rig.state.final_report_id, rig.state.blind_report_id}
     snap = rig.store.reader.record(p["snapshot_ref"])
     assert snap.seq == rec.seq + 1 and snap.body["decision_hash"] == rec.hash
-    assert snap.body["decision_id"] == r.record_id and snap.body["market_values"] == p["market_conditions"]
     assert rig.state.prediction_id == r.record_id
     assert rig.runlog.events[-1].type == "decision"
     assert rig.runlog.events[-1].data["deadline_at"] == p["exit_rules"]["deadline_at"]

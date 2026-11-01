@@ -19,8 +19,8 @@ from goldpaper.knowledge.readers import Handle, HandleTable, model_time
 from goldpaper.records.baseline import BASELINE_METHOD, avoid_baseline, buy_baseline
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
-from goldpaper.types import (Call, MarketValue, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef,
-                             RunState, StoredRecord, to_dict)
+from goldpaper.types import (Call, MarketValue, Observation, PendingRecord, Problem, Receipt, RecordId, RunState,
+                             StoredRecord, to_dict)
 
 INVALID = "LLM_OUTPUT_INVALID"
 PREDICTOR_QUESTION = "Daily review: should we buy, and what do we expect over 14 days?"
@@ -43,14 +43,10 @@ def calls_on(store: SqliteStoreReader, as_of: str) -> list[StoredRecord]:
     return [p for p in store.records("prediction") if karachi_date(p.as_of) == day]
 
 
-def count_sentences(text: str) -> int:
-    return len([p for p in re.split(r"(?<=[.!?])\s+", text.strip()) if p.strip()])
-
-
 def parse_call(tool_input: Mapping[str, Any]) -> Call | list[Problem]:
     """The schema-valid input → Call, or problems: a level of zero, a rationale not one or two sentences."""
     errors = [_fe(f"{k} must be above zero.", k) for k in ("target", "stop") if Decimal(tool_input[k]) <= 0]
-    n = count_sentences(tool_input["rationale"])
+    n = len([p for p in re.split(r"(?<=[.!?])\s+", tool_input["rationale"].strip()) if p.strip()])
     if not 1 <= n <= 2:
         errors.append(_fe(f"rationale must be one or two sentences; yours has {n}.", "rationale"))
     return errors or Call(call=tool_input["call"], target=tool_input["target"], stop=tool_input["stop"],
@@ -108,23 +104,12 @@ def receipt(action: str, record_type: str, *, run_id: RecordId, clock: Clock, st
     return r
 
 
-def receipt_record(receipt: Receipt, run: RunRef, as_of: str | None) -> PendingRecord:
-    body = {"receipt": receipt.contract(), "receipt_id": receipt.receipt_id, "record_id": receipt.record_id,
-            "action": receipt.action, "status": receipt.status}
-    return PendingRecord(record_type="receipt", record_id=receipt.receipt_id, body=body, run=run, as_of=as_of)
-
-
-def agent_file_paths(agent_home: Path) -> list[str]:
-    home = Path(agent_home)
-    return [str(p) for p in [home / "CLAUDE.md", home / "GOAL.md", *sorted((home / ".claude" / "skills").rglob("*"))]
-            if p.is_file()]
-
-
-def file_hashes(paths: Sequence[str], root: str) -> list[dict]:
-    base = Path(root).resolve()
-    out = [{"path": (base / p).resolve().relative_to(base).as_posix(), "hash": bytes_hash((base / p).read_bytes())}
-           for p in paths]
-    return sorted(out, key=lambda d: d["path"])
+def agent_file_hashes(agent_home: Path) -> list[dict]:
+    """{path, hash} of CLAUDE.md, GOAL.md and every skill file, by path relative to agent_home."""
+    home = Path(agent_home).resolve()
+    files = [home / "CLAUDE.md", home / "GOAL.md", *(home / ".claude" / "skills").rglob("*")]
+    return sorted(({"path": p.resolve().relative_to(home).as_posix(), "hash": bytes_hash(p.read_bytes())}
+                   for p in files if p.is_file()), key=lambda d: d["path"])
 
 
 def named_file_hashes(files: Sequence[Mapping[str, str]]) -> dict:
@@ -150,8 +135,7 @@ def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: Recor
     body = {
         "contract": "snapshot", "schema_version": "1.0", "snapshot_id": snapshot_id, "decision_id": decision_id,
         "decision_kind": decision_kind, "decision_hash": PLACEHOLDER_HASH,
-        "run": {"run_id": c.run_id, "root_run_id": c.root_run_id, "mode": c.mode},
-        "as_of": c.as_of, "stored_at": c.as_of, "signals": c.signals,
+        "run": to_dict(c.ref()), "as_of": c.as_of, "stored_at": c.as_of, "signals": c.signals,
         "packs": {"stage1": state.stage1_pack_hash, "stage2": state.stage2_pack_hash},
         "seen": [s for i, s in enumerate(seen) if s not in seen[:i]],
         "read_ids": list(dict.fromkeys(state.read_ids))[:500], "lessons_in_force": [],
@@ -177,7 +161,10 @@ class WriteTools:
 
     def _store_receipt(self, receipt: Receipt) -> Receipt:
         c = self.state.cutoff
-        self.writer.append_records([receipt_record(receipt, c.ref(), c.as_of)])
+        body = {"receipt": receipt.contract(), "receipt_id": receipt.receipt_id, "record_id": receipt.record_id,
+                "action": receipt.action, "status": receipt.status}
+        self.writer.append_records([PendingRecord(record_type="receipt", record_id=receipt.receipt_id, body=body,
+                                                  run=c.ref(), as_of=c.as_of)])
         return receipt
 
     def _refuse(self, tool: str, record_type: str, errors: Sequence[Problem]) -> Receipt:
@@ -371,8 +358,7 @@ class WriteTools:
         now, bar = to_utc_str(self.clock.now()), f"{r.bar_tola.normalize():f}"
         return {
             "contract": "prediction", "schema_version": "1.0", "prediction_id": ids[0], "written_at": now,
-            "as_of": c.as_of, "stored_at": now, "run": {"run_id": c.run_id, "root_run_id": c.root_run_id,
-                                                        "mode": c.mode}, "asset": rp.ASSET, "call": call.call,
+            "as_of": c.as_of, "stored_at": now, "run": to_dict(c.ref()), "asset": rp.ASSET, "call": call.call,
             "entry": {"series": rp.TT_SERIES, "side": "sell", "valid_for": {"value": 1, "unit": "sessions"}},
             "size": {"pkr": dec_str(entry * r.bar_tola, 4), "tola": bar},
             "exit_rules": {"series": rp.TT_SERIES, "side": "buy", "target": dec_str(call.target, 4),
@@ -401,8 +387,7 @@ class WriteTools:
         snap = build_snapshot(st, snapshot_id=ids[1], decision_id=ids[0], decision_kind=call.call,
                               market_values=[MarketValue(**m) for m in body["market_conditions"]],
                               provenance=body["provenance"],
-                              files=file_hashes(agent_file_paths(self.settings.agent_home),
-                                                str(self.settings.agent_home)))
+                              files=agent_file_hashes(self.settings.agent_home))
         (pred, _), receipt = self._accept("write_prediction", [PendingRecord(
             record_type="prediction", record_id=ids[0], body=body, run=c.ref(), as_of=c.as_of), snap])
         st.prediction_id = ids[0]
@@ -428,7 +413,7 @@ class WriteTools:
         body = {"proposal_id": pid, "status": "proposed", "text": text.strip(),
                 "evidence": [{"handle": hd.handle, "kind": hd.kind, "record_id": hd.ref_id, "report_id": hd.report_id}
                              for _, hd in handles if hd is not None],
-                "run": {"run_id": c.run_id, "root_run_id": c.root_run_id, "mode": c.mode}, "as_of": c.as_of,
+                "run": to_dict(c.ref()), "as_of": c.as_of,
                 "proposed_at": now, "stored_at": now, "shown_back": "never in Phase 1"}
         _, receipt = self._accept("remember", [PendingRecord(record_type="lesson_proposal", record_id=pid, body=body,
                                                              run=c.ref(), as_of=c.as_of)], warnings)

@@ -169,19 +169,20 @@ def test_stage1_keeps_at_most_20_news_and_stays_under_the_token_cap(kstore, sett
     assert "more stories were left out" in b.text
     small = RULES.__class__(brief_max_tokens=2500)
     rig = make_rig(kstore, settings)
-    from goldpaper.knowledge.context import build_stage1
-    b2 = build_stage1(rig.state, kstore.reader, registries=kstore.registries, calendar=kstore.calendar, rules=small,
-                      goal_text=GOAL, article_text=rp.article_text_loader(kstore.articles_dir))
+    b2 = context.build_stage1(rig.state, kstore.reader, registries=kstore.registries, calendar=kstore.calendar,
+                              rules=small, goal_text=GOAL, article_text=rp.article_text_loader(kstore.articles_dir))
     assert b2.token_estimate <= 2500 and 0 < len(b2.news) < 20
     assert any(p.code == "TRUNCATED" for p in b2.problems)
 
 
-def test_stage2_refuses_before_the_blind_receipt(seeded, settings):
+def test_stage2_only_after_the_blind_receipt_and_says_when_no_call_is_open(seeded, settings):
     rig = make_rig(seeded, settings)
     stage1(rig)
     with pytest.raises(RuntimeError):
         stage2(rig)
     assert not rig.state.revealed and rig.state.stage2_pack_hash is None
+    rig.state.blind_receipt_id = "rcp_01M5Z87B3890YH3E0HGRJM6BBA"
+    assert "No calls are open." in stage2(rig).text
 
 
 def test_stage2_shows_open_calls_as_facts_never_your_view(kstore, settings):
@@ -201,13 +202,6 @@ def test_stage2_shows_open_calls_as_facts_never_your_view(kstore, settings):
     assert "your view" not in b.text.lower()
     assert rig.state.revealed and rig.state.stage2_pack_hash == b.pack_hash == bytes_hash(b.text.encode())
     assert rig.state.read_ids == before + [prev.state.prediction_id]
-
-
-def test_stage2_with_no_open_calls(seeded, settings):
-    rig = make_rig(seeded, settings)
-    stage1(rig)
-    rig.state.blind_receipt_id = "rcp_01M5Z87B3890YH3E0HGRJM6BBA"
-    assert "No calls are open." in stage2(rig).text
 
 
 def test_store_pack_is_write_once(settings):

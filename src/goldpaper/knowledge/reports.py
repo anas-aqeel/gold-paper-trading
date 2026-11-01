@@ -151,13 +151,12 @@ def metric_from_observation(obs: Observation, quote: PriceQuote | None, *, metri
 
 def _shell(card: Mapping[str, Any], request: Mapping[str, Any], state: RunState, clock: Clock) -> dict:
     now, c = to_utc_str(clock.now()), state.cutoff
-    keys = ("request_id", "requested_by", "asset", "question", "categories", "since", "as_of", "max_findings", "params")
     return {
         "contract": "report", "schema_version": "1.0", "report_id": new_id("rpt", clock.now()), "asset": ASSET,
         "producer": {"name": card["name"], "kind": card["kind"], "version": card["version"],
                      "implementation": card["implementation"], "model": None,
                      "prompt_ref": None, "code_ref": None},
-        "request": {k: request.get(k, [] if k == "categories" else {} if k == "params" else None) for k in keys},
+        "request": dict(request),
         "run": {"run_id": new_id("run", clock.now()), "parent_run_id": c.run_id, "root_run_id": c.root_run_id,
                 "mode": c.mode, "session_id": None, "started_at": now, "finished_at": now},
         "created_at": now, "as_of": c.as_of, "stored_at": now, "opinion_stage": "final", "status": "empty",

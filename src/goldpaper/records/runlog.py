@@ -18,8 +18,7 @@ class RunLog:
 
     def log(self, type: RunEventType, actor: str, *, data: Mapping[str, Any] | None = None,
             refs: Sequence[str] = (), payload_ref: str | None = None) -> RunEvent:
-        earlier = next((e for e in self.events if e.type == type), None)
-        if type in ("blind_view", "reveal") and earlier is not None:
+        if type in ("blind_view", "reveal") and (earlier := next((e for e in self.events if e.type == type), None)):
             return earlier
         stored = self.writer.append_run_event(RunEvent(
             run_id=self.run_id, seq=self.seq + 1, ts=to_utc_str(self.clock.now()), actor=actor, type=type,

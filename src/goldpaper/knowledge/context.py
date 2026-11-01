@@ -69,10 +69,6 @@ def _label(name: str, side: str) -> str:
     return f"{rp.SERIES_LABELS.get(name, name)} {rp.side_word(side)}".strip()
 
 
-def clock_offset_at_cutoff(store: SqliteStoreReader, as_of: str) -> float | None:
-    return clock_offset(store.state_as_of("clock", "offset", as_of), parse_utc(as_of))
-
-
 def data_gate(state: RunState, store: SqliteStoreReader, *, calendar: MarketCalendar, rules: Rules,
               registries: Registries) -> DataGate:
     """No session when TT-bar buy/sell or world spot is missing, stale or suspect, or the clock is 2 s off."""
@@ -91,7 +87,7 @@ def data_gate(state: RunState, store: SqliteStoreReader, *, calendar: MarketCale
                      if name == rp.WORLD_SERIES else
                      f"more than {rules.tt_fresh_seconds // 60} minutes ago while the counter is open")
             reasons.append(f"{label} is stale: last read {fmt_pkt(q.observed_at)}, {limit}.")
-    offset = clock_offset_at_cutoff(store, state.cutoff.as_of)
+    offset = clock_offset(store.state_as_of("clock", "offset", state.cutoff.as_of), parse_utc(state.cutoff.as_of))
     if offset is not None and abs(offset) >= rules.clock_skew_alert_seconds:
         reasons.append(f"Our clock is {abs(offset):.1f} s off internet time (the limit is "
                        f"{rules.clock_skew_alert_seconds} s), so no new call is made.")

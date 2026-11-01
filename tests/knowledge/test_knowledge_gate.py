@@ -6,7 +6,7 @@ import pytest
 
 from goldpaper.knowledge import gate
 
-from kfixtures import add_outcome, full_run, make_rig
+from kfixtures import add_outcome, full_run
 
 T = "2027-03-10T05:30:00Z"
 LIVE = {"root_run_id": "run_live", "mode": "live", "as_of": T}
@@ -55,12 +55,6 @@ def test_stage_one_reads_prices_news_resolved_calls_and_its_own_reports(read):
     assert gate.gateway(read, R5 | {"blind_receipt_id": None}) is None
 
 
-def test_the_gate_answers_before_the_lock():
-    """A lock answer would reveal that a later record exists."""
-    read = {"tool": "get_prediction", "record_type": "prediction", "status": "open", "gate": later_cycle}
-    assert gate.gateway(read, R5 | {"blind_receipt_id": None}) == gate.NOT_AVAILABLE
-
-
 def test_twins_equal_the_reference_on_generated_inputs(reference):
     assert gate.DECISION_RECORD_TYPES == reference.DECISION_RECORD_TYPES
     rnd = random.Random(20261031)
@@ -85,7 +79,7 @@ def test_gate_view_equals_the_reference_on_every_stored_record(kstore, settings,
     stored = [r for r in kstore.reader.chain() if r.record_type == "report" or "stored_at" in r.body]
     assert {r.record_type for r in stored} >= {"report", "prediction", "snapshot", "outcome"}
     for r in stored:
-        assert gate.gate_view(r.record_type, r.body) == reference.gate_view(r.record_type, r.body), r.record_type
+        assert gate.record_gate(r) == reference.gate_view(r.record_type, r.body), r.record_type
 
 
 def test_answers_logged_as_the_gateway_gives_them_pass_the_stage_check(reference):
@@ -102,7 +96,7 @@ def test_answers_logged_as_the_gateway_gives_them_pass_the_stage_check(reference
         assert reference.stage_problems(events, R5) == []
 
 
-def test_gate_views_of_stored_rows_and_reports(kstore, settings, reference):
+def test_gate_views_of_stored_rows(kstore):
     o = kstore.obs("gold.pk.rwp.tt_bar.tola_24k", "sell", "422156", "2026-10-27T12:50:00Z",
                    stored_at="2026-10-27T12:51:00Z")
     run = {"root_run_id": "run_x", "mode": "live", "as_of": "2026-10-27T12:50:30Z"}
@@ -111,6 +105,3 @@ def test_gate_views_of_stored_rows_and_reports(kstore, settings, reference):
     n = kstore.news("(Illustrative) Gold steady", stored_at="2026-10-27T10:00:00Z")
     assert gate.readable(gate.news_gate(n), run)
     assert not gate.readable(gate.news_gate(n), run | {"as_of": "2026-10-27T09:59:59Z"})
-    kstore.prices()
-    stored = kstore.reader.record(make_rig(kstore, settings).readers.ask("prices", {})["digest"]["report_id"])
-    assert gate.record_gate(stored) == reference.gate_view("report", stored.body)

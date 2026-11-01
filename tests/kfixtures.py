@@ -1,14 +1,9 @@
-"""The real-store test rig for the knowledge, records and agent tests. Owner: 'knowledge'.
-
-LocalWriter over a temporary SQLite file and a SqliteStoreReader on the same connection: the same writer rules
-(stored_at, the chain, links, contract validation, append-only triggers) the runner uses. Rows are hand-made from the
-27 Oct 2026 sample values; invented news says "(Illustrative)". The run is at 18:00 PKT on Tue 27 Oct 2026 (RUN_AT);
-the writer has its own frozen clock (`kstore.at(...)`), so each row's stored_at is set exactly.
-"""
+"""The real-store test rig: the production LocalWriter and SqliteStoreReader on a temporary SQLite file, rows from the
+27 Oct 2026 samples. The run is at 18:00 PKT on Tue 27 Oct 2026 (RUN_AT); `kstore.at(...)` sets each row's stored_at."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -76,7 +71,6 @@ class KStore:
     registries: Registries
     calendar: MarketCalendar
     articles_dir: Path
-    made: list = field(default_factory=list)
 
     def at(self, ts: str) -> "KStore":
         self.clock.set(ts)
@@ -84,12 +78,11 @@ class KStore:
 
     # --- prices
     def obs(self, name: str, side: str, value: str, observed_at: str, *, stored_at: str | None = None,
-            source_ts: str | None = "same", session_date: str | None = None, flags: Sequence[str] = (),
-            source_id: str | None = None) -> Observation:
+            source_ts: str | None = "same", session_date: str | None = None, flags: Sequence[str] = ()) -> Observation:
         src, tool = SOURCE_OF[name]
         m = self.registries.metric(name)
         o = Observation(observation_id=new_id("obs", parse_utc(observed_at)), asset="gold.pk.24k", name=name,
-                        side=side, value=value, unit=m["unit"], source_id=source_id or src, source_tool=tool,
+                        side=side, value=value, unit=m["unit"], source_id=src, source_tool=tool,
                         source_ts=observed_at if source_ts == "same" else source_ts, observed_at=observed_at,
                         fetched_at=observed_at, available_at=observed_at, session_date=session_date,
                         flags=tuple(flags), fetch_id=new_id("fch", parse_utc(observed_at)),
@@ -100,8 +93,7 @@ class KStore:
         return self.reader.latest_observation(name, side, stored_by=ack.stored_at)
 
     def prices(self, observed_at: str = SEED_AT, *, world_at: str | None = None, overrides: dict | None = None,
-               skip: Sequence[tuple[str, str]] = (), association: str | None = "422136",
-               association_day: str = "2026-10-27") -> dict:
+               skip: Sequence[tuple[str, str]] = (), association_day: str = "2026-10-27") -> dict:
         """The 27 Oct sample set: world and dollar first (parity), then the local prices; the association rate as a
         daily fixing for `association_day` (published 17:24 PKT)."""
         vals = dict(SAMPLE) | dict(overrides or {})
@@ -114,24 +106,24 @@ class KStore:
                 continue
             at = (world_at or shift(observed_at, minutes=6)) if name == "gold.world.spot.usd_oz" else observed_at
             out[(name, side)] = self.obs(name, side, v, at)
-        if association and ("gold.pk.khi.association.tola_24k", "level") not in skip:
+        if ("gold.pk.khi.association.tola_24k", "level") not in skip:
             at = f"{association_day}T12:24:00Z"
             out[("gold.pk.khi.association.tola_24k", "level")] = self.obs(
-                "gold.pk.khi.association.tola_24k", "level", association, at, session_date=association_day)
+                "gold.pk.khi.association.tola_24k", "level", "422136", at, session_date=association_day)
         return out
 
     # --- news
     def news(self, title: str, *, source_id: str = "src_brecorder", categories: Sequence[str] = ("gold",),
-             stored_at: str = "2026-10-27T10:50:00Z", published_at: str | None = "same", fixed_id: str | None = None,
-             text: str | None = None, url: str | None = None, feed_id: str | None = None) -> NewsItem:
+             stored_at: str = "2026-10-27T10:50:00Z", published_at: str | None = "same",
+             text: str | None = None) -> NewsItem:
         text_ref = text_sha = None
         if text is not None:
             text_ref, text_sha = stage_article_text(self.articles_dir, text)
-        fid = fixed_id or bytes_hash(title.encode())[7:17]
+        fid = bytes_hash(title.encode())[7:17]
         item = NewsItem(item_id=new_id("nws", parse_utc(stored_at)), source_id=source_id,
-                        feed_id=feed_id or FEED_OF[source_id], fixed_id=fid, version=1,
+                        feed_id=FEED_OF[source_id], fixed_id=fid, version=1,
                         fingerprint=fingerprint(title, text), title=title,
-                        url=url or f"https://example.org/illustrative/{fid}",
+                        url=f"https://example.org/illustrative/{fid}",
                         published_at=shift(stored_at, minutes=-9) if published_at == "same" else published_at,
                         modified_at=None, fetched_at=stored_at, available_at=stored_at, text_ref=text_ref,
                         text_sha256=text_sha, categories=tuple(categories), keywords_version="1.0",
@@ -141,12 +133,12 @@ class KStore:
         assert ack.action == "stored", ack
         return self.reader.news_item(item.item_id)
 
-    def fetches(self, at: str = SEED_AT, *, failed: Sequence[str] = (), outcome: str = "http_error") -> None:
+    def fetches(self, at: str = SEED_AT, *, failed: Sequence[str] = ()) -> None:
         """One fetch-log row per active news feed at `at`; feeds in `failed` failed (HTTP 503)."""
         self.at(at)
         logs = [FetchLog(fetch_id=new_id("fch", parse_utc(at)), feed_id=f,
                          source_id=self.registries.feed(f)["source_id"], collector="news", url=None, started_at=at,
-                         finished_at=at, outcome=outcome if f in failed else "ok",
+                         finished_at=at, outcome="http_error" if f in failed else "ok",
                          http_status=503 if f in failed else 200) for f in NEWS_FEEDS]
         acks = self.writer.append_fetch_logs(logs)
         assert all(a.action == "stored" for a in acks), acks
@@ -191,8 +183,8 @@ def stage_events(runlog: RunLog) -> list[dict]:
     return out
 
 
-def make_state(run_id: str = RUN_ID, as_of: str = RUN_AT, mode: str = "live", signals: str = "shown") -> RunState:
-    return RunState(cutoff=Cutoff(run_id=run_id, root_run_id=run_id, mode=mode, as_of=as_of, signals=signals))
+def make_state(run_id: str = RUN_ID, as_of: str = RUN_AT, signals: str = "shown") -> RunState:
+    return RunState(cutoff=Cutoff(run_id=run_id, root_run_id=run_id, mode="live", as_of=as_of, signals=signals))
 
 
 @dataclass
@@ -207,10 +199,9 @@ class Rig:
     gateway: Gateway
 
 
-def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = None, clock: FrozenClock | None = None,
-             article_text: Any = None) -> Rig:
+def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = None, article_text: Any = None) -> Rig:
     st = state or make_state()
-    clk = clock or FrozenClock(st.cutoff.as_of)
+    clk = FrozenClock(st.cutoff.as_of)
     kstore.at(st.cutoff.as_of)
     runlog = RunLog(run_id=st.cutoff.run_id, writer=kstore.writer, clock=clk)
     prov = {"session_id": "session-test-0001", "model": EXAMPLE_MODEL_ID, "claude_code_version": "2.1.316",
@@ -227,10 +218,10 @@ def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = Non
 
 
 def opinion(*, direction: str = "up", probs: tuple[float, float, float] = (0.45, 0.35, 0.2), low: str = "418000",
-            high: str = "432000", p_event: float = 0.48, findings: list | None = None, status: str = "complete",
-            gaps: list | None = None, drivers: list | None = None) -> dict:
+            high: str = "432000", status: str = "complete", gaps: list | None = None,
+            drivers: list | None = None) -> dict:
     """A schema-valid write_opinion output (the llm-output schema)."""
-    fs = findings if findings is not None else [{
+    fs = [{
         "ref": "f1", "type": "analysis", "category": "gold.world", "also_categories": [],
         "title": "(Illustrative) World up; local rates only partly followed",
         "statement": "World spot rose while the TT-bar sell lagged.", "occurred_at": None, "valid_until": None,
@@ -241,7 +232,7 @@ def opinion(*, direction: str = "up", probs: tuple[float, float, float] = (0.45,
     return {"status": status, "summary": "(Illustrative) World gold rose; the TT-bar lagged.",
             "view": {"direction": direction, "probabilities": {"up": probs[0], "flat": probs[1], "down": probs[2]},
                      "expected_low": low, "expected_high": high,
-                     "events": [{"rule": "res.std_e12.v1", "probability": p_event}],
+                     "events": [{"rule": "res.std_e12.v1", "probability": 0.48}],
                      "confidence": {"level": "moderate", "basis": "Fresh prices; thin news."},
                      "driver_refs": drivers if drivers is not None else ["f1"], "counter_refs": [],
                      "change_indicators": ["world gold gives back today's rise"], "scenario_tags": [],
@@ -282,12 +273,10 @@ def seeded_rig(kstore: KStore, settings: Settings, *, brief: bool = True) -> Rig
     return rig
 
 
-def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT,
-             call: dict | None = None, seed: bool = True) -> Rig:
-    """One whole cycle at `as_of`: prices seeded 10 minutes before (unless seed=False), stage 1, ask prices, blind
-    view, stage 2, final view, one call. Returns the rig (state holds the ids)."""
-    if seed:
-        kstore.prices(shift(as_of, minutes=-10), association_day=as_of[:10])
+def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT) -> Rig:
+    """One whole cycle at `as_of`: prices seeded 10 minutes before, stage 1, ask prices, blind view, stage 2, final
+    view, one BUY call. Returns the rig (state holds the ids)."""
+    kstore.prices(shift(as_of, minutes=-10), association_day=as_of[:10])
     rig = make_rig(kstore, settings, state=make_state(run_id=run_id, as_of=as_of))
     stage1(rig)
     rig.readers.ask("prices", {})
@@ -296,20 +285,19 @@ def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of:
     stage2(rig)
     r = rig.tools.write_opinion("final", opinion())
     assert r.status == "accepted", r
-    r = rig.tools.write_prediction(call or buy_call())
+    r = rig.tools.write_prediction(buy_call())
     assert r.status == "accepted", r
     return rig
 
 
-def add_outcome(kstore: KStore, prediction_id: str, *, result: str = "came_true", stored_at: str,
-                net_pkr: str | None = "6000.0000", component: str = "call"):
+def add_outcome(kstore: KStore, prediction_id: str, *, result: str = "came_true", stored_at: str):
     """An outcome record as the checks engine writes it (goldpaper.types.Outcome, write-once, its own record)."""
     from goldpaper.types import Outcome, PendingRecord, RunRef, to_dict
     pred = kstore.reader.record(prediction_id)
     o = Outcome(outcome_id=new_id("out", parse_utc(stored_at)), target_id=prediction_id,
-                target_as_of=pred.body["as_of"], component=component, rule="res.call.p1", resolves_at=stored_at,
+                target_as_of=pred.body["as_of"], component="call", rule="res.call.p1", resolves_at=stored_at,
                 resolved_at=stored_at, result=result, realized_value=None, baseline=pred.body["baseline"],
-                run=RunRef(run_id=None, root_run_id=None, mode="live"), net_pkr=net_pkr, stored_at=stored_at)
+                run=RunRef(run_id=None, root_run_id=None, mode="live"), net_pkr="6000.0000", stored_at=stored_at)
     kstore.at(stored_at)
     return kstore.writer.append_records([PendingRecord(record_type="outcome", record_id=o.outcome_id,
                                                        body=to_dict(o), run=o.run, as_of=None)])[0]
