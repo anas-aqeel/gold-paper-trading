@@ -134,7 +134,7 @@ def make_backup(settings: Settings, clock: Clock, *, age_binary: str = "age") ->
             tf.add(db_copy, arcname=f"{ARCHIVE_ROOT}/store.sqlite3", filter=_plain_member)
             files.append({"path": f"{ARCHIVE_ROOT}/store.sqlite3", "sha256": _sha256(db_copy),
                           "bytes": db_copy.stat().st_size})
-            for name, folder in (("raw", settings.raw_dir), ("packs", settings.packs_dir), ("runs", settings.runs_dir)):
+            for name, folder in (("packs", settings.packs_dir), ("runs", settings.runs_dir)):
                 _add_tree(tf, Path(folder), f"{ARCHIVE_ROOT}/{name}", Path(settings.articles_dir), files)
             manifest = {"format": "goldpaper-backup/1", "created_at": to_utc_str(now), "goldpaper": __version__,
                         "release_tag": RELEASE_TAG, "files": files,

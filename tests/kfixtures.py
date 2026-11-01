@@ -173,6 +173,22 @@ def kstore(tmp_path: Path, registries: Registries, calendar: MarketCalendar) -> 
     conn.close()
 
 
+def stage_events(runlog: RunLog) -> list[dict]:
+    """A run log's events in reference.stage_problems() shape."""
+    out: list[dict] = []
+    for e in runlog.events:
+        d = e.data
+        if e.type == "blind_view":
+            out.append({"seq": e.seq, "type": e.type, "receipt_id": d.get("receipt_id")})
+        elif e.type == "tool_call" and (d.get("reads") or d.get("write")):
+            out += [{"seq": e.seq, "type": e.type, "read": r["read"], "answer": r["answer"]}
+                    for r in d.get("reads", [])]
+            out += [{"seq": e.seq, "type": e.type, "write": d["write"]}] if d.get("write") else []
+        else:
+            out.append({"seq": e.seq, "type": e.type})
+    return out
+
+
 def make_state(run_id: str = RUN_ID, as_of: str = RUN_AT, mode: str = "live", signals: str = "shown") -> RunState:
     return RunState(cutoff=Cutoff(run_id=run_id, root_run_id=run_id, mode=mode, as_of=as_of, signals=signals))
 
@@ -204,7 +220,7 @@ def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = Non
                        runlog=runlog)
     gateway = Gateway(state=st, readers=readers, write_tools=tools, runlog=runlog,
                       tool_specs=predictor_tools(kstore.registries),
-                      reveal=lambda s: build_stage2(s, kstore.reader, calendar=kstore.calendar, rules=RULES, clock=clk))
+                      reveal=lambda s: build_stage2(s, kstore.reader))
     return Rig(state=st, store=kstore, readers=readers, tools=tools, runlog=runlog, clock=clk, gateway=gateway)
 
 
@@ -242,13 +258,12 @@ GOAL = "Goal: one well-reasoned paper call a day (test goal)."
 
 def stage1(rig: Rig, *, article_text: Any = None):
     s = rig.store
-    return build_stage1(rig.state, s.reader, registries=s.registries, calendar=s.calendar, rules=RULES,
-                        clock=rig.clock, goal_text=GOAL, article_text=article_text)
+    return build_stage1(rig.state, s.reader, registries=s.registries, calendar=s.calendar, rules=RULES, goal_text=GOAL,
+                        article_text=article_text)
 
 
 def stage2(rig: Rig):
-    s = rig.store
-    return build_stage2(rig.state, s.reader, calendar=s.calendar, rules=RULES, clock=rig.clock)
+    return build_stage2(rig.state, rig.store.reader)
 
 
 def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT,

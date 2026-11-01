@@ -14,5 +14,5 @@ ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli collect %i
 TimeoutStartSec=5min
 SuccessExitStatus=3
 MemoryDenyWriteExecute=yes
-ReadWritePaths=/var/lib/goldpaper/raw /var/lib/goldpaper/locks
+ReadWritePaths=/var/lib/goldpaper/locks
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

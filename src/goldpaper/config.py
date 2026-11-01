@@ -100,12 +100,10 @@ def rules_hash(rules: Rules = RULES) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    repo_root: Path
     tools_dir: Path                 # your price tools (src/tools), wrapped, never rewritten
     agent_home: Path                # the agent's read-only home: CLAUDE.md and .claude/skills/*
     data_dir: Path
     db_path: Path                   # the live store; one writer service owns it
-    raw_dir: Path
     articles_dir: Path              # article text, 90 days, never in backups or run archives (Q6)
     packs_dir: Path                 # prompt packs by hash
     runs_dir: Path                  # one archive folder per run, kept forever
@@ -140,12 +138,11 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
     model = pick("GOLDPAPER_MODEL", agent, "model", None)
     to, sender = pick("GOLDPAPER_NOTIFY_TO", notif, "to", None), pick("GOLDPAPER_NOTIFY_FROM", notif, "from", None)
     return Settings(
-        repo_root=root,
         tools_dir=Path(pick("GOLDPAPER_TOOLS_DIR", paths, "tools_dir", root / "src" / "tools")),
         agent_home=Path(pick("GOLDPAPER_AGENT_HOME", paths, "agent_home", root / "agent_home")),
         data_dir=data,
         db_path=Path(pick("GOLDPAPER_DB", paths, "db", data / "store" / "live.sqlite3")),
-        raw_dir=data / "raw", articles_dir=data / "articles", packs_dir=data / "packs", runs_dir=data / "runs",
+        articles_dir=data / "articles", packs_dir=data / "packs", runs_dir=data / "runs",
         outbox_dir=data / "outbox", locks_dir=data / "locks", backups_dir=data / "backups",
         writer_socket=Path(pick("GOLDPAPER_WRITER_SOCKET", paths, "writer_socket", data / "run" / "writer.sock")),
         mode=str(pick("GOLDPAPER_MODE", run, "mode", "live")),

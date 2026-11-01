@@ -95,12 +95,6 @@ def test_paid_extra_usage_counts_as_refused(gov, mem_store, event):
     assert mem_store.state("budget", "limit")["reason"].startswith("extra (paid) usage") and not gov.allow().allowed
 
 
-def test_rate_limit_info_as_a_raw_dict(gov):
-    gov.record_rate_limit({"status": "allowed_warning", "raw": {"rateLimitType": "seven_day", "resetsAt":
-                                                                 unix("2026-10-30T00:00:00Z")}, "utilization": 0.95})
-    assert not gov.allow().allowed and gov.weekly_utilization_pct() == pytest.approx(95.0)
-
-
 def result(ec=None, **kw):
     return SessionResult(session_id="s", ok=ec is None, error_class=ec, **kw)
 

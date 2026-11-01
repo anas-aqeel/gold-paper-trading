@@ -94,7 +94,8 @@ def get(url: str, *, settings: Settings, clock: Clock, transport: Transport, con
     if not 200 <= int(status) < 300:
         return answer(status, headers, None, f"HTTP {status}: the source did not return the page; not retried.")
     if expect and not ctype.startswith(tuple(e.lower() for e in expect)):
-        return answer(status, headers, None, f"Unexpected content type {ctype or 'none'!r}; expected {expect}.")
+        return answer(status, headers, None,
+                      f"Unexpected content type {ctype or 'none'!r}; expected {', '.join(expect)}.")
     if expect_prefix is not None and not body.lstrip(b"\xef\xbb\xbf").lstrip().startswith(expect_prefix):
         return answer(status, headers, None, f"The body does not start with {expect_prefix!r}; wrong format.")
     return answer(status, headers, body)

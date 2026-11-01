@@ -11,7 +11,8 @@ from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import Problem
 
-from kfixtures import PREV_RUN_ID, RUN_AT, RUN_ID, buy_call, full_run, make_rig, opinion, stage1, stage2
+from kfixtures import (PREV_RUN_ID, RUN_AT, RUN_ID, buy_call, full_run, make_rig, opinion, stage1, stage2,
+                       stage_events)
 
 
 class ListStore:
@@ -91,13 +92,12 @@ def test_a_deleted_record_breaks_the_chain(kstore, settings):
 def test_accepted_and_rejected_receipts_are_valid_receipt_1_0(kstore, settings, frozen_clock):
     rig = full_run(kstore, settings)
     stored = kstore.reader.record(rig.state.prediction_id)
-    a = rc.accepted("write_prediction", stored, run_id=RUN_ID, clock=frozen_clock)
+    a = rc.receipt("write_prediction", "prediction", run_id=RUN_ID, clock=frozen_clock, stored=stored)
     assert validate(a.contract(), "receipt") == []
     assert (a.hash, a.prev_hash, a.record_id) == (stored.hash, stored.prev_hash, stored.record_id)
     assert a.hash == chain_hash(a.prev_hash, stored.body)
-    r = rc.rejected("write_prediction", "prediction",
-                    [Problem(code="LLM_OUTPUT_INVALID", message="target is missing.", field="target", level="error")],
-                    run_id=RUN_ID, clock=frozen_clock)
+    bad = Problem(code="LLM_OUTPUT_INVALID", message="target is missing.", field="target", level="error")
+    r = rc.receipt("write_prediction", "prediction", run_id=RUN_ID, clock=frozen_clock, errors=[bad])
     c = r.contract()
     assert validate(c, "receipt") == []
     assert c["record_id"] is None and c["hash"] is None and c["errors"][0]["field"] == "target"
@@ -140,7 +140,7 @@ def test_a_whole_run_passes_the_reference_stage_check(kstore, settings, referenc
     call("write_opinion", rig.tools.write_opinion, "final", opinion(), write={"tool": "write_opinion",
                                                                               "stage": "final"})
     call("write_prediction", rig.tools.write_prediction, buy_call(), write={"tool": "write_prediction"})
-    events = rig.runlog.stage_events()
+    events = stage_events(rig.runlog)
     assert [e["type"] for e in events].count("blind_view") == 1
     blind = next(e for e in events if e["type"] == "blind_view")
     assert blind["receipt_id"] == rig.state.blind_receipt_id

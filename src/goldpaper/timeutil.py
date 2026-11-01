@@ -83,10 +83,15 @@ def to_pkt(value: str | datetime) -> datetime:
     return parse_utc(value).astimezone(PKT)
 
 
+def fmt_day(d: date) -> str:
+    """'27 Oct 2026'."""
+    return f"{d.day} {d:%b %Y}"
+
+
 def fmt_pkt(value: str | datetime, *, with_date: bool = True) -> str:
     k = to_pkt(value)
     hm = k.strftime("%H:%M")
-    return f"{k.day} {k.strftime('%b %Y')}, {hm} PKT" if with_date else f"{hm} PKT"
+    return f"{fmt_day(k)}, {hm} PKT" if with_date else f"{hm} PKT"
 
 
 def karachi_date(value: str | datetime | date) -> date:

@@ -30,7 +30,7 @@ from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
 from goldpaper.types import Cutoff
 
-from kfixtures import opinion
+from kfixtures import opinion, stage_events
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
 SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when your live_gold_rate sample was read (its retrieved_at)
@@ -341,7 +341,7 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     assert "Round trip for one 2-tola bar: Rs 4,400 (0.52% of the outlay)" in brief            # the 27 Oct cost line
     assert "QUOTED NEWS" in brief and INJECTED_TITLE in brief and BR_RATE_TITLE not in brief
     g = runner.last_gateway
-    assert reference.stage_problems(g.runlog.stage_events(), g.state.gate_run()) == []
+    assert reference.stage_problems(stage_events(g.runlog), g.state.gate_run()) == []
 
     # the call: every id, time and price filled in by code from the store; the snapshot pinned to it
     pred = c.store.record(g.state.prediction_id)

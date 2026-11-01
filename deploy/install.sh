@@ -132,7 +132,6 @@ d() { install -d -o "$1" -g "$GROUP" -m "$2" "$3"; }   # owner, mode, path
 d root 0750 "$DATA"
 d goldpaper-writer 2750 "$DATA/store"          # the store: only the writer writes it
 d goldpaper-writer 2750 "$DATA/backups"        # encrypted backups; latest.tar.gz.age is what the GitHub job pulls
-d goldpaper-collector 2750 "$DATA/raw"
 d goldpaper-collector 2750 "$DATA/articles"    # article text, 90 days, never backed up (Q6)
 d goldpaper-agent 2750 "$DATA/packs"
 d goldpaper-agent 2750 "$DATA/runs"

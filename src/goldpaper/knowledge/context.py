@@ -16,7 +16,7 @@ from goldpaper.data.writer import clock_offset
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.knowledge.readers import HandleTable
-from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, parse_utc, to_utc_str
+from goldpaper.timeutil import MarketCalendar, fmt_day, fmt_pkt, parse_utc, to_utc_str
 from goldpaper.types import Brief, BriefNewsLine, DataGate, Problem, RunState, StoredRecord
 
 GATE_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES, "spot"))
@@ -141,13 +141,13 @@ def _prices_part(state: RunState, store: SqliteStoreReader, table: HandleTable, 
             f"today's value (rule {rule}).\n"
             f"- Give P(up), P(flat), P(down), your {rules.view_range_pct}% range, and P(E) for event res.std_e12.v1: "
             f"buying now at the TT-bar sell and selling at the TT-bar buy {n} trading days later makes money after "
-            f"costs.\n- A call is judged over {n} trading days: its deadline would be the end of {deadline.day} "
-            f"{deadline.strftime('%b %Y')} (holiday list {calendar.version}).")
+            f"costs.\n- A call is judged over {n} trading days: its deadline would be the end of {fmt_day(deadline)} "
+            f"(holiday list {calendar.version}).")
     return lines, shown, cost, view
 
 
 def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
-                 rules: Rules, clock: Clock, goal_text: str, article_text: rp.ArticleText | None = None) -> Brief:
+                 rules: Rules, goal_text: str, article_text: rp.ArticleText | None = None) -> Brief:
     """Rules, goal, cutoff, prices, cost line, view terms, then fenced news within the caps."""
     c, nonce, problems = state.cutoff, fence_nonce(state.cutoff.run_id), []
     table = HandleTable.build(state, store)
@@ -202,8 +202,7 @@ def open_calls(state: RunState, store: SqliteStoreReader) -> list[StoredRecord]:
             and p.run.root_run_id != c.root_run_id and p.record_id not in done]
 
 
-def build_stage2(state: RunState, store: SqliteStoreReader, *, calendar: MarketCalendar, rules: Rules,
-                 clock: Clock) -> Brief:
+def build_stage2(state: RunState, store: SqliteStoreReader) -> Brief:
     """The still-open calls as facts, only after the blind view's Receipt."""
     if not state.blind_receipt_id:
         raise RuntimeError("stage 2 is shown only after the blind view's Receipt exists (RECORD_LOCKED_UNTIL_BLIND)")
@@ -218,7 +217,7 @@ def build_stage2(state: RunState, store: SqliteStoreReader, *, calendar: MarketC
                      f"{b['call']} one 2-tola bar; TT-bar sell when called "
                      f"{rp.fmt_amount(called, 'PKR/tola') if called else 'unknown'}; target "
                      f"{rp.fmt_amount(er['target'], 'PKR/tola')} and stop {rp.fmt_amount(er['stop'], 'PKR/tola')} on "
-                     f"the TT-bar buy; deadline end of {d.day} {d.strftime('%b %Y')}.")
+                     f"the TT-bar buy; deadline end of {fmt_day(d)}.")
     today = (f"Today at the cutoff: TT-bar buy {rp.fmt_amount(buy.value, 'PKR/tola') if buy else 'not available'}, "
              f"sell {rp.fmt_amount(sell.value, 'PKR/tola') if sell else 'not available'}"
              + (f" (read {fmt_pkt(sell.observed_at)})." if sell else "."))

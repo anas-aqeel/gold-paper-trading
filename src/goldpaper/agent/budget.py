@@ -5,7 +5,7 @@ clear it."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Literal, Mapping
+from typing import Any, Literal
 
 from goldpaper.config import Rules
 from goldpaper.data.db import SqliteStoreReader
@@ -16,7 +16,6 @@ from goldpaper.types import BudgetDecision, SessionResult
 KIND = "budget"
 RETRY_CLASSES = ("crash", "timeout", "max_turns")
 WAIT_CLASSES = ("rate_limit", "overloaded")
-STOP_CLASSES = ("auth", "billing", "model_not_found", "unknown", "startup_check")
 STOP_REASONS = {
     "auth": "Claude login failed: the login token may have expired or been revoked. Create a new one with "
             "`claude setup-token` on your own device and store it on the VPS.",
@@ -27,19 +26,9 @@ STOP_REASONS = {
 }
 
 
-def _field(info: Any, name: str) -> Any:
-    if isinstance(info, Mapping):
-        raw = info.get("raw") if isinstance(info.get("raw"), Mapping) else {}
-        camel = {"resets_at": "resetsAt", "rate_limit_type": "rateLimitType", "overage_status": "overageStatus"}
-        return info.get(name, raw.get(camel.get(name, name)))
-    return getattr(info, name, None)
-
-
 def _utc_from_unix(value: Any) -> str | None:
     if value in (None, ""):
         return None
-    if isinstance(value, str) and value.endswith("Z"):
-        return value
     return to_utc_str(datetime.fromtimestamp(int(value), tz=timezone.utc))
 
 
@@ -133,20 +122,20 @@ class BudgetGovernor:
 
     def record_rate_limit(self, info: Any) -> None:
         now = to_utc_str(self._now())
-        status = _field(info, "status")
-        wtype = str(_field(info, "rate_limit_type") or "unknown")
-        resets_at = _utc_from_unix(_field(info, "resets_at"))
-        overage_status = _field(info, "overage_status")
+        status = getattr(info, "status", None)
+        wtype = str(getattr(info, "rate_limit_type", None) or "unknown")
+        resets_at = _utc_from_unix(getattr(info, "resets_at", None))
+        overage_status = getattr(info, "overage_status", None)
         usage = self._state("usage")
         windows = dict(usage.get("windows") or {})
-        windows[wtype] = {"status": status, "utilization": _field(info, "utilization"), "resets_at": resets_at,
-                          "seen_at": now, "overage_status": overage_status}
+        windows[wtype] = {"status": status, "utilization": getattr(info, "utilization", None),
+                          "resets_at": resets_at, "seen_at": now, "overage_status": overage_status}
         self.writer.append_state(KIND, "usage", {"windows": windows, "updated_at": now})
         extra_usage = (wtype == "overage" and status in ("allowed", "allowed_warning")) or \
             (status == "rejected" and overage_status in ("allowed", "allowed_warning"))
         if status == "rejected" or extra_usage:
             # Pay-as-you-go extra usage stays off: extra usage in use counts as a limit reached.
-            until = resets_at or _utc_from_unix(_field(info, "overage_resets_at"))
+            until = resets_at or _utc_from_unix(getattr(info, "overage_resets_at", None))
             reason = "extra (paid) usage would be used" if extra_usage else f"the {wtype} limit is reached"
             self.writer.append_state(KIND, "limit", {"active": True, "until": until, "reason": reason, "set_at": now})
 
@@ -163,7 +152,7 @@ class BudgetGovernor:
                 self.writer.append_state(KIND, "limit", {"active": True, "until": result.resets_at,
                                                          "reason": "a Claude usage limit was reached", "set_at": now})
             return "wait_reset"
-        cls = ec if ec in STOP_CLASSES else "unknown"
+        cls = ec if ec in STOP_REASONS else "unknown"
         self.writer.append_state(KIND, "stop_all", {"active": True, "error_class": cls, "reason": STOP_REASONS[cls],
                                                     "since": now, "session_id": result.session_id})
         return "stop_all"

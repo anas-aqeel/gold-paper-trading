@@ -146,7 +146,7 @@ def test_on_init_replaces_the_default_check_and_a_mismatch_ends_the_session(setu
     res = run(SdkBackend(query_fn=cli), spec, g)
     assert res.error_class == "startup_check" and cli.closed and cli.tool_results == [] and g.calls == []
     seen = []
-    spec2 = replace(spec, on_init=lambda i: seen.append(i) or startup_check(i, spec, expected_cli_version=None))
+    spec2 = replace(spec, on_init=lambda i: seen.append(i) or startup_check(i, spec))
     cli = FakeCli([("init",), ("msg", result())], init=default_init(spec, "sess-2"))
     assert run(SdkBackend(query_fn=cli), spec2, g).ok and seen[0]["session_id"] == "sess-2"
 

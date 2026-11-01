@@ -40,18 +40,3 @@ class RunLog:
         if receipt_id:
             data["receipt_id"] = receipt_id
         return self.log("tool_call", "gateway", data=data, refs=refs)
-
-    def stage_events(self) -> list[dict]:
-        """Events in reference.stage_problems() shape."""
-        out: list[dict] = []
-        for e in self.events:
-            d = e.data
-            if e.type == "blind_view":
-                out.append({"seq": e.seq, "type": e.type, "receipt_id": d.get("receipt_id")})
-            elif e.type == "tool_call" and (d.get("reads") or d.get("write")):
-                out += [{"seq": e.seq, "type": e.type, "read": r["read"], "answer": r["answer"]}
-                        for r in d.get("reads", [])]
-                out += [{"seq": e.seq, "type": e.type, "write": d["write"]}] if d.get("write") else []
-            else:
-                out.append({"seq": e.seq, "type": e.type})
-        return out

@@ -302,12 +302,10 @@ def observation_from_gold_api(payload: Mapping[str, Any], *, fetch_id: RecordId,
     if not value.is_finite() or value <= 0:
         return failed(f"gave no positive price ({price}).")
     ts, prob = parse_source_time(payload.get("updatedAt"), source="src_gold_api", field="updatedAt")
-    return Observation(
-        observation_id=new_id("obs", parse_utc(fetched_at)), asset=None, name=WORLD_SERIES[0], side="spot",
-        value=dec_str(value, 4), unit="USD/oz", source_id="src_gold_api", source_tool="gold_api", source_ts=ts,
-        observed_at=ts or fetched_at, fetched_at=fetched_at, available_at=fetched_at, fetch_id=fetch_id, mode=mode,
-        flags=("no_timezone",) if prob is not None and prob.code == "NO_TIMEZONE" else (),
-        extra={"updatedAtReadable": payload.get("updatedAtReadable"), "price_text": str(price)})
+    return _obs(WORLD_SERIES[0], "spot", dec_str(value, 4), "USD/oz", "src_gold_api", tool="gold_api", source_ts=ts,
+                fetched_at=fetched_at, fetch_id=fetch_id, raw={k: str(v) for k, v in payload.items()}, mode=mode,
+                flags=["no_timezone"] if prob is not None and prob.code == "NO_TIMEZONE" else [],
+                extra={"updatedAtReadable": payload.get("updatedAtReadable"), "price_text": str(price)})
 
 
 class GoldApiCollector:

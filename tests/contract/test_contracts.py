@@ -82,7 +82,7 @@ def test_render_llm_schema_matches_reference_for_every_card(registries, referenc
 
 
 def test_decimals_never_floats():
-    assert contracts.q4("422136") == "422136.0000"
+    assert contracts.dec_str("422136") == "422136.0000" and contracts.dec_str("2.5", 0) == "2"
     assert contracts.dec_str(Decimal("0.52109"), 2) == "0.52"
     assert contracts.dec_str("2.00005", 4) == "2.0000"          # half-even
     with pytest.raises(TypeError):

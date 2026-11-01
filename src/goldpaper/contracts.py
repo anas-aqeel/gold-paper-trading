@@ -48,7 +48,7 @@ def dec(x: Any) -> Decimal:
     """Floats are refused: money and prices are never floats (rule 8)."""
     if isinstance(x, Decimal):
         return x
-    if isinstance(x, bool) or isinstance(x, float):
+    if isinstance(x, (bool, float)):
         raise TypeError(f"refusing {type(x).__name__} {x!r}: use a decimal string")
     if isinstance(x, int):
         return Decimal(x)
@@ -59,12 +59,8 @@ def dec(x: Any) -> Decimal:
 
 def dec_str(x: Any, scale: int = 4) -> str:
     """Exactly `scale` places, rounded half-even once (reference._q4)."""
-    q = Decimal(1).scaleb(-scale) if scale else Decimal(1)
+    q = Decimal(1).scaleb(-scale)
     return str(dec(x).quantize(q, rounding=ROUND_HALF_EVEN))
-
-
-def q4(x: Any) -> str:
-    return dec_str(x, 4)
 
 
 @lru_cache(maxsize=None)

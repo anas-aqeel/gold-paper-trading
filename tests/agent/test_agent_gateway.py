@@ -10,7 +10,7 @@ from goldpaper.agent import gateway as gw
 from goldpaper.agent.gateway import Gateway
 from goldpaper.knowledge.registries import PREDICTOR_TOOLS, predictor_tools
 
-from kfixtures import PREV_RUN_ID, buy_call, full_run, make_rig, opinion, stage1
+from kfixtures import PREV_RUN_ID, buy_call, full_run, make_rig, opinion, stage1, stage_events
 
 
 @pytest.fixture
@@ -98,7 +98,7 @@ def test_the_blind_view_unlocks_and_reveals_stage_two_in_the_same_answer(rig, re
     assert second["status"] == "rejected" and "stage2" not in second
     assert g.dispatch("write_opinion", {"stage": "final", "output": opinion()})["status"] == "accepted"
     assert g.dispatch("write_prediction", buy_call())["status"] == "accepted"
-    assert reference.stage_problems(rig.runlog.stage_events(), rig.state.gate_run()) == []
+    assert reference.stage_problems(stage_events(rig.runlog), rig.state.gate_run()) == []
     assert [r["status"] for r in g.receipts] == ["accepted", "rejected", "accepted", "accepted"]
 
 

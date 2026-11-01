@@ -171,7 +171,7 @@ def test_stage1_keeps_at_most_20_news_and_stays_under_the_token_cap(kstore, sett
     rig = make_rig(kstore, settings)
     from goldpaper.knowledge.context import build_stage1
     b2 = build_stage1(rig.state, kstore.reader, registries=kstore.registries, calendar=kstore.calendar, rules=small,
-                      clock=rig.clock, goal_text=GOAL, article_text=rp.article_text_loader(kstore.articles_dir))
+                      goal_text=GOAL, article_text=rp.article_text_loader(kstore.articles_dir))
     assert b2.token_estimate <= 2500 and 0 < len(b2.news) < 20
     assert any(p.code == "TRUNCATED" for p in b2.problems)
 

@@ -75,7 +75,7 @@ def settings(tmp_data_dir: Path, db_path: Path) -> Settings:
     s = load_settings({"GOLDPAPER_DATA_DIR": str(tmp_data_dir), "GOLDPAPER_DB": str(db_path),
                        "GOLDPAPER_MODE": "test", "GOLDPAPER_MODEL": EXAMPLE_MODEL_ID,
                        "GOLDPAPER_CONFIG": str(tmp_data_dir / "no-admin-config.toml")}, repo_root=REPO_ROOT)
-    for d in (s.raw_dir, s.articles_dir, s.packs_dir, s.runs_dir, s.outbox_dir, s.locks_dir, s.backups_dir,
+    for d in (s.articles_dir, s.packs_dir, s.runs_dir, s.outbox_dir, s.locks_dir, s.backups_dir,
               s.db_path.parent, s.writer_socket.parent):
         d.mkdir(parents=True, exist_ok=True)
     return s

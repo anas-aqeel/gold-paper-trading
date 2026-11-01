@@ -132,7 +132,7 @@ def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | Non
     uid = os.geteuid() if euid is None else euid
     if uid == 0:
         out.append(_p(P_ROOT, "The runner is running as root. Run it as the goldpaper-agent service user.", "euid"))
-    return out + _agent_home_problems(settings, uid) + _version_problems(settings)
+    return out + _agent_home_problems(settings, uid) + _version_problems()
 
 
 def _agent_home_problems(settings: Settings, uid: int) -> list[Problem]:
@@ -152,7 +152,7 @@ def _agent_home_problems(settings: Settings, uid: int) -> list[Problem]:
         else []
 
 
-def _version_problems(settings: Settings) -> list[Problem]:
+def _version_problems() -> list[Problem]:
     from importlib.metadata import version
 
     from claude_agent_sdk._cli_version import __cli_version__ as cli
@@ -166,7 +166,7 @@ def _version_problems(settings: Settings) -> list[Problem]:
     return out
 
 
-def agent_env(settings: Settings, environ: Mapping[str, str], *, config_dir: Path) -> dict[str, str]:
+def agent_env(environ: Mapping[str, str], *, config_dir: Path) -> dict[str, str]:
     """The CLI child's environment: the SDK merges the parent's into it, so every forbidden or secret name the parent
     holds is blanked here; a fresh config folder as HOME; memory, mentions, bundled skills, telemetry and tool search
     off."""
@@ -255,15 +255,15 @@ def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[
         settings=json.dumps(FLAG_SETTINGS, sort_keys=True), extra_args=dict(EXTRA_ARGS))
 
 
-def startup_check(init: Mapping[str, Any], spec: SessionSpec, *, expected_cli_version: str | None) -> list[Problem]:
+def startup_check(init: Mapping[str, Any], spec: SessionSpec) -> list[Problem]:
     """The init event against the spec; any mismatch ends the run and stops all runs until cleared."""
     out = []
     if spec.env and spec.env.get(TOOL_SEARCH_ENV) != TOOL_SEARCH_OFF:
         out.append(_p(P_STARTUP, f"Tool search is not switched off ({TOOL_SEARCH_ENV}={TOOL_SEARCH_OFF} is missing), "
                                  "so the gold tools could be hidden behind a tool the agent cannot use.",
                       TOOL_SEARCH_ENV))
-    if expected_cli_version and (v := init.get("claude_code_version")) != expected_cli_version:
-        out.append(_p(P_STARTUP, f"Claude Code reports version {v}, but {expected_cli_version} is pinned.",
+    if (v := init.get("claude_code_version")) != PINNED_CLI_VERSION:
+        out.append(_p(P_STARTUP, f"Claude Code reports version {v}, but {PINNED_CLI_VERSION} is pinned.",
                       "claude_code_version"))
     if init.get("model") != spec.model:
         out.append(_p(P_STARTUP, f"The session runs model {init.get('model')!r}, not the configured one.", "model"))
@@ -365,8 +365,8 @@ def message_summary(message: Any) -> tuple[str, dict]:
 
 class _SdkSession:
 
-    def __init__(self, spec: SessionSpec, gateway: Gateway, expected_cli_version: str | None):
-        self.spec, self.gateway, self.expected = spec, gateway, expected_cli_version
+    def __init__(self, spec: SessionSpec, gateway: Gateway):
+        self.spec, self.gateway = spec, gateway
         self.verified, self.ok = asyncio.Event(), False
         self.r: dict[str, Any] = {"session_id": None, "error": None, "num_turns": 0, "usage": {}, "model_usage": {},
                                   "cost": None, "model": None, "version": None, "tools": (), "resets_at": None,
@@ -380,8 +380,7 @@ class _SdkSession:
         first = not self.r["init_seen"]
         self.r.update(init_seen=True, session_id=init.get("session_id"), model=init.get("model"),
                       version=init.get("claude_code_version"), tools=tuple(init.get("tools") or ()))
-        problems = (self.spec.on_init(init) if first and self.spec.on_init else
-                    startup_check(init, self.spec, expected_cli_version=self.expected))
+        problems = self.spec.on_init(init) if first and self.spec.on_init else startup_check(init, self.spec)
         self.ok = not problems
         self.verified.set()
         if problems:
@@ -394,7 +393,7 @@ class _SdkSession:
             self.spec.on_rate_limit(info)
         if info.resets_at:
             self.r["resets_at"] = _utc_from_unix(info.resets_at)
-        if info.status == "rejected" or (info.rate_limit_type == "overage" and info.status != "rejected"):
+        if info.status == "rejected" or info.rate_limit_type == "overage":
             self.fail("rate_limit")
             return True
         return False
@@ -430,17 +429,15 @@ class _SdkSession:
 class SdkBackend:
     """The real backend over claude_agent_sdk.query; tests inject query_fn."""
 
-    def __init__(self, *, query_fn: Callable[..., Any] | None = None,
-                 expected_cli_version: str | None = PINNED_CLI_VERSION, init_wait_seconds: float = 60.0):
-        self.query_fn, self.expected_cli_version, self.init_wait_seconds = query_fn, expected_cli_version, \
-            init_wait_seconds
+    def __init__(self, *, query_fn: Callable[..., Any] | None = None, init_wait_seconds: float = 60.0):
+        self.query_fn, self.init_wait_seconds = query_fn, init_wait_seconds
         self.last_options: Any = None
 
     async def run_session(self, spec: SessionSpec, dispatch: ToolDispatch, gateway: Gateway) -> SessionResult:
         from claude_agent_sdk import (AssistantMessage, CLINotFoundError, ProcessError, RateLimitEvent, ResultError,
                                       ResultMessage, SystemMessage, query)
 
-        s, transcript = _SdkSession(spec, gateway, self.expected_cli_version), Transcript(spec.transcript_file())
+        s, transcript = _SdkSession(spec, gateway), Transcript(spec.transcript_file())
         inner = make_pretool_hook(spec.allowed_tools, gateway.record_block, skills=spec.skills,
                                   limit=spec.blocked_tool_limit)
 
@@ -533,11 +530,14 @@ class DailyRunner:
             out = self._attempt(kind, attempt)
         return out.run
 
+    def _config_dir(self, run_id: str) -> Path:
+        return Path(self.settings.data_dir) / "agent" / run_id
+
     def _log_of(self, run_id: str) -> RunLog:
         return RunLog(run_id=run_id, writer=self.writer, clock=self.clock, start_seq=len(self.store.run_events(run_id)))
 
     def _recover_stuck(self, run: Run) -> Run:
-        shutil.rmtree(Path(self.settings.data_dir) / "agent" / run.run_id, ignore_errors=True)
+        shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
         log = self._log_of(run.run_id)
         if calls := [p for p in calls_on(self.store, run.as_of) if p.run.root_run_id == run.root_run_id]:
             state = RunState(cutoff=self._cutoff(run), prediction_id=calls[-1].record_id)
@@ -605,13 +605,13 @@ class DailyRunner:
         log = RunLog(run_id=run.run_id, writer=self.writer, clock=self.clock)
         log.log("trigger", "runner", data={"kind": kind, "attempt": attempt, "cutoff": run.as_of})
         state = RunState(cutoff=self._cutoff(run))
-        checked = self._prechecks(run, kind, attempt, log, state)
+        checked = self._prechecks(run, attempt, log, state)
         if isinstance(checked, _Attempt):
             return checked
         try:
             return self._session(run, attempt, log, state, checked)
         except Exception as exc:  # our own code failed around the session: record it, alert, never leave 'started'
-            shutil.rmtree(Path(self.settings.data_dir) / "agent" / run.run_id, ignore_errors=True)
+            shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
             log.log("error", "runner", data={"where": "session setup or wrap-up", "error": type(exc).__name__})
             if state.prediction_id:   # the call is stored: the day is decided, never 'failed' (no second call)
                 text = (f"The call was stored; the wrap-up after it failed inside the system ({type(exc).__name__}). "
@@ -623,7 +623,7 @@ class DailyRunner:
             self._alert(log, "agent-internal", text)
             return _Attempt(self._finish(run, "failed", text))
 
-    def _prechecks(self, run: Run, kind: str, attempt: int, log: RunLog, state: RunState) -> _Attempt | DataGate:
+    def _prechecks(self, run: Run, attempt: int, log: RunLog, state: RunState) -> _Attempt | DataGate:
         problems = preflight(self.settings, self.environ, euid=self.euid)
         log.log("precheck", "runner", data={"check": "preflight", "ok": not problems,
                                             "problems": [p.contract() for p in problems]})
@@ -669,7 +669,7 @@ class DailyRunner:
             self.sleep(min(wait, 2.0))
 
     def _reveal(self, state: RunState) -> Brief:
-        brief = context.build_stage2(state, self.store, calendar=self.calendar, rules=self.rules, clock=self.clock)
+        brief = context.build_stage2(state, self.store)
         context.store_pack(brief, self.settings)
         return brief
 
@@ -677,19 +677,19 @@ class DailyRunner:
         s = self.settings
         article_text = rp.article_text_loader(Path(s.articles_dir))
         brief = context.build_stage1(state, self.store, registries=self.registries, calendar=self.calendar,
-                                     rules=self.rules, clock=self.clock, article_text=article_text,
+                                     rules=self.rules, article_text=article_text,
                                      goal_text=(Path(s.agent_home) / "GOAL.md").read_text(encoding="utf-8"))
         context.store_pack(brief, s)
         log.log("context", "runner", data={"stage": 1, "pack_hash": brief.pack_hash, "news": len(brief.news),
                                            "token_estimate": brief.token_estimate, "news_failed": gate.news_failed},
                 payload_ref=f"packs/{brief.pack_hash.split(':')[-1]}")
-        config_dir = Path(s.data_dir) / "agent" / run.run_id
+        config_dir = self._config_dir(run.run_id)
         (config_dir / "tmp").mkdir(parents=True, exist_ok=False)
         os.chmod(config_dir, 0o700)
         spec = SessionSpec(run_id=run.run_id, prompt=brief.text, agent_home=Path(s.agent_home), model=str(s.model),
                            allowed_tools=allowed_tool_ids(), max_turns=self.rules.max_turns,
                            timeout_seconds=self.rules.session_timeout_seconds, config_dir=config_dir,
-                           env=agent_env(s, self.environ, config_dir=config_dir),
+                           env=agent_env(self.environ, config_dir=config_dir),
                            blocked_tool_limit=self.rules.blocked_tool_limit)
         prov = {"session_id": None, "model": str(s.model), "claude_code_version": PINNED_CLI_VERSION,
                 "policy_hash": policy_hash(spec), "release_tag": RELEASE_TAG}
@@ -700,7 +700,7 @@ class DailyRunner:
                           tool_specs=predictor_tools(self.registries), reveal=self._reveal, rules=self.rules)
 
         def on_init(init: Mapping[str, Any]) -> list[Problem]:
-            problems = startup_check(init, spec, expected_cli_version=PINNED_CLI_VERSION)
+            problems = startup_check(init, spec)
             log.log("session_start", "runner", data={
                 "session_id": init.get("session_id"), "claude_code_version": init.get("claude_code_version"),
                 "tools": sorted(map(str, init.get("tools") or ())), "permission_mode": init.get("permissionMode"),

@@ -22,14 +22,13 @@ from decimal import Decimal
 from typing import Any, Literal, Mapping, Sequence
 
 from goldpaper.config import RULES, Rules
-from goldpaper.contracts import dec, q4
+from goldpaper.contracts import dec, dec_str
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import deadline_day, fmt_pct as _pct, fmt_rs as _rs
-from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, to_utc_str
+from goldpaper.timeutil import Clock, MarketCalendar, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Observation, Outcome, PendingRecord, RunRef, StoredRecord, to_dict
 
 CALL_RULES = {"BUY": "res.call.buy.v1", "AVOID": "res.call.avoid.v1"}
-VIEW_RULE = "res.view.dir3.v1"
 EVENT_RULE = "res.std_e12.v1"
 USABLE_STATUSES = ("verified", "unverified")
 
@@ -70,7 +69,7 @@ def _deadline_exit(readings: Sequence[Observation], deadline_at: str, calendar: 
 
 
 def exit_fill(target: Decimal, stop: Decimal, buys_after_entry: Sequence[Observation], deadline_at: str,
-              calendar: MarketCalendar, *, now: datetime | str | None = None,
+              calendar: MarketCalendar, *, now: datetime | str,
               window_sessions: int = RULES.unresolved_window_sessions) -> tuple[Fill | None, ExitHow]:
     """The first buy in counter hours at or past the target or stop; else the deadline's last reading."""
     in_hours = sorted((o for o in buys_after_entry
@@ -80,8 +79,7 @@ def exit_fill(target: Decimal, stop: Decimal, buys_after_entry: Sequence[Observa
             return Fill.of(o), "target"
         if dec(o.value) <= dec(stop):
             return Fill.of(o), "stop"
-    passed = parse_utc(now) >= parse_utc(deadline_at) if now is not None else \
-        any(o.observed_at > deadline_at for o in buys_after_entry)
+    passed = parse_utc(now) >= parse_utc(deadline_at)
     return _deadline_exit(in_hours, deadline_at, calendar, window_sessions) if passed else (None, "pending")
 
 
@@ -101,8 +99,7 @@ def _at(fill: Fill) -> str:
 
 
 def _day(ts: str) -> str:
-    d = deadline_day(ts)
-    return f"{d.day} {d:%b %Y}"
+    return fmt_day(deadline_day(ts))
 
 
 class ChecksEngine:
@@ -301,8 +298,8 @@ class ChecksEngine:
         return Outcome(outcome_id=new_id("out", at), target_id=target_id, target_as_of=target_as_of,
                        component=component, rule=rule, resolves_at=resolves_at,  # type: ignore[arg-type]
                        resolved_at=to_utc_str(at), result=result,  # type: ignore[arg-type]
-                       realized_value=q4(realized) if realized is not None else None, baseline=baseline,
+                       realized_value=dec_str(realized) if realized is not None else None, baseline=baseline,
                        run=RunRef(run_id=None, root_run_id=None if mode == "live" else run["root_run_id"], mode=mode),
                        entry_observation_id=entry.observation_id if entry else None,
                        exit_observation_id=exit.observation_id if exit else None,
-                       net_pkr=q4(net) if net is not None else None, scenario_tags=tags, notes=notes)
+                       net_pkr=dec_str(net) if net is not None else None, scenario_tags=tags, notes=notes)

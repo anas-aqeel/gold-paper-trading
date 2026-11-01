@@ -21,7 +21,6 @@ class FakeStep:
     tool: str
     tool_input: Mapping[str, Any] = field(default_factory=dict)
     expect: Callable[[dict], None] | None = None
-    input_from: Callable[[list[dict]], Mapping[str, Any]] | None = None
 
 
 def default_init(spec: SessionSpec, session_id: str) -> dict:
@@ -36,9 +35,9 @@ def default_init(spec: SessionSpec, session_id: str) -> dict:
 class FakeModel:
 
     def __init__(self, steps: Sequence[FakeStep], *, error_class: str | None = None, resets_at: str | None = None,
-                 init: Mapping[str, Any] | None = None, rate_limits: Sequence[Any] = ()):
+                 init: Mapping[str, Any] | None = None):
         self.steps, self.error_class, self.resets_at = list(steps), error_class, resets_at
-        self.init_overrides, self.rate_limits = dict(init or {}), list(rate_limits)
+        self.init_overrides = dict(init or {})
         self.answers: list[dict] = []
         self.expect_failures: list[str] = []
         self.denied: list[str] = []
@@ -53,10 +52,6 @@ class FakeModel:
         transcript.add("SystemMessage", {"subtype": "init", "data": init})
         if spec.on_init is not None and spec.on_init(init):
             return self._result(gateway, sid, init, "startup_check", 0, transcript)
-        for info in self.rate_limits:
-            transcript.add("RateLimitEvent", {"rate_limit_info": info})
-            if spec.on_rate_limit is not None:
-                spec.on_rate_limit(info)
         hook = make_pretool_hook(spec.allowed_tools, gateway.record_block, skills=spec.skills,
                                  limit=spec.blocked_tool_limit)
         error, turns = None, 0
@@ -83,7 +78,7 @@ class FakeModel:
 
     async def _step(self, n: int, step: FakeStep, spec: SessionSpec, dispatch: ToolDispatch, gateway: Gateway,
                     hook: Any, transcript: Transcript) -> tuple[dict, bool]:
-        tool_input = dict(step.input_from(self.answers) if step.input_from else step.tool_input)
+        tool_input = dict(step.tool_input)
         wire, use_id = tool_id(step.tool) if step.tool in PREDICTOR_TOOLS else step.tool, f"toolu_fake_{n:03d}"
         transcript.add("AssistantMessage", {"content": [{"type": "tool_use", "id": use_id, "name": wire,
                                                          "input": tool_input}], "model": spec.model})

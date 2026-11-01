@@ -35,10 +35,10 @@ from goldpaper.decision.scoreboard import compute
 from goldpaper.ids import new_id
 from goldpaper.ops import backup, health
 from goldpaper.output import notifier as nt
-from goldpaper.output.compose import alert_message, weekly_inputs, weekly_message
+from goldpaper.output.compose import alert_message, live_cutoff, weekly_inputs, weekly_message
 from goldpaper.records import chain
 from goldpaper.timeutil import MarketCalendar, SystemClock, fmt_pkt, karachi_date, to_utc_str
-from goldpaper.types import Cutoff, Notification
+from goldpaper.types import Notification
 
 OK, FAILED, NOT_BUILT, SKIPPED = 0, 1, 2, 3
 PRICE_TOOLS = ("live-gold-rate", "sarafa", "gold-api", "association")
@@ -142,7 +142,7 @@ def _collect_context(settings: Settings, clock, store, writer):
                            writer=writer))
 
 
-def _collectors(what: str, settings: Settings) -> list[Any] | None:
+def _collectors(what: str) -> list[Any] | None:
     tools = {"live-gold-rate": prices.LiveGoldRateCollector, "sarafa": prices.SarafaCardCollector,
              "gold-api": prices.GoldApiCollector, "association": association.AssociationReader}
     if what in tools:
@@ -160,7 +160,7 @@ def _collectors(what: str, settings: Settings) -> list[Any] | None:
 def cmd_collect(args: argparse.Namespace, settings: Settings) -> int:
 
     def body() -> int:
-        steps = _collectors(args.what, settings)
+        steps = _collectors(args.what)
         if not steps:
             say(f"Unknown source or tool {args.what!r}." if steps is None else
                 f"Source {args.what!r} is not active in contracts/sources.json; nothing fetched.")
@@ -270,10 +270,7 @@ def cmd_resolve(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def cmd_scoreboard(args: argparse.Namespace, settings: Settings) -> int:
-    now = _clock().now()
-    rid = new_id("run", now)
-    board = compute(_store(settings), Cutoff(run_id=rid, root_run_id=rid, mode="live", as_of=to_utc_str(now)),
-                    settings.rules)
+    board = compute(_store(settings), live_cutoff(_clock().now()), settings.rules)
     if args.json:
         emit(dataclasses.asdict(board))
     else:

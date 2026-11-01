@@ -159,8 +159,7 @@ def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote]
     p, today = prediction, karachi_date(prediction["as_of"])
     exits, bar = p["exit_rules"], f"one {p['size']['tola']}-tola bar"
     sessions = exits["deadline_sessions"]
-    d = deadline_day(exits["deadline_at"])
-    deadline = f"{sessions} trading days (last session {d:%a} {d.day} {d:%b})"
+    deadline = f"{sessions} trading days (last session {_day(deadline_day(exits['deadline_at']), year=False)})"
     seen = next(m for m in p["market_conditions"] if (m["name"], m["side"]) == (p["entry"]["series"], "sell"))
     seen_text = f"{_value(seen['value'], seen['name'])} at {_when(seen['observed_at'], today)}"
     target, stop = _rs(exits["target"]), _rs(exits["stop"])
@@ -214,11 +213,16 @@ def week_start(now: datetime) -> datetime:
     return datetime(monday.year, monday.month, monday.day, tzinfo=PKT).astimezone(UTC)
 
 
+def live_cutoff(now: datetime) -> Cutoff:
+    """A fresh live cutoff at `now` for a read outside a run (scoreboard, weekly)."""
+    rid = new_id("run", now)
+    return Cutoff(run_id=rid, root_run_id=rid, mode="live", as_of=to_utc_str(now))
+
+
 def weekly_inputs(store: Any, now: datetime, rules: Rules) -> dict:
     from goldpaper.decision.scoreboard import compute
     since, until = to_utc_str(week_start(now)), to_utc_str(now)
-    rid = new_id("run", now)
-    state = RunState(cutoff=Cutoff(run_id=rid, root_run_id=rid, mode="live", as_of=until))
+    state = RunState(cutoff=live_cutoff(now))
     results = {p.record_id: o.body["result"] for p, o in resolved_calls(store, state)}
     calls = [dict(r.body, result=results.get(r.record_id)) for r in store.records("prediction", stored_by=until)
              if since <= r.body["as_of"] <= until]

@@ -60,7 +60,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 - A source time with no time zone is stored as missing; a future source time marks the row suspect; our clock 2 s or more off → alert and no new call.
 
 ### Store
-- SQLite plus raw files, append-only; database triggers abort any edit or delete.
+- SQLite, append-only; database triggers abort any edit or delete.
 - Every row has its source, the source's time, our fetch time and our stored time.
 - One writer service owns it; collectors send rows over a local socket; everything else only reads.
 - Pages are not archived, only hashes, extracted values and fetch details; article text is kept 90 days, outside backups and run archives (Q6).

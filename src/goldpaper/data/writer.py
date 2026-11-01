@@ -198,7 +198,7 @@ class LocalWriter:
         return ("UNKNOWN_VALUE", mp, "mode") if (mp := self._mode_problem(obs.mode)) else None
 
     def _held_since(self, obs: Observation) -> Observation | None:
-        """The earliest reading of an unbroken run of this value from this source, if ≥ change_hold_minutes older."""
+        """The earliest reading of an unbroken run of this value from this source (the hold is checked later)."""
         rows = self.reader.select(Observation, "observation", [
             ("name = ?", obs.name), ("side = ?", obs.side), ("source_id = ?", obs.source_id), ("mode = ?", obs.mode),
             ("observed_at <= ?", obs.observed_at)], "observed_at DESC, stored_at DESC", HELD_LOOKBACK_ROWS)
@@ -207,8 +207,7 @@ class LocalWriter:
             if dec(r.value) != dec(obs.value):
                 break
             earliest = r
-        hold = timedelta(minutes=self.rules.change_hold_minutes)
-        return earliest if earliest and parse_utc(earliest.observed_at) <= parse_utc(obs.observed_at) - hold else None
+        return earliest
 
     def _context(self, obs: Observation) -> dict[str, Observation | None]:
         """The series' last usable value, world spot and the dollar now and then, and another source's reading."""

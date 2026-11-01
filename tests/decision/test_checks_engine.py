@@ -6,8 +6,7 @@ import pytest
 
 from goldpaper.config import RULES
 from goldpaper.contracts import chain_hash
-from goldpaper.decision.checks_engine import (CALL_RULES, EVENT_RULE, VIEW_RULE, Fill, classify_dir3, entry_fill,
-                                              exit_fill, net_pkr)
+from goldpaper.decision.checks_engine import CALL_RULES, EVENT_RULE, Fill, classify_dir3, entry_fill, exit_fill, net_pkr
 from goldpaper.ids import is_id
 from goldpaper.knowledge.reports import TT_SERIES, deadline_day
 from goldpaper.timeutil import MarketCalendar
@@ -74,7 +73,7 @@ def test_entry_fill_first_sell_and_the_one_percent_guard():
       ("2026-11-12T07:00:00Z", "440000")], "deadline", "425000"),   # after the deadline
 ])
 def test_exit_fill(calendar, buys, how, value):
-    fill, got = exit_fill(Decimal("428000"), Decimal("416000"), [ob(a, v) for a, v in buys], D, calendar)
+    fill, got = exit_fill(Decimal("428000"), Decimal("416000"), [ob(a, v) for a, v in buys], D, calendar, now=D)
     assert (got, fill.value) == (how, Decimal(value))
 
 
@@ -83,8 +82,6 @@ def test_exit_fill_pending_until_the_deadline(calendar):
     assert exit_fill(Decimal("428000"), Decimal("416000"), buys, D, calendar, now="2026-11-11T18:59:59Z")[1] == \
         "pending"
     assert exit_fill(Decimal("428000"), Decimal("416000"), buys, D, calendar, now=D)[1] == "deadline"
-    # Without `now`, a list that stops before the deadline is never taken for a time exit.
-    assert exit_fill(Decimal("428000"), Decimal("416000"), buys, D, calendar)[1] == "pending"
 
 
 def test_three_session_window_matches_the_reference(reference, calendar):
@@ -316,13 +313,13 @@ def view_prices(desk, end_sell: str = "425000.0000") -> None:
     desk.tt("2026-11-10T12:45:00Z", sell=end_sell, buy="423800.0000")         # 17:45 PKT on the view's last day
 
 
-def test_view_dir3_and_range_resolve_at_ends_at(desk):
+def test_view_dir3_and_range_resolve_at_ends_at(desk, registries):
     _, final = desk.views()
     view_prices(desk)
     assert desk.resolve("2026-11-10T12:59:59Z") == []
     outs = desk.resolve(desk.VIEW_ENDS)
     d3, rng = only(outs, "view_dir3", final.record_id), only(outs, "view_range", final.record_id)
-    assert d3.rule == VIEW_RULE and d3.resolves_at == desk.VIEW_ENDS and d3.baseline is None
+    assert d3.rule == registries.reference_series()[3] and d3.resolves_at == desk.VIEW_ENDS and d3.baseline is None
     assert d3.result == "came_true" and d3.realized_value == "425000.0000" and "+0.67%" in d3.notes
     assert rng.result == "came_true" and "inside the 80% range" in rng.notes
 

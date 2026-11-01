@@ -73,17 +73,16 @@ def check_observation(obs: Observation, *, previous: Observation | None, world: 
             d_local = _pct(value, dec(previous.value))
             d_parity = _pct(parity, parity_pkr_per_tola(dec(prev_world.value), dec(prev_fx.value), rules))
             details.update(change_pct=dec_str(d_local), parity_change_pct=dec_str(d_parity))
-            hold = parse_utc(obs.observed_at) - timedelta(minutes=rules.change_hold_minutes)
-            if abs(d_local - d_parity) <= rules.parity_change_pct:
-                pass
-            elif held_since and dec(held_since.value) == value and parse_utc(held_since.observed_at) <= hold:
-                details["change_cleared_by"] = held_since.observation_id
-            else:
-                flags.append("change_mismatch")
-                suspect = True
-                reasons.append(f"Changed {dec_str(d_local, 2)}% while parity changed {dec_str(d_parity, 2)}%: more "
-                               f"than {rules.parity_change_pct}% apart. Cleared if it holds on two readings "
-                               f"{rules.change_hold_minutes} min apart.")
+            if abs(d_local - d_parity) > rules.parity_change_pct:
+                hold = parse_utc(obs.observed_at) - timedelta(minutes=rules.change_hold_minutes)
+                if held_since and dec(held_since.value) == value and parse_utc(held_since.observed_at) <= hold:
+                    details["change_cleared_by"] = held_since.observation_id
+                else:
+                    flags.append("change_mismatch")
+                    suspect = True
+                    reasons.append(f"Changed {dec_str(d_local, 2)}% while parity changed {dec_str(d_parity, 2)}%: "
+                                   f"more than {rules.parity_change_pct}% apart. Cleared if it holds on two readings "
+                                   f"{rules.change_hold_minutes} min apart.")
 
     if obs.name == ASSOCIATION_SERIES[0] and (obs.extra or {}).get("quoted_usd_oz") is not None \
             and not association_formula_ok(value, dec(obs.extra["quoted_usd_oz"]), rules):

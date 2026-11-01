@@ -45,8 +45,6 @@ def age_keys(tmp_path):
 @pytest.fixture
 def populated(settings):
     conn = _make_store(settings.db_path)
-    (settings.raw_dir / "2026-10-27").mkdir(parents=True)
-    (settings.raw_dir / "2026-10-27" / "fch_1.json").write_text('{"sha256": "x"}')
     (settings.packs_dir / "sha256-abc").write_text("stage 1 brief")
     (settings.runs_dir / "run_1").mkdir()
     (settings.runs_dir / "run_1" / "transcript.jsonl").write_text("{}\n")
@@ -114,8 +112,7 @@ def test_backup_is_encrypted_and_leaves_out_articles(populated, frozen_clock, mo
     subprocess.run([AGE, "--decrypt", "--identity", str(identity), "--output", str(plain), str(out)], check=True)
     names = _members(plain)
     assert names == ["goldpaper-backup/MANIFEST.json", "goldpaper-backup/packs/sha256-abc",
-                     "goldpaper-backup/raw/2026-10-27/fch_1.json", "goldpaper-backup/runs/run_1/transcript.jsonl",
-                     "goldpaper-backup/store.sqlite3"]
+                     "goldpaper-backup/runs/run_1/transcript.jsonl", "goldpaper-backup/store.sqlite3"]
     assert not any("art" in n for n in names)                          # article text never backed up (Q6)
 
 

@@ -19,7 +19,7 @@ from goldpaper.data.dedupe import group_stories
 from goldpaper.ids import new_id
 from goldpaper.knowledge.gate import news_gate, observation_gate, readable, record_gate
 from goldpaper.knowledge.registries import covers
-from goldpaper.timeutil import PKT, Clock, MarketCalendar, age_seconds, fmt_pkt, karachi_date, parse_utc, to_utc_str
+from goldpaper.timeutil import PKT, Clock, MarketCalendar, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState, StoredRecord
 
 ASSET = "gold.pk.24k"
@@ -108,7 +108,7 @@ def price_quote(obs: Observation, *, at: str, calendar: MarketCalendar, rules: R
     """Stale unless suspect; market closed is a flag; the association rate is flagged previous_day."""
     q = PriceQuote(observation_id=obs.observation_id, name=obs.name, side=obs.side, value=obs.value, unit=obs.unit,
                    source_id=obs.source_id, observed_at=obs.observed_at, stored_at=obs.stored_at, status=obs.status,
-                   flags=tuple(obs.flags), age_seconds=age_seconds(obs.observed_at, at))
+                   flags=tuple(obs.flags))
     flags, status = list(q.flags), q.status
     if (registries.metric(obs.name) or {}).get("schedule") == "daily_fixing":
         if (obs.session_date or karachi_date(obs.observed_at).isoformat()) < karachi_date(at).isoformat():
@@ -389,8 +389,7 @@ def deadline_day(deadline_at: str):
 
 
 def deadline_note(deadline_at: str, calendar_version: str) -> str:
-    d = deadline_day(deadline_at)
-    return f"Deadline: end of {d.day} {d.strftime('%b %Y')} (calendar {calendar_version})."
+    return f"Deadline: end of {fmt_day(deadline_day(deadline_at))} (calendar {calendar_version})."
 
 
 def evidence_from_record(stored: StoredRecord, *, evidence_id: str) -> dict:

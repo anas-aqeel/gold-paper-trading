@@ -281,7 +281,6 @@ class PriceQuote:
     stored_at: UtcStr
     status: ObsStatus
     flags: tuple[str, ...] = ()
-    age_seconds: int | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

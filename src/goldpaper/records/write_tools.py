@@ -96,21 +96,14 @@ def impossible_dates(output: Any, path: str = "") -> list[Problem]:
     return []
 
 
-def accepted(action: str, stored: StoredRecord, *, run_id: RecordId, clock: Clock,
-             warnings: Sequence[Problem] = ()) -> Receipt:
+def receipt(action: str, record_type: str, *, run_id: RecordId, clock: Clock, stored: StoredRecord | None = None,
+            errors: Sequence[Problem] = (), warnings: Sequence[Problem] = ()) -> Receipt:
+    """Accepted when a record was stored, else rejected with its errors."""
     now = clock.now()
-    r = Receipt(receipt_id=new_id("rcp", now), action=action, record_type=stored.record_type,
-                record_id=stored.record_id, status="accepted", hash=stored.hash, prev_hash=stored.prev_hash,
-                created_at=to_utc_str(now), run_id=run_id, errors=(), warnings=tuple(warnings))
-    assert_valid(r.contract(), "receipt")
-    return r
-
-
-def rejected(action: str, record_type: str, errors: Sequence[Problem], *, run_id: RecordId, clock: Clock) -> Receipt:
-    now = clock.now()
-    r = Receipt(receipt_id=new_id("rcp", now), action=action, record_type=record_type, record_id=None,
-                status="rejected", hash=None, prev_hash=None, created_at=to_utc_str(now), run_id=run_id,
-                errors=tuple(errors), warnings=())
+    r = Receipt(receipt_id=new_id("rcp", now), action=action, record_type=record_type,
+                record_id=stored and stored.record_id, status="accepted" if stored else "rejected",
+                hash=stored and stored.hash, prev_hash=stored and stored.prev_hash, created_at=to_utc_str(now),
+                run_id=run_id, errors=tuple(errors), warnings=tuple(warnings))
     assert_valid(r.contract(), "receipt")
     return r
 
@@ -188,16 +181,16 @@ class WriteTools:
         return receipt
 
     def _refuse(self, tool: str, record_type: str, errors: Sequence[Problem]) -> Receipt:
-        receipt = rejected(tool, record_type, errors, run_id=self.state.cutoff.run_id, clock=self.clock)
-        self._log("refusal", {"tool": tool, "receipt_id": receipt.receipt_id,
-                              "errors": [p.contract() for p in receipt.errors]}, [receipt.receipt_id])
-        return self._store_receipt(receipt)
+        r = receipt(tool, record_type, run_id=self.state.cutoff.run_id, clock=self.clock, errors=errors)
+        self._log("refusal", {"tool": tool, "receipt_id": r.receipt_id, "errors": [p.contract() for p in r.errors]},
+                  [r.receipt_id])
+        return self._store_receipt(r)
 
     def _accept(self, tool: str, pending: Sequence[PendingRecord], warnings: Sequence[Problem] = ()
                 ) -> tuple[list[StoredRecord], Receipt]:
         stored = self.writer.append_records(pending)
-        receipt = accepted(tool, stored[0], run_id=self.state.cutoff.run_id, clock=self.clock, warnings=warnings)
-        return stored, self._store_receipt(receipt)
+        return stored, self._store_receipt(receipt(tool, stored[0].record_type, run_id=self.state.cutoff.run_id,
+                                                   clock=self.clock, stored=stored[0], warnings=warnings))
 
     def _warn(self, code: str, message: str, field: str | None = None) -> Problem:
         return problem(code, message, field=field, reg=self.registries)
@@ -238,13 +231,13 @@ class WriteTools:
 
     def _view_errors(self, out: Mapping[str, Any], ref_obs: Observation | None) -> list[Problem]:
         v = out.get("view")
-        if v is None or ref_obs is None or not out["findings"]:
-            return ([_fe("A view is required: your chances of up, flat and down on the TT-bar sell over 14 days, your "
-                         "80% range and P(E).", "view")] if v is None else []) + \
-                ([_fe("No TT-bar sell was stored by the cutoff, so a view can't be anchored.", "view")]
-                 if ref_obs is None else []) + \
-                ([_fe("Give at least one finding: what your view rests on, citing the handles you were shown.",
-                      "findings")] if not out["findings"] else [])
+        if missing := [_fe(m, f) for bad, m, f in (
+                (v is None, "A view is required: your chances of up, flat and down on the TT-bar sell over 14 days, "
+                            "your 80% range and P(E).", "view"),
+                (ref_obs is None, "No TT-bar sell was stored by the cutoff, so a view can't be anchored.", "view"),
+                (not out["findings"], "Give at least one finding: what your view rests on, citing the handles you "
+                                      "were shown.", "findings")) if bad]:
+            return missing
         probs, errors = v["probabilities"], []
         if abs(sum(probs.values()) - 1) > 0.02:
             errors.append(_fe(f"Your probabilities add up to {sum(probs.values()):.3f}; they must add up to 1.",

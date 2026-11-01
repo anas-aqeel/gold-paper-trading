@@ -17,7 +17,7 @@ from goldpaper.data.collectors.news import NEWS_FEED_KINDS
 from goldpaper.data.writer import clock_offset
 from goldpaper.output.compose import alert_message
 from goldpaper.output.notifier import Outbox, delivery_adapter
-from goldpaper.timeutil import UTC, Clock, fmt_pkt, karachi_date, parse_utc, to_utc_str
+from goldpaper.timeutil import UTC, Clock, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import HealthCheck
 
 log = logging.getLogger("goldpaper.health")
@@ -163,7 +163,7 @@ def _token_expiry(settings: Settings, store: Any, now: datetime) -> HealthCheck:
                       "The Claude login token's expiry date has not been entered; run goldpaper token expires-on "
                       "YYYY-MM-DD on the VPS.", now)
     expires = date.fromisoformat(st["expires_on"])
-    days, when = (expires - karachi_date(now)).days, f"{expires.day} {expires:%b %Y}"
+    days, when = (expires - karachi_date(now)).days, fmt_day(expires)
     band = token_band(days, settings.rules.token_expiry_alert_days)
     if band is None:
         return _check("token_expiry_days", True, f"{days} days", "more than 30 days",

@@ -22,7 +22,7 @@ GOLD = [t for t in allowed_tool_ids() if t != "Skill"]
 @pytest.fixture
 def spec(settings, tmp_path, agent):
     cfg = tmp_path / "cfg"
-    env = rn.agent_env(settings, {"CLAUDE_CODE_OAUTH_TOKEN": agent.FAKE_TOKEN}, config_dir=cfg)
+    env = rn.agent_env({"CLAUDE_CODE_OAUTH_TOKEN": agent.FAKE_TOKEN}, config_dir=cfg)
     return rn.SessionSpec(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", prompt="brief", agent_home=settings.agent_home,
                           model=EXAMPLE_MODEL_ID, allowed_tools=allowed_tool_ids(), env=env, config_dir=cfg)
 
@@ -106,7 +106,7 @@ def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, agent
               "AWS_SECRET_ACCESS_KEY": "aws-secret", "HOME": "/root", "CLAUDE_CODE_USE_FOUNDRY": "1",
               "ANTHROPIC_FOUNDRY_API_KEY": "k", "ANTHROPIC_BASE_URL": "https://example.invalid",
               "CLAUDE_CODE_API_BASE_URL": "https://example.invalid"}
-    env = rn.agent_env(settings, parent, config_dir=tmp_path / "cfg")
+    env = rn.agent_env(parent, config_dir=tmp_path / "cfg")
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == agent.FAKE_TOKEN
     assert env["CLAUDE_CONFIG_DIR"] == env["HOME"] == str(tmp_path / "cfg")
     for k in ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
@@ -121,14 +121,14 @@ def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, agent
     assert [k for k, v in merged.items()
             if v and is_forbidden_agent_env(k)] == []
     with pytest.raises(ValueError):
-        rn.agent_env(settings, {}, config_dir=tmp_path / "cfg")
+        rn.agent_env({}, config_dir=tmp_path / "cfg")
 
 
 def test_agent_env_reads_the_token_from_the_systemd_credential(settings, tmp_path, agent):
     creds = tmp_path / "creds"
     creds.mkdir()
     (creds / "claude_oauth_token").write_text(agent.FAKE_TOKEN + "\n")
-    env = rn.agent_env(settings, {"CREDENTIALS_DIRECTORY": str(creds)}, config_dir=tmp_path / "cfg")
+    env = rn.agent_env({"CREDENTIALS_DIRECTORY": str(creds)}, config_dir=tmp_path / "cfg")
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == agent.FAKE_TOKEN and env["CREDENTIALS_DIRECTORY"] == ""
 
 
@@ -234,7 +234,7 @@ def test_hook_denies_everything_else(name, tool_input):
 
 
 def test_startup_check_accepts_the_expected_session(spec):
-    assert rn.startup_check(default_init(spec, "s1"), spec, expected_cli_version=rn.PINNED_CLI_VERSION) == []
+    assert rn.startup_check(default_init(spec, "s1"), spec) == []
 
 
 @pytest.mark.parametrize("change,field", [
@@ -253,13 +253,13 @@ def test_startup_check_accepts_the_expected_session(spec):
 ])
 def test_startup_check_finds_each_mismatch(spec, change, field):
     init = default_init(spec, "s1") | change
-    problems = rn.startup_check(init, spec, expected_cli_version=rn.PINNED_CLI_VERSION)
+    problems = rn.startup_check(init, spec)
     assert [p.field for p in problems] == [field] and problems[0].code == rn.P_STARTUP
 
 
 def test_startup_check_ignores_extra_skills_but_records_them(spec):
     init = default_init(spec, "s1") | {"skills": list(spec.skills) + ["simplify"]}
-    assert rn.startup_check(init, spec, expected_cli_version=rn.PINNED_CLI_VERSION) == []
+    assert rn.startup_check(init, spec) == []
 
 
 @pytest.mark.parametrize("kw,cls", [
@@ -323,9 +323,9 @@ def test_tool_search_is_off_and_checked(spec):
     assert spec.env[rn.TOOL_SEARCH_ENV] == "false"
     assert "ToolSearch" in rn.DISALLOWED_TOOLS
     assert rn.policy_document(spec)["tool_search"] == "false"
-    assert rn.startup_check(default_init(spec, "s1"), spec, expected_cli_version=rn.PINNED_CLI_VERSION) == []
+    assert rn.startup_check(default_init(spec, "s1"), spec) == []
     bad = replace(spec, env={k: v for k, v in spec.env.items() if k != rn.TOOL_SEARCH_ENV})
-    problems = rn.startup_check(default_init(bad, "s1"), bad, expected_cli_version=rn.PINNED_CLI_VERSION)
+    problems = rn.startup_check(default_init(bad, "s1"), bad)
     assert [p.field for p in problems] == [rn.TOOL_SEARCH_ENV]
 
 

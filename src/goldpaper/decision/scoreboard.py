@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Any, Mapping, Sequence
 
 from goldpaper.config import Rules
-from goldpaper.contracts import q4
+from goldpaper.contracts import dec_str
 from goldpaper.knowledge.gate import gate_view, readable
 from goldpaper.knowledge.reports import fmt_pct
 from goldpaper.timeutil import count_independent
@@ -60,7 +60,7 @@ def rate(hits: int, n: int) -> str:
     """reference.rate(): 4 decimals, half-even."""
     if n < 1:
         raise ValueError("a rate needs at least one result")
-    return q4(Decimal(hits) / Decimal(n))
+    return dec_str(Decimal(hits) / Decimal(n))
 
 
 def _line(kind: str, outcomes: Sequence[Mapping[str, Any]], run: Mapping[str, Any]) -> CallLine:
@@ -68,7 +68,7 @@ def _line(kind: str, outcomes: Sequence[Mapping[str, Any]], run: Mapping[str, An
     counts = record(scored, run)
     bases = [Decimal(str(o["baseline"])) for o in scored if o["baseline"] is not None]
     return CallLine(kind=kind, n=counts["n"], n_ind=counts["n_ind"], came_true=counts["hits"], rate=counts["raw"],
-                    baseline=q4(sum(bases, Decimal(0)) / len(bases)) if bases else None,
+                    baseline=dec_str(sum(bases, Decimal(0)) / len(bases)) if bases else None,
                     not_filled=sum(o["result"] == "not_filled" for o in outcomes),
                     unresolved=sum(o["result"] == "unresolved" for o in outcomes))
 

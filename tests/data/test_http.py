@@ -41,8 +41,8 @@ def test_failures_are_recorded_not_retried(settings, frozen_clock, fake_transpor
 
 @pytest.mark.parametrize("route,kw,words,outcome", [
     (dict(error="timed out"), {}, "timed out", "network_error"),
-    (dict(headers={"Content-Type": "text/html"}, body=b"<html>not found</html>"), dict(expect=RSS), "content type",
-     "bad_content"),                                    # a missing file answered with HTML and status 200
+    (dict(headers={"Content-Type": "text/html"}, body=b"<html>not found</html>"), dict(expect=RSS),
+     "'text/html'; expected application/rss+xml, application/xml, text/xml.", "bad_content"),   # HTML with 200
     (dict(headers={"Content-Type": "application/json"}, body=b"<html>oops</html>"),
      dict(expect=("application/json",), expect_prefix=b"{"), "does not start", "bad_content"),
 ])

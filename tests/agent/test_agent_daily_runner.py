@@ -16,7 +16,7 @@ from goldpaper.contracts import bytes_hash
 from goldpaper.knowledge import context
 from goldpaper.timeutil import FrozenClock, parse_utc
 
-from kfixtures import RUN_AT, buy_call, opinion, shift
+from kfixtures import RUN_AT, buy_call, opinion, shift, stage_events
 
 
 def fresh(store, at):
@@ -44,7 +44,7 @@ def test_a_decided_day(make_runner, agent, reference, settings):
     assert t[:5] == ["trigger", "precheck", "precheck", "precheck", "context"]
     assert t.index("session_start") < t.index("blind_view") < t.index("reveal") < t.index("session_end")
     g = runner.last_gateway
-    assert reference.stage_problems(g.runlog.stage_events(), g.state.gate_run()) == []
+    assert reference.stage_problems(stage_events(g.runlog), g.state.gate_run()) == []
     assert ns.governor.sessions_today() == 1 and ns.notifier.kinds() == ["daily"]
     pred = ns.store.record(g.state.prediction_id).body   # provenance as the runtime reported it at write time
     assert pred["provenance"]["session_id"] == run.session_id and pred["provenance"]["model"] == "example-model-id"
