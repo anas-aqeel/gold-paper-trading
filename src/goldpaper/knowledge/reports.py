@@ -230,11 +230,14 @@ def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
 
 def news_coverage(store: SqliteStoreReader, registries: Registries, as_of: str
                   ) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
-    """(sources_ok, sources_failed, partly_failed) at the cutoff: a source fails when all its feeds did."""
+    """(sources_ok, sources_failed, partly_failed) at the cutoff: a source fails when all its feeds failed their last
+    fetch or were not fetched within news_late_intervals of their schedule (the health check's lateness rule)."""
     by_source: dict[str, list[tuple[str, FetchLog | None]]] = {}
     for feed in registries.active_feeds():
         if feed["kind"] in NEWS_FEED_KINDS:
-            logs = [lg for lg in store.fetch_logs(feed_id=feed["feed_id"], until=as_of) if lg.stored_at <= as_of]
+            late = timedelta(seconds=RULES.news_late_intervals * int(feed.get("every_seconds") or 900))
+            logs = [lg for lg in store.fetch_logs(feed_id=feed["feed_id"], since=to_utc_str(parse_utc(as_of) - late),
+                                                  until=as_of) if lg.stored_at <= as_of]
             last = max(logs, key=lambda lg: (lg.started_at, lg.stored_at)) if logs else None
             by_source.setdefault(feed["source_id"], []).append((feed["feed_id"], last))
     ok, failed, partly = [], [], []
@@ -247,7 +250,7 @@ def news_coverage(store: SqliteStoreReader, registries: Registries, as_of: str
                                           + ", ".join(fid for fid, _ in bad)))
         else:
             lg = bad[-1][1]
-            why = "never fetched yet" if lg is None else lg.problem.message if lg.problem else (
+            why = "no fetch in the hours before the cutoff" if lg is None else lg.problem.message if lg.problem else (
                 lg.outcome.replace("_", " ") + (f" (HTTP {lg.http_status})" if lg.http_status else ""))
             failed.append({"source": source_id, "error": cut(why, 300)})
     return ok, failed, partly

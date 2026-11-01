@@ -44,9 +44,10 @@ def calls_on(store: SqliteStoreReader, as_of: str) -> list[StoredRecord]:
 
 
 def parse_call(tool_input: Mapping[str, Any]) -> Call | list[Problem]:
-    """The schema-valid input → Call, or problems: a level of zero, a rationale not one or two sentences."""
+    """The schema-valid input → Call, or problems: a level of zero, a rationale not one or two sentences (a sentence
+    ends at '.', '!' or '?' after a small letter, digit, % or ')' and before a capital: 'U.S.', 'vs.', 'Rs.' do not)."""
     errors = [_fe(f"{k} must be above zero.", k) for k in ("target", "stop") if Decimal(tool_input[k]) <= 0]
-    n = len([p for p in re.split(r"(?<=[.!?])\s+", tool_input["rationale"].strip()) if p.strip()])
+    n = len([p for p in re.split(r"(?<=[a-z0-9%)][.!?])\s+(?=[A-Z\"])", tool_input["rationale"].strip()) if p.strip()])
     if not 1 <= n <= 2:
         errors.append(_fe(f"rationale must be one or two sentences; yours has {n}.", "rationale"))
     return errors or Call(call=tool_input["call"], target=tool_input["target"], stop=tool_input["stop"],
@@ -58,7 +59,8 @@ def parse_call(tool_input: Mapping[str, Any]) -> Call | list[Problem]:
 
 
 def check_call(call: Call, *, entry_tt_sell: Decimal, entry_tt_buy: Decimal, rules: Rules) -> list[Problem]:
-    """Stop below today's TT-bar buy; a BUY target above entry + Rs 1,000 a tola; an AVOID's above entry."""
+    """Stop below today's TT-bar buy; a BUY target above entry + Rs 1,000 a tola; an AVOID's above entry; neither level
+    more than 50% from entry (a digit slip)."""
     entry, buy, target, stop = Decimal(entry_tt_sell), Decimal(entry_tt_buy), Decimal(call.target), Decimal(call.stop)
     fmt = (lambda d: rp.fmt_amount(d, "PKR/tola"))
     errors = []
@@ -74,7 +76,9 @@ def check_call(call: Call, *, entry_tt_sell: Decimal, entry_tt_buy: Decimal, rul
     elif call.call == "AVOID" and target <= entry:
         errors.append(_fe(f"The target must be above today's TT-bar sell of {fmt(entry)} (an AVOID's levels define "
                           f"the buy it is judged against); you gave {fmt(target)}.", "target"))
-    return errors
+    return errors + [_fe(f"The {k} {fmt(v)} is more than 50% from today's TT-bar sell {fmt(entry)} (a lakh or digit "
+                         "slip?).", k) for k, v in (("target", target), ("stop", stop))
+                     if abs(v / entry - 1) > RANGE_FAR]
 
 
 def impossible_dates(output: Any, path: str = "") -> list[Problem]:
@@ -337,9 +341,9 @@ class WriteTools:
             return self._refuse(tool, "prediction", errors)
         return self._store_prediction(call, Decimal(sell.value), rows)
 
-    def _baseline(self, call: Call, entry: Decimal) -> float | None:
+    def _baseline(self, call: Call, start: Decimal) -> float | None:
         kw = {"store": self.store, "cutoff": self.state.cutoff, "calendar": self.calendar, "rules": self.rules}
-        return buy_baseline(entry, Decimal(call.target), Decimal(call.stop), **kw) if call.call == "BUY" else \
+        return buy_baseline(start, Decimal(call.target), Decimal(call.stop), **kw) if call.call == "BUY" else \
             avoid_baseline(**kw)
 
     def _prediction_body(self, call: Call, entry: Decimal, rows: Mapping[tuple[str, str], Observation | None],
@@ -374,21 +378,23 @@ class WriteTools:
                           ) -> Receipt:
         st, c, now = self.state, self.state.cutoff, self.clock.now()
         ids = (new_id("prd", now), new_id("snp", now))
-        baseline = self._baseline(call, entry)
+        baseline = self._baseline(call, Decimal(rows[(rp.TT_SERIES, "buy")].value))
         deadline_at = self.calendar.session_deadline(c.as_of, self.rules.call_horizon_sessions)
         body = self._prediction_body(call, entry, rows, ids, baseline, deadline_at)
         snap = build_snapshot(st, snapshot_id=ids[1], decision_id=ids[0], decision_kind=call.call,
                               market_values=body["market_conditions"], provenance=body["provenance"],
                               files=agent_file_hashes(self.settings.agent_home))
-        (pred, _), receipt = self._accept("write_prediction", [PendingRecord(
+        pred, _ = self.writer.append_records([PendingRecord(
             record_type="prediction", record_id=ids[0], body=body, run=c.ref(), as_of=c.as_of), snap])
-        st.prediction_id = ids[0]
+        st.prediction_id = ids[0]   # the call is stored; a failed receipt write below must not hide it
+        r = self._store_receipt(receipt("write_prediction", "prediction", run_id=c.run_id, clock=self.clock,
+                                        stored=pred))
         self._log("decision", {"tool": "write_prediction", "prediction_id": ids[0], "snapshot_id": ids[1],
-                               "receipt_id": receipt.receipt_id, "hash": pred.hash, "deadline_at": deadline_at,
+                               "receipt_id": r.receipt_id, "hash": pred.hash, "deadline_at": deadline_at,
                                "calendar_version": self.calendar.version, "baseline": baseline,
                                "baseline_method": BASELINE_METHOD},
-                  [ids[0], ids[1], receipt.receipt_id])
-        return receipt
+                  [ids[0], ids[1], r.receipt_id])
+        return r
 
     def remember(self, text: str, evidence_ids: Sequence[str] = ()) -> Receipt:
         """A lesson_proposal, listed weekly, never shown back in Phase 1."""

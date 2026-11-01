@@ -59,7 +59,7 @@ class Rules:
     first_run_news_hours: int = 24
     gdelt_min_interval_seconds: int = 5
     article_text_days: int = 90                             # never backed up (Q6)
-    news_late_intervals: int = 4                            # health reminder only
+    news_late_intervals: int = 4                            # health reminder; older news fetches fail the source
     # Brief and readers
     brief_max_news: int = 20
     brief_max_tokens: int = 12000

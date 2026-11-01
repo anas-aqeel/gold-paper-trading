@@ -49,7 +49,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 - Each item gets a fixed id and a fingerprint of title and text: known id and fingerprint → skipped; new fingerprint → stored as an update.
 - "New" means first stored after the cutoff of the last run whose brief was shown; a failed run doesn't use up news; the first run gets the last 24 h.
 - One story at several outlets (80%+ shared title words, within 48 h) is grouped; items 48 h older than first seen are "old"; untagged items stay out of the brief.
-- A feed that is down makes news "partial", never "no news".
+- A feed that is down, or not fetched within 4 of its intervals, makes news "partial", never "no news".
 
 ### Data checks
 - Run in the writer before each save; failing rows are kept with the reason.
@@ -98,7 +98,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 ### Write tools and record chain
 - The model writes only judgement; code fills in every id, time and price and saves each record with its stored time.
 - Each write returns "saved" or a list of what's wrong; two resends are allowed, then the day is "no decision (agent)".
-- Refused: missing fields, a final view before the blind view, a second call, a target or stop on the wrong side of entry, or a BUY target ≤ entry + Rs 1,000 a tola.
+- Refused: missing fields, a final view before the blind view, a second call, a target or stop on the wrong side of entry, a BUY target ≤ entry + Rs 1,000 a tola, or a level more than 50% from today's TT-bar sell.
 - Code attaches the prices at the call, a no-skill baseline ("not yet available" until 20 trading days are stored) and a snapshot of everything the model saw.
 - Lesson proposals (`remember`) are stored and listed weekly, never shown back to the predictor.
 - Each record carries the hash of the one before; if the daily re-check fails, new calls pause and you're alerted.

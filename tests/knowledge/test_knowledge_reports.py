@@ -166,6 +166,12 @@ def test_a_failed_feed_makes_news_partial_never_no_news(kstore):
     assert any(w["code"] == "SOURCE_FAILED" for w in r["warnings"])
 
 
+def test_a_news_feed_not_fetched_for_four_of_its_intervals_fails(kstore):
+    kstore.fetches(shift(RUN_AT, hours=-2))   # past 4 x 15 min, within 4 x 1 h (GDELT)
+    ok, failed, _ = rp.news_coverage(kstore.reader, kstore.registries, RUN_AT)
+    assert ok == ["src_gdelt"] and {f["error"] for f in failed} == {"no fetch in the hours before the cutoff"}
+
+
 def test_news_categories_filter_and_query_for_older_items(kstore):
     kstore.news("(Illustrative) Gold steady in Karachi", categories=("local.pk.gold_market",))
     kstore.news("(Illustrative) Fed holds rates", source_id="src_fed", categories=("macro.us.monetary_policy",))

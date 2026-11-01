@@ -21,17 +21,13 @@ BASELINE_METHOD = "p1.random_walk_barrier.v1+avoid_share.v1"
 MAX_TERMS = 10_000
 
 
-def _readable_rows(store: SqliteStoreReader, cutoff: Cutoff, side: str) -> list[Observation]:
-    rows = store.observations(TT_SERIES, side, observed_to=cutoff.as_of, stored_by=cutoff.as_of, mode="live")
-    return [o for o in rows if readable(observation_gate(o), cutoff.gate_run())]
-
-
 def daily_closes(store: SqliteStoreReader, cutoff: Cutoff, calendar: MarketCalendar,
                  side: str) -> list[tuple[str, Decimal]]:
-    """[(YYYY-MM-DD, close)] oldest first; suspect rows are left out."""
+    """[(YYYY-MM-DD, close)] oldest first; suspect and unreadable rows are left out."""
     last: dict[str, Observation] = {}
-    for o in _readable_rows(store, cutoff, side):
-        if o.status == "suspect" or not calendar.in_counter_hours(o.observed_at):
+    for o in store.observations(TT_SERIES, side, observed_to=cutoff.as_of, stored_by=cutoff.as_of, mode="live"):
+        if o.status == "suspect" or not calendar.in_counter_hours(o.observed_at) or \
+                not readable(observation_gate(o), cutoff.gate_run()):
             continue
         day = karachi_date(o.observed_at).isoformat()
         if day not in last or reading_key(o) > reading_key(last[day]):
@@ -71,14 +67,12 @@ def barrier_probability(start: Decimal, target: Decimal, stop: Decimal, sigma: f
     return min(1.0, max(0.0, p))
 
 
-def buy_baseline(entry: Decimal, target: Decimal, stop: Decimal, *, store: SqliteStoreReader, cutoff: Cutoff,
+def buy_baseline(start: Decimal, target: Decimal, stop: Decimal, *, store: SqliteStoreReader, cutoff: Cutoff,
                  calendar: MarketCalendar, rules: Rules) -> float | None:
-    """None below rules.baseline_min_sessions sessions; the walk starts at the latest TT-bar buy (entry if none)."""
+    """None below rules.baseline_min_sessions sessions; the walk starts at `start`, today's TT-bar buy."""
     closes = daily_closes(store, cutoff, calendar, "buy")
     if len(closes) < rules.baseline_min_sessions:
         return None
-    rows = _readable_rows(store, cutoff, "buy")
-    start = Decimal(max(rows, key=reading_key).value) if rows else Decimal(entry)
     sigma = session_sigma(closes, calendar)
     return round(barrier_probability(start, Decimal(target), Decimal(stop), sigma, rules.call_horizon_sessions), 4)
 

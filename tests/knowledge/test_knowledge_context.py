@@ -142,9 +142,10 @@ def test_stage1_is_deterministic_for_the_same_store_and_cutoff(seeded, settings)
     assert a.text == b.text and a.pack_hash == b.pack_hash
 
 
-def test_stage1_says_plainly_when_news_failed(kstore, settings):
+@pytest.mark.parametrize("at, failed", [(SEED_AT, NEWS_FEEDS), (shift(SEED_AT, days=-3), ())])  # or collector stopped
+def test_stage1_says_plainly_when_news_failed(kstore, settings, at, failed):
     kstore.prices()
-    kstore.fetches(failed=NEWS_FEEDS)
+    kstore.fetches(at, failed=failed)
     b = stage1(make_rig(kstore, settings))
     assert "every news source failed" in b.text and "not the same as 'no news'" in b.text
 

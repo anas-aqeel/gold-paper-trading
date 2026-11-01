@@ -32,6 +32,10 @@ def ready(rig):
 
 def test_parse_call_refuses_what_the_schema_cannot_see():
     assert wt.parse_call(buy_call()).target == "430000"
+    for two in ("Gold should rise as the U.S. dollar weakens. The target clears costs.",
+                "Gold is up vs. the dollar. Costs are covered.", "It takes approx. one day. Then it rises.",
+                "The target is Rs. 430,000 on the TT-bar buy. The stop sits below last week's low."):
+        assert isinstance(wt.parse_call(buy_call(rationale=two)), wt.Call), two
     for bad, field in (({"stop": "0"}, "stop"), ({"rationale": "One. Two. Three."}, "rationale"),
                        ({"rationale": "  "}, "rationale")):
         assert [e.field for e in wt.parse_call(buy_call() | bad)] == [field]
@@ -50,6 +54,17 @@ def test_check_call_levels(kind, target, stop, field):
         assert "Rs 423,156" in errors[0].message and "Rs 1,000 a tola" in errors[0].message
     if field == "stop":
         assert "TT-bar buy" in errors[0].message and "Rs 420,956" in errors[0].message
+
+
+@pytest.mark.parametrize("target, stop, field", [
+    ("430000", "41500", "stop"), ("4300000", "420955", "target"),   # a dropped or an extra digit
+    ("633234", "211078", None),                                     # exactly 50% from the TT-bar sell
+])
+def test_check_call_refuses_a_level_more_than_half_away(target, stop, field):
+    errors = wt.check_call(wt.parse_call(buy_call(target=target, stop=stop)), entry_tt_sell=ENTRY,
+                           entry_tt_buy=BUY_SIDE, rules=RULES)
+    assert [(e.field, "more than 50% from today's TT-bar sell Rs 422,156" in e.message) for e in errors] == \
+        ([(field, True)] if field else [])
 
 
 def test_blind_view_is_stored_and_unlocks_stage_two(rig):
@@ -208,6 +223,21 @@ def test_code_fills_ids_times_prices_and_writes_the_snapshot_in_the_same_batch(r
     assert rig.state.prediction_id == r.record_id
     assert rig.runlog.events[-1].type == "decision"
     assert rig.runlog.events[-1].data["deadline_at"] == p["exit_rules"]["deadline_at"]
+
+
+def test_a_failed_receipt_write_leaves_the_stored_call_on_the_run(rig, monkeypatch):
+    ready(rig)
+    append = rig.tools.writer.append_records
+
+    def fail_on_the_call_receipt(pending):
+        if pending[0].record_type == "receipt" and str(pending[0].body["record_id"]).startswith("prd_"):
+            raise OSError("the writer restarted")
+        return append(pending)
+
+    monkeypatch.setattr(rig.tools.writer, "append_records", fail_on_the_call_receipt)
+    assert "internal error" in errs(write(rig, "write_prediction", **buy_call()))[0]["message"]
+    assert rig.gateway.failures == 1
+    assert rig.state.prediction_id == wt.calls_on(rig.store.reader, RUN_AT)[0].record_id
 
 
 def test_avoid_is_sized_like_a_buy(rig):

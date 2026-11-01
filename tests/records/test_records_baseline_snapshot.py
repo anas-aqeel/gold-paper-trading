@@ -98,8 +98,8 @@ def test_buy_baseline_from_stored_volatility(kstore, calendar):
     sigma = bl.session_sigma(closes, calendar)
     assert sigma == pytest.approx(math.log(1.01), rel=0.01)
     start = closes[-1][1]
-    p = bl.buy_baseline(Decimal(sells[-1]), start * Decimal("1.02"), start * Decimal("0.98"), store=kstore.reader,
-                        cutoff=c, calendar=calendar, rules=RULES)
+    p = bl.buy_baseline(start, start * Decimal("1.02"), start * Decimal("0.98"), store=kstore.reader, cutoff=c,
+                        calendar=calendar, rules=RULES)
     assert p == round(bl.barrier_probability(start, start * Decimal("1.02"), start * Decimal("0.98"), sigma, 12), 4)
     assert 0.3 < p < 0.5, "symmetric in log distance: a bit under one half within 12 sessions"
 
