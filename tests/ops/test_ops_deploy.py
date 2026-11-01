@@ -160,11 +160,10 @@ def test_each_service_loads_only_its_own_secret_and_only_the_sender_delivers():
                        "gmail_app_password": {"goldpaper-notify.service"}}
     run = SERVICES["goldpaper-run@.service"]
     assert one(run, "User") == "goldpaper-agent" and one(run, "KillMode") == "control-group"
-    assert "IPAddressDeny" not in run["Service"]               # the egress drop-in adds it once the proxy exists
-    egress = parse_unit(DEPLOY / "agent-egress.conf")
-    assert egress["Service"]["IPAddressDeny"] == ["any"] and egress["Service"]["IPAddressAllow"] == ["localhost"]
-    (run_timers,) = re.findall(r"^RUN_TIMERS=\((.*)\)$", (DEPLOY / "install.sh").read_text(), re.M)
-    assert f"enable --now {run_timers}\n" in (DEPLOY / "agent-egress.conf").read_text()   # its steps turn runs on
+    # the agent searches and fetches the public web, never this host, the tailnet, private or metadata ranges
+    assert one(run, "IPAddressDeny").split() == ["localhost", "link-local", "multicast", "10.0.0.0/8", "172.16.0.0/12",
+                                                 "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
+    assert one(run, "IPAddressAllow") == "127.0.0.53"                       # the DNS stub
     (names,) = re.findall(r"^NAMES=\((.*)\)$", (DEPLOY / "set-secret.sh").read_text(), re.M)
     assert sorted(names.split()) == sorted(holders) == sorted(SECRET_ENV)   # install.sh and set-secret.sh use NAMES
 
@@ -196,8 +195,10 @@ def test_schedules_match_phase1():
                                                                                       "2026-10-27 13:17:00"]
 
 
-def test_installer_creates_every_folder_a_unit_writes():
+def test_installer_creates_every_folder_a_unit_writes_and_enables_every_timer():
     text = (DEPLOY / "install.sh").read_text()
+    assert 'for t in "$REL"/deploy/systemd/*.timer; do timers+=' in text and "egress" not in text
+    assert 'systemctl enable "${timers[@]}" goldpaper-notify.path' in text
     created = set(re.findall(r'"\$DATA/([a-z/]+)"', text)) | {f"outbox/{s}" for s in ("queue", "tmp", "alerts", "keys")}
     assert {p for n in SERVICES for p in rw(n) if p.removeprefix(DATA + "/") not in created} == set()
 
@@ -377,7 +378,7 @@ def test_an_update_removes_the_units_it_no_longer_ships_and_their_links(tmp_path
     units, wants = tmp_path / "units", tmp_path / "units" / "goldpaper.target.wants"
     setup = ('TAG=v0.1 UNIT_DIR=$PREFIX/units; install -d "$REL/deploy/systemd" "$UNIT_DIR/goldpaper.target.wants" '
              '"$UNIT_DIR/goldpaper-run@.service.d"; touch "$REL/deploy/systemd/goldpaper-kept.timer" '
-             '"$UNIT_DIR/goldpaper-gone.timer" "$UNIT_DIR/goldpaper-run@.service.d/egress.conf"; '
+             '"$UNIT_DIR/goldpaper-gone.timer" "$UNIT_DIR/goldpaper-run@.service.d/local.conf"; '
              'ln -s ../goldpaper-gone.timer ../goldpaper-kept.timer "$UNIT_DIR/goldpaper.target.wants/"\n')
     r = subprocess.run(["bash", "-c", _installer(tmp_path, setup + SWAP + "exit 0\n")], capture_output=True,
                        text=True, timeout=30)
@@ -385,7 +386,7 @@ def test_an_update_removes_the_units_it_no_longer_ships_and_their_links(tmp_path
     assert sorted(p.name for p in units.iterdir()) == ["goldpaper-kept.timer", "goldpaper-run@.service.d",
                                                        "goldpaper.target.wants"]
     assert [p.name for p in wants.iterdir()] == ["goldpaper-kept.timer"]
-    assert (units / "goldpaper-run@.service.d" / "egress.conf").is_file(), "the admin's drop-ins stay"
+    assert (units / "goldpaper-run@.service.d" / "local.conf").is_file(), "the admin's drop-ins stay"
 
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP], ids=["ctrl-c", "term", "hup"])

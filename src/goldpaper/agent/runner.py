@@ -36,13 +36,13 @@ from goldpaper.output import compose
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.write_tools import WriteTools, decisions_on
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, slot_at, to_utc_str
-from goldpaper.types import Brief, Cutoff, DataGate, Problem, Run, RunState, SessionResult, to_dict
+from goldpaper.types import Brief, Cutoff, DataGate, NewsItem, Problem, Run, RunState, SessionResult, to_dict
 
 NO_DECISION = {"no_decision_data": "data", "no_decision_budget": "usage budget", "no_decision_agent": "agent",
                "failed": "failed"}   # run status → the label in its email
-SKILL_NAMES = ("read-prices", "sort-news", "form-view", "challenge-premises", "decide-trade", "self-check")
+SKILL_NAMES = ("research", "challenge-premises", "decide-trade")
 DISALLOWED_TOOLS = (   # every built-in of the pinned CLI but Skill and the web tools; the hook denies anything else
-    # Shell, files, notebooks (PHASE1 Guardrails, Q17)
+    # Shell, files, notebooks (PHASE1 Guardrails)
     "Bash", "BashOutput", "KillShell", "KillBash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead",
     "Glob", "Grep", "LS", "LSP", "REPL", "JavaScript",
     # Sub-agents, tasks, plans, questions, scheduling, messaging and the other built-ins of CLI 2.1.316
@@ -780,10 +780,16 @@ class DailyRunner:
         def make() -> Any:
             quotes = (gate or context.data_gate(state, self.store, rules=self.rules, registries=self.registries)).quotes
             decision = dict(self.store.record(state.decision_id).body)
-            ref = self.store.record(decision["snapshot_ref"]).body.get("reasoning_ref")
-            return compose.run_message(decision=decision, reasoning=ref and dict(self.store.record(ref).body),
-                                       prices=list(quotes), ledger_lines=self._ledger(state),
-                                       slot=state.cutoff.slot, clock=self.clock)
+            snap = self.store.record(decision["snapshot_ref"]).body
+            reasoning = dict(self.store.record(snap["reasoning_ref"]).body)
+            cited = tuple(dict.fromkeys(e for s in reasoning["scenarios"] for e in s["evidence"]
+                                        if e.startswith("nws_")))
+            news = self.store.select(NewsItem, "news_item", [(f"item_id IN ({','.join('?' * len(cited))})", cited)],
+                                     "item_id") if cited else []
+            held = ledger.book_of(ledger.decisions(self.store, state.cutoff), self.rules).tolas
+            return compose.run_message(decision=decision, reasoning=reasoning, prices=list(quotes),
+                                       ledger_lines=self._ledger(state), slot=state.cutoff.slot, clock=self.clock,
+                                       held=held, web=snap["web"], news=news)
         self._send(log, make)
 
     def _no_decision_message(self, log: RunLog, state: RunState, status: str, reason: str, failed: list[str]) -> None:

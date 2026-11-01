@@ -62,7 +62,8 @@ def test_a_decided_day(make_runner, agent, reference, settings):
     assert d["provenance"]["policy_hash"].startswith("sha256:")
     assert "- Cash: Rs 1,000,000\n- Tolas held: 0\n" in spec.prompt, "the brief: the portfolio before this decision"
     assert "- Cash: Rs 151,688\n- Tolas held: 2 (average cost Rs 424,156 a tola)" in ns.notifier.sent[0].text
-    assert "\nReasoning:\n- up, kept: (Illustrative) The TT-bar ends up as world gold moves.\n" in \
+    assert ns.notifier.sent[0].text.startswith("Buy 2 tolas (Tue 27 Oct 2026, 18:00 run, paper only).\nWhy: ")
+    assert "\nScenarios weighed:\n- up, kept: (Illustrative) The TT-bar ends up as world gold moves.\n" in \
         ns.notifier.sent[0].text
     assert not (Path(ns.settings.data_dir) / "agent" / run.run_id).exists(), "the fresh config folder is wiped"
     assert (Path(ns.settings.packs_dir) / g.state.brief_hash.split(":")[1]).is_file() and not old.exists()

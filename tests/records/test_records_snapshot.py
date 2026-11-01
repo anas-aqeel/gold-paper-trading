@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from goldpaper.agent.runner import SKILL_NAMES
 from goldpaper.config import REPO_ROOT
 from goldpaper.contracts import bytes_hash, content_hash, validate
 from goldpaper.records import write_tools as sn
@@ -14,7 +15,7 @@ def test_file_hashes_of_the_agent_home():
     files = sn.agent_file_hashes(home)
     paths = [f["path"] for f in files]
     assert paths == sorted(paths) and "CLAUDE.md" in paths and "GOAL.md" in paths
-    assert sum(p.startswith(".claude/skills/") for p in paths) >= 5
+    assert sum(p.startswith(".claude/skills/") for p in paths) == len(SKILL_NAMES)
     claude = next(f for f in files if f["path"] == "CLAUDE.md")
     assert claude["hash"] == bytes_hash((home / "CLAUDE.md").read_bytes())
     named = sn.named_file_hashes(files)

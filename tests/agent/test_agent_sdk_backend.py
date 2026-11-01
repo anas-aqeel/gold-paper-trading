@@ -131,7 +131,7 @@ def test_the_init_event_has_the_sdk_shape(setup):
 
 def test_a_clean_session(setup):
     g, spec, messages = setup
-    cli = FakeCli([("init",), ("tool", "Skill", {"skill": "read-prices"}),
+    cli = FakeCli([("init",), ("tool", "Skill", {"skill": "research"}),
                    ("tool", "mcp__gold__ask", {"producer": "prices"}),
                    ("tool", "WebSearch", {"query": "gold price trend"}),
                    ("say", "Done."), ("msg", result())], init=default_init(spec, "sess-1"))

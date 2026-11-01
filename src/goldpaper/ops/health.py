@@ -24,7 +24,6 @@ NOTIFY_FAILED_ATTEMPTS = 3
 NOTIFY_WAITING_MAX_MINUTES = 30
 STUCK_RUN_GRACE_MINUTES = 10
 HEARTBEAT_TIMEOUT_SECONDS = 10.0
-EGRESS_DROPINS = (Path("/etc/systemd/system/goldpaper-run@.service.d/egress.conf"),)
 RELAY = "relay:"
 
 _disk_usage: Callable[[Path], Any] = shutil.disk_usage
@@ -149,21 +148,6 @@ def _notify_delivery(settings: Settings, now: datetime) -> HealthCheck:
                   now)
 
 
-def _agent_egress(settings: Settings, now: datetime) -> HealthCheck:
-    """A go-live blocker (PHASE1 Guardrails): the predictor reaches only Anthropic's hosts through a local proxy.
-    Checked on the VPS (live mode) only."""
-    if settings.mode != "live":
-        return _check("agent_egress", True, "not checked", "installed", "Checked on the VPS only.", now)
-    missing = [str(p) for p in EGRESS_DROPINS if not p.is_file()]
-    if not missing:
-        return _check("agent_egress", True, "installed", "installed",
-                      "The predictor can reach only Anthropic's hosts through the local proxy.", now)
-    return _check("agent_egress", False, "missing", "installed",
-                  "The predictor's egress allowlist is not installed, so its sessions can reach the whole internet "
-                  "(only its tool list and the guardrail hook keep it in). Install deploy/agent-egress.conf as "
-                  f"{', '.join(missing)} once the local proxy is approved.", now)
-
-
 def _stuck_runs(settings: Settings, store: Any, now: datetime) -> HealthCheck:
     """A run still 'started' after the session timeout + 10 min: its runner died. The next start closes it; this tells
     you in the meantime."""
@@ -202,7 +186,6 @@ def run_health(settings: Settings, *, store: Any, clock: Clock) -> list[HealthCh
         ("writer_alive", lambda: _writer_alive(settings, now)),
         ("notify_delivery", lambda: _notify_delivery(settings, now)),
         ("stuck_runs", lambda: _stuck_runs(settings, store, now)),
-        ("agent_egress", lambda: _agent_egress(settings, now)),
     ]
     out = []
     for name, fn in plan:

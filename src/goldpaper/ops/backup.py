@@ -130,7 +130,7 @@ def make_backup(settings: Settings, clock: Clock, *, age_binary: str = "age") ->
             manifest = {"format": "goldpaper-backup/1", "created_at": to_utc_str(now), "goldpaper": __version__,
                         "release_tag": RELEASE_TAG, "files": files,
                         "excluded": ["articles (article text is never backed up, Q6)",
-                                     "packs (the briefs quote article excerpts; runs/ keeps them cut, Q6)"]}
+                                     "packs (the briefs; runs/ keeps a copy of each)"]}
             data = json.dumps(manifest, indent=1, sort_keys=True).encode("utf-8")
             info = tarfile.TarInfo(f"{ARCHIVE_ROOT}/MANIFEST.json")
             info.size, info.mtime, info.mode = len(data), int(now.timestamp()), 0o640

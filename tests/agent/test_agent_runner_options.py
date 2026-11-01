@@ -186,6 +186,9 @@ def test_preflight_refuses_an_incomplete_or_writable_agent_home(settings, tmp_pa
     (home / "link").unlink()
     owner = os.stat(home).st_uid                       # files owned by the service user itself: refused
     assert rn.P_HOME_WRITABLE in codes(rn.preflight(live, OK_ENV, euid=owner))
+    (home / ".claude" / "skills" / "research" / "SKILL.md").unlink()       # every skill the runner names
+    (missing,) = rn.preflight(live, OK_ENV, euid=other_uid)
+    assert missing.code == rn.P_HOME_MISSING and missing.message.endswith("missing: .claude/skills/research/SKILL.md.")
     (home / "CLAUDE.md").unlink()
     assert codes(rn.preflight(live, OK_ENV, euid=other_uid)) == [rn.P_HOME_MISSING]
 
@@ -212,8 +215,8 @@ def test_hook_allows_only_the_gold_tools_the_web_tools_and_listed_skills(spec):
     hook = rn.make_pretool_hook(spec, blocker(blocked))
     for t in GOLD + WEB:
         assert run_hook(hook, t) == {}                       # no decision: it never grants, rules still apply
-    assert run_hook(hook, "Skill", {"skill": "read-prices"}) == {}
-    assert run_hook(hook, "Skill", {"skill": "/form-view"}) == {}
+    assert run_hook(hook, "Skill", {"skill": "research"}) == {}
+    assert run_hook(hook, "Skill", {"skill": "/decide-trade"}) == {}
     assert blocked == []
 
 
@@ -260,7 +263,7 @@ def test_the_post_hook_logs_each_web_search_and_fetch(spec):
     ({"apiKeySource": "ANTHROPIC_API_KEY"}, "apiKeySource"),
     ({"cwd": "/home/claude/project"}, "cwd"),
     ({"plugins": [{"name": "p", "path": "/x"}]}, "plugins"),
-    ({"skills": ["read-prices"]}, "skills"),
+    ({"skills": ["research"]}, "skills"),
 ])
 def test_startup_check_finds_each_mismatch(spec, change, field):
     init = default_init(spec, "s1") | change

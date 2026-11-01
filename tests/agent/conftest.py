@@ -80,7 +80,7 @@ def good_steps(decision: dict = CALL) -> list[FakeStep]:
     """A complete, well-behaved session: a skill, prices, news, reasoning, then one decision (default BUY 2)."""
     def accepted(a: dict) -> None:
         assert a.get("status") == "accepted", a
-    return [FakeStep("Skill", {"skill": "read-prices"}), FakeStep("ask", {"producer": "prices"}),
+    return [FakeStep("Skill", {"skill": "research"}), FakeStep("ask", {"producer": "prices"}),
             FakeStep("ask", {"producer": "news"}), FakeStep("write_reasoning", reasoning, expect=accepted),
             FakeStep("write_decision", dict(decision), expect=accepted)]
 

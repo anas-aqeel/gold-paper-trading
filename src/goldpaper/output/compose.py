@@ -1,4 +1,4 @@
-"""Messages in plain English: a run's decision, no decision, alerts; links are cut."""
+"""Messages in plain English: a run's decision, no decision, alerts; links are cut, except the pages the agent read."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ from typing import Any, Mapping, Sequence
 
 from goldpaper.contracts import dec, registries
 from goldpaper.ids import new_id
-from goldpaper.knowledge.reports import cut, fmt_amount, fmt_rs as _rs, series_label
+from goldpaper.knowledge.reports import cut, fmt_amount, fmt_rs as _rs, series_label, source_name
 from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, to_pkt, to_utc_str
-from goldpaper.types import Notification, NotificationKind, PriceQuote
+from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
 DISCLAIMER = "Paper test, not advice."
 MAX_CHARS = 4000
@@ -21,7 +21,7 @@ _URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]{1,20}://|www\.)\S+|\b(?:[a-z0-9-]+
 
 
 def _one_line(text: str, limit: int) -> str:
-    """Our own or the model's words (no news is quoted in a message): links cut, one line, capped."""
+    """Words (ours, the model's, a news title): links cut, one line, capped."""
     return cut(" ".join(_URL.sub(" ", str(text or "")).split()), limit) or ""
 
 
@@ -74,30 +74,44 @@ def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
     return ["", "Balance sheet:"] + _bullets(list(ledger_lines), "- Not available.")
 
 
-def _reasoning(r: Mapping[str, Any] | None) -> list[str]:
-    """Each scenario on one line, then the pre-mortem in two."""
-    if not r:
-        return []
-    pm = r["premortem"]
-    lines = [f"- {s['direction']}, {'kept' if s['verdict'] == 'keep' else 'rejected'}: {_one_line(s['premise'], 200)}"
-             for s in r["scenarios"]]
-    return ["", "Reasoning:", *lines, f"If it loses, likely why: {_one_line(pm['assume_it_lost_because'], 300)}",
-            f"Would reverse if: {_one_line(pm['would_reverse_if'], 300)}"]
+def _headline(action: str, n: int, held: int) -> str:
+    """'Buy 2 tolas', 'Sell 1 tola', 'Hold, stay in cash' or 'Hold, keep the 2 tolas'."""
+    if action != "HOLD":
+        return f"{action.title()} {n} tola{'s' * (n != 1)}"
+    return f"Hold, keep the {held} tola{'s' * (held != 1)}" if held else "Hold, stay in cash"
+
+
+def _sources(web: Sequence[Mapping[str, Any]], news: Sequence[NewsItem]) -> list[str]:
+    """What the agent read: its searches, the pages it fetched (links kept: the owner checks them), cited news."""
+    items = [(f'Searched "{_one_line(w["input"], 200)}"' if w["tool"] == "WebSearch" else
+              f"Read {cut(' '.join(str(w['input']).split()), 120)}") + (" (failed)" if w.get("error") else "")
+             for w in web]
+    items += [f"News: {_one_line(n.title, 200)} ({source_name(registries(), n.source_id)})" for n in news]
+    return ["", "Sources read:"] + _bullets(items, "- Only the stored prices and news.")
 
 
 def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | None = None,
-                prices: Sequence[PriceQuote], ledger_lines: Sequence[str], slot: str, clock: Clock) -> Notification:
+                prices: Sequence[PriceQuote], ledger_lines: Sequence[str], slot: str, clock: Clock, held: int = 0,
+                web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = ()) -> Notification:
+    """Three plain lines first (the decision, why, what would change its mind), then the books, then the details."""
     d, f, n = decision, decision["fill"], decision["tolas"]
     today, tolas = karachi_date(d["as_of"]), f"{n} tola{'s' * (n != 1)}"
-    lines = [f"{_run(slot)}: {d['action']}" + (f" {tolas}" if n else "") + " (paper only).",
-             f"Why: {_one_line(d['reason'], 600)}"]
+    lines = [f"{_headline(d['action'], n, held)} ({_run(slot)}, paper only).", f"Why: {_one_line(d['reason'], 600)}"]
+    if reasoning:
+        lines.append(f"What would change its mind: {_one_line(reasoning['premortem']['would_reverse_if'], 300)}")
     if f and d["action"] == "BUY":
-        lines.append(f"Trade: {tolas} × ({_rs(f['price'])} TT-bar sell + {_rs(f['packing_per_tola'])} packing) = "
-                     f"{_rs(f['amount'])} paid.")
+        lines += ["", f"Trade: {tolas} × ({_rs(f['price'])} TT-bar sell + {_rs(f['packing_per_tola'])} packing) = "
+                      f"{_rs(f['amount'])} paid."]
     elif f:
-        lines.append(f"Trade: {tolas} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])} received.")
-    lines += _reasoning(reasoning) + _balance_sheet(ledger_lines)
+        lines += ["", f"Trade: {tolas} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])} received."]
+    lines += _balance_sheet(ledger_lines)
     lines += ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"] + [_price_line(q, today) for q in prices]
+    if reasoning:
+        lines += ["", "Scenarios weighed:"] + [
+            f"- {s['direction']}, {'kept' if s['verdict'] == 'keep' else 'rejected'}: {_one_line(s['premise'], 200)}"
+            for s in reasoning["scenarios"]] + [
+            f"If it loses, likely why: {_one_line(reasoning['premortem']['assume_it_lost_because'], 300)}"]
+    lines += _sources(web, news)
     return _notification("run", lines + ["", DISCLAIMER], clock, dedupe_key=f"run:{slot}")
 
 

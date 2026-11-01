@@ -28,12 +28,8 @@ Gmail account to your one address over `smtp.gmail.com:465`. A temporary failure
 and health alerts you; fix it, then `sudo goldpaper notify-test`. One refused message: `sudo goldpaper notify skip NAME`.
 
 ## Egress
-- Agent: only Anthropic, through a local filtering proxy (pending your approval). Until `agent-egress.conf` is
-  installed as `/etc/systemd/system/goldpaper-run@.service.d/egress.conf` the run timers stay off (this blocks
-  go-live); once it is, turn them on:
-  ```sh
-  sudo systemctl daemon-reload && sudo systemctl enable --now goldpaper-run-daily.timer
-  ```
+- Agent: public internet only (Anthropic, web search and fetch), never local or private ranges
+  (`IPAddressDeny=` in `goldpaper-run@.service`).
 - Collectors: the registry's sources; sender: `smtp.gmail.com:465`; health: healthchecks.io; writer, backup and
   alerts: no network.
 

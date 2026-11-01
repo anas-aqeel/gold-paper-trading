@@ -5,8 +5,7 @@ After=goldpaper-writer.service network-online.target goldpaper-collect.service
 OnFailure=goldpaper-alert@%n.service
 # an encrypted backup after each run that ends well (a decision, no decision or a skip)
 OnSuccess=goldpaper-backup.service
-# Runs as goldpaper-agent, never root; auth only CLAUDE_CODE_OAUTH_TOKEN, loaded here and nowhere else. Until
-# deploy/agent-egress.conf is installed as goldpaper-run@.service.d/egress.conf, the installer leaves its timers off.
+# Runs as goldpaper-agent, never root; auth only CLAUDE_CODE_OAUTH_TOKEN, loaded here and nowhere else.
 
 [Service]
 Type=oneshot
@@ -27,3 +26,7 @@ RestartPreventExitStatus=1 2
 RestartSec=30min
 ReadWritePaths=/var/lib/goldpaper/packs /var/lib/goldpaper/runs /var/lib/goldpaper/agent /var/lib/goldpaper/outbox/queue /var/lib/goldpaper/outbox/tmp /var/lib/goldpaper/outbox/alerts /var/lib/goldpaper/outbox/keys /var/lib/goldpaper/locks
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# public internet only (Anthropic, web search and fetch): never this host, the tailnet, private or metadata ranges;
+# the DNS stub stays reachable
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+IPAddressAllow=127.0.0.53

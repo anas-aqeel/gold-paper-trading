@@ -7,7 +7,7 @@ import pytest
 from goldpaper.output import compose
 from goldpaper.output.compose import DISCLAIMER, MAX_CHARS
 from goldpaper.timeutil import FrozenClock
-from goldpaper.types import PriceQuote
+from goldpaper.types import NewsItem, PriceQuote
 
 LINK = re.compile(r"https?://|www\.|example\.org", re.I)
 SLOT = "2026-10-27T13:00:00Z"              # the 18:00 PKT run
@@ -67,29 +67,9 @@ def _quotes() -> list[PriceQuote]:
 def _common_checks(text: str) -> None:
     assert text.endswith(DISCLAIMER)
     assert len(text) <= MAX_CHARS
-    assert not LINK.search(text)
+    assert [x for x in text.splitlines() if LINK.search(x) and not x.startswith("- Read https://")] == [], \
+        "only the pages the agent read keep their links"
     assert not re.search(r"[*_`~]{2}|^#", text, re.M), "plain text: no markdown"
-
-
-def test_a_buy_run_message_line_by_line(msg_clock):
-    n = compose.run_message(slot=SLOT, decision=_decision("BUY"), prices=_quotes(), ledger_lines=LEDGER,
-                            clock=msg_clock)
-    assert n.kind == "run" and n.priority == "normal" and n.dedupe_key == f"run:{SLOT}"
-    assert n.created_at == "2026-10-27T13:30:00Z" and n.msg_id.startswith("msg_")
-    assert n.text.splitlines() == [
-        "Tue 27 Oct 2026, 18:00 run: BUY 2 tolas (paper only).",
-        "Why: (Illustrative) World gold firmed while the open-market dollar held steady. The payroll report on Friday "
-        "is the main risk.",
-        "Trade: 2 tolas × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 848,312 paid.",
-        "", *BALANCE_SHEET, "",
-        "Prices used (cutoff 18:00 PKT):",       # each with source, Karachi time and status
-        "- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156 a tola (pakgold.net, 17:50 PKT, one source)",
-        "- TT-bar (Rawalpindi/Islamabad) buy: Rs 420,956 a tola (pakgold.net, 17:50 PKT, one source)",
-        "- World spot: $4,061.16/oz (gold-api.com, 17:59 PKT, verified)",
-        "- Open-market dollar sell: Rs 283.45 a dollar (pakgold.net, 26 Oct 2026, 21:00 PKT, one source, market "
-        "closed, last close)",
-        "", DISCLAIMER]
-    _common_checks(n.text)
 
 
 PREMORTEM = ("If I buy now and lose, it is because the downtrend simply continued: world gold slid below $3,800 "
@@ -102,36 +82,69 @@ REASONING = {   # a reasoning@1 body as write_reasoning stores it: only what the
         {"direction": "flat", "verdict": "reject", "premise": "(Illustrative) Nothing moves before the Fed."}],
     "premortem": {"assume_it_lost_because": PREMORTEM,
                   "would_reverse_if": "(Illustrative) World spot falls 2% by the next run."}}
+FED_URL = "https://example.org/illustrative/fed-statement"
+WEB = [   # snapshot.web entries as the web log writes them
+    {"at": "2026-10-27T13:01:00Z", "tool": "WebSearch", "input": "gold trend https://example.org/q three months",
+     "result_hash": "sha256:" + "0" * 64, "urls": ["https://example.org/illustrative/gold-weekly"]},
+    {"at": "2026-10-27T13:02:00Z", "tool": "WebFetch", "input": FED_URL, "result_hash": "sha256:" + "1" * 64,
+     "urls": [FED_URL]},
+    {"at": "2026-10-27T13:03:00Z", "tool": "WebFetch", "input": "https://example.org/illustrative/blocked",
+     "result_hash": None, "urls": ["https://example.org/illustrative/blocked"], "error": "HTTP 403"}]
+NEWS = [NewsItem(item_id="nws_01M5Z80K90E4M2JBPP4EF0ZKYE", source_id="src_brecorder", feed_id="feed_brecorder_markets",
+                 fixed_id="1", version=1, fingerprint="sha256:" + "2" * 64,
+                 title="(Illustrative) Gold price falls by Rs1,300 per tola https://example.org/x",
+                 url="https://example.org/illustrative/news", published_at=None, modified_at=None,
+                 fetched_at="2026-10-27T11:00:00Z", available_at="2026-10-27T11:00:00Z")]
 
 
-def test_a_run_message_shows_the_reasoning_in_plain_text(msg_clock):
-    t = compose.run_message(slot=SLOT, decision=_decision("BUY"), reasoning=REASONING, prices=_quotes()[:1],
-                            ledger_lines=LEDGER, clock=msg_clock).text
-    lines = t.splitlines()
-    i = lines.index("Reasoning:")
-    assert lines[i - 2].startswith("Trade: ") and lines[i - 1:i + 8] == [
-        "", "Reasoning:",
+def test_a_buy_run_message_line_by_line(msg_clock):
+    """Three plain lines first, then the trade and the books, then the details and what the agent read."""
+    n = compose.run_message(slot=SLOT, decision=_decision("BUY"), reasoning=REASONING, prices=_quotes(),
+                            ledger_lines=LEDGER, held=2, web=WEB, news=NEWS, clock=msg_clock)
+    assert n.kind == "run" and n.priority == "normal" and n.dedupe_key == f"run:{SLOT}"
+    assert n.created_at == "2026-10-27T13:30:00Z" and n.msg_id.startswith("msg_")
+    assert n.text.splitlines() == [
+        "Buy 2 tolas (Tue 27 Oct 2026, 18:00 run, paper only).",
+        "Why: (Illustrative) World gold firmed while the open-market dollar held steady. The payroll report on Friday "
+        "is the main risk.",
+        "What would change its mind: (Illustrative) World spot falls 2% by the next run.",
+        "", "Trade: 2 tolas × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 848,312 paid.",
+        "", *BALANCE_SHEET, "",
+        "Prices used (cutoff 18:00 PKT):",       # each with source, Karachi time and status
+        "- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156 a tola (pakgold.net, 17:50 PKT, one source)",
+        "- TT-bar (Rawalpindi/Islamabad) buy: Rs 420,956 a tola (pakgold.net, 17:50 PKT, one source)",
+        "- World spot: $4,061.16/oz (gold-api.com, 17:59 PKT, verified)",
+        "- Open-market dollar sell: Rs 283.45 a dollar (pakgold.net, 26 Oct 2026, 21:00 PKT, one source, market "
+        "closed, last close)",
+        "", "Scenarios weighed:",
         "- up, kept: (Illustrative) World gold keeps rising; the TT-bar follows.",
         "- down, rejected: (Illustrative) The rupee firms before the IMF review.",     # links are cut
         "- flat, rejected: (Illustrative) Nothing moves before the Fed.",
         f"If it loses, likely why: {PREMORTEM}",
-        "Would reverse if: (Illustrative) World spot falls 2% by the next run.",
-        "", "Balance sheet:"]
-    _common_checks(t)
+        "", "Sources read:",
+        '- Searched "gold trend three months"',
+        f"- Read {FED_URL}",
+        "- Read https://example.org/illustrative/blocked (failed)",
+        "- News: (Illustrative) Gold price falls by Rs1,300 per tola (Business Recorder)",
+        "", DISCLAIMER]
+    _common_checks(n.text)
 
 
-@pytest.mark.parametrize("action, tolas, lines", [
-    ("SELL", 1, ["Tue 27 Oct 2026, 18:00 run: SELL 1 tola (paper only).", "Why: (Illustrative) World gold firmed "
-                 "while the open-market dollar held steady. The payroll report on Friday is the main risk.",
-                 "Trade: 1 tola × Rs 420,956 TT-bar buy = Rs 420,956 received.", ""]),
-    ("HOLD", 0, ["Tue 27 Oct 2026, 18:00 run: HOLD (paper only).", "Why: (Illustrative) World gold firmed while the "
-                 "open-market dollar held steady. The payroll report on Friday is the main risk.", ""]),
+@pytest.mark.parametrize("action, tolas, held, head", [
+    ("SELL", 1, 1, ["Sell 1 tola (Tue 27 Oct 2026, 18:00 run, paper only).", "",
+                    "Trade: 1 tola × Rs 420,956 TT-bar buy = Rs 420,956 received."]),
+    ("HOLD", 0, 0, ["Hold, stay in cash (Tue 27 Oct 2026, 18:00 run, paper only).", "", "Balance sheet:"]),
+    ("HOLD", 0, 1, ["Hold, keep the 1 tola (Tue 27 Oct 2026, 18:00 run, paper only).", "", "Balance sheet:"]),
+    ("HOLD", 0, 3, ["Hold, keep the 3 tolas (Tue 27 Oct 2026, 18:00 run, paper only).", "", "Balance sheet:"]),
 ])
-def test_sell_and_hold_run_messages(msg_clock, action, tolas, lines):
-    t = compose.run_message(slot=SLOT, decision=_decision(action, tolas), prices=_quotes()[:2], ledger_lines=[],
-                            clock=msg_clock).text
-    assert t.splitlines()[:len(lines) + 2] == lines + ["Balance sheet:", "- Not available."]
+def test_sell_and_hold_start_with_the_three_plain_lines(msg_clock, action, tolas, held, head):
+    t = compose.run_message(slot=SLOT, decision=_decision(action, tolas), reasoning=REASONING, prices=_quotes()[:2],
+                            ledger_lines=[], held=held, clock=msg_clock).text
+    lines = t.splitlines()
+    assert [lines[0], *lines[3:5]] == head and lines[1].startswith("Why: (Illustrative) World gold firmed")
+    assert lines[2] == "What would change its mind: (Illustrative) World spot falls 2% by the next run."
     assert "- TT-bar (Rawalpindi/Islamabad) buy: Rs 420,956 a tola (pakgold.net, 17:50 PKT, one source)" in t
+    assert t.endswith("\nSources read:\n- Only the stored prices and news.\n\n" + DISCLAIMER)
     _common_checks(t)
 
 
@@ -144,7 +157,7 @@ def test_two_runs_a_day_are_two_messages(msg_clock):
     c = compose.run_message(slot=SLOT, decision=_decision("BUY"), prices=_quotes()[:2], ledger_lines=LEDGER,
                             clock=msg_clock)
     assert [m.dedupe_key for m in (a, b, c)] == [f"run:{noon}", f"no_decision:{SLOT}", f"run:{SLOT}"]
-    assert a.text.startswith("Tue 27 Oct 2026, 12:00 run: HOLD") and "(cutoff 12:05 PKT)" in a.text
+    assert a.text.startswith("Hold, stay in cash (Tue 27 Oct 2026, 12:00 run") and "(cutoff 12:05 PKT)" in a.text
     assert b.text.startswith("Tue 27 Oct 2026, 18:00 run: no decision (data).")
 
 
@@ -213,8 +226,8 @@ UNIT = "goldpaper-collect.service"
     (f"The job {UNIT} failed. Its log: journalctl -u {UNIT}", f"The job {UNIT} failed. Its log: journalctl -u {UNIT}"),
     ("pakgold.net is paused: the site answered HTTP 403 to https://www.pakgold.net/ (blocked).",
      "pakgold.net is paused: the site answered HTTP 403 to (blocked)."),
-    ("Install deploy/agent-egress.conf once the local proxy is approved.",
-     "Install deploy/agent-egress.conf once the local proxy is approved."),
+    ("Run deploy/restore-test.sh again once backups/latest.tar.gz.age is there.",
+     "Run deploy/restore-test.sh again once backups/latest.tar.gz.age is there."),
 ])
 def test_alert_text_keeps_our_names_and_cuts_links(msg_clock, text, body):
     a = compose.alert_message(key="k", text=text, cleared=False, clock=msg_clock)

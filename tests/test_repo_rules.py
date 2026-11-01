@@ -118,7 +118,9 @@ def test_agent_home_has_only_production_skills():
 
 
 def test_no_blind_gate_left():
-    """The predictor researches freely: no blind view, no lock, no staged reveal in the code or the contracts."""
+    """The predictor researches freely: no blind view, no lock, no staged reveal in the code, contracts, its home
+    or the docs."""
     gate = re.compile(r"blind|write_opinion|stage 2|LOCKED_UNTIL|reveal", re.I)
-    assert [f"{p.relative_to(REPO)}: {m.group(0)}" for root in ("src", "contracts") for p in (REPO / root).rglob("*")
-            if p.suffix in (".py", ".json") for m in gate.finditer(p.read_text(encoding="utf-8"))] == []
+    assert [f"{p.relative_to(REPO)}: {m.group(0)}" for root in ("src", "contracts", "agent_home", "docs")
+            for p in (REPO / root).rglob("*") if p.suffix in (".py", ".json", ".md")
+            for m in gate.finditer(p.read_text(encoding="utf-8"))] == []

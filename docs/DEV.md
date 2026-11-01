@@ -29,8 +29,8 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 - `tests/integration/test_cycle.py` runs Phase 1 end to end on the real parts, from recorded fixtures to the outbox;
   only the network, the page readers (their sample outputs) and the model (`FakeModel`) are replaced. It runs three
   days of 12:00 and 18:00 runs (BUY 2, HOLD, a crash and its retry with a BUY refused for cash, a suspect TT-bar,
-  SELL 1, SELL the rest) and checks every email and the final books; then a run with pakgold down, and news feeds down
-  then partial with the last view locked until the blind view.
+  SELL 1, SELL the rest), each researching with the history tools and a simulated web search and fetch, and checks
+  every email and the final books; then a run with pakgold down, and news feeds down then partial.
 - The page readers' samples were read on 27 Oct 2026; `retime` shifts every timestamp in a copy of a sample by the same
   amount.
 - Never run a file in `src/goldpaper/` as a script: `types.py` would shadow the standard library. Use `python -m goldpaper.<module>`.
@@ -61,7 +61,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/agent/gateway.py` | SDK MCP server `gold` over readers and write tools; the web log | agent | Readers, Guardrails |
 | `src/goldpaper/agent/runner.py`, `fake_model.py` | Session runner, SDK options, guardrail hook, web log hook, fake model | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor | agent | Session runner and budget governor |
-| `agent_home/` | System prompt, goal, 6 skills | agent | Predictor v1 |
+| `agent_home/` | System prompt, goal, 3 skills | agent | Predictor v1 |
 | `src/goldpaper/decision/ledger.py` | Paper ledger from the decision records: cash, tolas, average cost, P&L, net worth, buy-and-hold | decision | Paper ledger |
 | `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages | ops | Notifier |
 | `src/goldpaper/ops/*` | Health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
@@ -110,11 +110,11 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    hands rows to a `StoreWriter` (`WriterClient` over the Unix socket in production, `LocalWriter` in tests).
 2. The writer runs `data.checks.check_observation`, dedupes news (`data.dedupe`), sets `stored_at`, appends.
 3. 12:00 and 18:00 PKT: `cli run daily` → `DailyRunner.run()`: `preflight` → `RunState(cutoff)` → `context.data_gate` →
-   `BudgetGovernor.allow` → `context.build_stage1` → `ModelBackend.run_session(SessionSpec, ...)`.
+   `BudgetGovernor.allow` → `context.build_brief` → `ModelBackend.run_session(SessionSpec, ...)`.
 4. The model calls `mcp__gold__<tool>` → `Gateway.dispatch` (the one input check against the tool's schema; refused
-   writes counted, two resends) → `Readers` (gate and lock first) or `WriteTools`. An accepted blind `write_opinion` sets
-   `RunState.blind_receipt_id`; dispatch then returns stage 2 (`context.build_stage2`) in the same answer.
-5. `write_reasoning` (once, after the reveal; evidence must be ids the run showed) sets `RunState.reasoning_id`; then
+   writes counted, two resends) → `Readers` (time gate first) or `WriteTools`. WebSearch and WebFetch run in the CLI;
+   the PostToolUse hook logs each one (`Gateway.log_web` → `RunState.web` and a `web` run event).
+5. `write_reasoning` (once; evidence: ids the run showed or URLs in `RunState.web`) sets `RunState.reasoning_id`; then
    `write_decision` (one per run slot, `write_tools.decisions_on`; checked against `decision.ledger`) writes the
    decision, filled at the TT-bar prices stored by the cutoff, and its snapshot in one writer batch
    (`PendingRecord.links`).
@@ -146,6 +146,13 @@ its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit h
   `continue_conversation` or `resume`.
 - `skills=[names]` adds `Skill(<name>)` to `allowed_tools`. The pinned CLI defers MCP tools behind ToolSearch unless
   `ENABLE_TOOL_SEARCH=false`; it answers tools the session doesn't offer "No such tool" before any hook.
+- Web tools: `WebSearch` and `WebFetch` are in `tools` (the CLI's base set, with `Skill`), in `allowed_tools` and the
+  hook's allowlist, and off `disallowed_tools`; like MCP tools they are deferred unless `ENABLE_TOOL_SEARCH=false`.
+  WebSearch runs on Anthropic's side; WebFetch fetches from the VPS after Anthropic's domain check and has a small
+  model summarise the page. Inputs: `{query, allowed_domains?, blocked_domains?}` and `{url, prompt}`.
+- PostToolUse input: `tool_name`, `tool_input`, `tool_response` (WebSearch `{query, results: [{tool_use_id, content:
+  [{title, url}]} | text], durationSeconds}`; WebFetch `{bytes, code, codeText, result, durationMs, url}`);
+  PostToolUseFailure carries `error` instead. Both use `HookMatcher(matcher='WebSearch|WebFetch')` and return `{}`.
 - `agent_home/CLAUDE.md` is passed as `system_prompt={'type': 'file', ...}`; `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops
   it also loading as project memory.
 - The child inherits the parent's environment (`options.env` only adds or overrides), so the runner refuses provider

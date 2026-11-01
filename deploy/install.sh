@@ -3,8 +3,6 @@
 #
 #   sudo deploy/install.sh                       install, or update to, the reviewed tag checked out here
 #   sudo deploy/install.sh --check               only the checks before installing (nothing is changed)
-#   sudo deploy/install.sh --allow-open-egress   also enable the run timers without the egress allowlist (a first run
-#                                                you watch); without it they stay off until the drop-in is in place
 #
 # From a checkout of a reviewed, tagged release on the VPS (Ubuntu 24.04): a read-only, root-owned release under
 # /opt/goldpaper/releases/<tag> with hash-locked packages, service users, folders, systemd units; the tests run as
@@ -28,9 +26,6 @@ MIN_SYSTEMD=249   # OnSuccess= in units
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CHECK_ONLY=0
-ALLOW_OPEN_EGRESS=0
-RUN_TIMERS=(goldpaper-run-daily.timer)
-EGRESS_DROPINS=(/etc/systemd/system/goldpaper-run@.service.d/egress.conf)
 REL=""
 CREATED_REL=0
 TIMERS_STOPPED=0
@@ -71,8 +66,7 @@ trap '[[ $PROMPTING -eq 0 ]] || say ""; die "interrupted."' INT TERM HUP
 for arg in "$@"; do
     case $arg in
         --check) CHECK_ONLY=1 ;;
-        --allow-open-egress) ALLOW_OPEN_EGRESS=1 ;;
-        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,12p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "unknown option $arg" ;;
     esac
 done
@@ -214,8 +208,8 @@ fi
 ln -sfn "$REL" "$PREFIX/current.new"
 mv -T "$PREFIX/current.new" "$PREFIX/current"
 say "Switched $PREFIX/current to $TAG."
-for f in "$UNIT_DIR"/goldpaper*; do                 # remove units the new release no longer ships (drop-in folders
-    [[ -f $f ]] || continue                         # such as the admin's egress.conf stay)
+for f in "$UNIT_DIR"/goldpaper*; do                 # remove units the new release no longer ships (an admin's
+    [[ -f $f ]] || continue                         # drop-in folders stay)
     [[ -f $REL/deploy/systemd/$(basename "$f") ]] || rm -f -- "$f"
 done
 cp -rT --no-preserve=mode "$REL/deploy/systemd" "$UNIT_DIR"   # new files root-owned 0644; a failure stops
@@ -232,21 +226,6 @@ systemctl start goldpaper-verify-chain.service || die "the record chain check fa
 
 timers=()      # every timer; collection runs at the start of each run (goldpaper-collect.service)
 for t in "$REL"/deploy/systemd/*.timer; do timers+=("$(basename "$t")"); done
-# GO-LIVE BLOCKER (PHASE1 Guardrails): the predictor reaches only Anthropic's hosts through a local proxy. Until that
-# drop-in is installed for goldpaper-run@, its timers stay off.
-egress_missing=()
-for d in "${EGRESS_DROPINS[@]}"; do [[ -f $d ]] || egress_missing+=("$d"); done
-if [[ ${#egress_missing[@]} -gt 0 && $ALLOW_OPEN_EGRESS -eq 1 ]]; then
-    say "WARNING: the predictor's egress allowlist is NOT installed (${egress_missing[*]}); its sessions can reach"
-    say "WARNING: the whole internet. Run timers enabled anyway (--allow-open-egress): watch the first runs."
-elif [[ ${#egress_missing[@]} -gt 0 ]]; then
-    say "The predictor's egress allowlist is not installed (${egress_missing[*]}): the run timers stay OFF. Install"
-    say "deploy/agent-egress.conf there once the local proxy is approved, or use --allow-open-egress for a run you watch."
-    keep=()
-    for t in "${timers[@]}"; do [[ " ${RUN_TIMERS[*]} " == *" $t "* ]] || keep+=("$t"); done
-    timers=("${keep[@]}")
-    systemctl disable --now "${RUN_TIMERS[@]}" >/dev/null 2>&1 || true
-fi
 systemctl enable "${timers[@]}" goldpaper-notify.path >/dev/null
 systemctl start goldpaper.target
 TIMERS_STARTED=1

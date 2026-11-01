@@ -243,10 +243,10 @@ def text_of(answer: dict) -> str:
 
 def session(decision: dict, *, checks: Sequence[FakeStep] = (), refused: Sequence[FakeStep] = ()) -> list[FakeStep]:
     """One run's session as the agent might choose it: prices and conversions, the price history, news and its
-    history, a web search and a fetch, the reasoning citing what it read (a brief price, the last stored read, the
+    history, a web search and a fetch, the reasoning citing what it read (a brief price, the first news item, the
     fetched page), exactly one decision (after any `refused` writes)."""
     return [
-        FakeStep("Skill", {"skill": "read-prices"}),
+        FakeStep("Skill", {"skill": "research"}),
         FakeStep("ask", {"producer": "prices"}, expect=must(lambda a: "digest" in a)),
         FakeStep("convert_units", {"value": "1", "from_unit": "troy_ounce", "to_unit": "tola", "kind": "amount"},
                  expect=must(lambda a: a["result"] == "2.6666666667")),
@@ -259,7 +259,8 @@ def session(decision: dict, *, checks: Sequence[FakeStep] = (), refused: Sequenc
         FakeStep("WebSearch", {"query": SEARCH["query"]}, response=SEARCH),
         FakeStep("WebFetch", {"url": FED_URL, "prompt": "What did the Fed decide?"}, response=PAGE),
         FakeStep("Skill", {"skill": "challenge-premises"}),
-        FakeStep("write_reasoning", lambda st: reasoning(st, evidence=[st.read_ids[0], st.read_ids[-1], FED_URL]),
+        FakeStep("write_reasoning", lambda st: reasoning(st, evidence=[
+            st.read_ids[0], *[i for i in st.read_ids if i.startswith("nws_")][:1], FED_URL]),
                  expect=must(lambda a: a.get("status") == "accepted")),
         FakeStep("Skill", {"skill": "decide-trade"}),
         *refused,
@@ -287,24 +288,24 @@ def bh(value: str, vs: str = "Rs 0 (0.00%)") -> list[str]:
 
 
 EMAILS = [   # every run's email over the three days, in order
-    ("Tue 27 Oct 2026, 12:00 run: BUY 2 tolas (paper only).",
+    ("Buy 2 tolas (Tue 27 Oct 2026, 12:00 run, paper only).",
      "Trade: 2 tolas × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 848,312 paid.",
      sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L: -Rs 6,400 (at the TT-bar buy Rs 420,956)",
                                      "Net worth: Rs 993,600", *bh("993,600")])),
-    ("Tue 27 Oct 2026, 18:00 run: HOLD (paper only).", None,
+    ("Hold, keep the 2 tolas (Tue 27 Oct 2026, 18:00 run, paper only).", None,
      sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L: -Rs 6,400 (at the TT-bar buy Rs 420,956)",
                                      "Net worth: Rs 993,600", *bh("993,600")])),
-    ("Wed 28 Oct 2026, 12:00 run: HOLD (paper only).", None,        # the retry, after BUY 1 was refused for cash
+    ("Hold, keep the 2 tolas (Wed 28 Oct 2026, 12:00 run, paper only).", None,   # the retry; BUY 1 refused for cash
      sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L: -Rs 112 (at the TT-bar buy Rs 424,100)",
                                      "Net worth: Rs 999,888", *bh("999,888")])),
     ("Wed 28 Oct 2026, 18:00 run: no decision (data).", None,
      sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L and net worth: not available (the TT-bar buy at the cutoff is "
                                      "missing, failed or suspect)."])),
-    ("Thu 29 Oct 2026, 12:00 run: SELL 1 tola (paper only).",
+    ("Sell 1 tola (Thu 29 Oct 2026, 12:00 run, paper only).",
      "Trade: 1 tola × Rs 430,000 TT-bar buy = Rs 430,000 received.",
      sheet("581,688", AVG1, "+Rs 5,844", ["Unrealised P&L: +Rs 5,844 (at the TT-bar buy Rs 430,000)",
                                           "Net worth: Rs 1,011,688", *bh("1,011,688")])),
-    ("Thu 29 Oct 2026, 18:00 run: SELL 1 tola (paper only).",
+    ("Sell 1 tola (Thu 29 Oct 2026, 18:00 run, paper only).",
      "Trade: 1 tola × Rs 432,500 TT-bar buy = Rs 432,500 received.",
      sheet("1,014,188", "0", "+Rs 14,188", ["Unrealised P&L: Rs 0 (at the TT-bar buy Rs 432,500)",
                                             "Net worth: Rs 1,014,188", *bh("1,016,688", "-Rs 2,500 (-0.25%)")])),
@@ -420,10 +421,16 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
     assert final == ledger.Book(Decimal("1014188.00"), 0, Decimal("0.00"), Decimal("14188.00"))
     msgs = c.outbox()
     assert [email(m) for m in msgs] == EMAILS
-    assert all(m.endswith("Paper test, not advice.\n") and "http" not in m for m in msgs)
-    assert ["\nReasoning:\n- up, kept: " in m for m in msgs] == [True, True, True, False, True, True]
-    assert "\nIf it loses, likely why: (Illustrative) The rupee firmed and the TT-bar fell.\nWould reverse if: " in \
-        msgs[0]
+    assert all(m.endswith("Paper test, not advice.\n") for m in msgs)
+    assert [x for m in msgs for x in m.splitlines() if "http" in x] == [f"- Read {FED_URL}"] * 5   # pages it read only
+    assert ["\nScenarios weighed:\n- up, kept: " in m for m in msgs] == [True, True, True, False, True, True]
+    assert msgs[0].splitlines()[1:3] == [
+        "Why: (Illustrative) World strength usually reaches the local rate late.",
+        "What would change its mind: (Illustrative) World spot falls 2% by the next run."]
+    assert msgs[0].endswith(   # the details end with what it read: its search, the page, the news it cited
+        "\nIf it loses, likely why: (Illustrative) The rupee firmed and the TT-bar fell.\n\nSources read:\n"
+        f'- Searched "{SEARCH["query"]}"\n- Read {FED_URL}\n'
+        "- News: (Illustrative) Central banks keep buying gold (GDELT)\n\nPaper test, not advice.\n")
     assert msgs[3].splitlines()[1:6] == [
         "Why: The data below failed its checks, so no session was started.", "", "Data that failed:",
         "- TT-bar (Rawalpindi/Islamabad) sell is suspect: 10.71% from parity (Rs 424,518): more than 10%, maybe a "
@@ -473,7 +480,7 @@ def test_all_news_feeds_down_day_then_partial_news(cycle):
     assert fake.expect_failures == [] and run.status == "decided", run.reason      # the run continues
     gate = [e for e in c.store.run_events(run.run_id) if e.type == "precheck" and e.data.get("check") == "data"]
     assert gate and gate[0].data["ok"] is True and gate[0].data["news_failed"] is True
-    assert len(c.outbox()) == 1 and "18:00 run: BUY 2 tolas" in c.outbox()[0]
+    assert len(c.outbox()) == 1 and c.outbox()[0].startswith("Buy 2 tolas (Tue 27 Oct 2026, 18:00 run")
     tuesday_report = runner.last_gateway.state.seen[0]["report_id"]
 
     # Wednesday: only Business Recorder is back. News is partial, never 'no news'; Tuesday's Report is readable and
@@ -489,5 +496,6 @@ def test_all_news_feeds_down_day_then_partial_news(cycle):
     brief2 = runner2.last_spec.prompt
     assert "Tolas held: 2 (average cost Rs 424,156 a tola)" in brief2
     assert "27 Oct 2026, 18:05 PKT: BUY 2, paid Rs 848,312 (TT-bar sell Rs 422,156, buy Rs 420,956). Why: " in brief2
-    assert [m.splitlines()[0] for m in c.outbox()] == ["Tue 27 Oct 2026, 18:00 run: BUY 2 tolas (paper only).",
-                                                        "Wed 28 Oct 2026, 12:00 run: HOLD (paper only)."]
+    assert [m.splitlines()[0] for m in c.outbox()] == [
+        "Buy 2 tolas (Tue 27 Oct 2026, 18:00 run, paper only).",
+        "Hold, keep the 2 tolas (Wed 28 Oct 2026, 12:00 run, paper only)."]

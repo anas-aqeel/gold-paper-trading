@@ -42,7 +42,7 @@ def test_all_checks_pass_and_none_watches_price_or_news_age(settings, healthy, f
     """Prices and news are read only at run start: the run's data gate judges them, not the health check."""
     checks = _run(settings, healthy, frozen_clock)
     assert set(checks) == {"disk_free", "clock_offset", "backup_age", "chain_verified", "token_expiry_days",
-                           "writer_alive", "notify_delivery", "stuck_runs", "agent_egress"}
+                           "writer_alive", "notify_delivery", "stuck_runs"}
     assert {n: c.message for n, c in checks.items() if not c.ok} == {}
     assert all(c.checked_at == "2026-10-27T13:00:00Z" for c in checks.values())
     assert (checks["disk_free"].value, checks["disk_free"].limit) == ("50%", "15%")
@@ -134,20 +134,6 @@ def test_a_run_left_started_fails_the_stuck_runs_check(settings, healthy, frozen
     assert _run(settings, healthy, frozen_clock, "2026-10-27T13:40:00Z")["stuck_runs"].ok
     c = _run(settings, healthy, frozen_clock, "2026-10-27T13:41:00Z")["stuck_runs"]
     assert not c.ok and "18:00 PKT" in c.message and "still marked running" in c.message
-
-
-def test_a_missing_egress_allowlist_fails_health_in_live_mode(settings, healthy, frozen_clock, monkeypatch,
-                                                               tmp_path):
-    """Go-live blocker: until deploy/agent-egress.conf is installed, the predictor's sessions have open internet."""
-    dropin = tmp_path / "goldpaper-run@.service.d" / "egress.conf"
-    monkeypatch.setattr(health, "EGRESS_DROPINS", (dropin,))
-    live = dataclasses.replace(settings, mode="live")
-    c = _run(live, healthy, frozen_clock)["agent_egress"]
-    assert not c.ok and "whole internet" in c.message and str(dropin) in c.message
-    dropin.parent.mkdir()
-    dropin.write_text("[Service]\nIPAddressDeny=any\n")
-    assert _run(live, healthy, frozen_clock)["agent_egress"].ok
-    assert _run(settings, healthy, frozen_clock)["agent_egress"].ok      # not the VPS: not checked
 
 
 def _queue(settings):
