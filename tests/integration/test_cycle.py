@@ -150,7 +150,6 @@ class Cycle:
         self.ctx = CollectContext(settings=self.settings, registries=registries, calendar=calendar, clock=self.clock,
                                   transport=transport, robots=robots, store=self.store, throttle=throttle)
         self.routes = {r["url"]: r for r in json.loads((fixtures_dir / "http_map.json").read_text())["routes"]}
-        self.runners: list[DailyRunner] = []
 
     # --- collectors (PHASE1 flow 1–5)
     def prices(self, read_at: str, **kw: Any):
@@ -207,23 +206,16 @@ class Cycle:
         return results
 
     # --- the 18:00 PKT run (PHASE1 flow 6–12)
-    def runner(self, backend, *, settings=None, store=None, writer=None, clock=None, outbox=None) -> DailyRunner:
-        s, st, w, c = settings or self.settings, store or self.store, writer or self.writer, clock or self.clock
-        r = DailyRunner(settings=s, clock=c, backend=backend, environ={"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN},
-                        store=st, writer=w, registries=self.registries, calendar=self.calendar,
-                        notifier=OutboxNotifier(outbox or s.outbox_dir, c),
-                        governor=BudgetGovernor(store=st, writer=w, rules=s.rules, clock=c),
-                        euid=os.stat(s.agent_home).st_uid + 4242,
-                        sleep=lambda sec: c.advance(seconds=sec))
-        self.runners.append(r)
-        return r
-
     def run_day(self, at: str, steps: Sequence[FakeStep]):
-        self.clock.set(at)
+        s, c, st, w = self.settings, self.clock, self.store, self.writer
+        c.set(at)
         fake = FakeModel(list(steps))
-        runner = self.runner(fake)
-        run = runner.run()
-        return run, runner, fake
+        runner = DailyRunner(settings=s, clock=c, backend=fake, environ={"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN},
+                             store=st, writer=w, registries=self.registries, calendar=self.calendar,
+                             notifier=OutboxNotifier(s.outbox_dir, c),
+                             governor=BudgetGovernor(store=st, writer=w, rules=s.rules, clock=c),
+                             euid=os.stat(s.agent_home).st_uid + 4242, sleep=lambda sec: c.advance(seconds=sec))
+        return runner.run(), runner, fake
 
     # --- after the run (PHASE1 flow 13–14)
     def resolve(self, at: str):
@@ -231,9 +223,8 @@ class Cycle:
         return ChecksEngine(store=self.store, writer=self.writer, calendar=self.calendar,
                             rules=self.settings.rules, clock=self.clock).resolve()
 
-    def outbox(self, settings=None) -> list[str]:
-        root = Path((settings or self.settings).outbox_dir)
-        return [p.read_text() for p in sorted(root.rglob("*.txt"))]
+    def outbox(self) -> list[str]:
+        return [p.read_text() for p in sorted(Path(self.settings.outbox_dir).rglob("*.txt"))]
 
     def count(self, sql: str, *params: Any) -> int:
         return self.conn.execute(sql, params).fetchone()[0]
@@ -242,8 +233,9 @@ class Cycle:
 @pytest.fixture
 def cycle(settings, agent_home, registries, calendar, fake_transport, fixtures_dir, sample_live_gold_rate,
           sample_sarafa_card):
-    c = Cycle(settings=replace(settings, agent_home=agent_home), registries=registries, calendar=calendar, transport=fake_transport,
-              fixtures_dir=fixtures_dir, live_sample=sample_live_gold_rate, sarafa_sample=sample_sarafa_card)
+    c = Cycle(settings=replace(settings, agent_home=agent_home), registries=registries, calendar=calendar,
+              transport=fake_transport, fixtures_dir=fixtures_dir, live_sample=sample_live_gold_rate,
+              sarafa_sample=sample_sarafa_card)
     yield c
     c.conn.close()
 
@@ -289,14 +281,6 @@ D1_CALL = {"call": "BUY", "target": "424000", "stop": "416000", "confidence": 0.
 D2_CALL = {"call": "AVOID", "target": "428000", "stop": "420000", "confidence": 0.55,
            "expected_net_return_pct": "-0.20", "p_event": 0.35,
            "rationale": "The TT-bar already rose past yesterday's target. Costs make a fresh buy unlikely to pay."}
-
-
-def day_one_inputs(c: Cycle) -> None:
-    """Tue 27 Oct before the cutoff: news at 17:30, the sarafa card at 17:37, your tool at 17:55, gold-api at 17:57."""
-    c.news(D1_NEWS)
-    c.sarafa(D1_SARAFA)
-    c.prices(D1_PRICES)
-    c.gold_api(D1_GOLD_API)
 
 
 def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):

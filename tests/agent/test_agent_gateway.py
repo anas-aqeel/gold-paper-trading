@@ -23,9 +23,8 @@ def events(rig):
 
 
 def test_names_ids_and_the_build_fails_on_a_tool_not_on_the_list(registries):
-    assert gw.tool_id("ask") == "mcp__gold__ask" and gw.bare_name("mcp__gold__remember") == "remember"
+    assert gw.tool_id("ask") == "mcp__gold__ask"
     assert gw.allowed_tool_ids() == tuple(f"mcp__gold__{n}" for n in PREDICTOR_TOOLS) + ("Skill",)
-    assert gw.bare_name("mcp__evil__ask") == "mcp__evil__ask"
     with pytest.raises(ValueError):
         gw.tool_id("place_order")
     specs = predictor_tools(registries)
@@ -118,7 +117,7 @@ def test_answer_codes_tool_results_and_quoted_news_for_the_archive(rig):
     assert r["content"][1]["text"] == "Stage 2 text" and r["is_error"] is False
     assert gw.tool_result({"problems": [{"code": "RECORD_LOCKED_UNTIL_BLIND"}]})["is_error"] is True
     rig.gateway.dispatch("ask", {"producer": "news"})
-    q = rig.gateway.quoted_news()
+    q = rig.gateway.quoted
     assert any("Rs1,300" in k for k in q) and all(m.startswith("[quoted news cut: ") for m in q.values())
 
 

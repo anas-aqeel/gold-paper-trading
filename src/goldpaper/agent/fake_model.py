@@ -8,8 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from goldpaper.agent.gateway import Gateway, bare_name, tool_id
-from goldpaper.agent.runner import (PERMISSION_MODE, PINNED_CLI_VERSION, SessionSpec, ToolDispatch, Transcript,
+from goldpaper.agent.gateway import SERVER_NAME, Gateway, tool_id
+from goldpaper.agent.runner import (PERMISSION_MODE, PINNED_CLI_VERSION, SKILL_NAMES, SessionSpec, Transcript,
                                     make_pretool_hook)
 from goldpaper.knowledge.registries import PREDICTOR_TOOLS
 from goldpaper.types import SessionResult
@@ -29,7 +29,7 @@ def default_init(spec: SessionSpec, session_id: str) -> dict:
             "tools": list(spec.allowed_tools),
             "mcp_servers": [{"name": "gold", "status": "connected", "source": "sdk"}],
             "model": spec.model, "permissionMode": PERMISSION_MODE, "slash_commands": [], "output_style": "default",
-            "skills": list(spec.skills), "plugins": []}
+            "skills": list(SKILL_NAMES), "plugins": []}
 
 
 class FakeModel:
@@ -43,7 +43,7 @@ class FakeModel:
         self.denied: list[str] = []
         self.sessions = 0
 
-    async def run_session(self, spec: SessionSpec, dispatch: ToolDispatch, gateway: Gateway) -> SessionResult:
+    async def run_session(self, spec: SessionSpec, gateway: Gateway) -> SessionResult:
         self.sessions += 1
         self.answers = []
         sid = f"fake-session-{spec.run_id}"
@@ -52,15 +52,14 @@ class FakeModel:
         transcript.add("SystemMessage", {"subtype": "init", "data": init})
         if spec.on_init is not None and spec.on_init(init):
             return self._result(gateway, sid, init, "startup_check", 0, transcript)
-        hook = make_pretool_hook(spec.allowed_tools, gateway.record_block, skills=spec.skills,
-                                 limit=spec.blocked_tool_limit)
+        hook = make_pretool_hook(spec, gateway.record_block)
         error, turns = None, 0
         for n, step in enumerate(self.steps, start=1):
             if turns >= spec.max_turns:
                 error = "max_turns"
                 break
             turns += 1
-            answer, stop = await self._step(n, step, spec, dispatch, gateway, hook, transcript)
+            answer, stop = await self._step(n, step, spec, gateway, hook, transcript)
             if step.expect is not None:
                 try:
                     step.expect(answer)
@@ -76,15 +75,14 @@ class FakeModel:
             await asyncio.sleep(10 ** 6)
         return self._result(gateway, sid, init, error or self.error_class, turns, transcript)
 
-    async def _step(self, n: int, step: FakeStep, spec: SessionSpec, dispatch: ToolDispatch, gateway: Gateway,
-                    hook: Any, transcript: Transcript) -> tuple[dict, bool]:
+    async def _step(self, n: int, step: FakeStep, spec: SessionSpec, gateway: Gateway, hook: Any,
+                    transcript: Transcript) -> tuple[dict, bool]:
         tool_input = dict(step.tool_input)
         wire, use_id = tool_id(step.tool) if step.tool in PREDICTOR_TOOLS else step.tool, f"toolu_fake_{n:03d}"
         transcript.add("AssistantMessage", {"content": [{"type": "tool_use", "id": use_id, "name": wire,
                                                          "input": tool_input}], "model": spec.model})
         if spec.on_message is not None:
             spec.on_message("assistant", {"tools": [wire], "text_chars": 0, "error": None})
-        out: dict = {}
         if wire != "Skill" and wire not in spec.allowed_tools:   # the CLI's 'No such tool', counted by the backend
             stop = gateway.record_block(wire) >= spec.blocked_tool_limit
             answer: dict = {"denied": True, "reason": f"No such tool available: {wire[:80]}"}
@@ -95,7 +93,8 @@ class FakeModel:
             stop = out.get("continue_") is False
             denied = (out.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
             answer = ({"denied": True, "reason": out["hookSpecificOutput"]["permissionDecisionReason"]} if denied
-                      else self._skill(spec, tool_input) if wire == "Skill" else dispatch(bare_name(wire), tool_input))
+                      else self._skill(spec, tool_input) if wire == "Skill"
+                      else gateway.dispatch(wire.removeprefix(f"mcp__{SERVER_NAME}__"), tool_input))
         if answer.get("denied"):
             self.denied.append(wire)
         self.answers.append(answer)
@@ -109,8 +108,7 @@ class FakeModel:
         return SessionResult(session_id=sid, ok=error is None, error_class=error, num_turns=turns,
                              usage={"input_tokens": 0, "output_tokens": 0}, model=str(init["model"]),
                              claude_code_version=str(init["claude_code_version"]), tools_seen=tuple(init["tools"]),
-                             blocked_tool_attempts=gateway.state.blocked_tools,
-                             transcript_path=str(transcript.path) if transcript.path else None,
+                             blocked_tool_attempts=gateway.state.blocked_tools, transcript_path=str(transcript.path),
                              resets_at=self.resets_at if error == "rate_limit" else None)
 
     @staticmethod

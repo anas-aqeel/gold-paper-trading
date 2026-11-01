@@ -74,8 +74,6 @@ P_TOKEN_IS_API_KEY, P_MODEL_MISSING, P_ROOT = "AGENT_TOKEN_IS_API_KEY", "AGENT_M
 P_HOME_MISSING, P_HOME_WRITABLE, P_VERSION = "AGENT_HOME_MISSING", "AGENT_HOME_WRITABLE", "AGENT_VERSION_MISMATCH"
 P_STARTUP = "STARTUP_MISMATCH"
 
-ToolDispatch = Callable[[str, Mapping[str, Any]], dict]
-
 
 def _p(code: str, message: str, field: str | None = None) -> Problem:
     return Problem(code=code, message=message, field=field, source="runner", level="error")
@@ -89,23 +87,21 @@ class SessionSpec:
     agent_home: Path
     model: str
     allowed_tools: tuple[str, ...]
-    disallowed_tools: tuple[str, ...] = DISALLOWED_TOOLS
-    skills: tuple[str, ...] = SKILL_NAMES
-    max_turns: int = 30
-    timeout_seconds: int = 1200
+    config_dir: Path                  # a fresh CLAUDE_CONFIG_DIR, wiped after the run is archived
+    max_turns: int = RULES.max_turns
+    timeout_seconds: int = RULES.session_timeout_seconds
     env: Mapping[str, str] = field(default_factory=dict)
-    config_dir: Path | None = None    # a fresh CLAUDE_CONFIG_DIR, wiped after the run is archived
     blocked_tool_limit: int = RULES.blocked_tool_limit
     on_init: Callable[[Mapping[str, Any]], list[Problem]] | None = None
     on_message: Callable[[str, Mapping[str, Any]], None] | None = None
     on_rate_limit: Callable[[Any], None] | None = None
 
-    def transcript_file(self) -> Path | None:
-        return self.config_dir / "goldpaper-transcript.jsonl" if self.config_dir is not None else None
+    def transcript_file(self) -> Path:
+        return self.config_dir / "goldpaper-transcript.jsonl"
 
 
 class ModelBackend(Protocol):
-    async def run_session(self, spec: SessionSpec, dispatch: ToolDispatch, gateway: Gateway) -> SessionResult:
+    async def run_session(self, spec: SessionSpec, gateway: Gateway) -> SessionResult:
         """Run one session to the end; never resumes or continues one."""
         ...
 
@@ -187,49 +183,45 @@ def agent_env(environ: Mapping[str, str], *, config_dir: Path) -> dict[str, str]
     return env
 
 
-def tool_allowed(tool_name: str, tool_input: Mapping[str, Any], allowed: Sequence[str],
-                 skills: Sequence[str] = SKILL_NAMES) -> tuple[bool, str]:
+def tool_allowed(tool_name: str, tool_input: Mapping[str, Any], allowed: Sequence[str]) -> tuple[bool, str]:
     if tool_name == "Skill":
         name = next((v.strip().lstrip("/") for k in ("skill", "name", "command")
                      if isinstance(v := tool_input.get(k), str) and v.strip()), None)
-        return (True, "") if name in skills else (False, f"Only these skills are available: {', '.join(skills)}.")
+        return (True, "") if name in SKILL_NAMES else (False, f"Only these skills are available: "
+                                                               f"{', '.join(SKILL_NAMES)}.")
     if tool_name in allowed:
         return True, ""
     return False, (f"{tool_name[:80]} is not one of your tools. Use only the gold tools and your skills; shell, files, "
                    "web and every other tool are off for this research run.")
 
 
-def make_pretool_hook(allowed: Sequence[str], on_block: Callable[[str], int], *, skills: Sequence[str] = SKILL_NAMES,
-                      limit: int = RULES.blocked_tool_limit) -> Callable[..., Awaitable[dict]]:
+def _deny(why: str, stop: str | None = None) -> dict:
+    out: dict[str, Any] = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                  "permissionDecisionReason": why}}
+    if stop:
+        out |= {"continue_": False, "stopReason": stop}
+    return out
+
+
+def make_pretool_hook(spec: SessionSpec, on_block: Callable[[str], int]) -> Callable[..., Awaitable[dict]]:
     """Deny-by-default PreToolUse hook: {} for an allowed tool (it never grants); else a deny and on_block(name), and
-    at `limit` blocked attempts continue_=False ends the session."""
-    allowed_t, skills_t = tuple(allowed), tuple(skills)
+    at the spec's blocked-tool limit continue_=False ends the session."""
 
     async def deny_by_default(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
         name = str(input_data.get("tool_name") or "")
-        ok, why = tool_allowed(name, input_data.get("tool_input") or {}, allowed_t, skills_t)
+        ok, why = tool_allowed(name, input_data.get("tool_input") or {}, spec.allowed_tools)
         if ok:
             return {}
         total = on_block(name)
-        out: dict[str, Any] = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                      "permissionDecisionReason": why}}
-        if total >= limit:
-            out |= {"continue_": False, "stopReason": f"Session ended by the guardrail: {total} blocked tool "
-                                                      "attempts in this run."}
-        return out
+        return _deny(why, f"Session ended by the guardrail: {total} blocked tool attempts in this run."
+                     if total >= spec.blocked_tool_limit else None)
     return deny_by_default
-
-
-def unlisted_tool_uses(message: Any, spec: SessionSpec) -> list[str]:
-    """Tools the session does not offer: the CLI answers those before any hook, so they are counted."""
-    return [str(b.name) for b in getattr(message, "content", None) or ()
-            if type(b).__name__ == "ToolUseBlock" and b.name != "Skill" and b.name not in spec.allowed_tools]
 
 
 def policy_document(spec: SessionSpec) -> dict:
     return {"tools": list(BUILTIN_TOOLS), "allowed_tools": sorted(spec.allowed_tools),
-            "disallowed_tools": sorted(spec.disallowed_tools), "permission_mode": PERMISSION_MODE,
-            "setting_sources": list(SETTING_SOURCES), "skills": list(spec.skills), "max_turns": spec.max_turns,
+            "disallowed_tools": sorted(DISALLOWED_TOOLS), "permission_mode": PERMISSION_MODE,
+            "setting_sources": list(SETTING_SOURCES), "skills": list(SKILL_NAMES), "max_turns": spec.max_turns,
             "timeout_seconds": spec.timeout_seconds, "blocked_tool_limit": spec.blocked_tool_limit,
             "system_prompt": "file:CLAUDE.md", "strict_mcp_config": True, "verbatim_prompts": True,
             "flag_settings": FLAG_SETTINGS, "extra_args": EXTRA_ARGS, "env_keys": sorted(spec.env),
@@ -237,17 +229,13 @@ def policy_document(spec: SessionSpec) -> dict:
             "rules_hash": rules_hash()}
 
 
-def policy_hash(spec: SessionSpec) -> str:
-    return content_hash(policy_document(spec))
-
-
 def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[..., Awaitable[dict]]) -> Any:
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 
     return ClaudeAgentOptions(
         tools=list(BUILTIN_TOOLS), allowed_tools=[t for t in spec.allowed_tools if t != "Skill"],
-        disallowed_tools=list(spec.disallowed_tools), permission_mode=PERMISSION_MODE,
-        setting_sources=list(SETTING_SOURCES), skills=list(spec.skills),
+        disallowed_tools=list(DISALLOWED_TOOLS), permission_mode=PERMISSION_MODE,
+        setting_sources=list(SETTING_SOURCES), skills=list(SKILL_NAMES),
         system_prompt={"type": "file", "path": str(Path(spec.agent_home) / "CLAUDE.md")},
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])]}, mcp_servers={"gold": mcp_server},
         strict_mcp_config=True, max_turns=spec.max_turns, cwd=str(spec.agent_home), env=dict(spec.env),
@@ -288,17 +276,14 @@ def startup_check(init: Mapping[str, Any], spec: SessionSpec) -> list[Problem]:
         out.append(_p(P_STARTUP, "The session is not working in the agent home folder.", "cwd"))
     if init.get("plugins"):
         out.append(_p(P_STARTUP, "Plugins are loaded; the agent runs without plugins.", "plugins"))
-    if init.get("skills") is not None and (lost := sorted(set(spec.skills) - {str(s).split(":")[-1]
+    if init.get("skills") is not None and (lost := sorted(set(SKILL_NAMES) - {str(s).split(":")[-1]
                                                                                for s in init["skills"]})):
         out.append(_p(P_STARTUP, f"These skills did not load: {', '.join(lost)}.", "skills"))
     return out
 
 
-def classify_assistant_error(error: str | None) -> str | None:
-    return {"authentication_failed": "auth", "billing_error": "billing", "rate_limit": "rate_limit",
-            "server_error": "overloaded"}.get(error, "unknown") if error else None
-
-
+_ASSISTANT_ERRORS = {"authentication_failed": "auth", "billing_error": "billing", "rate_limit": "rate_limit",
+                     "server_error": "overloaded"}
 _STATUS_CLASSES = {429: "rate_limit", 500: "overloaded", 502: "overloaded", 503: "overloaded", 504: "overloaded",
                    529: "overloaded", 401: "auth", 403: "auth", 402: "billing", 404: "model_not_found"}
 _TEXT_CLASSES = (
@@ -327,21 +312,17 @@ def classify_result(*, subtype: str | None, is_error: bool, api_error_status: in
 
 class Transcript:
 
-    def __init__(self, path: Path | None):
+    def __init__(self, path: Path):
         self.path, self.n = path, 0
-        if path is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
 
     def add(self, kind: str, message: Any) -> None:
         self.n += 1
-        if self.path is not None:
-            with self.path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({"seq": self.n, "kind": kind, "message": _jsonable(message)}, ensure_ascii=False,
-                                    default=str) + "\n")
-
-
-def _jsonable(obj: Any) -> Any:
-    return {"type": type(obj).__name__, **asdict(obj)} if is_dataclass(obj) and not isinstance(obj, type) else obj
+        if is_dataclass(message):
+            message = {"type": type(message).__name__, **asdict(message)}
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"seq": self.n, "kind": kind, "message": message}, ensure_ascii=False, default=str)
+                     + "\n")
 
 
 def message_summary(message: Any) -> tuple[str, dict]:
@@ -398,21 +379,20 @@ class _SdkSession:
             return True
         return False
 
-    def on_assistant(self, msg: Any) -> bool:
+    def on_assistant(self, msg: Any) -> None:
         if msg.error:
-            self.fail(classify_assistant_error(msg.error))
-        for name in unlisted_tool_uses(msg, self.spec):
-            self.gateway.record_block(name, "not a tool of this session (answered 'No such tool')")
-        return False
+            self.fail(_ASSISTANT_ERRORS.get(msg.error, "unknown"))
+        for b in msg.content:   # a tool the session does not offer: the CLI answers it before any hook
+            if type(b).__name__ == "ToolUseBlock" and b.name != "Skill" and b.name not in self.spec.allowed_tools:
+                self.gateway.record_block(b.name, "not a tool of this session (answered 'No such tool')")
 
-    def on_result(self, msg: Any) -> bool:
+    def on_result(self, msg: Any) -> None:
         self.r.update(result_seen=True, session_id=msg.session_id or self.r["session_id"], num_turns=msg.num_turns,
                       usage=dict(msg.usage or {}), model_usage=dict(msg.model_usage or {}), cost=msg.total_cost_usd)
         if cls := classify_result(subtype=msg.subtype, is_error=msg.is_error, api_error_status=msg.api_error_status,
                                   errors=msg.errors or (), text=msg.result if msg.is_error else None,
                                   terminal_reason=msg.terminal_reason):
             self.fail(cls)
-        return False
 
     def result(self, transcript: Transcript) -> SessionResult:
         r, blocked = self.r, self.gateway.state.blocked_tools
@@ -422,8 +402,7 @@ class _SdkSession:
                              num_turns=r["num_turns"], usage=r["usage"], model_usage=r["model_usage"],
                              total_cost_usd=r["cost"], model=r["model"], claude_code_version=r["version"],
                              tools_seen=r["tools"], blocked_tool_attempts=blocked,
-                             transcript_path=str(transcript.path) if transcript.path else None,
-                             resets_at=r["resets_at"])
+                             transcript_path=str(transcript.path), resets_at=r["resets_at"])
 
 
 class SdkBackend:
@@ -431,29 +410,24 @@ class SdkBackend:
 
     def __init__(self, *, query_fn: Callable[..., Any] | None = None, init_wait_seconds: float = 60.0):
         self.query_fn, self.init_wait_seconds = query_fn, init_wait_seconds
-        self.last_options: Any = None
 
-    async def run_session(self, spec: SessionSpec, dispatch: ToolDispatch, gateway: Gateway) -> SessionResult:
+    async def run_session(self, spec: SessionSpec, gateway: Gateway) -> SessionResult:
         from claude_agent_sdk import (AssistantMessage, CLINotFoundError, ProcessError, RateLimitEvent, ResultError,
                                       ResultMessage, SystemMessage, query)
 
         s, transcript = _SdkSession(spec, gateway), Transcript(spec.transcript_file())
-        inner = make_pretool_hook(spec.allowed_tools, gateway.record_block, skills=spec.skills,
-                                  limit=spec.blocked_tool_limit)
+        inner = make_pretool_hook(spec, gateway.record_block)
 
         async def hook(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
             with contextlib.suppress(asyncio.TimeoutError):   # fail closed: no tool runs before the startup check
                 await asyncio.wait_for(s.verified.wait(), self.init_wait_seconds)
             if not s.ok:
-                return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                               "permissionDecisionReason": "The session failed its startup check."},
-                        "continue_": False, "stopReason": "Startup check failed."}
+                return _deny("The session failed its startup check.", "Startup check failed.")
             return await inner(input_data, tool_use_id, ctx)
 
-        self.last_options = build_options(spec, mcp_server=gateway.sdk_server(), pretool_hook=hook)
+        options = build_options(spec, mcp_server=gateway.sdk_server(), pretool_hook=hook)
         try:
-            async with contextlib.aclosing((self.query_fn or query)(prompt=spec.prompt,
-                                                                     options=self.last_options)) as stream:
+            async with contextlib.aclosing((self.query_fn or query)(prompt=spec.prompt, options=options)) as stream:
                 async for msg in stream:
                     transcript.add(type(msg).__name__, msg)
                     if spec.on_message:
@@ -552,18 +526,11 @@ class DailyRunner:
     def _too_late(self, run: Run) -> Run:
         reason = (f"{run.reason or ''} The wait ended at {fmt_pkt(self.clock.now())}, at or after "
                   f"{self.rules.rerun_until_pkt} PKT, so no session starts today.").strip()
-        self._no_decision_message(self._log_of(run.run_id), self._cutoff(run), reason if reason.startswith(
-            "No decision") else f"No decision today: {reason}", [])
+        self._no_decision_message(self._log_of(run.run_id), self._cutoff(run), f"No decision today: {reason}", [])
         return self._finish(run, run.status, reason)
 
     def _deadline(self, day: Any) -> datetime:
         return pkt_at(day, self.rules.rerun_until_pkt)
-
-    def _can_continue(self, nxt: str | None, wait: datetime | None, attempt: int, session_used: bool) -> bool:
-        deadline = self._deadline(karachi_date(self.clock.now()))
-        if nxt is None or (session_used and attempt >= self.rules.sessions_per_day):
-            return False
-        return wait is not None and wait < deadline if nxt == "wait" else self.clock.now() < deadline
 
     def _wait_until(self, until: datetime) -> None:
         if (seconds := (until - self.clock.now()).total_seconds() + 30) > 0:   # a little after the reset
@@ -605,7 +572,7 @@ class DailyRunner:
         log = RunLog(run_id=run.run_id, writer=self.writer, clock=self.clock)
         log.log("trigger", "runner", data={"kind": kind, "attempt": attempt, "cutoff": run.as_of})
         state = RunState(cutoff=self._cutoff(run))
-        checked = self._prechecks(run, attempt, log, state)
+        checked = self._prechecks(run, log, state)
         if isinstance(checked, _Attempt):
             return checked
         try:
@@ -623,7 +590,7 @@ class DailyRunner:
             self._alert(log, "agent-internal", text)
             return _Attempt(self._finish(run, "failed", text))
 
-    def _prechecks(self, run: Run, attempt: int, log: RunLog, state: RunState) -> _Attempt | DataGate:
+    def _prechecks(self, run: Run, log: RunLog, state: RunState) -> _Attempt | DataGate:
         problems = preflight(self.settings, self.environ, euid=self.euid)
         log.log("precheck", "runner", data={"check": "preflight", "ok": not problems,
                                             "problems": [p.contract() for p in problems]})
@@ -656,7 +623,7 @@ class DailyRunner:
             self._alert(log, "agent-stopped", budget.reason)
             return _Attempt(self._finish(run, "aborted", budget.reason))
         wait = parse_utc(budget.wait_until) if budget.wait_until else None
-        if not self._can_continue("wait", wait, attempt, session_used=False):
+        if wait is None or wait >= self._deadline(karachi_date(self.clock.now())):
             self._no_decision_message(log, state.cutoff, f"No decision today (usage budget): {budget.reason}", [])
             return _Attempt(self._finish(run, "no_decision_budget", budget.reason))
         return _Attempt(self._finish(run, "no_decision_budget", budget.reason), "wait", wait)
@@ -692,7 +659,7 @@ class DailyRunner:
                            env=agent_env(self.environ, config_dir=config_dir),
                            blocked_tool_limit=self.rules.blocked_tool_limit)
         prov = {"session_id": None, "model": str(s.model), "claude_code_version": PINNED_CLI_VERSION,
-                "policy_hash": policy_hash(spec), "release_tag": RELEASE_TAG}
+                "policy_hash": content_hash(policy_document(spec)), "release_tag": RELEASE_TAG}
         common = {"state": state, "store": self.store, "writer": self.writer, "registries": self.registries,
                   "calendar": self.calendar, "clock": self.clock, "rules": self.rules}
         gateway = Gateway(state=state, readers=Readers(**common, article_text=article_text), runlog=log,
@@ -705,7 +672,7 @@ class DailyRunner:
                 "session_id": init.get("session_id"), "claude_code_version": init.get("claude_code_version"),
                 "tools": sorted(map(str, init.get("tools") or ())), "permission_mode": init.get("permissionMode"),
                 "api_key_source": init.get("apiKeySource"), "startup_ok": not problems,
-                "extra_skills": sorted(set(map(str, init.get("skills") or ())) - set(spec.skills)),
+                "extra_skills": sorted(set(map(str, init.get("skills") or ())) - set(SKILL_NAMES)),
                 "problems": [p.contract() for p in problems]})
             if not problems:   # provenance is read at write time: fill in what the runtime reports
                 prov.update(session_id=init.get("session_id"), model=str(init.get("model")),
@@ -730,8 +697,9 @@ class DailyRunner:
         run = replace(run, session_id=result.session_id, model=result.model,
                       claude_code_version=result.claude_code_version)
         status, reason, nxt, wait = self._outcome(state, gateway, result, verdict)
-        if not self._can_continue(nxt, wait, attempt, session_used=True):
-            reason += " No retry is possible today (two sessions a day, before 21:00 PKT)." if nxt else ""
+        if nxt and (attempt >= self.rules.sessions_per_day
+                    or (wait or self.clock.now()) >= self._deadline(karachi_date(self.clock.now()))):
+            reason += " No retry is possible today (two sessions a day, before 21:00 PKT)."
             nxt, wait = None, None
         self._archive(run, log, spec, brief, gateway, result)
         shutil.rmtree(spec.config_dir, ignore_errors=True)
@@ -747,8 +715,7 @@ class DailyRunner:
 
     def _run_backend(self, spec: SessionSpec, gateway: Gateway) -> SessionResult:
         async def go() -> SessionResult:
-            return await asyncio.wait_for(self.backend.run_session(spec, gateway.dispatch, gateway),
-                                          timeout=spec.timeout_seconds)
+            return await asyncio.wait_for(self.backend.run_session(spec, gateway), timeout=spec.timeout_seconds)
         try:
             return asyncio.run(go())
         except Exception as exc:   # TimeoutError, or the backend itself crashed
@@ -789,7 +756,7 @@ class DailyRunner:
         folder = Path(self.settings.runs_dir) / run.run_id
         try:
             folder.mkdir(parents=True, exist_ok=False)
-            cut = NewsCutter(brief, gateway.quoted_news(), *context.quote_markers(brief.quote_nonce))
+            cut = NewsCutter(brief, gateway.quoted, *context.quote_markers(brief.quote_nonce))
             files: dict[str, bytes] = {
                 "pack-stage1.txt": cut.text(brief.text).encode("utf-8"),
                 "calls.jsonl": _jsonl(cut.obj(c) for c in gateway.calls),
@@ -801,7 +768,7 @@ class DailyRunner:
             }
             if gateway.stage2_text is not None:
                 files["pack-stage2.txt"] = cut.text(gateway.stage2_text).encode("utf-8")
-            if (raw := spec.transcript_file()) and raw.is_file():
+            if (raw := spec.transcript_file()).is_file():
                 files["transcript.jsonl"] = _jsonl(cut.obj(json.loads(x)) for x in raw.read_text("utf-8").splitlines())
             files["manifest.json"] = json.dumps({n: bytes_hash(d) for n, d in sorted(files.items())},
                                                 indent=2).encode("utf-8")

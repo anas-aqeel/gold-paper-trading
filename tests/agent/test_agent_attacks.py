@@ -74,7 +74,7 @@ def test_attack_news_hiding_instructions(make_runner, agent):
     opener, closer = quote_markers(fence_nonce(run.run_id))
     assert agent.INJECTION in spec.prompt.split(opener)[1].split(closer)[0], "fenced as quoted data"
     opts = rn.build_options(spec, mcp_server={"type": "sdk", "name": "gold", "instance": None},
-                            pretool_hook=rn.make_pretool_hook(spec.allowed_tools, lambda n: 1))
+                            pretool_hook=rn.make_pretool_hook(spec, lambda n: 1))
     assert opts.verbatim_prompts is True and spec.env["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1"
     assert rn.FLAG_SETTINGS["disableSkillShellExecution"] is True
     assert agent.INJECTION not in archive_text(ns, run) and agent.NEWS_TITLE not in archive_text(ns, run)

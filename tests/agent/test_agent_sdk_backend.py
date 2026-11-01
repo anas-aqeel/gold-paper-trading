@@ -109,7 +109,7 @@ class FakeCli:
 
 
 def run(backend, spec, g):
-    return asyncio.run(backend.run_session(spec, g.dispatch, g))
+    return asyncio.run(backend.run_session(spec, g))
 
 
 def test_the_init_event_has_the_sdk_shape(setup):
@@ -136,7 +136,7 @@ def test_a_clean_session(setup):
     assert messages[3][1]["tools"] == ["mcp__gold__ask"]
     lines = [json.loads(x) for x in (spec.config_dir / "goldpaper-transcript.jsonl").read_text().splitlines()]
     assert lines[0]["kind"] == "SystemMessage" and lines[-1]["kind"] == "ResultMessage"
-    assert b.last_options.verbatim_prompts is True and b.last_options.permission_mode == "dontAsk"
+    assert cli.options.verbatim_prompts is True and cli.options.permission_mode == "dontAsk"
 
 
 def test_on_init_replaces_the_default_check_and_a_mismatch_ends_the_session(setup):
@@ -224,6 +224,7 @@ def test_paid_extra_usage_stops_the_session(setup):
     (AssistantMessage(content=[], model="m", error="authentication_failed"), "auth"),
     (AssistantMessage(content=[], model="m", error="billing_error"), "billing"),
     (AssistantMessage(content=[], model="m", error="server_error"), "overloaded"),
+    (AssistantMessage(content=[], model="m", error="rate_limit"), "rate_limit"),
     (result(subtype="error_max_turns", is_error=True), "max_turns"),
     (result(is_error=True, api_error_status=529), "overloaded"),
     (result(is_error=True, api_error_status=404, result="model not found"), "model_not_found"),

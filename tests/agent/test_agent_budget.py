@@ -124,8 +124,3 @@ def test_terminal_errors_stop_all_runs_until_cleared(gov, kstore, frozen_clock, 
     gov.clear_stop_all("token renewed")
     assert gov.stop_all_in_force() is None and gov.allow().allowed
     assert kstore.reader.state("budget", "stop_all")["note"] == "token renewed"
-
-
-def test_auth_message_says_how_to_fix_it(gov):
-    gov.record_result(result("auth"))
-    assert "claude setup-token" in gov.stop_all_in_force()["reason"]

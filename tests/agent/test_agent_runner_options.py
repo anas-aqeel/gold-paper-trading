@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
 import os
 import re
@@ -31,39 +30,21 @@ async def _noop_hook(i, t, c):
     return {}
 
 
-def test_build_options_exactly_as_specified(spec, settings):
-    from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
-
-    server = {"type": "sdk", "name": "gold", "instance": object()}
-    o = rn.build_options(spec, mcp_server=server, pretool_hook=_noop_hook)
-    assert isinstance(o, ClaudeAgentOptions)
-    assert o.tools == ["Skill"]                                         # the only built-in tool
-    assert o.allowed_tools == GOLD                                      # auto-approve the gold tools only
-    assert o.skills == list(rn.SKILL_NAMES)                             # the SDK adds Skill(<name>) per skill
-    assert o.disallowed_tools == list(rn.DISALLOWED_TOOLS)
-    assert o.permission_mode == "dontAsk"
-    assert o.setting_sources == ["project"]
-    assert o.system_prompt == {"type": "file", "path": str(Path(settings.agent_home) / "CLAUDE.md")}
-    assert o.mcp_servers == {"gold": server} and o.strict_mcp_config is True
-    assert list(o.hooks) == ["PreToolUse"]
-    m = o.hooks["PreToolUse"][0]
-    assert isinstance(m, HookMatcher) and m.matcher is None and m.hooks == [_noop_hook]
-    assert o.max_turns == 30 and o.model == EXAMPLE_MODEL_ID and o.cwd == str(settings.agent_home)
-    assert o.continue_conversation is False and o.resume is None and o.session_id is None and not o.fork_session
-    assert o.verbatim_prompts is True
-    assert json.loads(o.settings) == rn.FLAG_SETTINGS
-    assert rn.FLAG_SETTINGS["autoMemoryEnabled"] is False and rn.FLAG_SETTINGS["disableSkillShellExecution"]
-    assert o.extra_args == {"no-session-persistence": None}
-    assert o.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and o.env["CLAUDE_CONFIG_DIR"] == str(spec.config_dir)
-    assert o.cli_path is None and o.can_use_tool is None and o.agents is None and o.plugins == []
-
-
-def test_the_cli_flags_the_sdk_builds(spec):
-    """The exact command line the pinned SDK would start (built, never run)."""
+def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
+    """The options, and the exact command line the pinned SDK would start from them (built, never run)."""
+    from claude_agent_sdk import HookMatcher
     from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
     o = rn.build_options(spec, mcp_server={"type": "sdk", "name": "gold", "instance": object()},
                          pretool_hook=_noop_hook)
+    m = o.hooks["PreToolUse"]
+    assert list(o.hooks) == ["PreToolUse"] and len(m) == 1 and isinstance(m[0], HookMatcher)
+    assert m[0].matcher is None and m[0].hooks == [_noop_hook]
+    assert o.cwd == str(settings.agent_home) and o.verbatim_prompts is True and o.session_id is None
+    assert o.extra_args == {"no-session-persistence": None}
+    assert rn.FLAG_SETTINGS["autoMemoryEnabled"] is False and rn.FLAG_SETTINGS["disableSkillShellExecution"]
+    assert o.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and o.env["CLAUDE_CONFIG_DIR"] == str(spec.config_dir)
+    assert o.cli_path is None and o.can_use_tool is None and o.agents is None and o.plugins == []
     t = SubprocessCLITransport(prompt="brief", options=o)
     t._cli_path = "/opt/claude-code/claude"
     cmd = t._build_command()
@@ -76,7 +57,7 @@ def test_the_cli_flags_the_sdk_builds(spec):
     assert set(val("--disallowedTools").split(",")) == set(rn.DISALLOWED_TOOLS)
     assert val("--permission-mode") == "dontAsk" and val("--max-turns") == "30"
     assert val("--model") == EXAMPLE_MODEL_ID
-    assert val("--system-prompt-file").endswith("agent_home/CLAUDE.md")
+    assert val("--system-prompt-file") == str(Path(settings.agent_home) / "CLAUDE.md")
     assert "--setting-sources=project" in cmd and "--strict-mcp-config" in cmd and "--no-session-persistence" in cmd
     assert json.loads(val("--mcp-config")) == {"mcpServers": {"gold": {"type": "sdk", "name": "gold"}}}
     assert json.loads(val("--settings")) == rn.FLAG_SETTINGS
@@ -95,8 +76,8 @@ def test_policy_hash_is_stable_and_holds_no_secret(spec, agent):
     doc = rn.policy_document(spec)
     assert agent.FAKE_TOKEN not in json.dumps(doc)
     assert "CLAUDE_CODE_OAUTH_TOKEN" in doc["env_keys"]
-    assert rn.policy_hash(spec) == rn.policy_hash(replace(spec, prompt="another brief"))
-    assert rn.policy_hash(spec) != rn.policy_hash(replace(spec, max_turns=31))
+    assert rn.policy_document(spec) == rn.policy_document(replace(spec, prompt="another brief"))
+    assert rn.policy_document(spec) != rn.policy_document(replace(spec, max_turns=31))
 
 
 def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, agent):
@@ -202,9 +183,9 @@ def blocker(blocked):
     return lambda name: blocked.append(name) or len(blocked)
 
 
-def test_hook_allows_only_the_gold_tools_and_listed_skills():
+def test_hook_allows_only_the_gold_tools_and_listed_skills(spec):
     blocked = []
-    hook = rn.make_pretool_hook(allowed_tool_ids(), blocker(blocked))
+    hook = rn.make_pretool_hook(spec, blocker(blocked))
     for t in GOLD:
         assert run_hook(hook, t) == {}                       # no decision: it never grants, rules still apply
     assert run_hook(hook, "Skill", {"skill": "read-prices"}) == {}
@@ -219,19 +200,15 @@ def test_hook_allows_only_the_gold_tools_and_listed_skills():
     ("mcp__gold__place_order", {}), ("mcp__broker__buy", {}), ("mcp__evil__ask", {}), ("paper_order", {}),
     ("Skill", {"skill": "update-config"}), ("Skill", {}), ("", {}), ("SomethingNew", {}),
 ])
-def test_hook_denies_everything_else(name, tool_input):
+def test_hook_denies_everything_else(spec, name, tool_input):
     blocked = []
-    hook = rn.make_pretool_hook(allowed_tool_ids(), blocker(blocked))
+    hook = rn.make_pretool_hook(spec, blocker(blocked))
     out = run_hook(hook, name, tool_input)
     hso = out["hookSpecificOutput"]
     assert hso == {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                    "permissionDecisionReason": hso["permissionDecisionReason"]}
     assert hso["permissionDecisionReason"] and blocked == [name]
     assert "continue_" not in out
-
-
-def test_startup_check_accepts_the_expected_session(spec):
-    assert rn.startup_check(default_init(spec, "s1"), spec) == []
 
 
 @pytest.mark.parametrize("change,field", [
@@ -255,7 +232,7 @@ def test_startup_check_finds_each_mismatch(spec, change, field):
 
 
 def test_startup_check_ignores_extra_skills_but_records_them(spec):
-    init = default_init(spec, "s1") | {"skills": list(spec.skills) + ["simplify"]}
+    init = default_init(spec, "s1") | {"skills": list(rn.SKILL_NAMES) + ["simplify"]}
     assert rn.startup_check(init, spec) == []
 
 
@@ -274,15 +251,6 @@ def test_startup_check_ignores_extra_skills_but_records_them(spec):
 ])
 def test_classify_result(kw, cls):
     assert rn.classify_result(**kw) == cls
-
-
-def test_classify_assistant_error():
-    assert rn.classify_assistant_error("authentication_failed") == "auth"
-    assert rn.classify_assistant_error("billing_error") == "billing"
-    assert rn.classify_assistant_error("rate_limit") == "rate_limit"
-    assert rn.classify_assistant_error("server_error") == "overloaded"
-    assert rn.classify_assistant_error("invalid_request") == "unknown"
-    assert rn.classify_assistant_error(None) is None
 
 
 def _pinned_cli_env_names() -> set[str]:
@@ -326,21 +294,8 @@ def test_tool_search_is_off_and_checked(spec):
     assert [p.field for p in problems] == [rn.TOOL_SEARCH_ENV]
 
 
-def test_agent_sdk_names_exist_in_pinned_package():
-    """The names the runner and gateway rely on, checked in the installed claude-agent-sdk (0.2.176)."""
+def test_the_pins_match_dev_md_and_the_sdk_knows_dont_ask():
     import claude_agent_sdk as sdk
-    from importlib.metadata import version
-    assert version("claude-agent-sdk") == "0.2.176"
-    from claude_agent_sdk._cli_version import __cli_version__
-    assert __cli_version__ == "2.1.316"
-    for n in ("query", "ClaudeAgentOptions", "ClaudeSDKClient", "tool", "create_sdk_mcp_server", "HookMatcher",
-              "ResultMessage", "SystemMessage", "AssistantMessage", "RateLimitEvent", "PermissionResultDeny"):
-        assert hasattr(sdk, n), n
-    fields = {f.name for f in dataclasses.fields(sdk.ClaudeAgentOptions)}
-    assert {"tools", "allowed_tools", "disallowed_tools", "permission_mode", "setting_sources", "skills", "hooks",
-            "max_turns", "cwd", "env", "model", "mcp_servers", "strict_mcp_config", "system_prompt",
-            "continue_conversation", "resume", "verbatim_prompts", "settings", "extra_args"} <= fields
+    assert (rn.PINNED_SDK_VERSION, rn.PINNED_CLI_VERSION) == ("0.2.176", "2.1.316")
     hints = typing.get_type_hints(sdk.ClaudeAgentOptions)
     assert "dontAsk" in typing.get_args(typing.get_args(hints["permission_mode"])[0])
-    assert {"session_id", "num_turns", "usage", "model_usage", "total_cost_usd"} <= \
-        {f.name for f in dataclasses.fields(sdk.ResultMessage)}

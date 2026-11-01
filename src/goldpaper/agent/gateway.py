@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import re
-import threading
 from typing import Any, Callable, Mapping, Sequence
 
 from jsonschema import Draft7Validator
@@ -33,10 +32,6 @@ def tool_id(name: str) -> str:
 
 def allowed_tool_ids() -> tuple[str, ...]:
     return tuple(tool_id(n) for n in PREDICTOR_TOOLS) + ("Skill",)
-
-
-def bare_name(name: str) -> str:
-    return name.removeprefix(f"mcp__{SERVER_NAME}__")
 
 
 def is_refusal(answer: Mapping[str, Any]) -> bool:
@@ -76,23 +71,18 @@ class Gateway:
         self.reveal, self.rules = reveal, rules
         self.specs = {s.name: s for s in tool_specs}
         self._validators = {s.name: Draft7Validator(s.input_schema) for s in tool_specs}
-        self._lock = threading.RLock()
         self.calls: list[dict] = []        # every call {tool, input, answer_code, answer}, in order (the archive)
         self.receipts: list[dict] = []     # every receipt@1 returned
         self.failures = 0                  # internal failures (a reader, write tool, reveal or the run log raised)
         self.stage2_text: str | None = None
-        self._quoted: dict[str, str] = {}  # quoted news strings seen in answers → their id marker (archive cut)
+        self.quoted: dict[str, str] = {}   # quoted news strings seen in answers → their id marker (archive cut)
 
     def resends_left(self, tool: str) -> int:
         """2 until the second refusal, then one fewer per refusal; 0 after the third (→ 'no decision (agent)')."""
         return max(0, self.rules.write_resends + 1 - max(self.state.rejected_writes.get(tool, 0), 1))
 
     def dispatch(self, name: str, tool_input: Mapping[str, Any]) -> dict:
-        """Run one tool call by bare name; a lock keeps one run's state on one call at a time."""
-        with self._lock:
-            return self._dispatch(name, tool_input)
-
-    def _dispatch(self, name: str, tool_input: Mapping[str, Any]) -> dict:
+        """Run one tool call by bare name; synchronous, so one run's state sees one call at a time."""
         if name not in self.specs:
             self.record_block(name, reason="not one of the predictor's tools")
             return self._done(name, tool_input, {"problems": [_problem(
@@ -210,15 +200,12 @@ class Gateway:
                 marker = f"[quoted news cut: {ident}" + (f" {h}" if isinstance(h, str) else "") + "]"
             for k, v in answer.items():
                 if k in _QUOTED_FIELDS and isinstance(v, str) and len(v) >= 20 and not _ID_OR_HASH.match(v):
-                    self._quoted.setdefault(v, marker or "[quoted news cut]")
+                    self.quoted.setdefault(v, marker or "[quoted news cut]")
                 else:
                     self._collect_quoted(v, marker)
         elif isinstance(answer, list):
             for v in answer:
                 self._collect_quoted(v, marker)
-
-    def quoted_news(self) -> dict[str, str]:
-        return dict(self._quoted)
 
     def sdk_server(self) -> Any:
         """One @tool per predictor tool, each calling dispatch() inline."""
@@ -227,7 +214,6 @@ class Gateway:
         def handler(name: str) -> Callable[[dict], Any]:
             async def handle(args: dict) -> dict:
                 return tool_result(self.dispatch(name, args))
-            handle.__name__ = f"gold_{name}"
             return handle
         tools = [tool(s.name, s.description, s.input_schema, annotations=ToolAnnotations(
             readOnlyHint=s.kind != "write", destructiveHint=False, openWorldHint=False,

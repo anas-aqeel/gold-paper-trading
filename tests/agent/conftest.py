@@ -39,15 +39,9 @@ class SequenceBackend:
     def __init__(self, *backends: Any):
         self.backends, self.used = list(backends), 0
 
-    async def run_session(self, spec: Any, dispatch: Any, gateway: Any) -> Any:
+    async def run_session(self, spec: Any, gateway: Any) -> Any:
         self.used += 1
-        return await self.backends[min(self.used, len(self.backends)) - 1].run_session(spec, dispatch, gateway)
-
-
-@pytest.fixture
-def agent_env_vars() -> dict:
-    """goldpaper-run@.service's environment: only the login token (as systemd would pass it)."""
-    return {"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN}
+        return await self.backends[min(self.used, len(self.backends)) - 1].run_session(spec, gateway)
 
 
 @pytest.fixture
@@ -60,8 +54,9 @@ def day(kstore):
 
 
 @pytest.fixture
-def make_runner(day, settings, agent_env_vars, agent_home):
-    """DailyRunner over the seeded store (its clock is the writer's). Returns (runner, ns)."""
+def make_runner(day, settings, agent_home):
+    """DailyRunner over the seeded store (its clock is the writer's); by default the environment is only the login
+    token, as goldpaper-run@.service passes it. Returns (runner, ns)."""
     def make(backend: Any, *, environ: Mapping[str, str] | None = None, euid: int | None = None,
              **rules: Any) -> tuple[DailyRunner, SimpleNamespace]:
         s = replace(settings, mode="live", agent_home=agent_home, articles_dir=day.articles_dir,
@@ -73,14 +68,14 @@ def make_runner(day, settings, agent_env_vars, agent_home):
             ns.sleeps.append(seconds)
             day.clock.advance(seconds=seconds)
         runner = DailyRunner(settings=s, clock=day.clock, backend=backend, store=day.reader, writer=day.writer,
-                             environ=agent_env_vars if environ is None else environ, registries=day.registries,
-                             calendar=day.calendar, notifier=ns.notifier, governor=gov, sleep=sleep,
-                             euid=os.stat(s.agent_home).st_uid + 4242 if euid is None else euid)
+                             environ={"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN} if environ is None else environ,
+                             registries=day.registries, calendar=day.calendar, notifier=ns.notifier, governor=gov,
+                             sleep=sleep, euid=os.stat(s.agent_home).st_uid + 4242 if euid is None else euid)
         return runner, ns
     return make
 
 
-def good_steps(call: Mapping[str, Any] = CALL) -> list[FakeStep]:
+def good_steps() -> list[FakeStep]:
     """A complete, well-behaved session: skills, prices, news, blind view, final view, one call, one lesson."""
     def accepted(a: dict) -> None:
         assert (a.get("receipt") or a).get("status") == "accepted", a
@@ -88,7 +83,7 @@ def good_steps(call: Mapping[str, Any] = CALL) -> list[FakeStep]:
             FakeStep("ask", {"producer": "news"}), FakeStep("Skill", {"skill": "form-view"}),
             FakeStep("write_opinion", {"stage": "blind", "output": opinion()}, expect=accepted),
             FakeStep("write_opinion", {"stage": "final", "output": opinion()}, expect=accepted),
-            FakeStep("write_prediction", dict(call), expect=accepted),
+            FakeStep("write_prediction", dict(CALL), expect=accepted),
             FakeStep("remember", {"text": "(Illustrative) Fed weeks: local follows world late."}, expect=accepted)]
 
 
@@ -96,4 +91,4 @@ def good_steps(call: Mapping[str, Any] = CALL) -> list[FakeStep]:
 def agent() -> SimpleNamespace:
     """The constants and helpers above, for the test modules."""
     return SimpleNamespace(FAKE_TOKEN=FAKE_TOKEN, NEWS_TITLE=NEWS_TITLE, INJECTION=INJECTION, CALL=CALL,
-                           steps=good_steps, Sequence=SequenceBackend, Notifier=CollectingNotifier)
+                           steps=good_steps, Sequence=SequenceBackend)
