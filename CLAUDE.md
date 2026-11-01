@@ -6,6 +6,8 @@ Writing (the owner's standing rule): code, docs, READMEs, commit messages and re
 
 Review gate (the owner's standing rule): every file must be needed now, not nice to have. If the same logic fits in 3 lines, it is 3 lines, not 10–15. Prefer deleting to adding. A review fails if it finds an unneeded file or stretched code.
 
+Site access (the owner's decision, 1 Nov 2026): robots.txt is not checked during private paper testing; permission is sought before going public. A 401/403 still pauses the source; never evade a block (no spoofed user agents, proxies or retries around it).
+
 Ponytail runs only when typed: `/ponytail` (full or lite, never ultra) while building, `/ponytail-review` on every change before commit, `/ponytail-audit` before each release tag.
 
 - "Installed dependency" means only claude-agent-sdk, jsonschema, pytest (DEV.md §4 rule 13). Never import the SDK's own dependencies.
