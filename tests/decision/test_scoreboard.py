@@ -21,7 +21,7 @@ def as_of_in_block(k: int) -> str:
 
 
 def cutoff(as_of: str) -> Cutoff:
-    return Cutoff(run_id=RUN, root_run_id=RUN, mode="live", as_of=as_of)
+    return Cutoff(run_id=RUN, root_run_id=RUN, mode="live", as_of=as_of, slot=as_of)
 
 
 def call(desk, kind: str, as_of: str, **kw) -> dict:
@@ -95,7 +95,7 @@ def test_compute_reads_only_what_was_readable_at_the_cutoff(desk, book):
 def test_own_root_reads_its_call_before_it_is_stored(desk):
     p = call(desk, "BUY", as_of_in_block(0))
     root = p["run"]["root_run_id"]
-    assert compute(desk.store, Cutoff(run_id=root, root_run_id=root, mode="live", as_of=p["as_of"]),
+    assert compute(desk.store, Cutoff(run_id=root, root_run_id=root, mode="live", as_of=p["as_of"], slot=p["as_of"]),
                    RULES).calls_made == 1
     assert compute(desk.store, cutoff(p["as_of"]), RULES).calls_made == 0
 

@@ -182,7 +182,7 @@ def test_sends_one_plain_text_email_over_verified_implicit_tls(gmail_settings, f
 @pytest.mark.parametrize("make, subject", [
     (lambda c: compose.weekly_message(calls=[], scoreboard_lines=[], data_gaps=[], lesson_proposals=[], clock=c),
      "goldpaper weekly summary, Tue 27 Oct 2026"),
-    (lambda c: compose.no_decision_message(reason="data", failed_data=[], scoreboard_lines=[], clock=c),
+    (lambda c: compose.no_decision_message(reason="data", failed_data=[], scoreboard_lines=[], slot="x", clock=c),
      "goldpaper: no decision, Tue 27 Oct 2026"),
     (lambda c: _alert(c, text="Disk space is low (9% free)."), "goldpaper ALERT: Disk space is low (9% free)."),
     (lambda c: compose.alert_message(key="k", text="Disk space is fine again.", cleared=True, clock=c),

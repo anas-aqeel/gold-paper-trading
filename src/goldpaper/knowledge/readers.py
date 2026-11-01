@@ -15,7 +15,7 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 from goldpaper.knowledge.gate import LOCKED, NOT_AVAILABLE, gateway, record_gate
-from goldpaper.timeutil import PKT, Clock, MarketCalendar, to_utc_str
+from goldpaper.timeutil import PKT, Clock, to_utc_str
 from goldpaper.types import RunState, StoredRecord
 
 NEVER = "9999-12-31T23:59:59Z"
@@ -96,10 +96,9 @@ class HandleTable:
 class Readers:
 
     def __init__(self, *, state: RunState, store: SqliteStoreReader, writer: StoreWriter, registries: Registries,
-                 calendar: MarketCalendar, clock: Clock, rules: Rules = RULES,
-                 article_text: rp.ArticleText | None = None):
+                 clock: Clock, rules: Rules = RULES, article_text: rp.ArticleText | None = None):
         self.state, self.store, self.writer, self.registries = state, store, writer, registries
-        self.calendar, self.clock, self.rules, self.article_text = calendar, clock, rules, article_text
+        self.clock, self.rules, self.article_text = clock, rules, article_text
         self.last_reads: list[dict] = []
 
     def _refuse(self, code: str, message: str | None = None, *, field: str | None = None) -> dict:
@@ -143,10 +142,11 @@ class Readers:
                    "question": tool_input.get("question"), "categories": [x for x in asked if x in active],
                    "since": min(since, c.as_of) if since else None, "as_of": c.as_of,
                    "max_findings": tool_input.get("max_findings"), "params": dict(tool_input.get("params") or {})}
-        common = {"registries": self.registries, "clock": self.clock, "request": request, "rules": self.rules}
-        pending = (rp.prices_report(self.state, self.store, calendar=self.calendar, **common) if producer == "prices"
-                   else rp.news_report(self.state, self.store, article_text=self.article_text, **common)
-                   if producer == "news" else rp.memory_report(self.state, self.store, **common))
+        common = {"registries": self.registries, "clock": self.clock, "request": request}
+        pending = (rp.prices_report(self.state, self.store, **common) if producer == "prices"
+                   else rp.news_report(self.state, self.store, article_text=self.article_text, rules=self.rules,
+                                       **common)
+                   if producer == "news" else rp.memory_report(self.state, self.store, rules=self.rules, **common))
         stored = self.writer.append_records([pending])[0]
         self.state.read_ids.append(stored.record_id)
         self.state.seen.append({"report_id": stored.record_id, "content_hash": rp.body_hash(stored),

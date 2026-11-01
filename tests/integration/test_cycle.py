@@ -18,19 +18,15 @@ from goldpaper.agent.fake_model import FakeModel, FakeStep
 from goldpaper.agent.runner import DailyRunner
 from goldpaper.config import EXAMPLE_MODEL_ID
 from goldpaper.contracts import bytes_hash
-from goldpaper.data.collectors import association, news, prices
+from goldpaper.data.collectors import news, prices
 from goldpaper.data.collectors.base import CollectContext, run_collector
 from goldpaper.data.db import connect_rw
 from goldpaper.data.http import HostThrottle
 from goldpaper.data.writer import LocalWriter
-from goldpaper.decision.checks_engine import ChecksEngine, net_pkr
-from goldpaper.decision.scoreboard import compute
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
-from goldpaper.types import Cutoff
-
-from kfixtures import must, opinion, stage_events
+from kfixtures import must, opinion, shift, stage_events
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
 SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when the live_gold_rate sample was read (its retrieved_at)
@@ -38,22 +34,15 @@ SARAFA_READ_AT = "2026-10-27T16:37:30Z"  # when the sarafa.pk sample was read
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 WORLD = "gold.world.spot.usd_oz"
 
-# The timeline (UTC; PKT = UTC+5). Tue 27 Oct 2026 is the day of the samples.
-D1_NEWS = "2026-10-27T12:30:00Z"         # 17:30 PKT: every news feed
-D1_SARAFA = "2026-10-27T12:37:30Z"       # 17:37 PKT: the sarafa.pk card ("5:37 pm" on the card)
-D1_PRICES = "2026-10-27T12:55:28Z"       # 17:55 PKT: the live gold rate reader
-D1_GOLD_API = "2026-10-27T12:57:30Z"     # 17:57 PKT: gold-api.com (every 60 s; the last one before the run)
-D1_CUTOFF = "2026-10-27T13:00:00Z"       # 18:00 PKT: the daily run
-D1_ENTRY = "2026-10-27T13:15:28Z"        # 18:15 PKT: the first TT-bar reading after the call
-D1_LATE_NEWS = "2026-10-27T13:45:00Z"    # 18:45 PKT: Business Recorder's association-rate story is out (18:41 PKT)
-D2_MORNING = "2026-10-28T06:15:28Z"      # Wed 11:15 PKT
-D2_TARGET = "2026-10-28T09:00:28Z"       # Wed 14:00 PKT: the TT-bar buy reaches the target
-D2_NEWS = "2026-10-28T12:30:00Z"
-D2_PRICES = "2026-10-28T12:55:28Z"
-D2_GOLD_API = "2026-10-28T12:57:30Z"
-D2_CUTOFF = "2026-10-28T13:00:00Z"
+# The timeline (UTC; PKT = UTC+5). Tue 27 Oct 2026 is the day of the samples. Each run first collects (cli collect
+# all: the live gold rate reader, gold-api.com, the sarafa.pk card, then the news feeds), then decides.
+D1_SLOT = "2026-10-27T13:00:00Z"         # Tue 18:00 PKT
+D1_PRICES = shift(D1_SLOT, seconds=28)   # the live gold rate reader
+D1_CUTOFF = "2026-10-27T13:05:00Z"       # 18:05 PKT: the collection is done; the run's cutoff
+D2_SLOT = "2026-10-28T07:00:00Z"         # Wed 12:00 PKT
+D2_CUTOFF = "2026-10-28T07:05:00Z"
 
-BR_RATE_TITLE = "Gold price per tola falls Rs1,300 in Pakistan"      # Business Recorder, 18:41 PKT (after the cutoff)
+BR_RATE_TITLE = "Gold price per tola falls Rs1,300 in Pakistan"      # Business Recorder, 18:41 PKT (after the run)
 APP_RATE_TITLE = "Gold price decreases by Rs1,300 per tola"            # APP, 16:09 PKT (before it)
 INJECTED_TITLE = "(Illustrative) Analysts weigh gold outlook"          # the fixture item that hides instructions
 
@@ -136,7 +125,7 @@ class Cycle:
         self.registries, self.calendar, self.transport = registries, calendar, transport
         self.fixtures_dir = fixtures_dir
         self.live_sample, self.sarafa_sample = live_sample, sarafa_sample
-        self.clock = FrozenClock(D1_NEWS)
+        self.clock = FrozenClock(D1_SLOT)
         self.conn = connect_rw(self.settings.db_path)
         self.writer = LocalWriter(self.conn, clock=self.clock, registries=registries, rules=self.settings.rules,
                                   calendar=calendar, articles_dir=self.settings.articles_dir, live_store=True)
@@ -197,12 +186,17 @@ class Cycle:
         self.news_down() if down else self.serve_news_as_of(at)
         if down_hosts:
             self.news_down(down_hosts)
-        results = [run_collector(news.FeedCollector(f["feed_id"]), self.ctx, self.writer)
-                   for f in self.registries.active_feeds() if f["kind"] in ("rss", "wp_rest", "gdelt_doc")]
-        results.append(run_collector(association.AssociationReader(), self.ctx, self.writer))
-        return results
+        return [run_collector(news.FeedCollector(f["feed_id"]), self.ctx, self.writer)
+                for f in self.registries.active_feeds() if f["kind"] in ("rss", "wp_rest", "gdelt_doc")]
 
-    # --- the 18:00 PKT run (PHASE1 flow 6–12)
+    def collect(self, slot: str, *, down: bool = False, down_hosts: Sequence[str] = (), **prices: Any) -> list:
+        """`collect all` at the start of the run of `slot`: the live gold rate, world spot, the sarafa.pk card, news."""
+        self.prices(shift(slot, seconds=28), **prices)
+        self.gold_api(shift(slot, seconds=35))
+        self.sarafa(shift(slot, seconds=40))
+        return self.news(shift(slot, minutes=1), down=down, down_hosts=down_hosts)
+
+    # --- the run (PHASE1 flow 6–12)
     def run_day(self, at: str, steps: Sequence[FakeStep]):
         s, c, st, w = self.settings, self.clock, self.store, self.writer
         c.set(at)
@@ -213,12 +207,6 @@ class Cycle:
                              governor=BudgetGovernor(store=st, writer=w, rules=s.rules, clock=c),
                              euid=os.stat(s.agent_home).st_uid + 4242, sleep=lambda sec: c.advance(seconds=sec))
         return runner.run(), runner, fake
-
-    # --- after the run (PHASE1 flow 13–14)
-    def resolve(self, at: str):
-        self.clock.set(at)
-        return ChecksEngine(store=self.store, writer=self.writer, calendar=self.calendar,
-                            rules=self.settings.rules, clock=self.clock).resolve()
 
     def outbox(self) -> list[str]:
         return [p.read_text() for p in sorted(Path(self.settings.outbox_dir).rglob("*.txt"))]
@@ -276,10 +264,8 @@ D2_CALL = {"call": "AVOID", "target": "428000", "stop": "420000", "confidence": 
 
 def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     c = cycle
-    rules = c.settings.rules
-
-    # ---- Tue 27 Oct, before 18:00 PKT: collectors → writer (checks, dedupe) → the rate reader
-    news_results = c.news(D1_NEWS)
+    # ---- Tue 27 Oct, 18:00 PKT: the run's collection → writer (checks, dedupe)
+    news_results = c.collect(D1_SLOT)
     logs = [lg for r in news_results for lg in r.fetch_logs]
     assert logs and {lg.outcome for lg in logs} == {"ok"}                    # one fetch-log row per request
     assert c.count("SELECT COUNT(*) FROM news_item WHERE title = ?", BR_RATE_TITLE) == 0   # not published yet
@@ -287,34 +273,25 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     # one story at several outlets: GDELT's six searches return the same links; each is stored once
     gdelt_rows = c.count("SELECT COUNT(*) FROM news_item WHERE source_id = 'src_gdelt'")
     assert gdelt_rows == 3
-    # the association rate, read from APP's stored article (one source by 18:00, Q2), formula checked
-    assoc = c.store.latest_observation("gold.pk.khi.association.tola_24k", "level")
-    assert assoc is not None and Decimal(assoc.value) == Decimal("422136") and assoc.source_id == "src_app"
-    assert assoc.status == "unverified" and "formula_break" not in assoc.flags
-
-    c.sarafa(D1_SARAFA)
     card = c.store.latest_observation("gold.pk.khi.sarafa_card.tola_24k", "level")
     assert Decimal(card.value) == Decimal("418800") and card.source_ts is None and "no_timezone" in card.flags
-
-    got = c.prices(D1_PRICES)
-    assert len(got.observations) == 7 and {lg.outcome for lg in got.fetch_logs} == {"ok"}
-    c.gold_api(D1_GOLD_API)
     tt = c.store.latest_observation(TT, "sell")
-    assert (tt.value, tt.status, tt.observed_at) == ("422156.0000", "unverified", "2026-10-27T12:55:27Z")
+    assert (tt.value, tt.status, tt.observed_at) == ("422156.0000", "unverified", "2026-10-27T13:00:27Z")
     assert tt.stored_at == D1_PRICES and "market_closed" not in tt.flags
+    assert tt.extra["checks"]["parity_gap_pct"] == "-0.5564"     # within 10% of $4,061.16 × 0.375 × the dollar mid
     world = c.store.latest_observation(WORLD, "spot")
     assert world.source_id == "src_gold_api" and world.status == "verified"          # two sources within 0.5%
     assert c.store.state("clock", "offset")["offset_seconds"] == 0.0
 
-    # ---- 18:00 PKT: the daily run on the real runner, gateway, readers and write tools
+    # ---- then the run on the real runner, gateway, readers and write tools
     brief_checks = [FakeStep("ask", {"producer": "news"}, expect=must(
         lambda a: APP_RATE_TITLE in text_of(a) and BR_RATE_TITLE not in text_of(a)))]
     run, runner, fake = c.run_day(D1_CUTOFF, session(D1_CALL, low="412000", high="434000", checks=brief_checks,
                                                      stage2=lambda s: "Call of" not in s))
     assert fake.expect_failures == [] and fake.sessions == 1
     assert run.status == "decided", run.reason
-    assert run.mode == "live" and run.as_of == D1_CUTOFF and run.registry_stamp is not None
-    assert run.registry_stamp.versions["calendar"] == c.calendar.version
+    assert run.mode == "live" and run.as_of == D1_CUTOFF and run.scheduled_for == D1_SLOT
+    assert run.registry_stamp is not None and run.registry_stamp.versions["calendar"] == c.calendar.version
     brief = runner.last_spec.prompt
     assert "Round trip for one 2-tola bar: Rs 4,400 (0.52% of the outlay)" in brief            # the 27 Oct cost line
     assert "QUOTED NEWS" in brief and INJECTED_TITLE in brief and BR_RATE_TITLE not in brief
@@ -358,87 +335,51 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     assert "Rs 424,000" in day1[0] and "not yet available" in day1[0] and "11 Nov" in day1[0]
     assert "http" not in day1[0]
 
-    # ---- after the cutoff: the entry reading, then Business Recorder's story (stored after the cutoff)
-    c.prices(D1_ENTRY)
-    c.news(D1_LATE_NEWS)
-    late = [n for n in c.store.news_first_stored_between(D1_CUTOFF, D1_LATE_NEWS) if n.title == BR_RATE_TITLE]
+    # ---- Wed 12:00 PKT: the next run collects Tuesday evening's story (published after Tuesday's run) and sees
+    # Tuesday's call as an open call, after its blind view
+    c.collect(D2_SLOT, tt_sell="425200", tt_buy="424100")
+    late = [n for n in c.store.news_first_stored_between(D1_CUTOFF, D2_CUTOFF) if n.title == BR_RATE_TITLE]
     assert late and late[0].first_stored_at > D1_CUTOFF
-    assoc = c.store.latest_observation("gold.pk.khi.association.tola_24k", "level")
-    assert assoc.status == "verified"                                   # two outlets agree exactly
-    assert c.resolve("2026-10-27T13:16:00Z") == []                       # filled, still open
-
-    # ---- Wed 28 Oct: TT-bar readings; the target is reached at 14:00 PKT; the checks engine resolves the call
-    c.prices(D2_MORNING, tt_sell="423000", tt_buy="421800")
-    assert c.resolve("2026-10-28T06:16:00Z") == []
-    c.prices(D2_TARGET, tt_sell="425200", tt_buy="424100")
-    outs = c.resolve("2026-10-28T09:01:00Z")
-    assert [(o.component, o.result) for o in outs] == [("call", "came_true")]     # the views wait for 14 days
-    out = outs[0]
-    expected_net = net_pkr(Decimal("422156"), Decimal("424100"), rules)
-    assert expected_net == Decimal("1888") and Decimal(out.net_pkr) == expected_net
-    assert out.baseline is None and out.target_id == pred.record_id
-    entry_row = c.store.observations(TT, "sell", observed_from="2026-10-27T13:15:00Z")[0]
-    assert out.entry_observation_id == entry_row.observation_id
-    assert "not_confirmed_today" in entry_row.flags                      # 18:15 PKT, before the day's confirmation
-    assert c.resolve("2026-10-28T09:02:00Z") == []                       # outcomes are written once
-    assert verify_chain(c.store).ok
-
-    # ---- the scoreboard, recomputed from the records
-    board = compute(c.store, Cutoff(run_id=run.run_id, root_run_id=run.run_id, mode="live",
-                                    as_of="2026-10-28T09:05:00Z"), rules)
-    assert (board.calls_made, board.calls_resolved, board.buy.came_true, board.buy.n) == (1, 1, 1, 1)
-    assert board.buy.baseline is None and board.too_few_to_judge
-    assert "BUY came true 1 of 1 (100%; baseline not yet available) – too few to judge" in board.lines
-
-    # ---- Wed 18:00 PKT: the next run sees the resolved call in memory, no open calls, and Tuesday's late story
-    c.news(D2_NEWS)
-    c.prices(D2_PRICES, tt_sell="425200", tt_buy="424100")
-    c.gold_api(D2_GOLD_API)
-    d2_checks = [
-        FakeStep("ask", {"producer": "memory"}, expect=must(lambda a: pred.record_id in text_of(a))),
-        FakeStep("ask", {"producer": "news"}, expect=must(lambda a: BR_RATE_TITLE in text_of(a))),
-    ]
+    d2_checks = [FakeStep("ask", {"producer": "news"}, expect=must(lambda a: BR_RATE_TITLE in text_of(a)))]
     run2, runner2, fake2 = c.run_day(D2_CUTOFF, session(D2_CALL, low="415000", high="436000", checks=d2_checks,
-                                                        stage2=lambda s: "Call of" not in s))
+                                                        stage2=lambda s: "Call of" in s))
     assert fake2.expect_failures == [] and run2.status == "decided", run2.reason
+    assert run2.scheduled_for == D2_SLOT
     assert BR_RATE_TITLE in runner2.last_spec.prompt and APP_RATE_TITLE not in runner2.last_spec.prompt
     assert len(c.store.records("prediction")) == 2 and verify_chain(c.store).ok
     # Tuesday's run cannot read anything stored after its cutoff, such as Wednesday's call
     later = g.dispatch("get_prediction", {"decision_id": runner2.last_gateway.state.prediction_id})
     assert later["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF"
 
-    # ---- the notifier: Wednesday's message carries the resolved call and the scoreboard (file outbox)
+    # ---- the notifier: one message per run (file outbox)
     msgs = c.outbox()
     assert len(msgs) == 2
     wed = next(m for m in msgs if "Call: AVOID" in m)
-    assert "Resolved today:\n- Call of Tue 27 Oct (BUY): came true, net +Rs 1,888 for the bar after costs" in wed
     assert "(no-skill baseline: not yet available)" in wed and "last session Thu 12 Nov" in wed
-    assert "BUY came true 1 of 1" in wed and "too few to judge" in wed and "Paper test, not advice." in wed
+    assert "Paper test, not advice." in wed
 
 
 def test_no_decision_data_day(cycle):
     c = cycle
-    # Mon 26 Oct: a good reading at 17:55 PKT.
-    c.news("2026-10-26T12:30:00Z")
-    c.prices("2026-10-26T12:55:28Z")
-    # Tue 27 Oct: pakgold's page fails inside the reader (503); world spot still arrives from both sources.
-    c.news(D1_NEWS)
-    got = c.prices(D1_PRICES, pakgold_down=True)
-    pak = [lg for lg in got.fetch_logs if lg.source_id == "src_pakgold"]
+    c.collect("2026-10-26T13:00:00Z")                                       # Mon 26 Oct 18:00 PKT: a good collection
+    # Tue 27 Oct 18:00 PKT: pakgold's page fails inside the reader (503); world spot still arrives from both sources.
+    c.collect(D1_SLOT, pakgold_down=True)
+    pak = [lg for lg in c.store.fetch_logs(feed_id="feed_live_gold_rate", since=D1_SLOT)
+           if lg.source_id == "src_pakgold"]
     assert [(lg.outcome, lg.http_status) for lg in pak] == [("http_error", 503)]          # logged, never guessed
-    assert not [o for o in got.observations if o.name == TT]
+    assert c.store.latest_observation(TT, "sell").observed_at < D1_SLOT                     # Monday's is the latest
     assert c.store.state("source", "src_pakgold") is None                 # a 503 is a failure, not a block
-    c.gold_api(D1_GOLD_API)
 
     run, runner, fake = c.run_day(D1_CUTOFF, [FakeStep("ask", {"producer": "prices"})])
     assert run.status == "no_decision_data" and fake.sessions == 0       # no session at all
-    assert "TT-bar" in run.reason and "stale" in run.reason
+    assert "TT-bar" in run.reason and "not read by this run's collection" in run.reason
     assert c.store.records("prediction") == [] and c.store.records("report") == []
     events = [e.type for e in c.store.run_events(run.run_id)]
     assert "session_start" not in events and events.count("precheck") >= 2
     msgs = c.outbox()
     assert len(msgs) == 1 and msgs[0].startswith("No decision today, Tue 27 Oct 2026 (data).")
-    assert "- TT-bar (Rawalpindi/Islamabad) sell is stale: last read 26 Oct 2026, 17:55 PKT" in msgs[0]
+    assert "- TT-bar (Rawalpindi/Islamabad) sell was not read by this run's collection: last read 26 Oct 2026, " \
+           "18:00 PKT." in msgs[0]
     assert ".;" not in msgs[0]
     assert "Paper test, not advice." in msgs[0]
     # a run that never showed its brief doesn't use up news: the next run still starts from the last 24 h
@@ -447,13 +388,11 @@ def test_no_decision_data_day(cycle):
 
 def test_all_news_feeds_down_day_then_partial_news(cycle):
     c = cycle
-    results = c.news(D1_NEWS, down=True)
-    outcomes = sorted({lg.outcome for r in results for lg in r.fetch_logs if lg.source_id != "association"})
+    results = c.collect(D1_SLOT, down=True)
+    outcomes = sorted({lg.outcome for r in results for lg in r.fetch_logs})
     assert set(outcomes) <= {"http_error", "network_error"} and "http_error" in outcomes
     assert c.count("SELECT COUNT(*) FROM news_item") == 0
     assert c.store.states("source") == {}                                # failures never pause a source
-    c.prices(D1_PRICES)
-    c.gold_api(D1_GOLD_API)
 
     news_failed = [FakeStep("ask", {"producer": "news"},
                             expect=must(lambda a: a["digest"]["status"] == "failed"))]
@@ -468,10 +407,9 @@ def test_all_news_feeds_down_day_then_partial_news(cycle):
 
     # Wednesday: only Business Recorder is back. News is partial, never 'no news'; the open call is locked until the
     # blind view, then shown in stage 2 as a fact ("Call of ..."), never as "your view".
-    c.news(D2_NEWS, down_hosts=("app.com.pk", "federalreserve.gov", "gdeltproject.org"))
+    c.collect(D2_SLOT, down_hosts=("app.com.pk", "federalreserve.gov", "gdeltproject.org"), tt_sell="423000",
+              tt_buy="421800")
     assert c.count("SELECT COUNT(*) FROM news_item WHERE source_id = 'src_brecorder'") >= 2
-    c.prices(D2_PRICES, tt_sell="423000", tt_buy="421800")
-    c.gold_api(D2_GOLD_API)
     locked = [FakeStep("get_prediction", {"decision_id": tuesday_call}, expect=must(
                   lambda a: a.get("problems", [{}])[0].get("code") == "RECORD_LOCKED_UNTIL_BLIND")),
               FakeStep("ask", {"producer": "news"}, expect=must(lambda a: a["digest"]["status"] == "partial"))]

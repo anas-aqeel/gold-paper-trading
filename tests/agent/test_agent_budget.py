@@ -31,25 +31,26 @@ def info(status, wtype, *, resets="2026-10-30T00:00:00Z", utilization=None, over
 
 def test_fresh_day_is_allowed(gov):
     d = gov.allow()
-    assert d.allowed and d.sessions_today == 0 and d.weekly_utilization_pct is None and d.wait_until is None
+    assert d.allowed and d.sessions_today == 0 and d.weekly_utilization_pct is None
 
 
-def test_two_sessions_a_day_then_refused_and_a_new_day_resets(gov, frozen_clock):
-    gov.record_start("run_A")
-    assert gov.allow().allowed
-    gov.record_start("run_B")
+def test_four_sessions_a_day_then_refused_and_a_new_day_resets(gov, frozen_clock):
+    for run in "ABC":                                  # two runs, each with one retry
+        gov.record_start(f"run_{run}")
+        assert gov.allow().allowed
+    gov.record_start("run_D")
     d = gov.allow()
-    assert not d.allowed and d.sessions_today == 2 and "limit is 2" in d.reason
+    assert not d.allowed and d.sessions_today == 4 and "limit is 4" in d.reason
     frozen_clock.advance(days=1)
     assert gov.allow().allowed and gov.sessions_today() == 0
 
 
 def test_survives_a_restart(gov, kstore, frozen_clock, settings):
-    gov.record_start("run_A")
-    gov.record_start("run_B")
+    for run in "ABCD":
+        gov.record_start(f"run_{run}")
     again = BudgetGovernor(store=kstore.reader, writer=kstore.writer, rules=settings.rules, clock=frozen_clock)
     assert not again.allow().allowed
-    assert kstore.reader.state("budget", "sessions")["run_ids"] == ["run_A", "run_B"]
+    assert kstore.reader.state("budget", "sessions")["run_ids"] == ["run_A", "run_B", "run_C", "run_D"]
 
 
 @pytest.mark.parametrize("util,allowed", [(1.05, False), (0.85, False), (0.81, False), (0.80, True), (0.5, True)])
@@ -58,7 +59,7 @@ def test_weekly_use_above_80_percent_skips_the_run(gov, util, allowed):
     d = gov.allow()
     assert d.allowed is allowed and d.weekly_utilization_pct == pytest.approx(util * 100)
     if not allowed:
-        assert "80%" in d.reason and d.wait_until is None
+        assert "80%" in d.reason
 
 
 def test_per_model_weekly_windows_count_too_and_a_past_week_is_ignored(gov, frozen_clock):
@@ -76,18 +77,13 @@ def test_a_weekly_number_without_a_reset_time_lasts_a_week(gov, frozen_clock):
     assert gov.allow().allowed and gov.weekly_utilization_pct() is None
 
 
-def test_usage_limit_before_2100_waits_for_the_reset(gov):
+def test_a_usage_limit_skips_the_run_never_waits(gov, frozen_clock):
     gov.record_rate_limit(info("rejected", "five_hour", resets="2026-10-27T14:10:00Z"))   # 19:10 PKT
     d = gov.allow()
-    assert not d.allowed and d.wait_until == "2026-10-27T14:10:00Z" and "19:10 PKT" in d.reason
-
-
-def test_usage_limit_after_2100_skips_the_day(gov, frozen_clock):
-    gov.record_rate_limit(info("rejected", "five_hour", resets="2026-10-27T16:30:00Z"))   # 21:30 PKT
-    d = gov.allow()
-    assert not d.allowed and d.wait_until is None and "skipped" in d.reason
-    frozen_clock.set("2026-10-28T13:00:00Z")
-    assert gov.allow().allowed                        # next day the limit has reset
+    assert not d.allowed and d.reason == ("The Claude usage limit is reached until 27 Oct 2026, 19:10 PKT, so this "
+                                          "run is skipped.")
+    frozen_clock.set("2026-10-27T14:10:01Z")
+    assert gov.allow().allowed                        # a later run starts once the limit has reset
 
 
 @pytest.mark.parametrize("event", [info("allowed", "overage", resets="2026-10-27T15:00:00Z"),
@@ -104,19 +100,16 @@ def result(ec=None, **kw):
 
 def test_record_result_verdicts(gov, frozen_clock):
     assert gov.record_result(result()) == "ok"
-    assert gov.record_result(result("guardrail")) == "ok"          # no retry: the day is 'no decision (agent)'
-    for ec in ("crash", "timeout", "max_turns"):
+    assert gov.record_result(result("guardrail")) == "ok"          # no retry: the run is 'no decision (agent)'
+    for ec in ("crash", "timeout", "max_turns", "overloaded"):
         assert gov.record_result(result(ec)) == "retry"
-    assert gov.record_result(result("overloaded")) == "wait_reset"
-    assert gov.record_result(result("rate_limit", resets_at="2026-10-27T14:30:00Z")) == "wait_reset"
-    assert gov.allow().wait_until == "2026-10-27T14:30:00Z"
-    frozen_clock.set("2026-10-27T16:05:00Z")                         # 21:05 PKT: too late to retry today
-    assert gov.record_result(result("crash")) == "ok"
+    assert gov.record_result(result("rate_limit", resets_at="2026-10-27T14:30:00Z")) == "ok"   # no retry, no wait
+    assert "until 27 Oct 2026, 19:30 PKT" in gov.allow().reason
 
 
 def test_a_rate_limit_without_reset_time_holds_for_the_rest_of_the_day_only(gov, frozen_clock):
-    assert gov.record_result(result("rate_limit")) == "wait_reset"
-    assert not gov.allow().allowed and gov.allow().wait_until is None
+    assert gov.record_result(result("rate_limit")) == "ok"
+    assert "rest of today" in gov.allow().reason
     frozen_clock.advance(days=1)
     assert gov.allow().allowed
 

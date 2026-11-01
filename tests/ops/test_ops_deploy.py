@@ -74,14 +74,14 @@ def test_systemd_analyze_verifies_the_units_with_their_drop_in(tmp_path):
     conf = good / "goldpaper-.service.d" / "hardening.conf"
     conf.write_text(conf.read_text() + "NoSuchKey=yes\n")
     assert "NoSuchKey" in verify(good).stderr                   # the drop-in is read
-    (good / "goldpaper-run-retry.timer").write_text(
-        (UNITS / "goldpaper-run-retry.timer").read_text().replace("18:40:00", "18:40,19:20:00"))
+    (good / "goldpaper-run-daily.timer").write_text(
+        (UNITS / "goldpaper-run-daily.timer").read_text().replace("12,18:00:00", "12:00,18:00:00"))
     r = verify(good)
     assert r.returncode != 0 or "Failed to parse calendar specification" in r.stderr
 
 
 def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
-    assert len(SERVICES) == 12 and len(TIMERS) == 12
+    assert len(SERVICES) == 10 and len(TIMERS) == 7
     for name, u in SERVICES.items():
         assert one(u, "User") in USERS and one(u, "Group") == "goldpaper", f"{name}: never root"
         for key, want in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("PrivateTmp", "yes"),
@@ -101,11 +101,14 @@ def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
     assert rw("goldpaper-writer.service") == {f"{DATA}/store", f"{DATA}/locks"}
     assert rw("goldpaper-backup.service") == {f"{DATA}/backups", f"{DATA}/locks"}
     assert all(f"{DATA}/store" not in rw(n) for n in SERVICES if n != "goldpaper-writer.service")
-    assert all(f"{DATA}/articles" not in rw(n) for n in SERVICES if n != "goldpaper-news@.service")
+    assert all(f"{DATA}/articles" not in rw(n) for n in SERVICES if n != "goldpaper-collect.service")
+    assert rw("goldpaper-collect.service") == {f"{DATA}/articles", f"{DATA}/locks"}
     assert {f"{DATA}/packs", f"{DATA}/runs", f"{DATA}/agent", f"{DATA}/outbox/queue"} <= rw("goldpaper-run@.service")
     assert not {f"{DATA}/outbox", f"{DATA}/outbox/sent"} & rw("goldpaper-run@.service")
     assert rw("goldpaper-notify.service") == {f"{DATA}/outbox", f"{DATA}/locks"}   # only the sender moves messages
-    assert one(SERVICES["goldpaper-gold-api.service"], "TimeoutStartSec") == "50s"
+    collect, run = SERVICES["goldpaper-collect.service"], SERVICES["goldpaper-run@.service"]
+    assert one(collect, "User") == "goldpaper-collector" and one(collect, "TimeoutStartSec") == "15min"
+    assert one(run, "TimeoutStartSec") == "40min"
 
 
 def test_each_job_calls_a_real_cli_command():
@@ -116,11 +119,25 @@ def test_each_job_calls_a_real_cli_command():
     for name, u in SERVICES.items():
         for cmd in [c for c in u["Service"]["ExecStart"] + u["Service"].get("ExecStartPost", []) if c != wait]:
             assert cmd.startswith(PY + " "), f"{name}: the installed release with python -I"
-            instance = {"goldpaper-run@.service": "daily", "goldpaper-prices@.service": "sarafa"}.get(name, "src_app")
-            argv = [a.replace("%i", instance) for a in cmd[len(PY) + 1:].split()]
+            argv = [a.replace("%i", "daily") for a in cmd[len(PY) + 1:].split()]
             assert parser.parse_args(argv).command in cli.COMMANDS, name
-    assert SERVICES["goldpaper-news@.service"]["Service"]["ExecStartPost"] == [f"{PY} prune-articles"]
-    assert one(SERVICES["goldpaper-prices@.service"], "OnSuccess", "Unit") == "goldpaper-resolve.service"
+    collect = SERVICES["goldpaper-collect.service"]
+    assert collect["Service"]["ExecStart"] == [f"{PY} collect all"]
+    assert collect["Service"]["ExecStartPost"] == [f"{PY} prune-articles"]
+    assert one(collect, "OnSuccess", "Unit") == "goldpaper-resolve.service"
+
+
+def test_each_run_collects_first_then_retries_once_30_minutes_after_a_failure():
+    """The run's unit pulls in the collection and starts after it ends (the collector's user and network, so the
+    run's egress and writer role stay as they are); exit 75, a timeout or a kill restarts it, a refusal never."""
+    run = SERVICES["goldpaper-run@.service"]
+    for key in ("Wants", "After"):
+        assert "goldpaper-collect.service" in " ".join(run["Unit"][key]).split()
+    assert (one(run, "Restart"), one(run, "RestartSec")) == ("on-failure", "30min")
+    prevented, success = one(run, "RestartPreventExitStatus").split(), one(run, "SuccessExitStatus").split()
+    assert sorted(prevented + success) == [str(c) for c in (cli.FAILED, cli.NOT_BUILT, cli.SKIPPED)]
+    assert str(cli.RETRY) not in prevented + success
+    assert "goldpaper-collect.service" not in {one(t, "Unit", "Timer") for t in TIMERS.values()}
 
 
 def test_each_service_loads_only_its_own_secret_and_only_the_sender_delivers():
@@ -163,31 +180,20 @@ def test_every_timer_has_its_service_and_belongs_to_the_target():
     assert parse_unit(UNITS / "goldpaper-notify.path")["Path"]["PathChanged"] == [f"{DATA}/outbox/queue"]
     persistent = {n for n, t in TIMERS.items() if one(t, "Persistent", "Timer") == "true"}
     assert persistent == {"goldpaper-backup.timer", "goldpaper-verify-chain.timer", "goldpaper-resolve.timer"}
-    assert TIMERS["goldpaper-gold-api.timer"]["Timer"]["OnCalendar"] == ["*-*-* *:*:30"]   # never in the cutoff second
 
 
 @pytest.mark.skipif(not ANALYZE, reason="systemd-analyze not installed")
 def test_schedules_match_phase1():
     cal = {n: t["Timer"]["OnCalendar"] for n, t in TIMERS.items()}
-    assert _next(cal["goldpaper-run-daily.timer"][0], "2026-10-31 14:00:00 UTC", 2) == \
-        ["2026-11-02 13:00:00", "2026-11-03 13:00:00"]          # 18:00 PKT Mon–Sat: Sunday skipped
-    retry = sorted(x for spec in cal["goldpaper-run-retry.timer"] for x in _next(spec, "2026-10-27 13:00:00 UTC", 1))
-    assert retry == ["2026-10-27 13:40:00", "2026-10-27 14:20:00", "2026-10-27 15:00:00", "2026-10-27 15:40:00"]
+    assert _next(cal["goldpaper-run-daily.timer"][0], "2026-10-31 07:00:00 UTC", 3) == \
+        ["2026-10-31 13:00:00", "2026-11-02 07:00:00", "2026-11-02 13:00:00"]   # 12:00, 18:00 PKT Mon–Sat
+    assert len(cal["goldpaper-run-daily.timer"]) == 1
     assert _next(cal["goldpaper-weekly.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-11-01 14:00:00"]
-    assert _next(cal["goldpaper-verify-chain.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-10-27 12:30:00"]
+    assert _next(cal["goldpaper-verify-chain.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-10-27 06:30:00"]
     assert _next(cal["goldpaper-resolve.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-10-27 16:20:00"]
     assert _next(cal["goldpaper-health.timer"][0], "2026-10-27 13:00:00 UTC", 2) == ["2026-10-27 13:02:00",
                                                                                       "2026-10-27 13:17:00"]
     assert _next(cal["goldpaper-backup.timer"][0], "2026-10-27 13:00:00 UTC", 1) == ["2026-10-27 13:07:00"]
-    prices = cal["goldpaper-prices@.timer"]
-    fires = sorted({x for spec in prices for x in _next(spec, "2026-10-27 11:29:00 UTC", 12)
-                    if x <= "2026-10-27 13:30:00"})
-    assert fires == ["2026-10-27 11:30:00", "2026-10-27 11:45:00", "2026-10-27 12:00:00", "2026-10-27 12:15:00",
-                     "2026-10-27 12:30:00", "2026-10-27 12:45:00", "2026-10-27 12:55:00", "2026-10-27 13:00:00",
-                     "2026-10-27 13:15:00", "2026-10-27 13:30:00"]     # 17:55 for the 18:00 run
-    sunday = sorted({x for spec in prices for x in _next(spec, "2026-11-01 04:59:00 UTC", 3)
-                     if x < "2026-11-01 08:00:00"})
-    assert sunday == ["2026-11-01 05:00:00", "2026-11-01 06:00:00", "2026-11-01 07:00:00"]
 
 
 def test_installer_creates_every_folder_a_unit_writes():

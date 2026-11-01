@@ -1,7 +1,7 @@
 [Unit]
-Description=goldpaper: predictor run (%i)
-Wants=goldpaper-writer.service network-online.target
-After=goldpaper-writer.service network-online.target
+Description=goldpaper: predictor run (%i): collect first (its own user and network), then decide
+Wants=goldpaper-writer.service network-online.target goldpaper-collect.service
+After=goldpaper-writer.service network-online.target goldpaper-collect.service
 OnFailure=goldpaper-alert@%n.service
 # Runs as goldpaper-agent, never root; auth only CLAUDE_CODE_OAUTH_TOKEN, loaded here and nowhere else. Until
 # deploy/agent-egress.conf is installed as goldpaper-run@.service.d/egress.conf, the installer leaves its timers off.
@@ -15,7 +15,11 @@ LoadCredential=claude_oauth_token:/etc/goldpaper/credentials/claude_oauth_token
 KillMode=control-group
 MemoryMax=1200M
 ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli run %i
-TimeoutStartSec=3h30min
+TimeoutStartSec=40min
 SuccessExitStatus=3
+# one retry 30 min after a failed first attempt (exit 75), a timeout or a kill (OOM); never after 1 or 2
+Restart=on-failure
+RestartPreventExitStatus=1 2
+RestartSec=30min
 ReadWritePaths=/var/lib/goldpaper/packs /var/lib/goldpaper/runs /var/lib/goldpaper/agent /var/lib/goldpaper/outbox/queue /var/lib/goldpaper/outbox/tmp /var/lib/goldpaper/outbox/alerts /var/lib/goldpaper/outbox/keys /var/lib/goldpaper/locks
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

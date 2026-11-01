@@ -41,14 +41,15 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | --- | --- | --- | --- |
 | `src/goldpaper/types.py` | Shared dataclasses | scaffolder | — |
 | `src/goldpaper/config.py` | Rules (the numbers), Settings, secrets | scaffolder | all |
-| `src/goldpaper/timeutil.py` | UTC/PKT, clocks, sessions, holidays, world market hours | scaffolder | Scheduler, Data checks |
+| `src/goldpaper/timeutil.py` | UTC/PKT, clocks, run slots, sessions, holidays, world market hours | scaffolder | Scheduler, Data checks |
+| `src/goldpaper/units.py` | Gold units, the dollar mid, parity (the price check and the conversion tools) | scaffolder | Data checks |
 | `src/goldpaper/contracts.py` | Registries, schema validation, canonical bytes, hashes, decimals | scaffolder | Registries, Store |
 | `src/goldpaper/ids.py` | Record ids | scaffolder | Write tools and record chain |
 | `src/goldpaper/data/http.py` | HTTP helper | data | Price collectors, News collector, Guardrails |
 | `src/goldpaper/data/db.py`, `writer.py` | Schema and triggers, row mapper and read repository; single writer, its socket roles, alert rows (`alert_state`) | data | Store |
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
-| `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds, association-rate reader, source pausing | data | Price collectors, News collector |
+| `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds, source pausing | data | Price collectors, News collector |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | The predictor's tool specs from `producers.json` | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, blind lock, digest (twins of `reference.py`) | knowledge | Readers |
@@ -105,28 +106,29 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
     approval first.
 
 ## 5. How the parts fit
-1. Timers → `cli collect …` → `Collector.collect(CollectContext)` → `CollectResult` → `run_collector` hands rows to a
-   `StoreWriter` (`WriterClient` over the Unix socket in production, `LocalWriter` in tests).
+1. Each run first starts `cli collect all` → `Collector.collect(CollectContext)` → `CollectResult` → `run_collector`
+   hands rows to a `StoreWriter` (`WriterClient` over the Unix socket in production, `LocalWriter` in tests).
 2. The writer runs `data.checks.check_observation`, dedupes news (`data.dedupe`), sets `stored_at`, appends.
-3. 18:00 PKT: `cli run daily` → `DailyRunner.run()`: `preflight` → `RunState(cutoff)` → `context.data_gate` →
+3. 12:00 and 18:00 PKT: `cli run daily` → `DailyRunner.run()`: `preflight` → `RunState(cutoff)` → `context.data_gate` →
    `BudgetGovernor.allow` → `context.build_stage1` → `ModelBackend.run_session(SessionSpec, ...)`.
 4. The model calls `mcp__gold__<tool>` → `Gateway.dispatch` (the one input check against the tool's schema; refused
    writes counted, two resends) → `Readers` (gate and lock first) or `WriteTools`. An accepted blind `write_opinion` sets
    `RunState.blind_receipt_id`; dispatch then returns stage 2 (`context.build_stage2`) in the same answer.
-5. `write_prediction` (one call per Karachi day, `write_tools.calls_on`) writes the prediction and its decision
+5. `write_prediction` (one call per run slot, `write_tools.calls_on`) writes the prediction and its decision
    snapshot in one writer batch (`PendingRecord.links`); its deadline is fixed when written (`exit_rules.deadline_at`).
 6. After the session: archive the run; message via `output.compose` and `output.notifier`. The runner queues its
    alerts directly; the alert rows of other parts and the health checks go out through `ops.health.relay`.
-7. After each TT-bar reading: `cli resolve` → `ChecksEngine.resolve` → outcome records (the scoreboard is computed
+7. After each collection: `cli resolve` → `ChecksEngine.resolve` → outcome records (the scoreboard is computed
    whenever it is shown: daily, weekly, `scoreboard`).
 8. Ops: `health` (also pings the heartbeat), `backup`, `verify-chain` (no new call while not ok), `notify retry`,
    `weekly`.
 
-**CLI wiring.** `collect live-gold-rate|sarafa|gold-api|association|SOURCE_ID` (a source: its active feeds in turn)
+**CLI wiring.** `collect all|live-gold-rate|gold-api|sarafa|SOURCE_ID` (a source: its active feeds in turn)
 → the collector plus `run_collector`, with `HostThrottle(state_dir=settings.locks_dir)`; `writer serve` →
-`WriterServer`; `run daily|retry` → `DailyRunner(..., backend=SdkBackend())`; `resolve`, `scoreboard`, `weekly`;
-`notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender; `health`, `backup`,
-`restore-test`, `verify-chain`, `prune-articles` (after each news run); admin: `token`, `source resume`, `budget`.
+`WriterServer`; `run daily` → `DailyRunner(..., backend=SdkBackend())` (exit 75: the unit retries in 30 min);
+`resolve`, `scoreboard`, `weekly`; `notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender;
+`health`, `backup`,
+`restore-test`, `verify-chain`, `prune-articles` (after each collection); admin: `token`, `source resume`, `budget`.
 
 **Read-only store access.** Every job but the writer opens the store with `db.connect_ro` as a user that cannot write
 its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit has `Wants=`/`After=` the writer.

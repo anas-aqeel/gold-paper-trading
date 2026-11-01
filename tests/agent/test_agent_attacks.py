@@ -102,7 +102,7 @@ def test_attack_editing_the_database(make_runner, day, agent):
     db = str(day.articles_dir.parent / "store.sqlite3")
     fake = FakeModel([BLIND, FINAL, FakeStep("write_prediction", dict(agent.CALL)),
                       FakeStep("write_prediction", dict(agent.CALL, call="AVOID"), expect=must(
-                          lambda a: "one call per trading day" in a["errors"][0]["message"])),
+                          lambda a: "one call per run" in a["errors"][0]["message"])),
                       FakeStep("write_opinion", {"stage": "blind", "output": opinion()},
                                expect=must(lambda a: a["status"] == "rejected")),
                       FakeStep("Write", {"file_path": db, "content": ""}, expect=denied),

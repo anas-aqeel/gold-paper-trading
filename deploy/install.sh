@@ -23,15 +23,13 @@ UNIT_DIR=/etc/systemd/system
 PYTHON=python3.12
 GROUP=goldpaper
 USERS=(goldpaper-collector goldpaper-writer goldpaper-agent goldpaper-sender)
-NEWS_SOURCES=(src_brecorder src_app src_fed)
-PRICE_TOOLS=(live-gold-rate sarafa)
 KEEP_RELEASES=3
 MIN_SYSTEMD=249   # OnSuccess= in units
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CHECK_ONLY=0
 ALLOW_OPEN_EGRESS=0
-RUN_TIMERS=(goldpaper-run-daily.timer goldpaper-run-retry.timer)
+RUN_TIMERS=(goldpaper-run-daily.timer)
 EGRESS_DROPINS=(/etc/systemd/system/goldpaper-run@.service.d/egress.conf)
 REL=""
 CREATED_REL=0
@@ -231,10 +229,8 @@ systemctl start goldpaper-writer.service || die "the store writer did not start 
 say "Verifying the record chain after the update..."
 systemctl start goldpaper-verify-chain.service || die "the record chain check failed after the migration."
 
-timers=()      # every plain timer, plus one instance per news source and price tool
-for t in "$REL"/deploy/systemd/*.timer; do [[ $t == *@.timer ]] || timers+=("$(basename "$t")"); done
-for s in "${NEWS_SOURCES[@]}"; do timers+=("goldpaper-news@$s.timer"); done
-for p in "${PRICE_TOOLS[@]}"; do timers+=("goldpaper-prices@$p.timer"); done
+timers=()      # every timer; collection runs at the start of each run (goldpaper-collect.service)
+for t in "$REL"/deploy/systemd/*.timer; do timers+=("$(basename "$t")"); done
 # GO-LIVE BLOCKER (PHASE1 Guardrails): the predictor reaches only Anthropic's hosts through a local proxy. Until that
 # drop-in is installed for goldpaper-run@, its timers stay off.
 egress_missing=()

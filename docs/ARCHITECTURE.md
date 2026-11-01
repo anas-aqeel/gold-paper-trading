@@ -32,8 +32,8 @@
 
 ## 4. One cycle
 ```
-collectors ──▶ writer (checks, dedupe) ──▶ store (append-only)
-                                               │  cutoff 18:00 PKT
+collect at run start ──▶ writer (checks, dedupe) ──▶ store (append-only)
+                                               │  cutoff after collection (12:00 and 18:00 PKT runs)
                                                ▼
 context builder ──▶ stage-1 brief ──▶ [ predictor session ] ◀──▶ gateway: readers (gate, blind lock), write tools
                                                │  blind view → stage 2 → final view → one call

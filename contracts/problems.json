@@ -6,8 +6,6 @@
     {"code": "ALL_SOURCES_FAILED", "level": "error", "meaning": "No source could be read."},
     {"code": "NO_PUBLISH_TIME", "level": "warning", "meaning": "The source gives no publication time; left null."},
     {"code": "NO_TIMEZONE", "level": "warning", "meaning": "A source time has no or a wrong time zone; stored as null, never guessed."},
-    {"code": "NO_SESSION", "level": "warning", "meaning": "No fixing today (Sunday, holiday); the rate in force is the last session's."},
-    {"code": "LOCAL_STALE", "level": "warning", "meaning": "The local price is older than its source's freshness limit."},
     {"code": "TRUNCATED", "level": "warning", "meaning": "Items were cut to max_findings; the message says how many and which were kept."},
     {"code": "TEXT_TRUNCATED", "level": "warning", "meaning": "A text field was shortened to its limit at a word boundary."},
     {"code": "UNKNOWN_VALUE", "level": "warning", "meaning": "A reader met a value it doesn't know and read it as null."},

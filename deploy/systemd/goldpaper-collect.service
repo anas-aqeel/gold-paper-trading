@@ -1,5 +1,5 @@
 [Unit]
-Description=goldpaper: %i price reader (live-gold-rate: TT-bar, Rawa, world spot, dollar; sarafa: the sarafa.pk card)
+Description=goldpaper: collect at run start: the live gold rate, world spot, the sarafa.pk card, then the news feeds
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target
 OnFailure=goldpaper-alert@%n.service
@@ -10,9 +10,11 @@ OnSuccess=goldpaper-resolve.service
 Type=oneshot
 User=goldpaper-collector
 Environment=GOLDPAPER_NOTIFIER=outbox
-ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli collect %i
-TimeoutStartSec=5min
+# article text older than 90 days goes after each collection (Q6)
+ExecStartPost=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli prune-articles
+ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli collect all
+TimeoutStartSec=15min
 SuccessExitStatus=3
 MemoryDenyWriteExecute=yes
-ReadWritePaths=/var/lib/goldpaper/locks
+ReadWritePaths=/var/lib/goldpaper/articles /var/lib/goldpaper/locks
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

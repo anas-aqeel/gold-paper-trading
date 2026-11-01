@@ -36,7 +36,7 @@ def test_observation_stored_with_status_and_parity(writer, reader, market, make_
     ack = writer.append_observations([make_obs(TT, "sell", "422156.0000", T12)])[0]
     assert (ack.action, ack.status, ack.stored_at) == ("stored", "unverified", T12)
     row = reader.latest_observation(TT, "sell")
-    assert row.stored_at == T12 and row.flags == () and row.extra["checks"]["parity_pkr_per_tola"] == "426421.8000"
+    assert row.stored_at == T12 and row.flags == () and row.extra["checks"]["parity_pkr_per_tola"] == "424518.1312"
     market("2026-10-27T12:15:00Z")
     ack = writer.append_observations([make_obs(TT, "sell", "361930.7270", "2026-10-27T12:15:00Z")])[0]   # per 10 g
     assert ack.action == "stored" and ack.status == "suspect"                 # kept with its reason
@@ -44,36 +44,14 @@ def test_observation_stored_with_status_and_parity(writer, reader, market, make_
     assert "wide_bound" in row.flags and "parity" in row.reason
 
 
-def test_change_mismatch_clears_after_two_readings_30_minutes_apart(writer, reader, market, make_obs):
-    market("2026-10-27T11:00:00Z", tt_sell="422156")
-    seen = []
-    for at in ("2026-10-27T11:30:00Z", "2026-10-27T11:45:00Z", T12, "2026-10-27T12:15:00Z"):
-        market(at)                                                  # the world and the dollar did not move
-        seen.append(writer.append_observations([make_obs(TT, "sell", "435000", at)])[0].status)
-    assert seen == ["suspect", "suspect", "unverified", "unverified"]           # then 435,000 is the usable value
-    rows = reader.observations(TT, "sell")
-    assert "change_mismatch" in rows[1].flags and rows[3].extra["checks"]["change_cleared_by"] == rows[1].observation_id
-    assert [o.value for o in rows].count("435000") == 4                          # every reading is stored
-
-
-def test_a_hold_is_an_unbroken_run(writer, market, make_obs):
-    market("2026-10-27T11:00:00Z", tt_sell="422156")
-    seen = []
-    for at, value in (("2026-10-27T11:15:00Z", "435000"), ("2026-10-27T11:30:00Z", "422156"),
-                      ("2026-10-27T11:50:00Z", "435000")):
-        market(at)
-        seen.append(writer.append_observations([make_obs(TT, "sell", value, at)])[0].status)
-    assert seen == ["suspect", "unverified", "suspect"]
-
-
-def test_world_spot_verified_by_a_second_source_while_fresh(writer, frozen_clock, make_obs):
+def test_world_spot_verified_by_a_second_source_read_within_5_minutes(writer, frozen_clock, make_obs):
     def put(value, at, source, now):
         frozen_clock.set(now)
         return writer.append_observations([make_obs(WORLD, "spot", value, at, source_id=source)])[0].status
     assert put("4062.1000", T12, "src_gold_api", "2026-10-27T12:00:30Z") == "unverified"
     assert put("4061.1600", "2026-10-27T12:00:30Z", "src_livepriceofgold", "2026-10-27T12:00:30Z") == "verified"
     assert put("4061.1600", "2026-10-27T12:10:00Z", "src_livepriceofgold", "2026-10-27T12:10:00Z") == "unverified"
-    assert put("4061.16", "2026-10-27T12:00:00Z", "src_gold_api", "2026-10-27T12:10:00Z") == "stale"   # old when stored
+    assert put("4061.16", T12, "src_gold_api", "2026-10-27T12:10:00Z") == "verified"   # its age is the run's to judge
 
 
 def test_market_closed_is_a_flag_and_clock_offset_flags_rows(writer, reader, market, make_obs):

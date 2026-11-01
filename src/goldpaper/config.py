@@ -27,7 +27,7 @@ SECRET_ENV = {   # secret name (systemd credential file) → the one environment
     "gmail_app_password": "GOLDPAPER_GMAIL_APP_PASSWORD",   # the sender only
     "backup_age_recipient": "GOLDPAPER_BACKUP_RECIPIENT",   # an age PUBLIC key; the VPS never holds the private one
 }
-RULES_VERSION = "p1.3"
+RULES_VERSION = "p1.4"
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,19 +36,14 @@ class Rules:
     packing_per_bar_pkr: Decimal = Decimal("2000")          # Rs 2,000 packing per 2-tola bar
     bar_tola: Decimal = Decimal("2")                        # one 2-tola bar per BUY
     buy_min_target_margin_per_tola: Decimal = Decimal("1000")  # BUY target > entry + Rs 1,000 a tola
-    tola_in_oz: Decimal = Decimal("0.375")                  # parity = world $/oz × open-market $ × 0.375
-    association_offset_pkr: Decimal = Decimal("22536")      # rate = 100 × quoted $/oz + Rs 22,536 (Q3)
     # Horizons (Q12)
     call_horizon_sessions: int = 12
     view_horizon_days: int = 14
     view_range_pct: int = 80
     # Data checks
-    parity_wide_pct: Decimal = Decimal("10")                # > 10% from parity → suspect
-    parity_change_pct: Decimal = Decimal("3")               # change apart from parity's by > 3% → suspect...
-    change_hold_minutes: int = 30                           # ...unless it holds on two readings ≥ 30 min apart
-    world_verify_pct: Decimal = Decimal("0.5")              # two world sources within 0.5% → verified
-    world_fresh_seconds: int = 300
-    tt_fresh_seconds: int = 35 * 60                         # in counter hours
+    parity_wide_pct: Decimal = Decimal("10")                # > 10% from parity (world × dollar mid) → suspect
+    world_verify_pct: Decimal = Decimal("0.5")              # two world sources within 0.5%...
+    world_fresh_seconds: int = 300                          # ...read within 5 min of each other → verified
     clock_skew_alert_seconds: int = 2
     source_future_tolerance_seconds: int = 60
     # News
@@ -59,7 +54,6 @@ class Rules:
     first_run_news_hours: int = 24
     gdelt_min_interval_seconds: int = 5
     article_text_days: int = 90                             # never backed up (Q6)
-    news_late_intervals: int = 4                            # health reminder; older news fetches fail the source
     # Brief and readers
     brief_max_news: int = 20
     brief_max_tokens: int = 12000
@@ -75,11 +69,10 @@ class Rules:
     # Session runner and budget governor (Q2, Q9, Q10)
     max_turns: int = 30
     session_timeout_seconds: int = 20 * 60
-    sessions_per_day: int = 2                               # the run plus one retry
+    sessions_per_day: int = 4                               # two runs, each with one retry
     weekly_usage_skip_pct: int = 80
     blocked_tool_limit: int = 3
-    daily_run_time_pkt: str = "18:00"
-    rerun_until_pkt: str = "21:00"
+    run_slots_pkt: tuple[str, ...] = ("12:00", "18:00")     # Mon–Sat; a failed run is retried 30 min later
     token_expiry_alert_days: tuple[int, ...] = (30, 14, 7, 1)
     # Operations
     disk_free_min_pct: int = 15

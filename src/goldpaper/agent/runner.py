@@ -1,4 +1,4 @@
-"""The session runner: one locked-down Claude session per trading day. preflight refuses API keys and other providers,
+"""The session runner: one locked-down Claude session per run slot. preflight refuses API keys and other providers,
 bare mode, root, a missing token or model, a writable agent home and version drift; build_options gives the SDK only
 the gold tools and the 5 skills, a deny-by-default hook, project settings, never resume."""
 
@@ -34,7 +34,7 @@ from goldpaper.decision.scoreboard import compute
 from goldpaper.output import compose
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.write_tools import WriteTools, calls_on
-from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, pkt_at, to_utc_str
+from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, slot_at, to_utc_str
 from goldpaper.types import Brief, Cutoff, DataGate, Problem, Run, RunState, SessionResult, to_dict
 
 SKILL_NAMES = ("read-prices", "sort-news", "form-view", "write-call", "self-check")
@@ -65,8 +65,6 @@ PASS_THROUGH_ENV = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "N
                     "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
 BARE_MODE_ENV = "CLAUDE_CODE_SIMPLE"
 TOOL_SEARCH_ENV, TOOL_SEARCH_OFF = "ENABLE_TOOL_SEARCH", "false"   # else MCP tools hide behind ToolSearch
-OVERLOAD_BACKOFF_MINUTES = 15
-MAX_ATTEMPT_LOOPS = 6   # a safety stop for the run loop
 
 # Runner refusal codes: they describe the runtime and appear in run events and alerts, never in a contract record.
 P_ENV_FORBIDDEN, P_BARE_MODE, P_TOKEN_MISSING = "AGENT_ENV_FORBIDDEN", "AGENT_BARE_MODE", "AGENT_TOKEN_MISSING"
@@ -448,17 +446,9 @@ class SdkBackend:
         return s.result(transcript)
 
 
-@dataclass
-class _Attempt:
-    run: Run
-    next: str | None = None
-    wait_until: datetime | None = None
-    session_used: bool = False
-
-
 class DailyRunner:
-    """The daily job, idempotent per Karachi date: a second start is a retry only after a failed run with no call,
-    before 21:00 PKT, within 2 sessions."""
+    """One run per slot (Mon–Sat 12:00 and 18:00 PKT): collect (the unit before it), then decide. A failed first
+    attempt is retried once when the unit restarts it (30 min later); nothing waits and nothing is backdated."""
 
     def __init__(self, *, settings: Settings, clock: Clock, backend: ModelBackend, environ: Mapping[str, str],
                  store: SqliteStoreReader, writer: StoreWriter, registries: Registries, calendar: MarketCalendar,
@@ -471,34 +461,21 @@ class DailyRunner:
         self.last_gateway: Gateway | None = None    # the last attempt's gateway, spec and result (tests, the CLI)
         self.last_spec: SessionSpec | None = None
 
-    def run(self, *, kind: str = "daily") -> Run:
-        """Holiday → skipped_holiday; at or past 21:00 PKT → missed; else attempts until done. Nothing is backdated."""
-        now = self.clock.now()
-        day, attempt = karachi_date(now), 1
-        if today := self._runs_today(day):
-            last = today[-1] if today[-1].status != "started" else self._recover_stuck(today[-1])
-            if kind == "daily" or last.status != "failed" or last.attempt >= self.rules.sessions_per_day \
-                    or now >= self._deadline(day) or calls_on(self.store, to_utc_str(now)):
-                return last     # the day has its run; a stored call is never followed by a session (Q13)
-            attempt = last.attempt + 1
-        if not self.calendar.is_session(day):
-            return self._closed_run(kind, "skipped_holiday", f"{day:%a %d %b %Y} is not a run day (Sunday or a "
-                                                             "listed holiday).")
-        if now >= self._deadline(day):
-            return self._closed_run(kind, "missed", f"Started at {fmt_pkt(now)}, after {self.rules.rerun_until_pkt} "
-                                                    "PKT: a missed run is not rerun, and nothing is backdated.")
-        out = self._attempt(kind, attempt)
-        for _ in range(MAX_ATTEMPT_LOOPS):
-            if out.next is None:
-                break
-            if out.next == "wait":
-                self._wait_until(out.wait_until)
-            if self.clock.now() >= self._deadline(day):
-                return self._too_late(out.run)   # the reset came at or after 21:00 PKT: no session starts
-            if out.session_used:
-                kind, attempt = "retry", attempt + 1
-            out = self._attempt(kind, attempt)
-        return out.run
+    def run(self) -> Run:
+        """Runs left 'started' are closed first; a slot with a run returns it, unless its attempt 1 failed with no call
+        (then attempt 2 runs); a holiday is skipped."""
+        slot = slot_at(self.clock.now(), self.rules.run_slots_pkt)
+        runs = [r if r.status != "started" else self._recover_stuck(r) for r in self._recent_runs(slot)]
+        attempt = 1
+        if mine := [r for r in runs if r.scheduled_for == slot]:
+            last = mine[-1]
+            if last.status != "failed" or last.attempt > 1 or calls_on(self.store, slot, self.rules.run_slots_pkt):
+                return last     # a stored call is never followed by a session (Q13)
+            attempt = 2
+        if not self.calendar.is_session(karachi_date(slot)):
+            return self._closed_run(slot, "skipped_holiday", f"{karachi_date(slot):%a %d %b %Y} is not a run day "
+                                                             "(Sunday or a listed holiday).")
+        return self._attempt(slot, attempt)
 
     def _config_dir(self, run_id: str) -> Path:
         return Path(self.settings.data_dir) / "agent" / run_id
@@ -509,51 +486,38 @@ class DailyRunner:
     def _recover_stuck(self, run: Run) -> Run:
         shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
         log = self._log_of(run.run_id)
-        if calls := [p for p in calls_on(self.store, run.as_of) if p.run.root_run_id == run.root_run_id]:
+        if calls := [p for p in calls_on(self.store, run.scheduled_for, self.rules.run_slots_pkt)
+                     if p.run.root_run_id == run.root_run_id]:
             state = RunState(cutoff=self._cutoff(run), prediction_id=calls[-1].record_id)
             self._daily_message(log, state, None)
             return self._finish(run, "decided", "The call was stored; the runner stopped before its wrap-up "
-                                                "(process ended), so the daily message was sent late.")
+                                                "(process ended), so the message was sent late.")
         text = (f"The runner stopped without finishing the run started at {fmt_pkt(run.started_at or run.as_of)} "
                 "(the process ended: out of memory, the service timeout or a restart); nothing was decided.")
         self._alert(log, "agent-crashed", text)
         return self._finish(run, "failed", text)
 
-    def _too_late(self, run: Run) -> Run:
-        reason = (f"{run.reason or ''} The wait ended at {fmt_pkt(self.clock.now())}, at or after "
-                  f"{self.rules.rerun_until_pkt} PKT, so no session starts today.").strip()
-        self._no_decision_message(self._log_of(run.run_id), self._cutoff(run), f"No decision today: {reason}", [])
-        return self._finish(run, run.status, reason)
+    def _recent_runs(self, slot: str) -> list[Run]:
+        runs = [r for r in self.store.runs(since=to_utc_str(parse_utc(slot) - timedelta(days=3))) if r.kind == "daily"]
+        return sorted(runs, key=lambda r: (r.scheduled_for, r.attempt, r.started_at or r.scheduled_for))
 
-    def _deadline(self, day: Any) -> datetime:
-        return pkt_at(day, self.rules.rerun_until_pkt)
-
-    def _wait_until(self, until: datetime) -> None:
-        if (seconds := (until - self.clock.now()).total_seconds() + 30) > 0:   # a little after the reset
-            self.sleep(seconds)
-
-    def _runs_today(self, day: Any) -> list[Run]:
-        runs = [r for r in self.store.runs(since=to_utc_str(pkt_at(day, "00:00")))
-                if r.kind in ("daily", "retry") and karachi_date(r.scheduled_for) == day]
-        return sorted(runs, key=lambda r: (r.attempt, r.started_at or r.scheduled_for))
-
-    def _new_run(self, kind: str, attempt: int, now: datetime) -> Run:
+    def _new_run(self, slot: str, attempt: int, now: datetime) -> Run:
         run_id = new_id("run", now)
-        return Run(run_id=run_id, root_run_id=run_id, mode=self.settings.mode, kind=kind,  # type: ignore[arg-type]
-                   scheduled_for=to_utc_str(pkt_at(karachi_date(now), self.rules.daily_run_time_pkt)),
+        return Run(run_id=run_id, root_run_id=run_id, mode=self.settings.mode, kind="daily", scheduled_for=slot,
                    as_of=to_utc_str(now), started_at=to_utc_str(now), status="started", attempt=attempt,
                    registry_stamp=self.registries.stamp())
 
     @staticmethod
     def _cutoff(run: Run) -> Cutoff:
-        return Cutoff(run_id=run.run_id, root_run_id=run.root_run_id, mode=run.mode, as_of=str(run.as_of))
+        return Cutoff(run_id=run.run_id, root_run_id=run.root_run_id, mode=run.mode, as_of=str(run.as_of),
+                      slot=run.scheduled_for)
 
-    def _closed_run(self, kind: str, status: str, reason: str) -> Run:
+    def _closed_run(self, slot: str, status: str, reason: str) -> Run:
         now = self.clock.now()
-        run = replace(self._new_run(kind, 1, now), status=status, reason=reason, finished_at=to_utc_str(now))
+        run = replace(self._new_run(slot, 1, now), status=status, reason=reason, finished_at=to_utc_str(now))
         self.writer.append_run(run)
         RunLog(run_id=run.run_id, writer=self.writer, clock=self.clock).log(
-            "trigger", "runner", data={"kind": kind, "status": status, "reason": reason})
+            "trigger", "runner", data={"slot": slot, "status": status, "reason": reason})
         return run
 
     def _finish(self, run: Run, status: str, reason: str) -> Run:
@@ -561,68 +525,63 @@ class DailyRunner:
         self.writer.append_run(done)
         return done
 
-    def _attempt(self, kind: str, attempt: int) -> _Attempt:
-        run = self._new_run(kind, attempt, self.clock.now())
+    def _attempt(self, slot: str, attempt: int) -> Run:
+        run = self._new_run(slot, attempt, self.clock.now())
         self.writer.append_run(run)
         self._settle_cutoff(run.as_of)
         log = RunLog(run_id=run.run_id, writer=self.writer, clock=self.clock)
-        log.log("trigger", "runner", data={"kind": kind, "attempt": attempt, "cutoff": run.as_of})
+        log.log("trigger", "runner", data={"slot": slot, "attempt": attempt, "cutoff": run.as_of})
         state = RunState(cutoff=self._cutoff(run))
         checked = self._prechecks(run, log, state)
-        if isinstance(checked, _Attempt):
+        if isinstance(checked, Run):
             return checked
         try:
             return self._session(run, attempt, log, state, checked)
         except Exception as exc:  # our own code failed around the session: record it, alert, never leave 'started'
             shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
             log.log("error", "runner", data={"where": "session setup or wrap-up", "error": type(exc).__name__})
-            if state.prediction_id:   # the call is stored: the day is decided, never 'failed' (no second call)
+            if state.prediction_id:   # the call is stored: the run is decided, never 'failed' (no second call)
                 text = (f"The call was stored; the wrap-up after it failed inside the system ({type(exc).__name__}). "
-                        "The daily message was still sent.")
+                        "The message was still sent.")
                 self._alert(log, "agent-internal", text)
                 self._daily_message(log, state, checked)
-                return _Attempt(self._finish(run, "decided", text))
-            text = f"The daily run failed inside the system ({type(exc).__name__}); no call was made."
+                return self._finish(run, "decided", text)
+            text = f"The run failed inside the system ({type(exc).__name__}); no call was made."
             self._alert(log, "agent-internal", text)
-            return _Attempt(self._finish(run, "failed", text))
+            return self._finish(run, "failed", text)
 
-    def _prechecks(self, run: Run, log: RunLog, state: RunState) -> _Attempt | DataGate:
+    def _prechecks(self, run: Run, log: RunLog, state: RunState) -> Run | DataGate:
         problems = preflight(self.settings, self.environ, euid=self.euid)
         log.log("precheck", "runner", data={"check": "preflight", "ok": not problems,
                                             "problems": [p.contract() for p in problems]})
         if problems:
-            text = "The daily Claude run did not start: " + " ".join(p.message for p in problems)
+            text = "The Claude run did not start: " + " ".join(p.message for p in problems)
             self._alert(log, "agent-preflight", text)
-            return _Attempt(self._finish(run, "aborted", text))
+            return self._finish(run, "aborted", text)
         if (self.store.state("chain", "verify") or {}).get("ok") is False:
             log.log("precheck", "runner", data={"check": "chain", "ok": False})
             text = ("The record chain check failed, so new calls are paused until it is fixed (collectors and checks "
                     "keep running).")
             self._alert(log, "chain-paused", text)
-            return _Attempt(self._finish(run, "aborted", text))
-        gate = context.data_gate(state, self.store, calendar=self.calendar, rules=self.rules,
-                                 registries=self.registries)
+            return self._finish(run, "aborted", text)
+        gate = context.data_gate(state, self.store, rules=self.rules, registries=self.registries)
         log.log("precheck", "runner", data={"check": "data", "ok": gate.ok, "reasons": list(gate.reasons),
                                             "news_failed": gate.news_failed})
         if not gate.ok:
             reason = "No decision today (data): " + " ".join(gate.reasons)
             self._no_decision_message(log, state.cutoff, reason, list(gate.reasons))
-            return _Attempt(self._finish(run, "no_decision_data", reason))
+            return self._finish(run, "no_decision_data", reason)
         budget = self.governor.allow()
         log.log("precheck", "runner", data={"check": "budget", "ok": budget.allowed, "reason": budget.reason,
                                             "sessions_today": budget.sessions_today,
-                                            "weekly_utilization_pct": budget.weekly_utilization_pct,
-                                            "wait_until": budget.wait_until})
+                                            "weekly_utilization_pct": budget.weekly_utilization_pct})
         if budget.allowed:
             return gate
         if self.governor.stop_all_in_force():
             self._alert(log, "agent-stopped", budget.reason)
-            return _Attempt(self._finish(run, "aborted", budget.reason))
-        wait = parse_utc(budget.wait_until) if budget.wait_until else None
-        if wait is None or wait >= self._deadline(karachi_date(self.clock.now())):
-            self._no_decision_message(log, state.cutoff, f"No decision today (usage budget): {budget.reason}", [])
-            return _Attempt(self._finish(run, "no_decision_budget", budget.reason))
-        return _Attempt(self._finish(run, "no_decision_budget", budget.reason), "wait", wait)
+            return self._finish(run, "aborted", budget.reason)
+        self._no_decision_message(log, state.cutoff, f"No decision today (usage budget): {budget.reason}", [])
+        return self._finish(run, "no_decision_budget", budget.reason)
 
     def _settle_cutoff(self, as_of: str) -> None:
         # stored_at ≤ as_of is whole seconds: wait past the cutoff second so every row stamped by then is visible
@@ -657,9 +616,10 @@ class DailyRunner:
         prov = {"session_id": None, "model": str(s.model), "claude_code_version": PINNED_CLI_VERSION,
                 "policy_hash": content_hash(policy_document(spec)), "release_tag": RELEASE_TAG}
         common = {"state": state, "store": self.store, "writer": self.writer, "registries": self.registries,
-                  "calendar": self.calendar, "clock": self.clock, "rules": self.rules}
+                  "clock": self.clock, "rules": self.rules}
         gateway = Gateway(state=state, readers=Readers(**common, article_text=article_text), runlog=log,
-                          write_tools=WriteTools(**common, settings=s, provenance=prov, runlog=log),
+                          write_tools=WriteTools(**common, calendar=self.calendar, settings=s, provenance=prov,
+                                                 runlog=log),
                           tool_specs=predictor_tools(self.registries), reveal=self._reveal, rules=self.rules)
 
         def on_init(init: Mapping[str, Any]) -> list[Problem]:
@@ -680,7 +640,7 @@ class DailyRunner:
                                                              data={"kind": k, **summary}))
         return brief, spec, gateway
 
-    def _session(self, run: Run, attempt: int, log: RunLog, state: RunState, gate: DataGate) -> _Attempt:
+    def _session(self, run: Run, attempt: int, log: RunLog, state: RunState, gate: DataGate) -> Run:
         brief, spec, gateway = self._setup(run, log, state, gate)
         self.last_gateway, self.last_spec = gateway, spec
         self.governor.record_start(run.run_id)
@@ -695,20 +655,18 @@ class DailyRunner:
             "ok": result.ok, "error_class": result.error_class, "num_turns": result.num_turns,
             "blocked_tool_attempts": state.blocked_tools, "gateway_failures": gateway.failures, "verdict": verdict,
             "usage": dict(result.usage), "total_cost_usd_estimate": result.total_cost_usd})
-        status, reason, nxt, wait = self._outcome(state, gateway, result, verdict)
-        if nxt and (attempt >= self.rules.sessions_per_day
-                    or (wait or self.clock.now()) >= self._deadline(karachi_date(self.clock.now()))):
-            reason += " No retry is possible today (two sessions a day, before 21:00 PKT)."
-            nxt, wait = None, None
+        status, reason = self._outcome(state, gateway, result, verdict)
+        retry = status == "failed" and attempt == 1     # the unit starts attempt 2 30 min later (exit 75)
+        reason += " No retry is left for this run." if status == "failed" and not retry else ""
         if status == "decided":
             self._daily_message(log, state, gate)
         elif status == "aborted" or result.error_class == "guardrail":
             self._alert(log, f"agent-{result.error_class or status}", reason)
-        if status not in ("decided", "aborted") and nxt is None:
+        if status not in ("decided", "aborted") and not retry:
             self._no_decision_message(log, state.cutoff, reason, [])
             if status == "failed":
                 self._alert(log, "agent-failed", reason)
-        return _Attempt(self._finish(run, status, reason), nxt, wait, session_used=True)
+        return self._finish(run, status, reason)
 
     def _run_backend(self, spec: SessionSpec, gateway: Gateway) -> SessionResult:
         async def go() -> SessionResult:
@@ -722,33 +680,28 @@ class DailyRunner:
                                  blocked_tool_attempts=gateway.state.blocked_tools,
                                  transcript_path=str(spec.transcript_file()))
 
-    def _outcome(self, state: RunState, gateway: Gateway, result: SessionResult,
-                 verdict: str) -> tuple[str, str, str | None, datetime | None]:
+    def _outcome(self, state: RunState, gateway: Gateway, result: SessionResult, verdict: str) -> tuple[str, str]:
+        """(status, reason); 'failed' is the one status that is retried."""
         ec = result.error_class
         if state.prediction_id:
-            return "decided", "The call was made and stored.", None, None
+            return "decided", "The call was made and stored."
         if ec == "guardrail":
             return ("no_decision_agent", f"No decision today (agent): the session was ended after "
-                    f"{state.blocked_tools} blocked tool attempts.", None, None)
+                    f"{state.blocked_tools} blocked tool attempts.")
         if ec == "startup_check" or verdict == "stop_all":
             stop = self.governor.stop_all_in_force() or {}
-            return "aborted", stop.get("reason") or f"Claude stopped with a {ec} error; runs are stopped.", None, None
-        if ec == "rate_limit" and result.resets_at:
-            wait = parse_utc(result.resets_at)
-            return "no_decision_budget", f"Claude usage limit reached; it resets at {fmt_pkt(wait)}.", "wait", wait
+            return "aborted", stop.get("reason") or f"Claude stopped with a {ec} error; runs are stopped."
         if ec == "rate_limit":
-            return "no_decision_budget", "Claude usage limit reached with no reset time; today is skipped.", None, None
-        if verdict == "wait_reset":
-            wait = self.clock.now() + timedelta(minutes=OVERLOAD_BACKOFF_MINUTES)
-            return "failed", "Claude was overloaded; the run tries again shortly.", "wait", wait
+            until = f" until {fmt_pkt(result.resets_at)}" if result.resets_at else ""
+            return "no_decision_budget", f"Claude usage limit reached{until}; this run is skipped, with no retry."
         if exhausted := [t for t in ("write_opinion", "write_prediction") if gateway.resends_left(t) == 0]:
             return ("no_decision_agent", "No decision today (agent): the writes were refused after two resends "
-                    f"({', '.join(exhausted)}).", None, None)
+                    f"({', '.join(exhausted)}).")
         if verdict == "retry":
-            return "failed", f"The Claude session ended without a call ({ec}).", "retry", None
+            return "failed", f"The Claude session ended without a call ({ec})."
         if gateway.failures:
-            return "failed", "The session hit an internal tool failure and made no call.", "retry", None
-        return "no_decision_agent", "No decision today (agent): the session ended without a call.", None, None
+            return "failed", "The session hit an internal tool failure and made no call."
+        return "no_decision_agent", "No decision today (agent): the session ended without a call."
 
     def _archive(self, run: Run, log: RunLog, spec: SessionSpec, brief: Brief, gateway: Gateway,
                  result: SessionResult) -> None:
@@ -800,16 +753,16 @@ class DailyRunner:
             since = self.store.last_shown_cutoff(state.cutoff.as_of)
             resolved = [dict(o.body) | {"call": p.body["call"]} for p, o in rp.resolved_calls(self.store, state)
                         if since is None or o.stored_at > since]
-            quotes = (gate or context.data_gate(state, self.store, calendar=self.calendar, rules=self.rules,
-                                                registries=self.registries)).quotes
+            quotes = (gate or context.data_gate(state, self.store, rules=self.rules, registries=self.registries)).quotes
             return compose.daily_message(prediction=dict(self.store.record(state.prediction_id).body),
-                                         prices=list(quotes), resolved=resolved,
+                                         prices=list(quotes), resolved=resolved, slot=state.cutoff.slot,
                                          scoreboard_lines=self._scoreboard(state.cutoff), clock=self.clock)
         self._send(log, make)
 
     def _no_decision_message(self, log: RunLog, cutoff: Cutoff, reason: str, failed: list[str]) -> None:
-        self._send(log, lambda: compose.no_decision_message(reason=reason, failed_data=failed, clock=self.clock,
-                                                            scoreboard_lines=self._scoreboard(cutoff)))
+        self._send(log, lambda: compose.no_decision_message(reason=reason, failed_data=failed, slot=cutoff.slot,
+                                                            scoreboard_lines=self._scoreboard(cutoff),
+                                                            clock=self.clock))
 
     def _alert(self, log: RunLog, key: str, text: str) -> None:
         self._send(log, lambda: compose.alert_message(key=key, text=text, cleared=False, clock=self.clock))

@@ -46,10 +46,11 @@ class SequenceBackend:
 
 @pytest.fixture
 def day(kstore):
-    """Tue 27 Oct before the cutoff: the 17:50 prices, every news feed fetched, one item whose text hides orders."""
-    kstore.prices()
+    """Tue 27 Oct, the 18:00 PKT run: its collection read the prices and every news feed at 18:00; one stored item
+    hides orders in its text."""
+    kstore.prices(RUN_AT, world_at=RUN_AT)
     kstore.news(NEWS_TITLE, categories=("local.pk.gold_market",), text=INJECTION)
-    kstore.fetches()
+    kstore.fetches(RUN_AT)
     return kstore.at(RUN_AT)
 
 

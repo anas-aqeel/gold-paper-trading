@@ -16,11 +16,10 @@ Runs goldpaper on an Ubuntu 24.04 VPS with systemd. Nothing here holds a secret,
 
 ## Units (`systemd/`)
 Every service shares `goldpaper-.service.d/hardening.conf` (sandbox, group, admin config) and adds its own user,
-writable folders and network. Templates: `goldpaper-prices@{live-gold-rate,sarafa}`, `goldpaper-news@SOURCE` (then
-prunes article text older than 90 days) and `goldpaper-run@{daily,retry}`. Schedule (PKT): prices every 15 min
-Mon–Sat 10:00–22:00 and hourly otherwise, plus 17:55; world spot every 60 s at :30; news every 15 min, GDELT hourly;
-chain check 17:30; the run 18:00 Mon–Sat with retries until 21:00; resolve after each price reading and at 21:20;
-health every 15 min; backup hourly; weekly summary Sunday 19:00.
+writable folders and network. `goldpaper-run@daily` (the predictor) first starts `goldpaper-collect` (prices and news
+as the collector user, then prunes article text older than 90 days) and waits for it. Schedule (PKT): runs Mon–Sat
+12:00 and 18:00, a failed run retried once 30 min later (`Restart=`); chain check 11:30; resolve after each collection
+and at 21:20; health every 15 min; backup hourly; weekly summary Sunday 19:00.
 
 ## Messages
 Producers queue in `/var/lib/goldpaper/outbox/queue`; only `goldpaper-notify` sends: plain-text email from the AI's
@@ -33,7 +32,7 @@ and health alerts you; fix it, then `sudo goldpaper notify-test`. One refused me
   installed as `/etc/systemd/system/goldpaper-run@.service.d/egress.conf` the run timers stay off (this blocks
   go-live); once it is, turn them on:
   ```sh
-  sudo systemctl daemon-reload && sudo systemctl enable --now goldpaper-run-daily.timer goldpaper-run-retry.timer
+  sudo systemctl daemon-reload && sudo systemctl enable --now goldpaper-run-daily.timer
   ```
 - Collectors: the registry's sources; sender: `smtp.gmail.com:465`; health: healthchecks.io; writer, backup, resolve,
   weekly and alerts: no network.

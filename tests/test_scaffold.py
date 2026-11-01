@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
 from goldpaper import config, contracts, ids, timeutil, types
 from goldpaper.knowledge.gate import record_gate
 from goldpaper.timeutil import FrozenClock, MarketCalendar
+from goldpaper.units import GRAMS, convert_units, fx_mid, parity
 
 
 def test_utc_strings():
@@ -75,7 +77,16 @@ def test_world_market_hours_follow_new_york():
     assert not timeutil.world_market_open("2026-11-01T12:00:00Z")                        # Sunday before 18:00 ET
     assert timeutil.world_market_open("2026-11-01T23:30:00Z")                            # Sunday 18:30 EST
     assert not timeutil.world_market_open("2026-11-03T22:30:00Z")                        # Tue daily break
-    assert timeutil.to_utc_str(timeutil.world_last_close("2026-11-07T10:00:00Z")) == "2026-11-06T22:00:00Z"
+
+
+@pytest.mark.parametrize("at,slot", [
+    ("2026-10-27T07:00:00Z", "2026-10-27T07:00:00Z"),     # 12:00 PKT
+    ("2026-10-27T12:59:59Z", "2026-10-27T07:00:00Z"),     # 17:59 PKT: still the 12:00 slot
+    ("2026-10-27T13:30:00Z", "2026-10-27T13:00:00Z"),     # 18:30 PKT
+    ("2026-10-28T06:59:59Z", "2026-10-27T13:00:00Z"),     # 11:59 PKT: yesterday's 18:00 slot
+])
+def test_slot_is_the_latest_run_time_at_or_before(at, slot):
+    assert timeutil.slot_at(at, config.RULES.run_slots_pkt) == slot
 
 
 def test_settings_from_env_and_no_model_default(tmp_path):
@@ -112,7 +123,8 @@ def test_rules_hash_is_stable():
     assert config.rules_hash(config.Rules(weekly_usage_skip_pct=90)) != config.rules_hash()
     r = config.RULES
     assert r.packing_per_bar_pkr / r.bar_tola == r.buy_min_target_margin_per_tola        # Rs 2,000 ÷ 2 tola
-    assert (r.call_horizon_sessions, r.view_horizon_days, r.max_turns, r.sessions_per_day) == (12, 14, 30, 2)
+    assert (r.call_horizon_sessions, r.view_horizon_days, r.max_turns, r.sessions_per_day) == (12, 14, 30, 4)
+    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.4"
 
 
 def test_ids():
@@ -148,8 +160,39 @@ def test_types_roundtrip_and_contract_shapes(reference):
     assert reference.readable(record_gate(sr), run) is False                             # stored after T, other root
     assert reference.readable(record_gate(sr), dict(run, as_of="2026-10-27T13:00:05Z")) is True
     st = types.RunState(cutoff=types.Cutoff(run_id="run_a", root_run_id="run_a", mode="live",
-                                            as_of="2026-10-27T13:00:00Z"))
+                                            as_of="2026-10-27T13:00:00Z", slot="2026-10-27T13:00:00Z"))
     open_call = {"tool": "get_prediction", "record_type": "prediction", "status": "open"}
     assert reference.gateway(open_call, st.gate_run()) == "RECORD_LOCKED_UNTIL_BLIND"
     st.blind_receipt_id = "rcp_x"
     assert reference.gateway(open_call, st.gate_run()) is None
+
+
+# --- units: exact Decimal, never rounded inside
+T, OZ = Decimal("11.6638038"), Decimal("31.1034768")
+
+
+@pytest.mark.parametrize("unit,grams", [("tola", T), ("gram", 1), ("10g", 10), ("troy_ounce", OZ), ("kg", 1000)])
+def test_every_unit_pair_both_kinds(unit, grams):
+    assert GRAMS[unit] == grams
+    for other, g in GRAMS.items():
+        assert convert_units("2", unit, other, "amount") == Decimal(2) * grams / g
+        assert convert_units("2", unit, other, "price_per_unit") == Decimal(2) * g / grams
+        there = convert_units("422156.25", unit, other, "price_per_unit")
+        back = convert_units(there, other, unit, "price_per_unit")
+        assert back.quantize(Decimal("0.0001")) == Decimal("422156.2500")
+
+
+def test_exact_values_and_parity():
+    assert convert_units("1", "tola", "troy_ounce", "amount") == Decimal("0.375")
+    assert convert_units("1", "tola", "kg", "amount") == Decimal("0.0116638038")
+    assert convert_units("4061.16", "troy_ounce", "tola", "price_per_unit") == Decimal("1522.935")
+    assert convert_units("422156", "tola", "10g", "price_per_unit") == Decimal("422156") * 10 / T
+    assert fx_mid("277.50", "280.00") == Decimal("278.75")
+    assert parity("4061.16", "278.75") == Decimal("4061.16") * Decimal("0.375") * Decimal("278.75")
+
+
+@pytest.mark.parametrize("args", [(4061.16, "tola", "gram", "amount"), ("1", "ounce", "gram", "amount"),
+                                  ("1", "tola", "lb", "amount"), ("1", "tola", "gram", "price")])
+def test_floats_and_unknown_units_or_kinds_are_refused(args):
+    with pytest.raises((TypeError, ValueError)):
+        convert_units(*args)

@@ -8,9 +8,8 @@ from decimal import Decimal
 
 from goldpaper.contracts import Problem, Registries
 from goldpaper.data import http
-from goldpaper.data.collectors import base, prices
+from goldpaper.data.collectors import prices
 from goldpaper.data.collectors.base import run_collector
-from goldpaper.timeutil import parse_utc
 
 FETCH = "fch_01M5Z80K90E4M2JBPP4EF0ZKYE"
 READ_AT = "2026-10-27T17:50:28Z"
@@ -86,7 +85,6 @@ def test_live_gold_rate_collector(ctx, writer, reader, frozen_clock, fake_transp
         [("src_livepriceofgold", "ok", 0), ("src_livepriceofgold", "ok", 1), ("src_pakgold", "ok", 6)]
     tt = reader.latest_observation("gold.pk.rwp.tt_bar.tola_24k", "sell", mode="test")
     assert (tt.value, tt.status) == ("422156.0000", "unverified") and "market_closed" in tt.flags    # 22:50 PKT
-    assert base.interval_seconds(Registries().feed("feed_live_gold_rate"), parse_utc("2026-10-27T18:30:00Z")) == 3600
 
 
 def test_a_blocked_page_pauses_its_source_and_the_tool_never_runs_again(ctx, writer, reader, sample_live_gold_rate):

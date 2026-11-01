@@ -321,8 +321,8 @@
         "observed_at": { "$ref": "#/definitions/utc_or_null", "description": "When the source says the value was set. A page-render or fetch time is not an observed time: then null." },
         "available_at": { "$ref": "#/definitions/utc", "description": "When the collector stored it." },
         "status": {
-          "enum": ["verified", "unverified", "stale", "suspect"],
-          "description": "verified: agrees with an independent source or passed a registry check. unverified: one source, read cleanly. stale: older than the source's own freshness limit, or from an earlier session than the latest expected. suspect: failed a check or disagrees with another source beyond tolerance."
+          "enum": ["verified", "unverified", "suspect", "failed"],
+          "description": "verified: agrees with an independent source. unverified: one source, read cleanly. suspect: failed a check (such as more than 10% from parity). failed: not read by this run's collection; an older reading is shown."
         },
         "change": {
           "oneOf": [

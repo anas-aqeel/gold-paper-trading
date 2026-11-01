@@ -14,7 +14,6 @@ from urllib.parse import urlsplit
 from goldpaper.config import Settings
 from goldpaper.contracts import Registries, bytes_hash, problem
 from goldpaper.data import http
-from goldpaper.data.checks import price_tool_interval_seconds
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter, alert_state
 from goldpaper.ids import new_id
@@ -66,10 +65,6 @@ def run_collector(collector: Collector, ctx: CollectContext, writer: StoreWriter
     for ack in writer.append_fetch_logs(logs) if logs else ():
         problems += [ack.problem] if ack.action == "rejected" and ack.problem else []
     return dataclasses.replace(result, fetch_logs=logs, problems=tuple(problems))
-
-
-def interval_seconds(feed: Mapping[str, Any], at: datetime) -> int:
-    return price_tool_interval_seconds(at) if feed.get("kind") == "page_reader" else int(feed["every_seconds"])
 
 
 def refused_log(ctx: CollectContext, feed: Mapping[str, Any], collector: str, url: str | None, reason: str,
@@ -134,7 +129,7 @@ def backoff_state(feed: Mapping[str, Any], store: SqliteStoreReader, now: dateti
         retry = _retry_after((http.header(headers, "Retry-After") or "").strip(), now)
         strikes = int(prev.get("strikes") or 0) + 1 if prev.get("open") else 1
         wait = retry if retry is not None else \
-            min(BACKOFF_MAX_SECONDS, max(60, interval_seconds(feed, now)) * 2 ** strikes)
+            min(BACKOFF_MAX_SECONDS, max(60, int(feed["every_seconds"])) * 2 ** strikes)
         until = to_utc_str(now + timedelta(seconds=wait))
         return "backoff", fid, {"open": True, "until": until, "strikes": strikes, "retry_after_seconds": retry,
                                 "since": prev.get("since") if prev.get("open") else to_utc_str(now),

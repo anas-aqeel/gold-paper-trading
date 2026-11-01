@@ -20,8 +20,8 @@ def request(**kw) -> dict:
 
 def prices(kstore, state=None):
     state = state or make_state()
-    pr = rp.prices_report(state, kstore.reader, registries=kstore.registries, calendar=kstore.calendar,
-                          clock=FrozenClock(state.cutoff.as_of), request=request(as_of=state.cutoff.as_of))
+    pr = rp.prices_report(state, kstore.reader, registries=kstore.registries, clock=FrozenClock(state.cutoff.as_of),
+                          request=request(as_of=state.cutoff.as_of))
     assert validate(pr.body, "report") == []
     return pr.body
 
@@ -46,7 +46,6 @@ def test_prices_complete_with_source_time_and_status(kstore):
     ev = {e["evidence_id"]: e for e in r["evidence"]}
     assert ev[tt["evidence_id"]]["source_id"] == "src_pakgold" and ev[tt["evidence_id"]]["kind"] == "data_feed"
     assert ev[tt["evidence_id"]]["available_at"] == ev[tt["evidence_id"]]["fetched_at"]
-    assert got[("gold.pk.khi.association.tola_24k", "level")]["session_date"] == "2026-10-27"
     assert "TT-bar (Rawalpindi/Islamabad): buy Rs 420,956" in r["summary"]
     assert r["run"]["parent_run_id"] == make_state().cutoff.run_id and r["as_of"] == RUN_AT
 
@@ -64,24 +63,24 @@ def test_prices_partial_failed_and_only_rows_stored_by_the_cutoff(kstore):
     assert metric(r, TT, "sell")["value"] == "422156.0000", "a row stored after the cutoff is not available"
 
 
-def test_prices_stale_in_counter_hours_but_market_closed_is_not_stale(kstore):
-    kstore.prices(shift(RUN_AT, minutes=-40), world_at=shift(RUN_AT, minutes=-2))
+def test_a_reading_from_before_this_runs_collection_is_failed_and_market_closed_is_a_flag(kstore):
+    kstore.prices(shift(RUN_AT, minutes=-40), world_at=shift(RUN_AT, minutes=-2))   # the collection began at -15
     r = prices(kstore)
-    assert metric(r, TT, "sell")["status"] == "stale" and any(w["code"] == "LOCAL_STALE" for w in r["warnings"])
-    kstore.prices("2026-10-27T15:55:00Z", world_at="2026-10-27T17:29:00Z")
-    r = prices(kstore, make_state(as_of="2026-10-27T17:30:00Z"))   # 22:30 PKT: the counter closed at 21:00
-    assert metric(r, TT, "sell")["status"] != "stale" and "market closed" in r["summary"]
+    assert metric(r, TT, "sell")["status"] == "failed" and metric(r, "gold.world.spot.usd_oz")["status"] != "failed"
+    assert "TT-bar (Rawalpindi/Islamabad) sell was not read by this run's collection (last read 27 Oct 2026, 17:20 " \
+           "PKT)." in [w["message"] for w in r["warnings"] if w["code"] == "SOURCE_FAILED"]
+    kstore.prices("2026-10-27T17:20:00Z", world_at="2026-10-27T17:29:00Z")        # 22:20 PKT: the counter is closed
+    r = prices(kstore, make_state(as_of="2026-10-27T17:30:00Z"))
+    assert metric(r, TT, "sell")["status"] == "unverified" and "market closed" in r["summary"]
 
 
-def test_previous_day_association_rate_and_a_source_time_without_zone(kstore):
-    kstore.prices(association_day="2026-10-26")
+def test_a_source_time_without_zone(kstore):
+    kstore.prices()
     kstore.obs("gold.pk.khi.sarafa_card.tola_24k", "level", "418800", shift(SEED_AT, minutes=1), source_ts=None,
                flags=("no_timezone",))
     r = prices(kstore)
-    a = metric(r, "gold.pk.khi.association.tola_24k")
-    assert a["status"] != "stale" and a["session_date"] == "2026-10-26" and "previous day" in r["summary"]
     assert metric(r, "gold.pk.khi.sarafa_card.tola_24k")["observed_at"] is None
-    assert {"NO_SESSION", "NO_TIMEZONE"} <= {w["code"] for w in r["warnings"]}
+    assert "NO_TIMEZONE" in {w["code"] for w in r["warnings"]}
 
 
 def test_news_new_since_the_last_shown_run_newest_first(kstore):
@@ -166,10 +165,12 @@ def test_a_failed_feed_makes_news_partial_never_no_news(kstore):
     assert any(w["code"] == "SOURCE_FAILED" for w in r["warnings"])
 
 
-def test_a_news_feed_not_fetched_for_four_of_its_intervals_fails(kstore):
-    kstore.fetches(shift(RUN_AT, hours=-2))   # past 4 x 15 min, within 4 x 1 h (GDELT)
-    ok, failed, _ = rp.news_coverage(kstore.reader, kstore.registries, RUN_AT)
-    assert ok == ["src_gdelt"] and {f["error"] for f in failed} == {"no fetch in the hours before the cutoff"}
+def test_a_news_feed_not_fetched_by_this_run_fails(kstore):
+    kstore.fetches(shift(RUN_AT, minutes=-16))   # a minute before this run's collection began
+    ok, failed, _ = rp.news_coverage(kstore.reader, kstore.registries, make_state().cutoff)
+    assert ok == [] and {f["error"] for f in failed} == {"not fetched by this run"}
+    kstore.fetches(SEED_AT)
+    assert len(rp.news_coverage(kstore.reader, kstore.registries, make_state().cutoff)[0]) == 4
 
 
 def test_news_categories_filter_and_query_for_older_items(kstore):

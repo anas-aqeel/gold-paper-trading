@@ -1,4 +1,5 @@
-"""Time: UTC storage, Karachi display, clocks, sessions and holidays (twins of reference.py), world market hours."""
+"""Time: UTC storage, Karachi display, clocks, run slots, sessions and holidays (twins of reference.py), world market
+hours."""
 
 from __future__ import annotations
 
@@ -104,6 +105,13 @@ def karachi_date(value: str | datetime | date) -> date:
 
 def pkt_at(day: date, hhmm: str) -> datetime:
     return datetime.combine(day, parse_hhmm(hhmm), tzinfo=PKT)
+
+
+def slot_at(ts: str | datetime, slots: Iterable[str]) -> str:
+    """The latest run slot (Karachi HH:MM) at or before ts, as UTC."""
+    k = parse_utc(ts).astimezone(PKT)
+    return to_utc_str(max(t for d in (k.date() - timedelta(days=1), k.date()) for s in slots
+                          if (t := pkt_at(d, s)) <= k))
 
 
 def parse_hhmm(hhmm: str) -> time:
@@ -234,13 +242,3 @@ def world_market_open(ts: str | datetime) -> bool:
     if wd == 4:                                   # Friday: closes 17:00 for the weekend
         return t < time(17, 0)
     return not (time(17, 0) <= t < time(18, 0))   # Mon–Thu daily break
-
-
-def world_last_close(ts: str | datetime) -> datetime:
-    ny = parse_utc(ts).astimezone(NEW_YORK)
-    d = ny.date()
-    while True:
-        close = datetime.combine(d, time(17, 0), tzinfo=NEW_YORK)
-        if close <= ny and d.weekday() <= 4:
-            return close.astimezone(UTC)
-        d -= timedelta(days=1)

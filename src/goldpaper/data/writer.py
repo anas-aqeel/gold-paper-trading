@@ -18,7 +18,6 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from itertools import takewhile
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence, get_args
 
@@ -34,7 +33,6 @@ from goldpaper.types import (OBS_FLAGS, FetchLog, FetchOutcome, NewsItem, Observ
 
 STATE_KIND = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 CLOCK_OFFSET_MAX_AGE = timedelta(hours=1)   # an older clock measurement no longer flags new rows
-HELD_LOOKBACK_ROWS = 200
 MAX_LINE_BYTES = 32 * 1024 * 1024
 RECORD_ID_FIELDS = {"prediction": "prediction_id", "report": "report_id", "snapshot": "snapshot_id",
                     "receipt": "receipt_id", "outcome": "outcome_id", "lesson_proposal": "proposal_id"}
@@ -157,8 +155,7 @@ class LocalWriter:
 
     def append_observations(self, rows: Sequence[Observation]) -> list[WriteAck]:
         # World spot and the dollar first, so local prices in the same batch are checked against them.
-        order = sorted(range(len(rows)), key=lambda i: (
-            (rows[i].name, rows[i].side) not in (checks.WORLD_SERIES, checks.FX_SERIES), i))
+        order = sorted(range(len(rows)), key=lambda i: (rows[i].name not in (checks.WORLD_SERIES[0], checks.FX), i))
         acks = self._append_rows([rows[i] for i in order], "observation", self._check_observation)
         return [acks[order.index(i)] for i in range(len(rows))]
 
@@ -187,50 +184,33 @@ class LocalWriter:
             return "UNKNOWN_VALUE", f"unknown flags {unknown}", "flags"
         return ("UNKNOWN_VALUE", mp, "mode") if (mp := self._mode_problem(obs.mode)) else None
 
-    def _held_since(self, obs: Observation) -> Observation | None:
-        """The earliest reading of an unbroken run of this value from this source (the hold is checked later)."""
-        rows = self.reader.select(Observation, "observation", [
-            ("name = ?", obs.name), ("side = ?", obs.side), ("source_id = ?", obs.source_id), ("mode = ?", obs.mode),
-            ("observed_at <= ?", obs.observed_at)], "observed_at DESC, stored_at DESC", HELD_LOOKBACK_ROWS)
-        same = list(takewhile(lambda r: dec(r.value) == dec(obs.value), rows))
-        return same[-1] if same else None
-
     def _context(self, obs: Observation) -> dict[str, Observation | None]:
-        """The series' last usable value, world spot and the dollar now and then, and another source's reading."""
+        """World spot and both dollar sides (parity), and another source's world reading within 5 minutes."""
         def usable(name: str, side: str, **kw: Any) -> Observation | None:
             return self.reader.latest_observation(name, side, mode=obs.mode, usable=True, **kw)
-        previous = usable(obs.name, obs.side, observed_by=obs.observed_at)
-        at, second, t = previous and previous.observed_at, None, parse_utc(obs.observed_at)
+        second, t = None, parse_utc(obs.observed_at)
         if (obs.name, obs.side) == checks.WORLD_SERIES:
             window = timedelta(seconds=self.rules.world_fresh_seconds)
             second = usable(obs.name, obs.side, other_source=obs.source_id, observed_from=to_utc_str(t - window),
                             observed_by=to_utc_str(t + window))
-        elif obs.name in checks.ASSOCIATION_SERIES and obs.session_date:
-            second = usable(obs.name, obs.side, other_source=obs.source_id, session_date=obs.session_date)
-        return {"previous": previous, "world": usable(*checks.WORLD_SERIES, observed_by=obs.observed_at),
-                "fx": usable(*checks.FX_SERIES, observed_by=obs.observed_at),
-                "prev_world": usable(*checks.WORLD_SERIES, observed_by=at) if at else None,
-                "prev_fx": usable(*checks.FX_SERIES, observed_by=at) if at else None, "second_source": second}
+        return {"world": usable(*checks.WORLD_SERIES, observed_by=obs.observed_at),
+                "fx_buy": usable(checks.FX, "buy", observed_by=obs.observed_at),
+                "fx_sell": usable(checks.FX, "sell", observed_by=obs.observed_at), "second_source": second}
 
     def _check_observation(self, obs: Observation, stored_at: UtcStr) -> WriteAck | tuple[Observation, str]:
-        """The row as stored and its status: the checks, market-closed flags, freshness at the write time, stored_at."""
+        """The row as stored and its status: the checks, market-closed flags, stored_at."""
         if bad := self._observation_problem(obs):
             return self._reject(obs, *bad)
         now = parse_utc(stored_at)
-        verdict = checks.check_observation(obs, **self._context(obs), held_since=self._held_since(obs), now=now,
-                                           clock_skew_seconds=clock_offset(self.reader.state("clock", "offset"), now),
-                                           rules=self.rules)
-        flags, status, reason = list(verdict.flags), verdict.status, verdict.reason
+        verdict = checks.check_observation(obs, **self._context(obs), now=now, rules=self.rules,
+                                           clock_skew_seconds=clock_offset(self.reader.state("clock", "offset"), now))
+        flags = list(verdict.flags)
         if (obs.name in checks.COUNTER_SERIES and not self.calendar.in_counter_hours(obs.observed_at)) or \
                 (obs.name == checks.WORLD_SERIES[0] and not world_market_open(obs.observed_at)):
             flags.append("market_closed")
-        if status != "suspect" and checks.freshness(obs, at=now, calendar=self.calendar, rules=self.rules) == "stale":
-            status = "stale"
-            reason = f"{reason + ' ' if reason else ''}Already older than its freshness limit when stored " \
-                     f"(value time {obs.observed_at})."
         extra = {**obs.extra, "checks": dict(verdict.details)} if verdict.details else dict(obs.extra)
-        return dataclasses.replace(obs, stored_at=stored_at, status=status, flags=tuple(dict.fromkeys(flags)),
-                                   reason=reason, extra=extra), status
+        return dataclasses.replace(obs, stored_at=stored_at, status=verdict.status, flags=tuple(dict.fromkeys(flags)),
+                                   reason=verdict.reason, extra=extra), verdict.status
 
     def append_news(self, items: Sequence[NewsItem]) -> list[WriteAck]:
         """Known fixed_id and fingerprint → skipped; known fixed_id, new fingerprint → version n+1."""

@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from goldpaper.contracts import content_hash, dec, dec_str, problem
 from goldpaper.data import http
-from goldpaper.data.checks import ASSET, FX_SERIES, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
+from goldpaper.data.checks import ASSET, FX, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
 from goldpaper.data.collectors import live_gold_rate, sarafa
 from goldpaper.data.collectors.base import CollectContext, Fetch, backoff_state, fetch, pause_on_block, refused
 from goldpaper.data.writer import alert_state
@@ -106,7 +106,7 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
                     source_ts=ts, flags=flags, extra=extra, asset=ASSET)
         fx = (raw.get("fx") or {}).get("pakgold_open_market") or {}
         for side in ("buy", "sell"):
-            add(FX_SERIES[0], side, fx.get(side), f"fx.pakgold_open_market.{side}", "PKR/USD", "src_pakgold",
+            add(FX, side, fx.get(side), f"fx.pakgold_open_market.{side}", "PKR/USD", "src_pakgold",
                 "local_pkr", source_ts=ts, flags=[f for f in flags if f == "no_timezone"],
                 extra={**meta, "fx_source": "pakgold_open_market"})
     else:

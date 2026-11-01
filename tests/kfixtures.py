@@ -1,5 +1,6 @@
 """The real-store test rig: the production LocalWriter and SqliteStoreReader on a temporary SQLite file, rows from the
-27 Oct 2026 samples. The run is at 18:00 PKT on Tue 27 Oct 2026 (RUN_AT); `kstore.at(...)` sets each row's stored_at."""
+27 Oct 2026 samples. The run's cutoff is 18:00 PKT on Tue 27 Oct 2026 (RUN_AT) and its collection began 15 minutes
+before (make_state's slot); `kstore.at(...)` sets each row's stored_at."""
 
 from __future__ import annotations
 
@@ -37,10 +38,8 @@ SOURCE_OF = {
     "fx.usdpkr.open_market": ("src_pakgold", "live_gold_rate"),
     "gold.world.spot.usd_oz": ("src_livepriceofgold", "live_gold_rate"),
     "gold.pk.khi.sarafa_card.tola_24k": ("src_sarafa_pk", "association_rate"),
-    "gold.pk.khi.association.tola_24k": ("src_brecorder", "association_press"),
-    "gold.pk.khi.association.g10_24k": ("src_brecorder", "association_press"),
 }
-SAMPLE = {  # 27 Oct 2026 (the page readers' sample outputs; the association rate as Business Recorder published it)
+SAMPLE = {  # 27 Oct 2026 (the page readers' sample outputs)
     ("gold.world.spot.usd_oz", "spot"): "4061.16",
     ("fx.usdpkr.open_market", "buy"): "277.50",
     ("fx.usdpkr.open_market", "sell"): "280.00",
@@ -86,13 +85,13 @@ class KStore:
 
     # --- prices
     def obs(self, name: str, side: str, value: str, observed_at: str, *, stored_at: str | None = None,
-            source_ts: str | None = "same", session_date: str | None = None, flags: Sequence[str] = ()) -> Observation:
+            source_ts: str | None = "same", flags: Sequence[str] = ()) -> Observation:
         src, tool = SOURCE_OF[name]
         m = self.registries.metric(name)
         o = Observation(observation_id=new_id("obs", parse_utc(observed_at)), asset="gold.pk.24k", name=name,
                         side=side, value=value, unit=m["unit"], source_id=src, source_tool=tool,
                         source_ts=observed_at if source_ts == "same" else source_ts, observed_at=observed_at,
-                        fetched_at=observed_at, available_at=observed_at, session_date=session_date,
+                        fetched_at=observed_at, available_at=observed_at,
                         flags=tuple(flags), fetch_id=new_id("fch", parse_utc(observed_at)),
                         raw_sha256=bytes_hash(f"{name}{side}{value}{observed_at}".encode()))
         self.at(stored_at or observed_at)
@@ -101,9 +100,8 @@ class KStore:
         return self.reader.latest_observation(name, side, stored_by=ack.stored_at)
 
     def prices(self, observed_at: str = SEED_AT, *, world_at: str | None = None, overrides: dict | None = None,
-               skip: Sequence[tuple[str, str]] = (), association_day: str = "2026-10-27") -> dict:
-        """The 27 Oct sample set: world and dollar first (parity), then the local prices; the association rate as a
-        daily fixing for `association_day` (published 17:24 PKT)."""
+               skip: Sequence[tuple[str, str]] = ()) -> dict:
+        """The 27 Oct sample set: world and dollar first (parity), then the local prices."""
         vals = dict(SAMPLE) | dict(overrides or {})
         out = {}
         world = ("gold.world.spot.usd_oz", "spot")
@@ -114,10 +112,6 @@ class KStore:
                 continue
             at = (world_at or shift(observed_at, minutes=6)) if name == "gold.world.spot.usd_oz" else observed_at
             out[(name, side)] = self.obs(name, side, v, at)
-        if ("gold.pk.khi.association.tola_24k", "level") not in skip:
-            at = f"{association_day}T12:24:00Z"
-            out[("gold.pk.khi.association.tola_24k", "level")] = self.obs(
-                "gold.pk.khi.association.tola_24k", "level", "422136", at, session_date=association_day)
         return out
 
     # --- news
@@ -191,8 +185,10 @@ def stage_events(runlog: RunLog) -> list[dict]:
     return out
 
 
-def make_state(run_id: str = RUN_ID, as_of: str = RUN_AT, signals: str = "shown") -> RunState:
-    return RunState(cutoff=Cutoff(run_id=run_id, root_run_id=run_id, mode="live", as_of=as_of, signals=signals))
+def make_state(run_id: str = RUN_ID, as_of: str = RUN_AT, signals: str = "shown", slot: str | None = None) -> RunState:
+    """slot: when the run's collection began (default 15 minutes before the cutoff)."""
+    return RunState(cutoff=Cutoff(run_id=run_id, root_run_id=run_id, mode="live", as_of=as_of, signals=signals,
+                                  slot=slot or shift(as_of, minutes=-15)))
 
 
 @dataclass
@@ -214,8 +210,8 @@ def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = Non
     runlog = RunLog(run_id=st.cutoff.run_id, writer=kstore.writer, clock=clk)
     prov = {"session_id": "session-test-0001", "model": EXAMPLE_MODEL_ID, "claude_code_version": "2.1.316",
             "policy_hash": "sha256:" + "a" * 64, "release_tag": "p1-test"}
-    readers = Readers(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries,
-                      calendar=kstore.calendar, clock=clk, article_text=article_text)
+    readers = Readers(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries, clock=clk,
+                      article_text=article_text)
     tools = WriteTools(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries,
                        calendar=kstore.calendar, rules=RULES, settings=settings, clock=clk, provenance=prov,
                        runlog=runlog)
@@ -290,7 +286,7 @@ def rig(kstore: KStore, settings: Settings) -> Rig:
 def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT) -> Rig:
     """One whole cycle at `as_of`: prices seeded 10 minutes before, stage 1, ask prices, blind view, stage 2, final
     view, one BUY call. Returns the rig (state holds the ids)."""
-    kstore.prices(shift(as_of, minutes=-10), association_day=as_of[:10])
+    kstore.prices(shift(as_of, minutes=-10))
     rig = make_rig(kstore, settings, state=make_state(run_id=run_id, as_of=as_of))
     stage1(rig)
     rig.readers.ask("prices", {})

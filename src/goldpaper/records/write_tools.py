@@ -18,7 +18,7 @@ from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.readers import Handle, HandleTable, model_time
 from goldpaper.records.baseline import BASELINE_METHOD, avoid_baseline, buy_baseline
 from goldpaper.records.runlog import RunLog
-from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
+from goldpaper.timeutil import Clock, MarketCalendar, parse_utc, slot_at, to_utc_str
 from goldpaper.types import (Call, Observation, PendingRecord, Problem, Receipt, RecordId, RunState, StoredRecord,
                              to_dict)
 
@@ -26,7 +26,7 @@ INVALID = "LLM_OUTPUT_INVALID"
 PREDICTOR_QUESTION = "Daily review: should we buy, and what do we expect over 14 days?"
 STD_EVENT = "res.std_e12.v1"
 MARKET_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES, "spot"), (rp.FX_SERIES, "buy"),
-                 (rp.FX_SERIES, "sell"), (rp.ASSOCIATION_METRICS[0], "level"))
+                 (rp.FX_SERIES, "sell"))
 RANGE_FAR = Decimal("0.5")
 PLACEHOLDER_HASH = "sha256:" + "0" * 64   # a hash the writer fills (a link or the chain)
 PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", "release_tag")
@@ -37,10 +37,10 @@ def _fe(message: str, field: str | None) -> Problem:
     return Problem(code=INVALID, message=message, field=field, level="error")
 
 
-def calls_on(store: SqliteStoreReader, as_of: str) -> list[StoredRecord]:
-    """One call per Karachi day (Q13), whatever the run."""
-    day = karachi_date(as_of)
-    return [p for p in store.records("prediction") if karachi_date(p.as_of) == day]
+def calls_on(store: SqliteStoreReader, as_of: str, slots: Sequence[str]) -> list[StoredRecord]:
+    """One call per run slot (Q13), whatever the attempt."""
+    slot = slot_at(as_of, slots)
+    return [p for p in store.records("prediction") if slot_at(p.as_of, slots) == slot]
 
 
 def parse_call(tool_input: Mapping[str, Any]) -> Call | list[Problem]:
@@ -320,11 +320,11 @@ class WriteTools:
         return report, warnings, []
 
     def write_prediction(self, tool_input: Mapping[str, Any]) -> Receipt:
-        """One call per trading day, after the final view: prediction and snapshot in one batch."""
+        """One call per run, after the final view: prediction and snapshot in one batch."""
         st, tool = self.state, "write_prediction"
-        if st.prediction_id or calls_on(self.store, st.cutoff.as_of):
-            return self._refuse(tool, "prediction", [_fe("Today's call is already stored, and there is one call per "
-                                                         "trading day; Phase 1 has no amend.", "call")])
+        if st.prediction_id or calls_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt):
+            return self._refuse(tool, "prediction", [_fe("This run's call is already stored, and there is one call "
+                                                         "per run; Phase 1 has no amend.", "call")])
         if not st.final_report_id:
             return self._refuse(tool, "prediction", [_fe(
                 "Write your final view first (write_opinion, stage 'final'); the call comes after it.", "call")])
@@ -502,7 +502,7 @@ class _OpinionBuilder:
             return None
         ev = self._made_evidence(f"fetch:{o.source_id}:{o.fetch_id}", lambda: rp.evidence_from_observation(
             o, evidence_id=new_id("evd", self.now), registries=t.registries))
-        q = rp.price_quote(o, at=t.state.cutoff.as_of, calendar=t.calendar, rules=t.rules, registries=t.registries)
+        q = rp.price_quote(o, t.state.cutoff.slot)
         m = rp.metric_from_observation(o, q, metric_id=new_id("met", self.now), evidence_id=ev, registries=t.registries)
         self.metrics[m["metric_id"]] = m
         self._made[h.ref_id] = m["metric_id"]

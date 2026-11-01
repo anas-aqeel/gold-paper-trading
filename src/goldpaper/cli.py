@@ -1,5 +1,5 @@
 """The command line: one subcommand per job, called by the systemd units. Exit codes: 0 ok, 1 failed, 2 not configured
-or bad usage, 3 skipped (busy or holiday)."""
+or bad usage, 3 skipped (busy or holiday), 75 a run failed and its retry is due (the unit restarts it 30 min later)."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.config import Settings, load_settings, read_secret
 from goldpaper.contracts import Registries
 from goldpaper.data import db, writer as wr
-from goldpaper.data.collectors import association, base, news, prices
+from goldpaper.data.collectors import base, news, prices
 from goldpaper.data.http import HostThrottle, urllib_transport
 from goldpaper.decision.checks_engine import ChecksEngine
 from goldpaper.decision.scoreboard import compute
@@ -39,12 +39,12 @@ from goldpaper.records import chain
 from goldpaper.timeutil import MarketCalendar, SystemClock, fmt_pkt, karachi_date, to_utc_str
 from goldpaper.types import Notification
 
-OK, FAILED, NOT_BUILT, SKIPPED = 0, 1, 2, 3
-PRICE_TOOLS = ("live-gold-rate", "sarafa", "gold-api", "association")
+OK, FAILED, NOT_BUILT, SKIPPED, RETRY = 0, 1, 2, 3, 75
+PRICE_TOOLS = ("live-gold-rate", "gold-api", "sarafa")   # `collect all` order: gold-api second verifies world spot
 WRITER_USER_ROLES = {"goldpaper-collector": "collector", "goldpaper-agent": "agent", "goldpaper-sender": "sender",
                      "goldpaper-writer": "admin"}
 RUN_EXIT = {"decided": OK, "no_decision_data": OK, "no_decision_agent": OK, "skipped_holiday": SKIPPED,
-            "no_decision_budget": SKIPPED, "missed": SKIPPED}
+            "no_decision_budget": SKIPPED}
 UNIT_NAME = re.compile(r"^[A-Za-z0-9@._:-]{1,200}$")
 NOTIFY_TEST_POLL_SECONDS = 2
 JOB_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
@@ -141,18 +141,18 @@ def _collect_context(settings: Settings, clock, store):
 
 
 def _collectors(what: str) -> list[Any] | None:
-    tools = {"live-gold-rate": prices.LiveGoldRateCollector, "sarafa": prices.SarafaCardCollector,
-             "gold-api": prices.GoldApiCollector, "association": association.AssociationReader}
+    """`all`: the live gold rate, world spot, the sarafa.pk card, then every active news feed; or one tool or source."""
+    tools = {"live-gold-rate": prices.LiveGoldRateCollector, "gold-api": prices.GoldApiCollector,
+             "sarafa": prices.SarafaCardCollector}
     if what in tools:
         return [tools[what]()]
     reg = Registries()
-    if not reg.source(what):
+    if what != "all" and not reg.source(what):
         return None
-    if not reg.source_active(what):
+    if what != "all" and not reg.source_active(what):
         return []
-    feeds = [f for f in reg.active_feeds() if f["source_id"] == what and f["kind"] in news.NEWS_FEED_KINDS]
-    return [news.FeedCollector(f["feed_id"]) for f in feeds] + \
-        ([association.AssociationReader()] if any(f.get("carries_association_rate") for f in feeds) else [])
+    feeds = [f for f in reg.active_feeds() if what in ("all", f["source_id"]) and f["kind"] in news.NEWS_FEED_KINDS]
+    return [tools[t]() for t in PRICE_TOOLS if what == "all"] + [news.FeedCollector(f["feed_id"]) for f in feeds]
 
 
 @locked("collect-{what}")
@@ -166,13 +166,8 @@ def cmd_collect(args: argparse.Namespace, settings: Settings) -> int:
     ctx, crashed = _collect_context(settings, clock, store), 0
     for collector in steps:
         name = getattr(collector, "feed_id", None) or collector.name
-        try:   # one association reader at a time across jobs, so a rate is never stored twice
-            with job_lock("association-reader", settings.locks_dir) if isinstance(
-                    collector, association.AssociationReader) else nullcontext():
-                r = base.run_collector(collector, ctx, writer)
-        except JobBusy:
-            say(f"{name}: another job is reading association rates; the next run catches up.")
-            continue
+        try:
+            r = base.run_collector(collector, ctx, writer)
         except Exception as e:  # noqa: BLE001 - one feed's crash must not stop the next feed
             crashed += 1
             say(f"{name}: crashed ({type(e).__name__}: {e}); the next one still runs.")
@@ -231,16 +226,16 @@ def cmd_prune_articles(args: argparse.Namespace, settings: Settings) -> int:
     return OK
 
 
-@locked("run")   # one lock for daily and retry: they never overlap
+@locked("run")
 def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     clock, store, writer = _clock(), _store(settings), _writer(settings)
     run = runner.DailyRunner(
         settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store, writer=writer,
         registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
-        governor=BudgetGovernor(store=store, writer=writer, rules=settings.rules, clock=clock)).run(kind=args.kind)
+        governor=BudgetGovernor(store=store, writer=writer, rules=settings.rules, clock=clock)).run()
     emit({"run_id": run.run_id, "kind": run.kind, "status": run.status, "reason": run.reason, "attempt": run.attempt})
     say(f"Run {run.run_id}: {run.status}" + (f" ({run.reason})" if run.reason else ""))
-    return RUN_EXIT.get(run.status, FAILED)
+    return RETRY if (run.status, run.attempt) == ("failed", 1) else RUN_EXIT.get(run.status, FAILED)
 
 
 @locked("resolve")
@@ -412,7 +407,7 @@ def _await_delivery(outbox: Any, name: str, since: str, wait: int, hint: str) ->
 @locked("health")
 def cmd_health(args: argparse.Namespace, settings: Settings) -> int:
     clock, store = _clock(), _store(settings)
-    checks = health.run_health(settings, store=store, clock=clock, calendar=_calendar())
+    checks = health.run_health(settings, store=store, clock=clock)
     emit([dataclasses.asdict(c) for c in checks])
     failing = [c for c in checks if not c.ok]
     for c in failing:
@@ -523,11 +518,11 @@ COMMANDS: dict[str, Command] = {
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="goldpaper", description="Gold paper-trading research system (paper only).")
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("collect", help="one price tool, or the news feeds of one source").add_argument(
-        "what", metavar="|".join(PRICE_TOOLS) + "|SOURCE_ID")
+    sub.add_parser("collect", help="all a run reads, one price tool, or one source's news feeds").add_argument(
+        "what", metavar="all|" + "|".join(PRICE_TOOLS) + "|SOURCE_ID")
     sub.add_parser("writer", help="the single store writer").add_argument("action", choices=["serve"])
     sub.add_parser("init-db", help="create or migrate the store")
-    sub.add_parser("run", help="the daily predictor run").add_argument("kind", choices=["daily", "retry"])
+    sub.add_parser("run", help="the predictor run of the current slot").add_argument("kind", choices=["daily"])
     sub.add_parser("resolve", help="checks engine: resolve due calls and views")
     sub.add_parser("scoreboard", help="print the scoreboard").add_argument("--json", action="store_true")
     sub.add_parser("weekly", help="the Sunday summary")

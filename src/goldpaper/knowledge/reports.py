@@ -4,7 +4,6 @@ view; 'failed' is never 'nothing found'; every row passes the gate at the cutoff
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -12,28 +11,26 @@ from typing import Any, Callable, Mapping, Sequence
 
 from goldpaper.config import RULES, Rules
 from goldpaper.contracts import Registries, assert_valid, content_hash, covers, dec, dec_str, problem
-from goldpaper.data.checks import (ASSET, ASSOCIATION_SERIES as ASSOCIATION_METRICS, FX_SERIES as _FX, RAWA,
-                                   SARAFA, TT_BAR as TT_SERIES, WORLD_SERIES as _W, freshness)
+from goldpaper.data.checks import ASSET, FX as FX_SERIES, RAWA, SARAFA, TT_BAR as TT_SERIES, WORLD_SERIES as _W
 from goldpaper.data.collectors.news import NEWS_FEED_KINDS
 from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.dedupe import group_stories
 from goldpaper.ids import new_id
 from goldpaper.knowledge.gate import news_gate, observation_gate, readable, record_gate
-from goldpaper.timeutil import PKT, Clock, MarketCalendar, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
-from goldpaper.types import FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState, StoredRecord
+from goldpaper.timeutil import PKT, Clock, fmt_day, fmt_pkt, parse_utc, to_utc_str
+from goldpaper.types import (Cutoff, FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState,
+                             StoredRecord)
 
-WORLD_SERIES, FX_SERIES = _W[0], _FX[0]
+WORLD_SERIES = _W[0]
 OK_FETCH = ("ok", "not_modified", "skipped_overlap")
 SERIES_LABELS = {
     TT_SERIES: "TT-bar (Rawalpindi/Islamabad)",
     RAWA: "Rawa (Rawalpindi/Islamabad)",
     SARAFA: "sarafa.pk Karachi card",
-    ASSOCIATION_METRICS[0]: "Association rate (Karachi, per tola)",
-    ASSOCIATION_METRICS[1]: "Association rate (Karachi, per 10 g)",
     WORLD_SERIES: "World spot",
     FX_SERIES: "Open-market dollar",
 }
-DISPLAY_ORDER = (TT_SERIES, WORLD_SERIES, FX_SERIES, RAWA, *ASSOCIATION_METRICS, SARAFA)
+DISPLAY_ORDER = (TT_SERIES, WORLD_SERIES, FX_SERIES, RAWA, SARAFA)
 RESULT_WORDS = {"came_true": "came true", "false": "did not come true", "not_filled": "not filled",
                 "unresolved": "unresolved", "void": "void"}
 
@@ -81,8 +78,8 @@ def series_label(name: str, side: str | None) -> str:
 
 
 def quote_words(q: PriceQuote) -> str:
-    extra = [f.replace("_", " ") for f in q.flags if f in ("market_closed", "previous_day", "not_confirmed_today",
-                                                           "no_timezone", "wide_bound", "change_mismatch")]
+    extra = [f.replace("_", " ") for f in q.flags if f in ("market_closed", "not_confirmed_today", "no_timezone",
+                                                           "wide_bound")]
     return ", ".join([fmt_amount(q.value, q.unit), f"read {fmt_pkt(q.observed_at)}", q.status] + extra)
 
 
@@ -96,8 +93,7 @@ def _p(code: str, message: str, registries: Registries, **kw: Any) -> dict:
 
 def price_series(registries: Registries) -> list[tuple[str, str]]:
     card = registries.card("prices") or {"metrics": []}
-    names = list(card["metrics"]) + [n for n in ASSOCIATION_METRICS if n not in card["metrics"]]
-    names.sort(key=lambda n: DISPLAY_ORDER.index(n) if n in DISPLAY_ORDER else len(DISPLAY_ORDER))
+    names = sorted(card["metrics"], key=lambda n: DISPLAY_ORDER.index(n) if n in DISPLAY_ORDER else len(DISPLAY_ORDER))
     return [(n, s) for n in names if (m := registries.metric(n)) and m.get("status") == "active" for s in m["sides"]]
 
 
@@ -107,29 +103,19 @@ def readable_latest(store: SqliteStoreReader, state: RunState, name: str, side: 
     return o if o is not None and readable(observation_gate(o), c.gate_run()) else None
 
 
-def price_quote(obs: Observation, *, at: str, calendar: MarketCalendar, rules: Rules,
-                registries: Registries) -> PriceQuote:
-    """Stale unless suspect; market closed is a flag; the association rate is flagged previous_day."""
-    q = PriceQuote(observation_id=obs.observation_id, name=obs.name, side=obs.side, value=obs.value, unit=obs.unit,
-                   source_id=obs.source_id, observed_at=obs.observed_at, status=obs.status, flags=tuple(obs.flags))
-    flags, status = list(q.flags), q.status
-    if (registries.metric(obs.name) or {}).get("schedule") == "daily_fixing":
-        if (obs.session_date or karachi_date(obs.observed_at).isoformat()) < karachi_date(at).isoformat():
-            flags.append("previous_day")
-    else:
-        fr = freshness(q, at=parse_utc(at), calendar=calendar, rules=rules)
-        status = "stale" if fr == "stale" and status != "suspect" else status
-        flags += ["market_closed"] if fr == "market_closed" else []
-    return replace(q, status=status, flags=tuple(dict.fromkeys(flags)))
+def price_quote(obs: Observation, slot: str) -> PriceQuote:
+    """The reading as a run sees it: 'failed' when the run's collection, from its slot on, did not read it."""
+    return PriceQuote(observation_id=obs.observation_id, name=obs.name, side=obs.side, value=obs.value, unit=obs.unit,
+                      source_id=obs.source_id, observed_at=obs.observed_at, flags=tuple(obs.flags),
+                      status="failed" if obs.fetched_at < slot else obs.status)
 
 
-def readable_quotes(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
-                    rules: Rules) -> list[tuple[str, str, Observation | None, PriceQuote | None]]:
+def readable_quotes(state: RunState, store: SqliteStoreReader, *, registries: Registries
+                    ) -> list[tuple[str, str, Observation | None, PriceQuote | None]]:
     out = []
     for name, side in price_series(registries):
         o = readable_latest(store, state, name, side)
-        q = price_quote(o, at=state.cutoff.as_of, calendar=calendar, rules=rules, registries=registries) if o else None
-        out.append((name, side, o, q))
+        out.append((name, side, o, price_quote(o, state.cutoff.slot) if o else None))
     return out
 
 
@@ -146,7 +132,7 @@ def metric_from_observation(obs: Observation, quote: PriceQuote | None, *, metri
     m = registries.metric(obs.name) or {"scale": 4, "unit": obs.unit}
     return {"metric_id": metric_id, "name": obs.name, "side": obs.side,
             "value": dec_str(obs.value, int(m.get("scale", 4))), "unit": m.get("unit", obs.unit),
-            "session_date": obs.session_date if m.get("schedule") == "daily_fixing" else None,
+            "session_date": None,
             "observed_at": obs.source_ts, "available_at": obs.available_at,
             "status": quote.status if quote else obs.status, "change": None, "evidence_id": evidence_id,
             "raw_ref": f"fetch/{obs.fetch_id}" if obs.fetch_id else None, "extensions": {}}
@@ -185,25 +171,22 @@ def _price_warnings(label: str, side: str, obs: Observation, quote: PriceQuote, 
     if obs.source_ts is None and "no_timezone" in obs.flags:
         out.append(_p("NO_TIMEZONE", f"{label}: the source gave a time with no time zone; value time left null.",
                       registries, field=f"{field}.observed_at", source=obs.source_id))
-    if quote.status == "stale" and obs.name not in (WORLD_SERIES, FX_SERIES):
-        out.append(_p("LOCAL_STALE", f"{label} {side} is stale at the cutoff (read {fmt_pkt(quote.observed_at)}).",
-                      registries, **kw))
-    if "previous_day" in quote.flags:
-        out.append(_p("NO_SESSION", f"{label}: no rate today; the last session's rate stays in force.", registries,
-                      **kw))
+    if quote.status == "failed":
+        out.append(_p("SOURCE_FAILED", f"{label} {side} was not read by this run's collection (last read "
+                                       f"{fmt_pkt(quote.observed_at)}).", registries, **kw))
     if "wide_bound" in quote.flags:
         out.append(_p("UNIT_SUSPECT", f"{label} {side} is more than 10% from parity: it may be the wrong unit.",
                       registries, **kw))
     return out
 
 
-def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
-                  clock: Clock, request: Mapping[str, Any], rules: Rules = RULES) -> PendingRecord:
+def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
+                  request: Mapping[str, Any]) -> PendingRecord:
     card = registries.card("prices")
     r = report_shell(card, request, state, clock)
     evidence: dict[tuple[str, str | None], dict] = {}
     lines: dict[str, list[str]] = {}
-    for name, side, obs, quote in readable_quotes(state, store, registries=registries, calendar=calendar, rules=rules):
+    for name, side, obs, quote in readable_quotes(state, store, registries=registries):
         label = SERIES_LABELS.get(name, name)
         if obs is None or quote is None:
             if name in card["metrics"]:
@@ -228,16 +211,15 @@ def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
     return _pending(r)
 
 
-def news_coverage(store: SqliteStoreReader, registries: Registries, as_of: str
+def news_coverage(store: SqliteStoreReader, registries: Registries, cutoff: Cutoff
                   ) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
     """(sources_ok, sources_failed, partly_failed) at the cutoff: a source fails when all its feeds failed their last
-    fetch or were not fetched within news_late_intervals of their schedule (the health check's lateness rule)."""
+    fetch or were not fetched by this run's collection (from its slot on)."""
     by_source: dict[str, list[tuple[str, FetchLog | None]]] = {}
     for feed in registries.active_feeds():
         if feed["kind"] in NEWS_FEED_KINDS:
-            late = timedelta(seconds=RULES.news_late_intervals * int(feed.get("every_seconds") or 900))
-            logs = [lg for lg in store.fetch_logs(feed_id=feed["feed_id"], since=to_utc_str(parse_utc(as_of) - late),
-                                                  until=as_of) if lg.stored_at <= as_of]
+            logs = [lg for lg in store.fetch_logs(feed_id=feed["feed_id"], since=cutoff.slot, until=cutoff.as_of)
+                    if lg.stored_at <= cutoff.as_of]
             last = max(logs, key=lambda lg: (lg.started_at, lg.stored_at)) if logs else None
             by_source.setdefault(feed["source_id"], []).append((feed["feed_id"], last))
     ok, failed, partly = [], [], []
@@ -250,7 +232,7 @@ def news_coverage(store: SqliteStoreReader, registries: Registries, as_of: str
                                           + ", ".join(fid for fid, _ in bad)))
         else:
             lg = bad[-1][1]
-            why = "no fetch in the hours before the cutoff" if lg is None else lg.problem.message if lg.problem else (
+            why = "not fetched by this run" if lg is None else lg.problem.message if lg.problem else (
                 lg.outcome.replace("_", " ") + (f" (HTTP {lg.http_status})" if lg.http_status else ""))
             failed.append({"source": source_id, "error": cut(why, 300)})
     return ok, failed, partly
@@ -308,8 +290,9 @@ def _news_finding(lead: NewsItem, others: Sequence[NewsItem], registries: Regist
     return finding, evs
 
 
-def _news_coverage_into(r: dict, store: SqliteStoreReader, registries: Registries, as_of: str, kept: bool) -> tuple:
-    ok, failed, partly = news_coverage(store, registries, as_of)
+def _news_coverage_into(r: dict, store: SqliteStoreReader, registries: Registries, cutoff: Cutoff,
+                        kept: bool) -> tuple:
+    ok, failed, partly = news_coverage(store, registries, cutoff)
     names = [source_name(registries, f["source"]) for f in failed]
     r["coverage"].update(sources_ok=ok, sources_failed=failed)
     r["warnings"] += [_p("SOURCE_FAILED", msg, registries, source=s) for s, msg in partly]
@@ -347,7 +330,7 @@ def news_report(state: RunState, store: SqliteStoreReader, *, registries: Regist
                                    "categories or a query for the rest.", registries, field="findings"))
     r["coverage"]["categories"] = cats or list(card.get("categories") or [])
     kept = r["findings"]
-    ok, failed, partly, names = _news_coverage_into(r, store, registries, state.cutoff.as_of, bool(kept))
+    ok, failed, partly, names = _news_coverage_into(r, store, registries, state.cutoff, bool(kept))
     if failed and not ok and not kept:
         r.update(status="failed", status_reason="No source could be read.", warnings=[], evidence=[],
                  summary="News unavailable this cycle: every source failed. This is not the same as 'no news'.",

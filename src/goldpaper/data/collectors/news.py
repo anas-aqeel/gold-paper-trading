@@ -1,6 +1,5 @@
 """News collectors: RSS (conditional GET), APP's WordPress REST API and GDELT. APP and GDELT are asked since the last
-good fetch minus 30 min (after downtime: marked late); Business Recorder's today-only feed logs a gap instead. A full
-GDELT window is halved until it fits; what is left unread is kept in a ('cursor', feed) row. XML with a DOCTYPE or
+good fetch minus 30 min; an RSS feed shows only its latest items (Business Recorder's: today's). A full GDELT window is halved until it fits; what is left unread is kept in a ('cursor', feed) row. XML with a DOCTYPE or
 ENTITY is refused. Business Recorder's pubDate is its last edit: stored as modified_at."""
 
 from __future__ import annotations
@@ -15,11 +14,11 @@ from urllib.parse import quote, urlencode
 
 from goldpaper.contracts import Registries, bytes_hash, problem, registries as default_registries
 from goldpaper.data import http
-from goldpaper.data.collectors.base import CollectContext, Fetch, fetch, interval_seconds, refused
+from goldpaper.data.collectors.base import CollectContext, Fetch, fetch, refused
 from goldpaper.data.dedupe import clean_url, fingerprint, fixed_id, normalise_text, tag
 from goldpaper.data.writer import article_text_ref, stage_article_text
 from goldpaper.ids import new_id
-from goldpaper.timeutil import age_seconds, parse_source_time, parse_utc, to_utc_str
+from goldpaper.timeutil import parse_source_time, parse_utc, to_utc_str
 from goldpaper.types import CollectResult, NewsItem, Problem, RecordId, RunMode, UtcStr
 
 CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}encoded"
@@ -31,7 +30,6 @@ GDELT_LANGUAGES = {"english": "en", "urdu": "ur"}
 CURSOR_KIND = "cursor"
 MAX_REQUESTS_PER_COLLECT = 8                 # each through the host throttle (GDELT 5 s apart)
 MIN_SPLIT_WINDOW = timedelta(minutes=2)      # a GDELT window is not halved below 2 minutes
-GAP_FACTOR = 2                               # a last good fetch older than 2 polling intervals means downtime
 _DTD = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.I)
 
 
@@ -134,7 +132,7 @@ def parse_gdelt(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], li
 
 
 def to_news_item(raw: RawItem, feed: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
-                 registries: Registries, late: bool = False, mode: RunMode = "live") -> NewsItem:
+                 registries: Registries, mode: RunMode = "live") -> NewsItem:
     text, title = normalise_text(raw.text), normalise_text(raw.title)
     sha = bytes_hash(text.encode("utf-8")) if text else None
     return NewsItem(
@@ -143,7 +141,7 @@ def to_news_item(raw: RawItem, feed: Mapping[str, Any], *, fetch_id: RecordId, f
         published_at=raw.published_at, modified_at=raw.modified_at, fetched_at=fetched_at, available_at=fetched_at,
         language=raw.language, text_ref=article_text_ref(sha) if sha else None, text_sha256=sha,
         categories=tag(title, text, registries), keywords_version=str(registries.raw["categories"]["version"]),
-        late=late, fetch_id=fetch_id, mode=mode)
+        fetch_id=fetch_id, mode=mode)
 
 
 def feed_url(feed: Mapping[str, Any], *, since: datetime | None, now: datetime, page: int | None = None) -> str:
@@ -193,12 +191,6 @@ class FeedCollector:
         url = feed_url(feed, since=since, now=now)
         if no := refused(ctx, feed, self.name, [(url, feed["source_id"])]):
             return no
-        gap = last is not None and age_seconds(last.started_at, now) > GAP_FACTOR * interval_seconds(feed, now)
-        late = gap and kind != "rss"
-        gap_problem = None if not gap else problem("SOURCE_FAILED", (
-            f"Catching up after downtime: asking {self.feed_id} for items since the last good fetch at "
-            f"{last.started_at} (marked late)." if late else f"Gap: {self.feed_id} was not read since "
-            f"{last.started_at}; what was published meanwhile can't be recovered."), source=feed["source_id"])
         interval = max(float(feed["min_interval_seconds"]),
                        float(rules.gdelt_min_interval_seconds) if kind == "gdelt_doc" else 0)
         conditional = http.Conditional(last.etag, last.last_modified) if kind == "rss" and last else None
@@ -211,7 +203,7 @@ class FeedCollector:
         elif since is not None and cursor.get("open") and all(r.usable for r in reads):
             self.pending_states.append((CURSOR_KIND, self.feed_id, {"open": False, "since": None,
                                                                     "set_at": to_utc_str(ctx.clock.now())}))
-        return self._result(ctx, feed, reads, late, gap_problem, conditional)
+        return self._result(ctx, feed, reads, conditional)
 
     def _read(self, ctx: CollectContext, feed: Mapping[str, Any], url: str, interval: float,
               conditional: http.Conditional | None = None) -> _Read:
@@ -269,11 +261,10 @@ class FeedCollector:
                 return reads, [since]
         return reads, []
 
-    def _result(self, ctx: CollectContext, feed: Mapping[str, Any], reads: list[_Read], late: bool,
-                gap_problem: Problem | None, conditional: http.Conditional | None) -> CollectResult:
-        news, logs, head = [], [], []
-        problems = [gap_problem] if gap_problem else []
-        for n, r in enumerate(reads):
+    def _result(self, ctx: CollectContext, feed: Mapping[str, Any], reads: list[_Read],
+                conditional: http.Conditional | None) -> CollectResult:
+        news, logs, head, problems = [], [], [], []
+        for r in reads:
             resp = r.f.resp
             problems += r.problems
             for raw in [] if r.superseded else r.raws:
@@ -281,13 +272,12 @@ class FeedCollector:
                 if raw.text:
                     stage_article_text(ctx.settings.articles_dir, normalise_text(raw.text))
                 news.append(to_news_item(raw, feed, fetch_id=r.f.fetch_id, fetched_at=resp.fetched_at,
-                                         registries=ctx.registries, late=late, mode=ctx.settings.mode))
+                                         registries=ctx.registries, mode=ctx.settings.mode))
             prob = r.fatal or resp.problem or (problem("TRUNCATED", r.truncated, source=feed["source_id"])
                                                if r.truncated else None)
             head += [prob] if prob else []
             old = conditional if resp.not_modified and conditional else http.Conditional()
-            logs.append(r.f.log(outcome="bad_content" if r.fatal else http.outcome_of(resp),
-                                problem=prob or (gap_problem if n == 0 else None), late=late,
+            logs.append(r.f.log(outcome="bad_content" if r.fatal else http.outcome_of(resp), problem=prob,
                                 etag=http.header(resp.headers, "ETag") or old.etag,
                                 last_modified=http.header(resp.headers, "Last-Modified") or old.last_modified))
         return CollectResult(news=tuple(news), fetch_logs=tuple(logs), problems=tuple(head + problems))

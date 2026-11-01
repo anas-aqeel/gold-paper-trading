@@ -11,7 +11,6 @@ from goldpaper.output.compose import alert_message
 from goldpaper.output.notifier import Outbox, OutboxNotifier
 from goldpaper.types import Run, SendResult
 
-TT, WORLD = health.TT_SERIES, health.WORLD_SERIES
 Usage = namedtuple("Usage", "total used free")
 STATES = {("clock", "offset"): {"offset_seconds": 0.4, "measured_at": "2026-10-27T12:55:00Z"},
           ("chain", "verify"): {"ok": True, "checked": 42, "checked_at": "2026-10-27T12:30:00Z"},
@@ -19,11 +18,7 @@ STATES = {("clock", "offset"): {"offset_seconds": 0.4, "measured_at": "2026-10-2
 
 
 def make_healthy(k, settings, skip=()):
-    """Everything within its limit at 18:00 PKT (13:00Z): skip names the parts to leave out."""
-    if "tt" not in skip:
-        k.obs(*TT, "422156", "2026-10-27T12:50:28Z")             # 9.5 min old, counter open
-    k.obs(*WORLD, "4061.16", "2026-10-27T12:59:00Z")             # 1 min old, world market open
-    k.fetches("2026-10-27T12:45:00Z")
+    """Everything within its limit at 18:00 PKT (13:00Z): skip names the states to leave out."""
     for (kind, key), data in STATES.items():
         if kind not in skip:
             k.at("2026-10-27T12:55:00Z").writer.append_state(kind, key, data)
@@ -37,109 +32,78 @@ def healthy(kstore, settings, monkeypatch, writer_socket):
     return make_healthy(kstore, settings)
 
 
-def _run(settings, k, clock, calendar, at=None):
+def _run(settings, k, clock, at=None):
     if at:
         clock.set(at)
-    return {c.name: c for c in health.run_health(settings, store=k.reader, clock=clock, calendar=calendar)}
+    return {c.name: c for c in health.run_health(settings, store=k.reader, clock=clock)}
 
 
-def test_all_checks_pass(settings, healthy, frozen_clock, calendar):
-    checks = _run(settings, healthy, frozen_clock, calendar)
-    assert set(checks) == {"tt_bar_age", "world_spot_age", "news_age", "disk_free", "clock_offset", "backup_age",
-                           "chain_verified", "token_expiry_days", "writer_alive", "notify_delivery", "stuck_runs",
-                           "agent_egress"}
+def test_all_checks_pass_and_none_watches_price_or_news_age(settings, healthy, frozen_clock):
+    """Prices and news are read only at run start: the run's data gate judges them, not the health check."""
+    checks = _run(settings, healthy, frozen_clock)
+    assert set(checks) == {"disk_free", "clock_offset", "backup_age", "chain_verified", "token_expiry_days",
+                           "writer_alive", "notify_delivery", "stuck_runs", "agent_egress"}
     assert {n: c.message for n, c in checks.items() if not c.ok} == {}
     assert all(c.checked_at == "2026-10-27T13:00:00Z" for c in checks.values())
-    assert checks["tt_bar_age"].message == "TT-bar price read 9 minutes ago (17:50 PKT)."
     assert (checks["disk_free"].value, checks["disk_free"].limit) == ("50%", "15%")
 
 
-def test_tt_bar_age(settings, healthy, frozen_clock, calendar):
-    assert _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:25:28Z")["tt_bar_age"].ok    # 35 min
-    c = _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:26:28Z")["tt_bar_age"]           # 36 min
-    assert (c.ok, c.value, c.limit) == (False, "36 minutes", "35 minutes") and "would make no decision" in c.message
-    c = _run(settings, healthy, frozen_clock, calendar, "2026-10-27T17:30:00Z")["tt_bar_age"]           # 22:30 PKT
-    assert c.ok and c.limit == "market closed" and "counter is closed" in c.message
-
-
-def test_tt_bar_missing(kstore, settings, frozen_clock, calendar, writer_socket):
-    assert not _run(settings, make_healthy(kstore, settings, skip=("tt",)), frozen_clock, calendar)["tt_bar_age"].ok
-
-
-def test_world_spot_age(settings, healthy, frozen_clock, calendar):
-    assert _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:04:00Z")["world_spot_age"].ok     # 5 min
-    c = _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:05:00Z")["world_spot_age"]           # 6 min
-    assert not c.ok and "while its market is open" in c.message
-    healthy.obs(*WORLD, "4061.16", "2026-10-30T20:50:00Z")      # Friday, 10 min before the 17:00 New York close
-    assert not _run(settings, healthy, frozen_clock, calendar, "2026-10-31T10:00:00Z")["world_spot_age"].ok
-    healthy.obs(*WORLD, "4061.16", "2026-10-30T20:59:00Z")
-    assert _run(settings, healthy, frozen_clock, calendar)["world_spot_age"].ok
-
-
-def test_news_feed_late(settings, healthy, frozen_clock, calendar):
-    c = _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:46:00Z")["news_age"]     # 61 min > 4 × 15 min
-    assert not c.ok and c.value == "6 late" and "feed_brecorder_latest" in c.message and "partial" in c.message
-    assert "feed_gdelt_gold" not in c.message                   # GDELT is hourly: 4 h allowed
-    assert _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:45:00Z")["news_age"].ok
-
-
 @pytest.mark.parametrize("free,ok", [(15, True), (14, False)])
-def test_disk_free(settings, healthy, frozen_clock, calendar, monkeypatch, free, ok):
+def test_disk_free(settings, healthy, frozen_clock, monkeypatch, free, ok):
     monkeypatch.setattr(health, "_disk_usage", lambda p: Usage(100, 100 - free, free))
-    assert _run(settings, healthy, frozen_clock, calendar)["disk_free"].ok is ok
+    assert _run(settings, healthy, frozen_clock)["disk_free"].ok is ok
 
 
 @pytest.mark.parametrize("offset,ok", [(1.9, True), (-1.9, True), (2.0, False), (-3.5, False)])
-def test_clock_offset(settings, healthy, frozen_clock, calendar, offset, ok):
+def test_clock_offset_is_the_last_measurement_however_old(settings, healthy, frozen_clock, offset, ok):
     healthy.writer.append_state("clock", "offset", {"offset_seconds": offset, "measured_at": "2026-10-27T12:55:00Z"})
-    c = _run(settings, healthy, frozen_clock, calendar)["clock_offset"]
-    assert c.ok is ok and ok or "no new call" in c.message
-    assert not _run(settings, healthy, frozen_clock, calendar, "2026-10-27T14:56:00Z")["clock_offset"].ok   # > 2 h
+    c = _run(settings, healthy, frozen_clock, "2026-10-28T06:00:00Z")["clock_offset"]   # 17 h later, before a run
+    assert c.ok is ok and "27 Oct 2026, 17:55 PKT" in c.message and (ok or "no new call" in c.message)
 
 
-def test_missing_states_fail(kstore, settings, frozen_clock, calendar, writer_socket):
-    checks = _run(settings, make_healthy(kstore, settings, skip=("clock", "chain", "token")), frozen_clock, calendar)
+def test_missing_states_fail(kstore, settings, frozen_clock, writer_socket):
+    checks = _run(settings, make_healthy(kstore, settings, skip=("clock", "chain", "token")), frozen_clock)
     assert not checks["clock_offset"].ok and not checks["chain_verified"].ok
     assert "has not been entered" in checks["token_expiry_days"].message
 
 
-def test_backup_age(settings, healthy, frozen_clock, calendar):
-    assert _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:37:00Z")["backup_age"].ok      # 90 min
-    c = _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:38:00Z")["backup_age"]
+def test_backup_age(settings, healthy, frozen_clock):
+    assert _run(settings, healthy, frozen_clock, "2026-10-27T13:37:00Z")["backup_age"].ok      # 90 min
+    c = _run(settings, healthy, frozen_clock, "2026-10-27T13:38:00Z")["backup_age"]
     assert not c.ok and c.limit == "90 minutes"
     (settings.backups_dir / "latest.tar.gz.age").write_bytes(b"x")       # not a stamped name: ignored
-    assert not _run(settings, healthy, frozen_clock, calendar)["backup_age"].ok
+    assert not _run(settings, healthy, frozen_clock)["backup_age"].ok
     (settings.backups_dir / "20261027T133000Z.tar.gz.age").write_bytes(b"x")
-    assert _run(settings, healthy, frozen_clock, calendar)["backup_age"].ok
+    assert _run(settings, healthy, frozen_clock)["backup_age"].ok
     for p in settings.backups_dir.iterdir():
         p.unlink()
-    assert _run(settings, healthy, frozen_clock, calendar)["backup_age"].message == "No backup has been made yet."
+    assert _run(settings, healthy, frozen_clock)["backup_age"].message == "No backup has been made yet."
 
 
-def test_chain_verify_states(settings, healthy, frozen_clock, calendar):
+def test_chain_verify_states(settings, healthy, frozen_clock):
     healthy.writer.append_state("chain", "verify", {"ok": False, "checked": 7, "checked_at": "2026-10-27T12:30:00Z",
                                                     "message": "break at seq 8"})
-    c = _run(settings, healthy, frozen_clock, calendar)["chain_verified"]
+    c = _run(settings, healthy, frozen_clock)["chain_verified"]
     assert not c.ok and "new calls are paused" in c.message and "break at seq 8" in c.message
     healthy.writer.append_state("chain", "verify", {"ok": True, "checked": 7, "checked_at": "2026-10-26T10:00:00Z"})
-    assert not _run(settings, healthy, frozen_clock, calendar)["chain_verified"].ok   # 27 h old
+    assert not _run(settings, healthy, frozen_clock)["chain_verified"].ok   # 27 h old
 
 
-def test_writer_down(settings, healthy, frozen_clock, calendar, writer_socket):
+def test_writer_down(settings, healthy, frozen_clock, writer_socket):
     writer_socket.close()
     settings.writer_socket.unlink()
-    c = _run(settings, healthy, frozen_clock, calendar)["writer_alive"]
+    c = _run(settings, healthy, frozen_clock)["writer_alive"]
     assert not c.ok and "not answering" in c.message
 
 
-def test_notify_delivery_stuck_messages(settings, healthy, frozen_clock, calendar):
+def test_notify_delivery_stuck_messages(settings, healthy, frozen_clock):
     m = alert_message(key="x", text="hello", cleared=False, clock=frozen_clock)
     OutboxNotifier(settings.outbox_dir, frozen_clock).send(m)
-    assert _run(settings, healthy, frozen_clock, calendar)["notify_delivery"].ok      # waiting, never tried: fine
+    assert _run(settings, healthy, frozen_clock)["notify_delivery"].ok      # waiting, never tried: fine
     ob = Outbox(settings.outbox_dir)
     for _ in range(3):
         ob.record_attempt(ob.waiting()[0].name, SendResult(msg_id=m.msg_id, ok=False, adapter="w"), m.created_at)
-    c = _run(settings, healthy, frozen_clock, calendar)["notify_delivery"]
+    c = _run(settings, healthy, frozen_clock)["notify_delivery"]
     assert not c.ok and c.value == "1 stuck" and "could not be delivered after 3 tries" in c.message
 
 
@@ -148,87 +112,85 @@ def test_notify_delivery_stuck_messages(settings, healthy, frozen_clock, calenda
     ("2026-11-04", False, "14 days"), ("2026-11-03", False, "7 days"), ("2026-10-28", False, "1 days"),
     ("2026-10-27", False, "0 days"),             # expires today: the expired band
 ])
-def test_token_expiry_bands(settings, healthy, frozen_clock, calendar, expires_on, ok, limit):
+def test_token_expiry_bands(settings, healthy, frozen_clock, expires_on, ok, limit):
     healthy.writer.append_state("token", "claude", {"expires_on": expires_on})
-    c = _run(settings, healthy, frozen_clock, calendar)["token_expiry_days"]
+    c = _run(settings, healthy, frozen_clock)["token_expiry_days"]
     assert (c.ok, c.limit) == (ok, limit) and (ok or "claude setup-token" in c.message)
 
 
-def test_a_broken_check_does_not_hide_the_others(settings, healthy, frozen_clock, calendar, monkeypatch):
-    monkeypatch.setattr(healthy.reader, "latest_observation", lambda *a, **k: 1 / 0)
-    checks = _run(settings, healthy, frozen_clock, calendar)
-    assert not checks["tt_bar_age"].ok and "could not run (ZeroDivisionError)" in checks["tt_bar_age"].message
-    assert not checks["world_spot_age"].ok and checks["disk_free"].ok and checks["backup_age"].ok
+def test_a_broken_check_does_not_hide_the_others(settings, healthy, frozen_clock, monkeypatch):
+    monkeypatch.setattr(healthy.reader, "runs", lambda *a, **k: 1 / 0)
+    checks = _run(settings, healthy, frozen_clock)
+    assert not checks["stuck_runs"].ok and "could not run (ZeroDivisionError)" in checks["stuck_runs"].message
+    assert checks["disk_free"].ok and checks["backup_age"].ok and checks["clock_offset"].ok
 
 
-def test_a_run_left_started_fails_the_stuck_runs_check(settings, healthy, frozen_clock, calendar):
+def test_a_run_left_started_fails_the_stuck_runs_check(settings, healthy, frozen_clock):
     """A runner killed mid-run leaves its run 'started': health says so after the session timeout + 10 minutes."""
     healthy.writer.append_run(Run(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", root_run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE",
                                   mode="live", kind="daily", scheduled_for="2026-10-27T13:00:00Z",
                                   as_of="2026-10-27T13:00:00Z", started_at="2026-10-27T13:00:00Z"))
-    assert _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:30:00Z")["stuck_runs"].ok
-    c = _run(settings, healthy, frozen_clock, calendar, "2026-10-27T13:31:00Z")["stuck_runs"]
+    assert _run(settings, healthy, frozen_clock, "2026-10-27T13:30:00Z")["stuck_runs"].ok
+    c = _run(settings, healthy, frozen_clock, "2026-10-27T13:31:00Z")["stuck_runs"]
     assert not c.ok and "18:00 PKT" in c.message and "still marked running" in c.message
 
 
-def test_a_missing_egress_allowlist_fails_health_in_live_mode(settings, healthy, frozen_clock, calendar, monkeypatch,
+def test_a_missing_egress_allowlist_fails_health_in_live_mode(settings, healthy, frozen_clock, monkeypatch,
                                                                tmp_path):
     """Go-live blocker: until deploy/agent-egress.conf is installed, the predictor's sessions have open internet."""
     dropin = tmp_path / "goldpaper-run@.service.d" / "egress.conf"
     monkeypatch.setattr(health, "EGRESS_DROPINS", (dropin,))
     live = dataclasses.replace(settings, mode="live")
-    c = _run(live, healthy, frozen_clock, calendar)["agent_egress"]
+    c = _run(live, healthy, frozen_clock)["agent_egress"]
     assert not c.ok and "whole internet" in c.message and str(dropin) in c.message
     dropin.parent.mkdir()
     dropin.write_text("[Service]\nIPAddressDeny=any\n")
-    assert _run(live, healthy, frozen_clock, calendar)["agent_egress"].ok
-    assert _run(settings, healthy, frozen_clock, calendar)["agent_egress"].ok      # not the VPS: not checked
+    assert _run(live, healthy, frozen_clock)["agent_egress"].ok
+    assert _run(settings, healthy, frozen_clock)["agent_egress"].ok      # not the VPS: not checked
 
 
 def _queue(settings):
     return [p.read_text() for p in sorted((settings.outbox_dir / "queue").glob("*.txt"))]
 
 
-def _relay(settings, k, clock, calendar, writer=None, notifier=None):
-    checks = health.run_health(settings, store=k.reader, clock=clock, calendar=calendar)
+def _relay(settings, k, clock, writer=None, notifier=None):
+    checks = health.run_health(settings, store=k.reader, clock=clock)
     return health.relay(checks, store=k.reader, writer=writer or k.writer, clock=clock,
                         notifier=notifier or OutboxNotifier(settings.outbox_dir, clock))
 
 
-def test_a_check_alerts_once_clears_and_reopens(settings, healthy, frozen_clock, calendar):
-    assert _relay(settings, healthy, frozen_clock, calendar) == 0
-    frozen_clock.set("2026-10-27T13:50:28Z")                  # TT-bar 60 min old (other checks fail too)
-    assert _relay(settings, healthy, frozen_clock, calendar) >= 1
-    assert any(t.startswith("Alert: TT-bar price is 60 minutes old") for t in _queue(settings))
-    assert healthy.reader.state("alert", "relay:health:tt_bar_age")["open"] is True
+def test_a_check_alerts_once_clears_and_reopens(settings, healthy, frozen_clock):
+    assert _relay(settings, healthy, frozen_clock) == 0
+    frozen_clock.set("2026-10-27T14:00:00Z")                  # the backup of 17:07 PKT is 113 min old
+    assert _relay(settings, healthy, frozen_clock) == 1
+    assert any(t.startswith("Alert: Newest backup is 113 minutes old") for t in _queue(settings))
+    assert healthy.reader.state("alert", "relay:health:backup_age")["open"] is True
     n = len(_queue(settings))
     frozen_clock.advance(minutes=15)
-    assert _relay(settings, healthy, frozen_clock, calendar) == 0 and len(_queue(settings)) == n   # still open
-    healthy.obs(*TT, "422156", "2026-10-27T14:04:00Z")
-    _relay(settings, healthy, frozen_clock, calendar)
-    assert any(t.startswith("Cleared: TT-bar price read 1 minute ago") for t in _queue(settings))
-    assert healthy.reader.state("alert", "relay:health:tt_bar_age")["open"] is False
-    frozen_clock.advance(minutes=60)                          # stale again → a new alert goes out
-    _relay(settings, healthy, frozen_clock, calendar)
-    assert sum(t.startswith("Alert: TT-bar price is") for t in _queue(settings)) == 2
+    assert _relay(settings, healthy, frozen_clock) == 0 and len(_queue(settings)) == n   # still open
+    (settings.backups_dir / "20261027T141000Z.tar.gz.age").write_bytes(b"x")
+    _relay(settings, healthy, frozen_clock)
+    assert any(t.startswith("Cleared: Newest backup is 5 minutes old") for t in _queue(settings))
+    assert healthy.reader.state("alert", "relay:health:backup_age")["open"] is False
+    frozen_clock.advance(minutes=120)                         # too old again → a new alert goes out
+    _relay(settings, healthy, frozen_clock)
+    assert sum(t.startswith("Alert: Newest backup is") for t in _queue(settings)) == 2
 
 
-def test_a_new_token_band_alerts_again(settings, healthy, frozen_clock, calendar):
+def test_a_new_token_band_alerts_again(settings, healthy, frozen_clock):
     healthy.writer.append_state("token", "claude", {"expires_on": "2026-11-20"})   # 24 days: the 30-day band
-    assert _relay(settings, healthy, frozen_clock, calendar) == 1
-    healthy.obs(*TT, "422156", "2026-11-01T12:59:00Z", stored_at="2026-11-01T12:59:00Z")
-    frozen_clock.set("2026-11-01T13:00:00Z")                  # 19 days: same band (a Sunday, world closed)
+    assert _relay(settings, healthy, frozen_clock) == 1
+    frozen_clock.set("2026-11-01T13:00:00Z")                  # 19 days: same band
     assert not any("token" in t and "19 days" in t for t in _queue(settings))
     healthy.writer.append_state("token", "claude", {"expires_on": "2026-11-15"})   # 14 days: a new band
-    _relay(settings, healthy, frozen_clock, calendar)
+    _relay(settings, healthy, frozen_clock)
     assert any("expires in 14 days" in t for t in _queue(settings))
     healthy.writer.append_state("token", "claude", {"expires_on": "2027-11-01"})   # a new token entered
-    _relay(settings, healthy, frozen_clock, calendar)
+    _relay(settings, healthy, frozen_clock)
     assert any(t.startswith("Cleared: The Claude login token is good until 1 Nov 2027") for t in _queue(settings))
 
 
-def test_a_failed_send_is_tried_again_and_a_dead_writer_never_repeats_all_clears(settings, healthy, frozen_clock,
-                                                                                calendar):
+def test_a_failed_send_is_tried_again_and_a_dead_writer_never_repeats_all_clears(settings, healthy, frozen_clock):
     class Down:
         name = "down"
 
@@ -238,19 +200,19 @@ def test_a_failed_send_is_tried_again_and_a_dead_writer_never_repeats_all_clears
     class DeadWriter:
         def append_state(self, *a, **k):
             raise ConnectionRefusedError("writer socket")
-    frozen_clock.set("2026-10-27T13:50:28Z")
-    assert _relay(settings, healthy, frozen_clock, calendar, notifier=Down()) == 0
-    assert healthy.reader.state("alert", "relay:health:tt_bar_age") is None        # not recorded: tried again
-    assert _relay(settings, healthy, frozen_clock, calendar, writer=DeadWriter()) >= 1   # the writer down still alerts
+    frozen_clock.set("2026-10-27T14:00:00Z")                                       # the backup is too old
+    assert _relay(settings, healthy, frozen_clock, notifier=Down()) == 0
+    assert healthy.reader.state("alert", "relay:health:backup_age") is None        # not recorded: tried again
+    assert _relay(settings, healthy, frozen_clock, writer=DeadWriter()) >= 1   # the writer down still alerts
     n = len(_queue(settings))
-    assert _relay(settings, healthy, frozen_clock, calendar, writer=DeadWriter()) == 0 and len(_queue(settings)) == n
-    _relay(settings, healthy, frozen_clock, calendar)                              # recorded now
-    healthy.obs(*TT, "422156", "2026-10-27T13:50:00Z")
-    _relay(settings, healthy, frozen_clock, calendar, writer=DeadWriter())
-    assert not any(t.startswith("Cleared: TT-bar") for t in _queue(settings))      # no all-clear until it is saved
+    assert _relay(settings, healthy, frozen_clock, writer=DeadWriter()) == 0 and len(_queue(settings)) == n
+    _relay(settings, healthy, frozen_clock)                              # recorded now
+    (settings.backups_dir / "20261027T135500Z.tar.gz.age").write_bytes(b"x")
+    _relay(settings, healthy, frozen_clock, writer=DeadWriter())
+    assert not any(t.startswith("Cleared: Newest backup") for t in _queue(settings))   # no all-clear until saved
 
 
-def test_relay_sends_other_parts_alert_rows_once(settings, healthy, frozen_clock, calendar):
+def test_relay_sends_other_parts_alert_rows_once(settings, healthy, frozen_clock):
     """The collectors write ('alert', key) rows with writer.alert_state; health relays them; a
     row a failing check of the same name covers is not sent again."""
     w = healthy.writer
@@ -258,13 +220,13 @@ def test_relay_sends_other_parts_alert_rows_once(settings, healthy, frozen_clock
                                                       "text": "APP is paused: the site answered HTTP 403."})
     w.append_state("clock", "offset", {"offset_seconds": 3.0, "measured_at": "2026-10-27T12:55:00Z"})
     w.append_state("alert", "clock_offset", {"open": True, "opened_at": "2026-10-27T12:55:00Z", "text": "+3 s"})
-    assert _relay(settings, healthy, frozen_clock, calendar) == 2              # the paused source and the clock check
-    assert _relay(settings, healthy, frozen_clock, calendar) == 0              # once per opening
+    assert _relay(settings, healthy, frozen_clock) == 2              # the paused source and the clock check
+    assert _relay(settings, healthy, frozen_clock) == 0              # once per opening
     assert sorted(t.split(".")[0] for t in _queue(settings) if t.startswith("Alert:")) == \
-        ["Alert: APP is paused: the site answered HTTP 403", "Alert: Clock is 3"]
+        ["Alert: APP is paused: the site answered HTTP 403", "Alert: Clock was 3"]
     w.append_state("alert", "source_paused:src_app", {"open": False, "opened_at": "2026-10-27T12:00:00Z",
                                                       "text": "APP is active again."})
-    assert _relay(settings, healthy, frozen_clock, calendar) == 1
+    assert _relay(settings, healthy, frozen_clock) == 1
     assert any(t.startswith("Cleared: APP is active again.") for t in _queue(settings))
 
 

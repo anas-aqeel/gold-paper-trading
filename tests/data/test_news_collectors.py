@@ -139,16 +139,16 @@ def test_cursors_overlap_30_minutes_and_gdelt_is_spaced(ctx, writer, fake_transp
     assert (q["startdatetime"], q["enddatetime"]) == (["20261027123000"], ["20261027140000"])
 
 
-def test_old_items_late_catch_up_and_gaps(ctx, writer, reader, frozen_clock):
+def test_old_items_and_the_next_run_asks_back_to_the_last_good_fetch(ctx, writer, reader, frozen_clock,
+                                                                       fake_transport):
     collect("feed_gdelt_gold", ctx, writer)
     old = [i.title for i in reader.news_first_stored_between(None, "2026-10-27T13:00:00Z", mode="test") if i.is_old]
     assert old == ["(Illustrative) Central banks keep buying gold"]     # seen 77 h after publishing
-    collect("feed_brecorder_latest", ctx, writer)
-    frozen_clock.advance(hours=6)                                        # hourly feed down for 6 h: asked back, late
+    frozen_clock.advance(hours=6)                                        # the next run, 6 h later
     log = collect("feed_gdelt_gold", ctx, writer).fetch_logs[0]
-    assert log.late and log.problem.message.startswith("Catching up") and log.outcome == "ok"
-    log = collect("feed_brecorder_latest", ctx, writer).fetch_logs[0]   # today-only feed: a logged gap
-    assert not log.late and log.problem.message.startswith("Gap:") and "can't be recovered" in log.problem.message
+    assert (log.outcome, log.problem, log.late) == ("ok", None, False)
+    q = query(requests_to(fake_transport, GDELT)[-1][0])
+    assert (q["startdatetime"], q["enddatetime"]) == (["20261027123000"], ["20261027190000"])   # minus 30 min
 
 
 @pytest.mark.parametrize("route,outcome,paused", [

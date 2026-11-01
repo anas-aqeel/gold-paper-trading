@@ -66,7 +66,7 @@ def seed_closes(kstore, days, sells, buys=None):
 
 def cutoff_after(days) -> Cutoff:
     return Cutoff(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", root_run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE",
-                  mode="live", as_of=f"{days[-1].isoformat()}T13:00:00Z")
+                  mode="live", as_of=f"{days[-1].isoformat()}T13:00:00Z", slot=f"{days[-1].isoformat()}T13:00:00Z")
 
 
 def test_daily_closes_one_per_session_last_in_counter_hours(kstore, calendar):

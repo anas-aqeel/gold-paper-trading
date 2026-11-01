@@ -14,27 +14,20 @@ RecordId = str
 
 RunMode = Literal["live", "replay", "backfill", "test"]
 CallKind = Literal["BUY", "AVOID"]
-ObsStatus = Literal["verified", "unverified", "stale", "suspect"]
+ObsStatus = Literal["verified", "unverified", "suspect", "failed"]   # failed: not read by this run's collection
 OBS_FLAGS = (
     "market_closed",        # its market is shut; the last close counts
-    "previous_day",         # association rate: yesterday's stays in force
     "not_confirmed_today",  # pakgold's confirmation time is not from today
-    "late",                 # fetched back after downtime
-    "parity_gap",           # feature only, never a gate
     "wide_bound",           # > 10% from parity: suspect, re-reading never clears it
-    "change_mismatch",      # change apart from parity's by > 3%: suspect until it holds on 2 readings 30 min apart
     "no_timezone",          # the source time had no zone: stored as null, never guessed
     "future_time",          # the source time is in the future: suspect
     "clock_suspect",        # our clock was >= 2 s off internet time when read
-    "formula_break",        # association rate != 100 x quoted $/oz + offset
-    "chain_break",          # association rate: yesterday + stated change != today (flag only)
-    "offset_rebased",       # two agreeing outlets break the formula: alert, held as one-source
 )
 FetchOutcome = Literal["ok", "not_modified", "http_error", "network_error", "bad_content", "source_inactive",
                        "source_paused", "rate_limited", "skipped_overlap"]
-RunKind = Literal["daily", "retry", "weekly", "replay", "test"]
+RunKind = Literal["daily", "weekly", "replay", "test"]
 RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent", "no_decision_budget",
-                    "skipped_holiday", "missed", "aborted", "failed"]
+                    "skipped_holiday", "aborted", "failed"]
 RunEventType = Literal["trigger", "context", "tool_call", "message", "report", "decision", "error", "blind_view",
                        "reveal", "precheck", "refusal", "session_start", "session_end", "archive"]
 OutcomeResult = Literal["came_true", "false", "not_filled", "unresolved", "void"]
@@ -84,11 +77,12 @@ class RunRef:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Cutoff:
-    """Nothing stored after as_of is readable by this run."""
+    """Nothing stored after as_of is readable by this run; slot is the run's start time (its collection began then)."""
     run_id: RecordId
     root_run_id: RecordId
     mode: RunMode
     as_of: UtcStr
+    slot: UtcStr
     signals: Literal["shown", "hidden"] = "shown"
 
     def gate_run(self, blind_receipt_id: RecordId | None = None) -> dict:
@@ -268,7 +262,7 @@ class PriceQuote:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Run:
-    """One run of the daily cycle; a missed run is never backdated."""
+    """One run of a slot (scheduled_for); a missed slot is never backdated."""
     run_id: RecordId
     root_run_id: RecordId
     mode: RunMode
@@ -433,7 +427,6 @@ class BudgetDecision:
     reason: str
     sessions_today: int
     weekly_utilization_pct: float | None = None
-    wait_until: UtcStr | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

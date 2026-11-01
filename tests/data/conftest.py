@@ -73,9 +73,10 @@ def make_obs():
 
 @pytest.fixture
 def market(writer, frozen_clock):
-    """market(at, world=..., fx=..., tt_sell=...) stores world spot and the dollar (and a TT-bar sell) seen at `at`."""
-    def put(at: str, *, world: str = "4061.16", fx: str = "280.0000", tt_sell: str | None = None, **kw) -> list:
+    """market(at, world=..., tt_sell=...) stores world spot and both dollar sides (and a TT-bar sell) seen at `at`."""
+    def put(at: str, *, world: str = "4061.16", tt_sell: str | None = None, **kw) -> list:
         frozen_clock.set(at)
-        rows = [_make_obs(WORLD, "spot", world, at, source_id="src_livepriceofgold"), _make_obs(FX, "sell", fx, at)]
+        rows = [_make_obs(WORLD, "spot", world, at, source_id="src_livepriceofgold"),
+                _make_obs(FX, "buy", "277.5000", at), _make_obs(FX, "sell", "280.0000", at)]
         return writer.append_observations(rows + ([_make_obs(TT, "sell", tt_sell, at, **kw)] if tt_sell else []))
     return put

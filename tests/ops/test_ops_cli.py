@@ -63,15 +63,18 @@ def collected(env, monkeypatch):
     return ran
 
 
+GDELT = ["feed_gdelt_gold", "feed_gdelt_fed", "feed_gdelt_dollar", "feed_gdelt_central_banks", "feed_gdelt_conflict",
+         "feed_gdelt_pakistan_economy"]
+APP = ["feed_app_business", "feed_app_gold_prices", "feed_app_wp_tola"]
+
+
 @pytest.mark.parametrize("what,expected", [
     ("live-gold-rate", ["live_gold_rate"]), ("sarafa", ["association_rate"]), ("gold-api", ["gold_api"]),
-    ("association", ["association_reader"]),
-    # a source runs each of its active news feeds in turn, then the rate reader if one carries the rate (flow 5)
-    ("src_brecorder", ["feed_brecorder_latest", "feed_brecorder_markets", "association_reader"]),
-    ("src_app", ["feed_app_business", "feed_app_gold_prices", "feed_app_wp_tola", "association_reader"]),
-    ("src_fed", ["feed_fed_monetary"]),
-    ("src_gdelt", ["feed_gdelt_gold", "feed_gdelt_fed", "feed_gdelt_dollar", "feed_gdelt_central_banks",
-                   "feed_gdelt_conflict", "feed_gdelt_pakistan_economy"]),
+    ("src_brecorder", ["feed_brecorder_latest", "feed_brecorder_markets"]),   # a source: its active feeds in turn
+    ("src_app", APP), ("src_fed", ["feed_fed_monetary"]), ("src_gdelt", GDELT),
+    # a run's collection: the live gold rate, world spot, the sarafa.pk card, then every active news feed
+    ("all", ["live_gold_rate", "gold_api", "association_rate", "feed_brecorder_latest", "feed_brecorder_markets",
+             *APP, "feed_fed_monetary", *GDELT]),
 ])
 def test_collect_wiring(collected, what, expected, settings, capsys):
     assert cli.main(["collect", what]) == 0 and collected == expected
@@ -84,16 +87,9 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert cli.main(["collect", "src_ary"]) == 3 and "not active" in capsys.readouterr().err   # a retired source
     assert collected == []
     monkeypatch.setattr(cli, "_collect_context", lambda *a: "boom")
-    assert cli.main(["collect", "src_app"]) == 1 and collected[-1] == "association_reader" and len(collected) == 4
+    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_gdelt_pakistan_economy" and len(collected) == 15
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
-
-
-def test_one_association_reader_at_a_time(collected, settings, capsys):
-    with job_lock("association-reader", settings.locks_dir):                # the other news job is reading
-        assert cli.main(["collect", "src_brecorder"]) == 0
-    assert collected == ["feed_brecorder_latest", "feed_brecorder_markets"]
-    assert "association_reader: another job is reading association rates" in capsys.readouterr().err
 
 
 class FakeRunner:
@@ -102,21 +98,21 @@ class FakeRunner:
     def __init__(self, **kw):
         FakeRunner.made = kw
 
-    def run(self, *, kind):
-        status = os.environ["FAKE_RUN_STATUS"]
-        return Run(run_id="run_1", root_run_id="run_1", mode="live", kind=kind, scheduled_for="2026-10-27T13:00:00Z",
-                   status=status, reason=None if status == "decided" else "because")
+    def run(self):
+        status, attempt = os.environ["FAKE_RUN_STATUS"].split(":")
+        return Run(run_id="run_1", root_run_id="run_1", mode="live", kind="daily", scheduled_for="2026-10-27T13:00:00Z",
+                   status=status, attempt=int(attempt), reason=None if status == "decided" else "because")
 
 
-@pytest.mark.parametrize("status,code", [("decided", 0), ("no_decision_data", 0), ("no_decision_agent", 0),
-                                         ("skipped_holiday", 3), ("no_decision_budget", 3), ("missed", 3),
-                                         ("aborted", 1), ("failed", 1)])
+@pytest.mark.parametrize("status,code", [("decided:1", 0), ("no_decision_data:1", 0), ("no_decision_agent:2", 0),
+                                         ("skipped_holiday:1", 3), ("no_decision_budget:1", 3), ("aborted:1", 1),
+                                         ("failed:1", 75), ("failed:2", 1)])   # 75: the unit retries in 30 min
 def test_run_wiring_and_exit_codes(env, monkeypatch, capsys, status, code):
     from goldpaper.agent import runner
     monkeypatch.setattr(runner, "DailyRunner", FakeRunner)
     monkeypatch.setenv("FAKE_RUN_STATUS", status)
     assert cli.main(["run", "daily"]) == code
-    assert json.loads(capsys.readouterr().out)["status"] == status
+    assert json.loads(capsys.readouterr().out)["status"] == status.split(":")[0]
     kw = FakeRunner.made
     assert isinstance(kw["backend"], runner.SdkBackend) and isinstance(kw["notifier"], OutboxNotifier)
     assert kw["store"] is env.store and kw["writer"] is env.writer and kw["clock"] is env.clock
@@ -171,7 +167,7 @@ def test_health_alerts_relays_and_pings(env, monkeypatch, capsys):
     assert cli.main(["health"]) == 0
     out = capsys.readouterr()
     checks = {c["name"]: c for c in json.loads(out.out)}
-    assert not checks["tt_bar_age"]["ok"] and "FAIL tt_bar_age" in out.err and pings == [
+    assert not checks["chain_verified"]["ok"] and "FAIL chain_verified" in out.err and pings == [
         "https://ping.example.org/cli-test"]                           # a failing check alerts by email, not /fail
     texts = _queued(env.settings)
     assert any("expires in 24 days" in t for t in texts) and any(t.startswith("Alert: APP is paused.") for t in texts)

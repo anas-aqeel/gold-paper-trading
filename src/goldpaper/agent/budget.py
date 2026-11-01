@@ -1,6 +1,6 @@
-"""The budget governor keeps Claude usage inside your Max plan: at most 2 sessions a day; skip above 80% weekly use
-(Q9); wait out a usage limit that resets before 21:00 PKT; a login, billing or unknown error stops all runs until you
-clear it."""
+"""The budget governor keeps Claude usage inside your Max plan: at most 4 sessions a day (two runs, each with one
+retry); skip above 80% weekly use (Q9); a usage limit skips the run, never waits; a login, billing or unknown error
+stops all runs until you clear it."""
 
 from __future__ import annotations
 
@@ -10,12 +10,11 @@ from typing import Any, Literal
 from goldpaper.config import Rules
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
-from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, pkt_at, to_utc_str
+from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import BudgetDecision, SessionResult
 
 KIND = "budget"
-RETRY_CLASSES = ("crash", "timeout", "max_turns")
-WAIT_CLASSES = ("rate_limit", "overloaded")
+RETRY_CLASSES = ("crash", "timeout", "max_turns", "overloaded")
 STOP_REASONS = {
     "auth": "Claude login failed: the login token may have expired or been revoked. Create a new one with "
             "`claude setup-token` on your own device and store it on the VPS.",
@@ -38,9 +37,6 @@ class BudgetGovernor:
 
     def _state(self, key: str) -> dict:
         return dict(self.store.state(KIND, key) or {})
-
-    def _deadline(self) -> datetime:
-        return pkt_at(karachi_date(self.clock.now()), self.rules.rerun_until_pkt)
 
     def sessions_today(self) -> int:
         s = self._state("sessions")
@@ -80,25 +76,19 @@ class BudgetGovernor:
         """Refused for a stop-all, the daily session cap, weekly use over the limit or a usage limit."""
         n, pct, stop = self.sessions_today(), self.weekly_utilization_pct(), self.stop_all_in_force()
 
-        def no(reason: str, wait: str | None = None) -> BudgetDecision:
-            return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct, reason=reason,
-                                  wait_until=wait)
+        def no(reason: str) -> BudgetDecision:
+            return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct, reason=reason)
         if stop:
             return no(f"Claude runs are stopped since {fmt_pkt(stop['since'])}: {stop['reason']} Fix it, then clear "
                       "the stop.")
         if n >= self.rules.sessions_per_day:
-            return no(f"{n} Claude sessions have already run today; the limit is {self.rules.sessions_per_day} (the "
-                      "run plus one retry).")
+            return no(f"{n} Claude sessions have already run today; the limit is {self.rules.sessions_per_day} (two "
+                      "runs, each with one retry).")
         until = self.usage_limit_until()
         if until == "unknown":
-            return no("A Claude usage limit is in force with no reset time, so today is skipped.")
+            return no("A Claude usage limit is in force with no reset time, so runs are skipped for the rest of today.")
         if until:
-            reset = parse_utc(until)
-            if reset < self._deadline():
-                return no(f"The Claude usage limit is reached; it resets at {fmt_pkt(reset, with_date=False)}, so the "
-                          "run waits for it.", until)
-            return no(f"The Claude usage limit is reached until {fmt_pkt(reset)}, after {self.rules.rerun_until_pkt} "
-                      "PKT, so today is skipped.")
+            return no(f"The Claude usage limit is reached until {fmt_pkt(until)}, so this run is skipped.")
         if pct is not None and pct > self.rules.weekly_usage_skip_pct:
             return no(f"Weekly Max use is at {pct:.0f}%, above the {self.rules.weekly_usage_skip_pct}% limit, so the "
                       "run is skipped to keep your own Claude use from running short.")
@@ -126,19 +116,19 @@ class BudgetGovernor:
             reason = "extra (paid) usage would be used" if extra_usage else f"the {wtype} limit is reached"
             self.writer.append_state(KIND, "limit", {"active": True, "until": until, "reason": reason, "set_at": now})
 
-    def record_result(self, result: SessionResult) -> Literal["ok", "retry", "wait_reset", "stop_all"]:
-        """ok; crash, timeout or max_turns → retry; rate_limit or overloaded → wait_reset; anything else → stop_all."""
+    def record_result(self, result: SessionResult) -> Literal["ok", "retry", "stop_all"]:
+        """ok (a usage limit is recorded: no retry); crash, timeout, max_turns or overloaded → retry; anything else →
+        stop_all."""
         ec = result.error_class
         now = to_utc_str(self.clock.now())
         if result.ok or ec is None or ec == "guardrail":
             return "ok"
         if ec in RETRY_CLASSES:
-            return "retry" if self.clock.now() < self._deadline() else "ok"
-        if ec in WAIT_CLASSES:
-            if ec == "rate_limit":
-                self.writer.append_state(KIND, "limit", {"active": True, "until": result.resets_at,
-                                                         "reason": "a Claude usage limit was reached", "set_at": now})
-            return "wait_reset"
+            return "retry"
+        if ec == "rate_limit":
+            self.writer.append_state(KIND, "limit", {"active": True, "until": result.resets_at,
+                                                     "reason": "a Claude usage limit was reached", "set_at": now})
+            return "ok"
         cls = ec if ec in STOP_REASONS else "unknown"
         self.writer.append_state(KIND, "stop_all", {"active": True, "error_class": cls, "reason": STOP_REASONS[cls],
                                                     "since": now, "session_id": result.session_id})

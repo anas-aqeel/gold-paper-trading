@@ -1,4 +1,5 @@
-"""Health checks every 15 minutes, the one alert relay, and the heartbeat ping."""
+"""Health checks every 15 minutes, the one alert relay, and the heartbeat ping. Prices and news are read only at run
+start, so their age is not checked here: the run's data gate decides."""
 
 from __future__ import annotations
 
@@ -10,10 +11,6 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from goldpaper.config import Settings
-from goldpaper.contracts import registries
-from goldpaper.data import checks
-from goldpaper.data.collectors.news import NEWS_FEED_KINDS
-from goldpaper.data.writer import clock_offset
 from goldpaper.output.compose import alert_message
 from goldpaper.ops.backup import STAMPED
 from goldpaper.output.notifier import Outbox, delivery_adapter
@@ -22,8 +19,6 @@ from goldpaper.types import HealthCheck
 
 log = logging.getLogger("goldpaper.health")
 
-TT_SERIES, WORLD_SERIES = (checks.TT_BAR, "sell"), checks.WORLD_SERIES
-CLOCK_MEASURE_MAX_HOURS = 2
 CHAIN_CHECK_MAX_HOURS = 26
 NOTIFY_FAILED_ATTEMPTS = 3
 NOTIFY_WAITING_MAX_MINUTES = 30
@@ -45,52 +40,6 @@ def _check(name: str, ok: bool, value: str, limit: str, message: str, now: datet
     return HealthCheck(name=name, ok=ok, value=value, limit=limit, message=message, checked_at=to_utc_str(now))
 
 
-def _tt_bar_age(settings: Settings, store: Any, now: datetime, calendar: Any) -> HealthCheck:
-    limit_s, open_now = settings.rules.tt_fresh_seconds, calendar.in_counter_hours(now)
-    obs = store.latest_observation(*TT_SERIES, stored_by=to_utc_str(now))
-    if obs is None:
-        return _check("tt_bar_age", not open_now, "none", _minutes(limit_s), "No TT-bar price has been stored yet."
-                      + ("" if open_now else " The counter is closed now."), now)
-    age = (now - parse_utc(obs.observed_at)).total_seconds()
-    if not open_now:
-        return _check("tt_bar_age", True, _minutes(age), "market closed",
-                      f"The TT-bar counter is closed; the last price was read {fmt_pkt(obs.observed_at)}.", now)
-    ok = age <= limit_s
-    return _check("tt_bar_age", ok, _minutes(age), _minutes(limit_s),
-                  f"TT-bar price read {_minutes(age)} ago ({fmt_pkt(obs.observed_at, with_date=False)})." if ok else
-                  f"TT-bar price is {_minutes(age)} old (limit {_minutes(limit_s)} in counter hours); last read "
-                  f"{fmt_pkt(obs.observed_at)}. A run now would make no decision.", now)
-
-
-def _world_spot_age(settings: Settings, store: Any, now: datetime, calendar: Any) -> HealthCheck:
-    limit_s = settings.rules.world_fresh_seconds
-    obs = store.latest_observation(*WORLD_SERIES, stored_by=to_utc_str(now))
-    if obs is None:
-        return _check("world_spot_age", False, "none", _minutes(limit_s), "No world gold price has been stored yet.",
-                      now)
-    age = (now - parse_utc(obs.observed_at)).total_seconds()
-    ok = checks.freshness(obs, at=now, calendar=calendar, rules=settings.rules) != "stale"
-    return _check("world_spot_age", ok, _minutes(age), _minutes(limit_s),
-                  f"World gold read {_minutes(age)} ago ({fmt_pkt(obs.observed_at)})." if ok else
-                  f"World gold is {_minutes(age)} old: not read within {_minutes(limit_s)} while its market is open, "
-                  f"or near its last close while it is shut; last read {fmt_pkt(obs.observed_at)}.", now)
-
-
-def _news_age(settings: Settings, store: Any, now: datetime) -> HealthCheck:
-    feeds = [f for f in registries().active_feeds() if f["kind"] in NEWS_FEED_KINDS]
-    late = []
-    for f in feeds:
-        last = store.last_good_fetch(f["feed_id"])
-        if last is None:
-            late.append(f"{f['feed_id']} (never fetched)")
-        elif (now - parse_utc(last.finished_at)).total_seconds() > \
-                settings.rules.news_late_intervals * int(f.get("every_seconds") or 900):
-            late.append(f"{f['feed_id']} (last good fetch {fmt_pkt(last.finished_at)})")
-    return _check("news_age", not late, f"{len(late)} late", "0 late",
-                  f"{len(late)} of {len(feeds)} news feeds are late: {', '.join(late)}. Runs continue; the brief says "
-                  f"news is partial." if late else f"All {len(feeds)} news feeds fetched recently.", now)
-
-
 def _disk_free(settings: Settings, now: datetime) -> HealthCheck:
     limit, usage = settings.rules.disk_free_min_pct, _disk_usage(settings.data_dir)
     pct = int(usage.free * 100 // usage.total) if usage.total else 0
@@ -105,16 +54,12 @@ def _clock_offset(settings: Settings, store: Any, now: datetime) -> HealthCheck:
     if st.get("offset_seconds") is None:
         return _check("clock_offset", False, "unknown", f"{limit} s",
                       "The clock has not been compared with internet time yet.", now)
-    off = clock_offset(st, now, max_age=timedelta(hours=CLOCK_MEASURE_MAX_HOURS))
-    if off is None:
-        return _check("clock_offset", False, f"{float(st['offset_seconds']):+.1f} s", f"{limit} s",
-                      f"The clock was last compared with internet time {fmt_pkt(st['measured_at'])}; no newer "
-                      "measurement.", now)
+    off, at = float(st["offset_seconds"]), fmt_pkt(st["measured_at"])
     ok = abs(off) < limit
     return _check("clock_offset", ok, f"{off:+.1f} s", f"{limit} s",
-                  f"Clock is {abs(off):.1f} s from internet time." if ok else
-                  f"Clock is {abs(off):.1f} s off internet time (limit {limit} s); no new call is made until it is "
-                  f"fixed.", now)
+                  f"Clock was {abs(off):.1f} s from internet time ({at})." if ok else
+                  f"Clock was {abs(off):.1f} s off internet time at {at} (limit {limit} s); no new call is made until "
+                  "it is fixed.", now)
 
 
 def _backup_age(settings: Settings, now: datetime) -> HealthCheck:
@@ -218,17 +163,17 @@ def _agent_egress(settings: Settings, now: datetime) -> HealthCheck:
 
 
 def _stuck_runs(settings: Settings, store: Any, now: datetime) -> HealthCheck:
-    """A daily or retry run still 'started' after the session timeout + 10 min: its runner died. The next start
-    closes it; this tells you in the meantime."""
+    """A run still 'started' after the session timeout + 10 min: its runner died. The next start closes it; this tells
+    you in the meantime."""
     limit = timedelta(seconds=settings.rules.session_timeout_seconds, minutes=STUCK_RUN_GRACE_MINUTES)
-    stuck = [r for r in store.runs(since=to_utc_str(now - timedelta(days=3))) if r.kind in ("daily", "retry")
+    stuck = [r for r in store.runs(since=to_utc_str(now - timedelta(days=3))) if r.kind == "daily"
              and r.status == "started" and now - parse_utc(r.started_at or r.as_of) > limit]
     if not stuck:
         return _check("stuck_runs", True, "0", "0", "No run is stuck.", now)
     return _check("stuck_runs", False, str(len(stuck)), "0",
                   f"The run started at {fmt_pkt(stuck[0].started_at or stuck[0].as_of)} is still marked running after "
                   f"more than {_minutes(limit.total_seconds())}: its runner stopped (out of memory, a timeout or a "
-                  "restart). The next run or retry closes it.", now)
+                  "restart). Its retry or the next run closes it.", now)
 
 
 def _writer_alive(settings: Settings, now: datetime) -> HealthCheck:
@@ -243,13 +188,10 @@ def _writer_alive(settings: Settings, now: datetime) -> HealthCheck:
     return _check("writer_alive", ok, "up" if ok else "down", "up", msg, now)
 
 
-def run_health(settings: Settings, *, store: Any, clock: Clock, calendar: Any) -> list[HealthCheck]:
+def run_health(settings: Settings, *, store: Any, clock: Clock) -> list[HealthCheck]:
     """Every check; one that raises becomes a failing check and never hides the others."""
     now = clock.now()
     plan: list[tuple[str, Callable[[], HealthCheck]]] = [
-        ("tt_bar_age", lambda: _tt_bar_age(settings, store, now, calendar)),
-        ("world_spot_age", lambda: _world_spot_age(settings, store, now, calendar)),
-        ("news_age", lambda: _news_age(settings, store, now)),
         ("disk_free", lambda: _disk_free(settings, now)),
         ("clock_offset", lambda: _clock_offset(settings, store, now)),
         ("backup_age", lambda: _backup_age(settings, now)),

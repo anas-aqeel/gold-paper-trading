@@ -113,15 +113,19 @@ def test_an_alert_never_cleared_may_repeat_after_a_day(settings, frozen_clock):
                                          clock=frozen_clock)).detail == "duplicate"
 
 
-def test_daily_message_written_once_per_key(settings, frozen_clock):
+def test_a_run_message_is_written_once_per_slot(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
-    first = compose.no_decision_message(reason="data", failed_data=[], scoreboard_lines=[], clock=frozen_clock)
-    again = compose.no_decision_message(reason="data", failed_data=[], scoreboard_lines=[], clock=frozen_clock)
+
+    def msg(slot):
+        return compose.no_decision_message(reason="data", failed_data=[], scoreboard_lines=[], slot=slot,
+                                           clock=frozen_clock)
+    first, again = msg("2026-10-27T13:00:00Z"), msg("2026-10-27T13:00:00Z")
     assert ob.send(first).queued
     assert ob.send(again).detail == "duplicate"
+    assert ob.send(msg("2026-10-27T07:00:00Z")).queued                # the day's 12:00 run has its own message
     no_key = dataclasses.replace(first, msg_id=again.msg_id, dedupe_key=None)
     assert ob.send(no_key).queued                                      # no key → no dedupe
-    assert len(_names(settings.outbox_dir / "queue")) == 2
+    assert len(_names(settings.outbox_dir / "queue")) == 3
 
 
 def test_unwritable_outbox_reports_failure_without_raising(settings, frozen_clock, monkeypatch):

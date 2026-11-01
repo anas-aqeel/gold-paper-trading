@@ -1,9 +1,9 @@
 [Unit]
-Description=goldpaper timer: the 18:00 PKT daily run (holidays: the runner skips; never backdated)
+Description=goldpaper timer: the 12:00 and 18:00 PKT runs (holidays: the runner skips; never backdated)
 PartOf=goldpaper.target
 
 [Timer]
-OnCalendar=Mon..Sat *-*-* 18:00:00 Asia/Karachi
+OnCalendar=Mon..Sat *-*-* 12,18:00:00 Asia/Karachi
 AccuracySec=1s
 Persistent=false
 Unit=goldpaper-run@daily.service

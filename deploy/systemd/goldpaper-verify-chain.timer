@@ -1,9 +1,9 @@
 [Unit]
-Description=goldpaper timer: daily 17:30 PKT, before the run
+Description=goldpaper timer: daily 11:30 PKT, before the first run
 PartOf=goldpaper.target
 
 [Timer]
-OnCalendar=*-*-* 17:30:00 Asia/Karachi
+OnCalendar=*-*-* 11:30:00 Asia/Karachi
 AccuracySec=1min
 Persistent=true
 

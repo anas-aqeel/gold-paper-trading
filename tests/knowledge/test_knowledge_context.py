@@ -43,34 +43,31 @@ def test_the_fence_carries_a_per_run_code_an_article_cannot_fake():
 
 
 def gate(kstore, state=None):
-    return context.data_gate(state or make_state(), kstore.reader, calendar=kstore.calendar, rules=RULES,
-                             registries=kstore.registries)
+    return context.data_gate(state or make_state(), kstore.reader, rules=RULES, registries=kstore.registries)
 
 
-def test_data_gate_ok_with_fresh_prices_and_failed_news(kstore):
+def test_data_gate_ok_with_this_runs_prices_and_failed_news(kstore):
     kstore.prices()
     kstore.fetches(failed=NEWS_FEEDS)
     g = gate(kstore)
     assert g.ok and g.reasons == () and g.news_failed, "news failed does not stop the run"
-    assert {(q.name, q.side) for q in g.quotes} == {(TT, "sell"), (TT, "buy"), ("gold.world.spot.usd_oz", "spot")}
+    assert {(q.name, q.side) for q in g.quotes} == {(TT, "sell"), (TT, "buy")}
 
 
-def test_data_gate_missing_or_stale_prices_are_no_decision(kstore):
+def test_data_gate_missing_or_failed_tt_bar_is_no_decision(kstore):
     kstore.prices(skip=[(TT, "sell")])
     assert gate(kstore).reasons == ("No TT-bar (Rawalpindi/Islamabad) sell price was stored by the cutoff.",)
-    later = make_state(as_of="2026-10-28T13:00:00Z")
-    kstore.prices(shift(later.cutoff.as_of, minutes=-40), world_at=shift(later.cutoff.as_of, minutes=-9))
-    reasons = gate(kstore, later).reasons
-    assert len(reasons) == 3 and any("sell is stale" in r and "35 minutes" in r for r in reasons)
-    assert any("World spot is stale" in r and "5 minutes" in r for r in reasons)
+    later = make_state(as_of="2026-10-28T13:00:00Z")          # its collection began at 17:45 PKT
+    kstore.prices(shift(later.cutoff.as_of, minutes=-16))       # read a minute before: not this run's
+    g = gate(kstore, later)
+    assert g.reasons == tuple(f"TT-bar (Rawalpindi/Islamabad) {s} was not read by this run's collection: last read "
+                              "28 Oct 2026, 17:44 PKT." for s in ("sell", "buy"))
+    assert {q.status for q in g.quotes} == {"failed"}
 
 
-def test_data_gate_market_closed_is_not_stale(kstore):
-    sat = "2026-10-31T13:00:00Z"   # Saturday 18:00 PKT: the counter is open, the world market is shut
-    kstore.prices(shift(sat, minutes=-10), world_at="2026-10-30T20:59:00Z", association_day="2026-10-31")
-    g = gate(kstore, make_state(as_of=sat))
-    world = next(q for q in g.quotes if q.name == "gold.world.spot.usd_oz")
-    assert g.ok and "market_closed" in world.flags and world.status != "stale", g.reasons
+def test_data_gate_needs_no_world_spot(kstore):
+    kstore.prices(skip=[("gold.world.spot.usd_oz", "spot")])
+    assert gate(kstore).ok
 
 
 @pytest.mark.parametrize("measured, stored, blocks", [

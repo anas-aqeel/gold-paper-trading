@@ -178,22 +178,24 @@ def test_two_resends_then_no_decision_agent(rig):
     assert len(rig.store.reader.records("receipt", where={"status": "rejected"})) == 3, "every refused write is stored"
 
 
-def test_the_call_comes_after_the_final_view_and_once_per_day(rig, kstore, settings):
+def test_the_call_comes_after_the_final_view_and_once_per_slot(rig, kstore, settings):
     assert "final view first" in rig.tools.write_prediction(buy_call()).errors[0].message
     ready(rig)
     assert [e.field for e in rig.tools.write_prediction(buy_call(target="423000")).errors] == ["target"]
     assert [e.field for e in rig.tools.write_prediction(buy_call(stop="421500")).errors] == ["stop"]
     assert rig.tools.write_prediction(buy_call()).status == "accepted"
-    assert "one call per trading day" in rig.tools.write_prediction(buy_call(call="AVOID")).errors[0].message
-    # a retry has a new root: the day's call still stands alone
+    assert "one call per run" in rig.tools.write_prediction(buy_call(call="AVOID")).errors[0].message
+    # a retry has a new root: the slot's call still stands alone
     retry = make_rig(kstore, settings, state=make_state(run_id="run_01M5Z8ZZ00E4M2JBPP4EF0ZKYE",
                                                          as_of=shift(RUN_AT, minutes=40)))
     stage1(retry)
     ready(retry)
-    assert "one call per trading day" in retry.tools.write_prediction(buy_call()).errors[0].message
+    assert "one call per run" in retry.tools.write_prediction(buy_call()).errors[0].message
     assert len(kstore.reader.records("prediction")) == 1
-    assert wt.calls_on(kstore.reader, "2026-10-26T19:00:00Z")            # the Karachi day: 00:00 to 24:00 PKT
-    assert wt.calls_on(kstore.reader, "2026-10-27T19:00:00Z") == []
+    slots = RULES.run_slots_pkt
+    assert wt.calls_on(kstore.reader, "2026-10-27T18:59:59Z", slots)      # the 18:00 PKT slot, to 23:59 PKT
+    assert wt.calls_on(kstore.reader, "2026-10-27T12:59:59Z", slots) == []   # the 12:00 PKT slot
+    assert wt.calls_on(kstore.reader, "2026-10-28T07:00:00Z", slots) == []   # the next day's 12:00 PKT slot
 
 
 def test_code_fills_ids_times_prices_and_writes_the_snapshot_in_the_same_batch(rig):
@@ -245,7 +247,7 @@ def test_a_failed_receipt_write_leaves_the_stored_call_on_the_run(rig, monkeypat
     monkeypatch.setattr(rig.tools.writer, "append_records", fail_on_the_call_receipt)
     assert "internal error" in errs(write(rig, "write_prediction", **buy_call()))[0]["message"]
     assert rig.gateway.failures == 1
-    assert rig.state.prediction_id == wt.calls_on(rig.store.reader, RUN_AT)[0].record_id
+    assert rig.state.prediction_id == wt.calls_on(rig.store.reader, RUN_AT, RULES.run_slots_pkt)[0].record_id
 
 
 def test_avoid_is_sized_like_a_buy(rig):

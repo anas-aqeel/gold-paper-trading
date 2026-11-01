@@ -98,9 +98,9 @@ def _one_line(text: str, limit: int) -> str:
 
 
 _UNIT_WORDS = {"PKR/tola": " a tola", "PKR/10g": " per 10 g", "PKR/USD": " a dollar", "USD/oz": ""}
-_STATUS_WORD = {"verified": "verified", "unverified": "one source", "stale": "STALE", "suspect": "SUSPECT"}
-_FLAG_WORD = {"market_closed": "market closed, last close", "previous_day": "yesterday's rate",
-              "not_confirmed_today": "not confirmed today", "late": "fetched late"}
+_STATUS_WORD = {"verified": "verified", "unverified": "one source", "suspect": "SUSPECT",
+                "failed": "FAILED (not read this run)"}
+_FLAG_WORD = {"market_closed": "market closed, last close", "not_confirmed_today": "not confirmed today"}
 _RESULT_WORD = {"came_true": "came true", "false": "did not come true", "void": "void",
                 "not_filled": "not filled (the price ran more than 1% above the call)",
                 "unresolved": "unresolved (no TT-bar price near the deadline; never guessed)"}
@@ -150,7 +150,7 @@ def _scoreboard(lines: Sequence[str]) -> list[str]:
 
 
 def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote], resolved: Sequence[Mapping[str, Any]],
-                  scoreboard_lines: Sequence[str], clock: Clock) -> Notification:
+                  scoreboard_lines: Sequence[str], slot: str, clock: Clock) -> Notification:
     p, today = prediction, karachi_date(prediction["as_of"])
     exits, bar = p["exit_rules"], f"one {p['size']['tola']}-tola bar"
     sessions = exits["deadline_sessions"]
@@ -182,13 +182,13 @@ def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote]
              for o in resolved]
     lines += ["", "Resolved today:"] + _bullets(calls, "- No call resolved today.")
     lines += [""] + _scoreboard(scoreboard_lines) + ["", DISCLAIMER]
-    return _notification("daily", lines, clock, dedupe_key=f"daily:{today.isoformat()}")
+    return _notification("daily", lines, clock, dedupe_key=f"daily:{slot}")
 
 
 _SAID = re.compile(r"^\s*no decision today(?:\s*\(([^)]{1,40})\))?\s*[:.]?\s*(.*)$", re.I | re.S)
 
 
-def no_decision_message(*, reason: str, failed_data: Sequence[str], scoreboard_lines: Sequence[str],
+def no_decision_message(*, reason: str, failed_data: Sequence[str], scoreboard_lines: Sequence[str], slot: str,
                         clock: Clock) -> Notification:
     today = karachi_date(clock.now())
     said = _SAID.match(reason or "")
@@ -199,13 +199,13 @@ def no_decision_message(*, reason: str, failed_data: Sequence[str], scoreboard_l
         lines += ["", "Data that failed:"] + _bullets([_one_line(f, 200) for f in failed_data], "")
     lines += ["", "Open calls are still checked against new prices as usual.", ""]
     lines += _scoreboard(scoreboard_lines) + ["", DISCLAIMER]
-    return _notification("no_decision", lines, clock, dedupe_key=f"no_decision:{today.isoformat()}")
+    return _notification("no_decision", lines, clock, dedupe_key=f"no_decision:{slot}")
 
 
 def live_cutoff(now: datetime) -> Cutoff:
     """A fresh live cutoff at `now` for a read outside a run (scoreboard, weekly)."""
-    rid = new_id("run", now)
-    return Cutoff(run_id=rid, root_run_id=rid, mode="live", as_of=to_utc_str(now))
+    rid, at = new_id("run", now), to_utc_str(now)
+    return Cutoff(run_id=rid, root_run_id=rid, mode="live", as_of=at, slot=at)
 
 
 def weekly_inputs(store: Any, now: datetime, rules: Rules) -> dict:
