@@ -154,21 +154,13 @@ def run_message(*, decision: Mapping[str, Any], prices: Sequence[PriceQuote], le
     elif f:
         lines.append(f"Trade: {tolas} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])} received.")
     lines += _balance_sheet(ledger_lines) + ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"]
-    lines += [_price_line(q, today) for q in prices] or _bullets(
-        [f"{series_label(m['name'], m['side'])}: {_value(m['value'], m['name'])} ({_when(m['observed_at'], today)})"
-         for m in d["market_conditions"]], "- Not recorded.")
+    lines += [_price_line(q, today) for q in prices]
     return _notification("run", lines + ["", DISCLAIMER], clock, dedupe_key=f"run:{slot}")
 
 
-_SAID = re.compile(r"^\s*no decision(?:\s*\(([^)]{1,40})\))?\s*[:.]?\s*(.*)$", re.I | re.S)
-
-
-def no_decision_message(*, reason: str, failed_data: Sequence[str], ledger_lines: Sequence[str], slot: str,
-                        clock: Clock) -> Notification:
-    said = _SAID.match(reason or "")
-    label = _one_line(said.group(1) or "other", 40) if said else "other"
-    why = _one_line(said.group(2) if said else reason, 400) or "No reason was recorded."
-    lines = [f"{_run(slot)}: no decision ({label}).", f"Why: {why}"]
+def no_decision_message(*, label: str, reason: str, failed_data: Sequence[str], ledger_lines: Sequence[str],
+                        slot: str, clock: Clock) -> Notification:
+    lines = [f"{_run(slot)}: no decision ({label}).", f"Why: {_one_line(reason, 400) or 'No reason was recorded.'}"]
     if failed_data:
         lines += ["", "Data that failed:"] + _bullets([_one_line(f, 200) for f in failed_data], "")
     lines += _balance_sheet(ledger_lines) + ["", DISCLAIMER]

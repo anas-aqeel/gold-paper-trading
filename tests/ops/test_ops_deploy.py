@@ -124,7 +124,6 @@ def test_each_job_calls_a_real_cli_command():
     collect = SERVICES["goldpaper-collect.service"]
     assert collect["Service"]["ExecStart"] == [f"{PY} collect all"]
     assert collect["Service"]["ExecStartPost"] == [f"{PY} prune-articles"]
-    assert "OnSuccess" not in collect["Unit"], "no settlement after a collection"
 
 
 def test_each_run_collects_first_retries_once_30_minutes_after_a_failure_then_backs_up():
@@ -133,7 +132,7 @@ def test_each_run_collects_first_retries_once_30_minutes_after_a_failure_then_ba
     run = SERVICES["goldpaper-run@.service"]
     for key in ("Wants", "After"):
         assert "goldpaper-collect.service" in " ".join(run["Unit"][key]).split()
-    assert (one(run, "Restart"), one(run, "RestartSec")) == ("on-failure", "30min")
+    assert (one(run, "Restart"), one(run, "RestartSec"), one(run, "RestartMode")) == ("on-failure", "30min", "direct")
     prevented, success = one(run, "RestartPreventExitStatus").split(), one(run, "SuccessExitStatus").split()
     assert sorted(prevented + success) == [str(c) for c in (cli.FAILED, cli.NOT_BUILT, cli.SKIPPED)]
     assert str(cli.RETRY) not in prevented + success
@@ -372,6 +371,21 @@ def test_every_stop_runs_the_clean_up_once(tmp_path, state, stop, says):
     assert (log.read_text().splitlines() if log.exists() else []) == (["start goldpaper.target"] if RESTARTED in says
                                                                       else [])
     assert rel.exists() is (REMOVED not in says or "rm()" in state)
+
+
+def test_an_update_removes_the_units_it_no_longer_ships_and_their_links(tmp_path):
+    units, wants = tmp_path / "units", tmp_path / "units" / "goldpaper.target.wants"
+    setup = ('TAG=v0.1 UNIT_DIR=$PREFIX/units; install -d "$REL/deploy/systemd" "$UNIT_DIR/goldpaper.target.wants" '
+             '"$UNIT_DIR/goldpaper-run@.service.d"; touch "$REL/deploy/systemd/goldpaper-kept.timer" '
+             '"$UNIT_DIR/goldpaper-gone.timer" "$UNIT_DIR/goldpaper-run@.service.d/egress.conf"; '
+             'ln -s ../goldpaper-gone.timer ../goldpaper-kept.timer "$UNIT_DIR/goldpaper.target.wants/"\n')
+    r = subprocess.run(["bash", "-c", _installer(tmp_path, setup + SWAP + "exit 0\n")], capture_output=True,
+                       text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert sorted(p.name for p in units.iterdir()) == ["goldpaper-kept.timer", "goldpaper-run@.service.d",
+                                                       "goldpaper.target.wants"]
+    assert [p.name for p in wants.iterdir()] == ["goldpaper-kept.timer"]
+    assert (units / "goldpaper-run@.service.d" / "egress.conf").is_file(), "the admin's drop-ins stay"
 
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP], ids=["ctrl-c", "term", "hup"])

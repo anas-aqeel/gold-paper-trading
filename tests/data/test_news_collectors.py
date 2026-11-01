@@ -146,7 +146,7 @@ def test_old_items_and_the_next_run_asks_back_to_the_last_good_fetch(ctx, writer
     assert old == ["(Illustrative) Central banks keep buying gold"]     # seen 77 h after publishing
     frozen_clock.advance(hours=6)                                        # the next run, 6 h later
     log = collect("feed_gdelt_gold", ctx, writer).fetch_logs[0]
-    assert (log.outcome, log.problem, log.late) == ("ok", None, False)
+    assert (log.outcome, log.problem) == ("ok", None)
     q = query(requests_to(fake_transport, GDELT)[-1][0])
     assert (q["startdatetime"], q["enddatetime"]) == (["20261027123000"], ["20261027190000"])   # minus 30 min
 

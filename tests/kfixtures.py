@@ -133,7 +133,7 @@ class KStore:
         self.at(stored_at)
         ack = self.writer.append_news([item])[0]
         assert ack.action == "stored", ack
-        return self.reader.news_item(item.item_id)
+        return self.reader.news_versions(item.source_id, item.fixed_id)[-1]
 
     def fetches(self, at: str = SEED_AT, *, failed: Sequence[str] = ()) -> None:
         """One fetch-log row per active news feed at `at`; feeds in `failed` failed (HTTP 503)."""

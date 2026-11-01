@@ -21,7 +21,6 @@ from goldpaper.timeutil import Clock, parse_utc, slot_at, to_utc_str
 from goldpaper.types import Observation, PendingRecord, Problem, Receipt, RecordId, RunState, StoredRecord, to_dict
 
 INVALID = "LLM_OUTPUT_INVALID"
-PREDICTOR_QUESTION = "Blind view: up, flat or down on the TT-bar sell over 14 days?"
 MARKET_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES, "spot"), (rp.FX_SERIES, "buy"),
                  (rp.FX_SERIES, "sell"))
 PLACEHOLDER_HASH = "sha256:" + "0" * 64   # a hash the writer fills (a link or the chain)
@@ -176,8 +175,8 @@ class WriteTools:
         prov = self.provenance
         report = rp.report_shell(reg.card("predictor"), {
             "request_id": new_id("req", now), "requested_by": "scheduler", "asset": rp.ASSET,
-            "question": PREDICTOR_QUESTION, "categories": [], "since": None, "as_of": c.as_of, "max_findings": None,
-            "params": {}}, st, self.clock)
+            "question": f"Blind view: up, flat or down on the TT-bar sell over {days} days?", "categories": [],
+            "since": None, "as_of": c.as_of, "max_findings": None, "params": {}}, st, self.clock)
         report["producer"].update(model=prov["model"], prompt_ref=st.stage1_pack_hash,
                                   code_ref=rp.cut(str(prov.get("release_tag") or ""), 100) or None)
         report["run"].update(run_id=c.run_id, parent_run_id=None if c.run_id == c.root_run_id else c.root_run_id,
@@ -203,8 +202,8 @@ class WriteTools:
         st, tool = self.state, "write_decision"
         action, k = tool_input["action"], sentences(tool_input["reason"])
         n = 0 if action == "HOLD" else tool_input.get("tolas")
-        order = ("This run's decision is already stored; there is one decision per run." if st.decision_id or
-                 decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt) else
+        order = ("This run's decision is already stored; there is one decision per run."
+                 if decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt) else
                  "Write your blind view first (write_opinion); your portfolio is shown after it, then you decide."
                  if not st.blind_receipt_id else
                  "Your portfolio could not be shown, so no decision can be made in this run."

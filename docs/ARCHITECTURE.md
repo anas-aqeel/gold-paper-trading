@@ -13,7 +13,7 @@
 | 2 Tools | Readers, unit and currency conversion, time gate, blind lock, digest, context builder | `knowledge/`, `units.py` |
 | 3 Agents | Tool gateway, session runner, budget governor, predictor v1 | `agent/`, `agent_home/` |
 | 4 Decisions and records | Write tools, receipts, hash chain, snapshot, run log, paper ledger | `records/`, `decision/` |
-| 6 Interfaces | Messages, outbox, Gmail sender | `output/` |
+| 5 Interfaces | Messages, outbox, Gmail sender | `output/` |
 | Shared | Rules and settings, contracts and registries, time, ids, types | `config.py`, `contracts.py`, `timeutil.py`, `ids.py`, `types.py` |
 
 ## 3. Stored records

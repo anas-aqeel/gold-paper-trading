@@ -219,6 +219,7 @@ for f in "$UNIT_DIR"/goldpaper*; do                 # remove units the new relea
     [[ -f $REL/deploy/systemd/$(basename "$f") ]] || rm -f -- "$f"
 done
 cp -rT --no-preserve=mode "$REL/deploy/systemd" "$UNIT_DIR"   # new files root-owned 0644; a failure stops
+find "$UNIT_DIR" -name 'goldpaper*' -xtype l -delete            # .wants links to the units removed above
 systemctl daemon-reload
 
 systemctl stop goldpaper-writer.service 2>/dev/null || true

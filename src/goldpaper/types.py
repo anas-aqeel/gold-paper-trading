@@ -17,13 +17,13 @@ ObsStatus = Literal["verified", "unverified", "suspect", "failed"]   # failed: n
 OBS_FLAGS = (
     "market_closed",        # its market is shut; the last close counts
     "not_confirmed_today",  # pakgold's confirmation time is not from today
-    "wide_bound",           # > 10% from parity: suspect, re-reading never clears it
+    "wide_bound",           # > 10% from parity: suspect (a wrong number)
     "no_timezone",          # the source time had no zone: stored as null, never guessed
     "future_time",          # the source time is in the future: suspect
     "clock_suspect",        # our clock was >= 2 s off internet time when read
 )
 FetchOutcome = Literal["ok", "not_modified", "http_error", "network_error", "bad_content", "source_inactive",
-                       "source_paused", "rate_limited", "skipped_overlap"]
+                       "source_paused", "rate_limited"]
 RunKind = Literal["daily", "replay", "test"]
 RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent", "no_decision_budget",
                     "skipped_holiday", "aborted", "failed"]
@@ -160,7 +160,6 @@ class NewsItem:
     categories: tuple[str, ...] = ()
     keywords_version: str | None = None
     is_old: bool = False
-    late: bool = False
     fetch_id: RecordId | None = None
     mode: RunMode = "live"
     kind: Literal["news"] = "news"
@@ -183,7 +182,6 @@ class FetchLog:
     bytes: int | None = None
     content_sha256: str | None = None
     problem: Problem | None = None
-    late: bool = False
     items_new: int = 0
     items_updated: int = 0
     items_skipped: int = 0
@@ -328,7 +326,6 @@ class Brief:
     """A stored prompt pack: text is exactly what the model gets."""
     text: str
     pack_hash: str
-    prices: tuple[PriceQuote, ...] = ()
     news: tuple[BriefNewsLine, ...] = ()
     token_estimate: int = 0
     quote_nonce: str | None = None   # this run's quote-fence code (knowledge.context.fence_nonce)

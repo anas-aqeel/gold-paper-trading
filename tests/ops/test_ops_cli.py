@@ -45,9 +45,6 @@ def test_exit_codes_and_a_busy_job(env, monkeypatch, capsys):
     with job_lock("verify-chain", env.settings.locks_dir):
         assert cli.main(["verify-chain"]) == 3
     assert "already running, so this start was skipped" in capsys.readouterr().err
-    for gone in ("resolve", "scoreboard", "weekly"):           # no settlement, no weekly summary
-        with pytest.raises(SystemExit):
-            cli.build_parser().parse_args([gone])
 
 
 @pytest.fixture

@@ -45,8 +45,8 @@ def _names(folder: Path, pattern="*.json") -> list[str]:
 
 def test_outbox_writes_json_and_text(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
-    n = compose.no_decision_message(reason="data", failed_data=[], ledger_lines=[], slot="2026-10-27T13:00:00Z",
-                                    clock=frozen_clock)
+    n = compose.no_decision_message(label="data", reason="x", failed_data=[], ledger_lines=[],
+                                    slot="2026-10-27T13:00:00Z", clock=frozen_clock)
     r = ob.send(n)
     assert r == SendResult(msg_id=n.msg_id, ok=True, adapter="outbox", queued=True, detail="queued in the outbox")
     q = settings.outbox_dir / "queue"
@@ -118,7 +118,7 @@ def test_a_run_message_is_written_once_per_slot(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
 
     def msg(slot):
-        return compose.no_decision_message(reason="data", failed_data=[], ledger_lines=[], slot=slot,
+        return compose.no_decision_message(label="data", reason="x", failed_data=[], ledger_lines=[], slot=slot,
                                            clock=frozen_clock)
     first, again = msg("2026-10-27T13:00:00Z"), msg("2026-10-27T13:00:00Z")
     assert ob.send(first).queued

@@ -12,7 +12,7 @@
     {"name": "convert_currency", "phase": 1, "description": "Convert an amount between USD and PKR at the mid rate of the open-market dollar stored by the run's cutoff; the answer also gives that dollar's buy and sell rates, source, time and status."}
   ],
   "write_tools": [
-    {"name": "write_opinion", "phase": 1, "description": "Stores the blind view (chances of up, flat and down on the TT-bar sell over 14 days, and one sentence) as the predictor's Report. Its Receipt unlocks stage 2: the portfolio."},
+    {"name": "write_opinion", "phase": 1, "description": "Stores the blind view (chances of up, flat and down on the TT-bar sell over about two weeks, and one sentence) as the predictor's Report. Its Receipt unlocks stage 2: the portfolio."},
     {"name": "write_decision", "phase": 1, "description": "Stores the run's one paper decision, BUY n, SELL n or HOLD, filled by code at the TT-bar prices stored by the cutoff (write-once, hashed), with a decision snapshot of exactly what the model saw."}
   ]
 }

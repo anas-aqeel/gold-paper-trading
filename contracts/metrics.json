@@ -1,10 +1,10 @@
 {
   "version": "1.0",
   "items": [
-    {"name": "gold.pk.khi.sarafa_card.tola_24k", "unit": "PKR/tola", "sides": ["level"], "schedule": "continuous", "scale": 0, "status": "active"},
-    {"name": "gold.pk.rwp.tt_bar.tola_24k", "unit": "PKR/tola", "sides": ["buy", "sell"], "schedule": "continuous", "scale": 4, "status": "active"},
-    {"name": "gold.pk.rwp.rawa.tola_24k", "unit": "PKR/tola", "sides": ["buy", "sell"], "schedule": "continuous", "scale": 4, "status": "active"},
-    {"name": "gold.world.spot.usd_oz", "unit": "USD/oz", "sides": ["spot"], "schedule": "continuous", "scale": 4, "status": "active"},
-    {"name": "fx.usdpkr.open_market", "unit": "PKR/USD", "sides": ["buy", "sell"], "schedule": "continuous", "scale": 4, "status": "active"}
+    {"name": "gold.pk.khi.sarafa_card.tola_24k", "unit": "PKR/tola", "sides": ["level"], "scale": 0, "status": "active"},
+    {"name": "gold.pk.rwp.tt_bar.tola_24k", "unit": "PKR/tola", "sides": ["buy", "sell"], "scale": 4, "status": "active"},
+    {"name": "gold.pk.rwp.rawa.tola_24k", "unit": "PKR/tola", "sides": ["buy", "sell"], "scale": 4, "status": "active"},
+    {"name": "gold.world.spot.usd_oz", "unit": "USD/oz", "sides": ["spot"], "scale": 4, "status": "active"},
+    {"name": "fx.usdpkr.open_market", "unit": "PKR/USD", "sides": ["buy", "sell"], "scale": 4, "status": "active"}
   ]
 }

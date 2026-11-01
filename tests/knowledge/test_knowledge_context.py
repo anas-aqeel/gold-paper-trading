@@ -133,7 +133,8 @@ def test_stage1_brief_holds_rules_goal_cutoff_prices_cost_and_quoted_news(seeded
     assert "Seen yesterday" not in t and "Untagged" not in t
     assert b.news[0].excerpt and b.news[0].fingerprint
     # what it showed is what it logged, in the order shown
-    assert [q.observation_id for q in b.prices] + [n.item_id for n in b.news] == rig.state.read_ids
+    shown = [q.observation_id for *_, q in rp.readable_quotes(rig.state, seeded.reader, registries=seeded.registries)]
+    assert shown + [n.item_id for n in b.news] == rig.state.read_ids and len(shown) == 8
     assert b.pack_hash == bytes_hash(t.encode("utf-8")) == rig.state.stage1_pack_hash
     assert b.token_estimate <= RULES.brief_max_tokens
 

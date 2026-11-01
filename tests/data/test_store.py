@@ -7,7 +7,7 @@ import pytest
 from goldpaper.data import db
 from goldpaper.data.dedupe import fingerprint
 from goldpaper.data.writer import stage_article_text
-from goldpaper.types import FetchLog, NewsItem, PendingRecord, Run, RunEvent, RunRef
+from goldpaper.types import FetchLog, NewsItem, Observation, PendingRecord, Run, RunEvent, RunRef
 
 RUN, RUN2 = "run_01M5Z80K90E4M2JBPP4EF0ZKYE", "run_01M62QKZ80E4M2JBPP4EF0ZKYE"
 AT = "2026-10-27T13:00:00Z"
@@ -83,8 +83,7 @@ def test_latest_observation_matches_the_reference(writer, reader, make_obs, froz
     writer.append_observations(rows[:2])
     frozen_clock.set("2026-10-27T13:30:00Z")                     # a late-stored row with an older observed_at
     writer.append_observations(rows[2:])
-    stored = reader.observations(TT, "sell")
-    assert [o.value for o in stored] == ["422000", "421000", "422156"]
+    stored = reader.select(Observation, "observation", [("name = ?", TT)], "observed_at")
     ref_rows = [{k: getattr(o, k) for k in ("observation_id", "name", "side", "value", "observed_at", "stored_at",
                                             "mode")} for o in stored]
     for cutoff in ("2026-10-27T12:31:00Z", "2026-10-27T13:30:00Z", "2026-10-27T12:00:00Z"):
@@ -93,8 +92,6 @@ def test_latest_observation_matches_the_reference(writer, reader, make_obs, froz
         assert (got.observation_id if got else None) == (ref["observation_id"] if ref else None)
     assert reader.latest_observation(TT, "sell", observed_by="2026-10-27T11:30:00Z").value == "421000"
     assert reader.latest_observation(TT, "sell", mode="test") is None
-    assert len(reader.observations(TT, "sell", observed_from="2026-10-27T11:00:00Z",
-                                   observed_to="2026-10-27T12:30:00Z")) == 2
 
 
 def test_fetch_logs_and_last_good_fetch(writer, reader):
@@ -130,7 +127,7 @@ def test_records_runs_events_and_state(writer, reader):
     run(RUN, "26", "started")
     run(RUN, "26", "decided")
     run(RUN2, "27", "no_decision_data")
-    assert reader.run(RUN).status == "decided" and [r.run_id for r in reader.runs()] == [RUN, RUN2]
+    assert [(r.run_id, r.status) for r in reader.runs()] == [(RUN, "decided"), (RUN2, "no_decision_data")]
     before = "2026-10-28T13:00:00Z"
     assert reader.last_shown_cutoff(before) is None                    # no brief shown yet
     shown(RUN)

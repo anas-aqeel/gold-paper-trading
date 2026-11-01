@@ -154,11 +154,6 @@ def is_future(ts: str, now: datetime, tolerance_seconds: int) -> bool:
     return parse_utc(ts) > _aware(now) + timedelta(seconds=tolerance_seconds)
 
 
-def age_seconds(ts: str, now: datetime | str) -> int:
-    n = parse_utc(now) if isinstance(now, str) else _aware(now)
-    return int((n - parse_utc(ts)).total_seconds())
-
-
 class MarketCalendar:
     """Run days and the TT-bar counter's hours; version is calendar.json's."""
 

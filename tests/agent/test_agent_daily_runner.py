@@ -35,6 +35,10 @@ def statuses(ns):
     return [r.status for r in ns.store.runs()]
 
 
+def run_of(ns, run_id):
+    return next(r for r in ns.store.runs() if r.run_id == run_id)
+
+
 def test_a_decided_day(make_runner, agent, reference, settings):
     fake = FakeModel(agent.steps())
     runner, ns = make_runner(fake, max_turns=25, session_timeout_seconds=900)
@@ -193,7 +197,7 @@ def test_two_failed_attempts_end_the_run_with_a_message_and_an_alert(make_runner
     assert not worker.is_alive(), "the session timeout ends a hung session"
     run = done[0]
     assert run.status == "failed" and run.attempt == 2 and "No retry is left" in run.reason
-    assert ns.notifier.kinds() == ["no_decision", "alert"]
+    assert ns.notifier.kinds() == ["no_decision", "alert"] and "run: no decision (failed)." in ns.notifier.sent[0].text
     assert retry_later(runner, day) == run and backend.used == 2   # no third session
 
 
@@ -204,6 +208,7 @@ def test_a_usage_limit_hit_in_session_ends_the_run_with_no_retry(make_runner, da
     runner, ns = make_runner(fake)
     run = runner.run()
     assert run.status == "no_decision_budget" and words in run.reason and ns.notifier.kinds() == ["no_decision"]
+    assert ns.notifier.sent[0].text.startswith("Tue 27 Oct 2026, 18:00 run: no decision (usage budget).")
     assert ns.sleeps == [] and retry_later(runner, day) == run and fake.sessions == 1
 
 
@@ -255,12 +260,17 @@ def test_no_decision_agent(make_runner, steps, why):
     assert run.status == "no_decision_agent" and why in run.reason and ns.notifier.kinds() == ["no_decision"]
 
 
-def test_an_internal_error_around_the_session_is_recorded_and_retried(make_runner, monkeypatch):
-    monkeypatch.setattr(context, "build_stage1", lambda *a, **k: {}["boom"])
-    runner, ns = make_runner(FakeModel([]))
+@pytest.mark.parametrize("where", ["data_gate", "build_stage1"])   # a store read error before or around the session
+def test_an_internal_error_before_or_around_the_session_is_recorded_and_retried(make_runner, agent, day, monkeypatch,
+                                                                                where):
+    real = getattr(context, where)
+    monkeypatch.setattr(context, where, lambda *a, **k: {}["boom"])
+    runner, ns = make_runner(FakeModel(agent.steps()))
     run = runner.run()
     assert (run.status, run.attempt) == ("failed", 1) and "KeyError" in run.reason
     assert ns.notifier.sent[-1].dedupe_key == "agent-internal"
+    monkeypatch.setattr(context, where, real)
+    assert (retry_later(runner, day).status, runner.run().attempt) == ("decided", 2)
 
 
 def test_a_failing_notifier_never_breaks_the_run(make_runner, agent):
@@ -292,23 +302,25 @@ def test_a_stored_decision_blocks_a_retry_and_a_run_left_started_is_closed(make_
     day.clock.advance(minutes=40)
     assert runner.run().run_id == first.run_id, "a stored decision is never followed by a session"
     day.writer.append_run(replace(first, status="started", reason=None, finished_at=None))
-    assert runner.run().status == "decided" and ns.store.run(first.run_id).status == "decided"
+    assert runner.run().status == "decided" and run_of(ns, first.run_id).status == "decided"
     assert backend.used == 1 and len(ns.store.records("decision")) == 1
 
 
 def test_a_run_left_started_without_a_decision_is_closed_and_the_retry_rule_applies(make_runner, agent, day):
     runner, ns = make_runner(FakeModel(agent.steps()))
-    noon = runner._new_run("2026-10-27T07:00:00Z", 1, parse_utc("2026-10-27T07:00:00Z"))
+    noon = runner._new_run("2026-10-27T07:00:00Z", 2, parse_utc("2026-10-27T07:30:00Z"))
     stuck = runner._new_run(RUN_AT, 1, day.clock.now())
-    day.writer.append_run(noon)                     # the 12:00 process died and was never restarted (a reboot)
+    day.writer.append_run(noon)                     # the 12:00 retry died (OOM, timeout): no retry is left
     day.writer.append_run(stuck)                    # the 18:00 process died mid-run (OOM, timeout): restarted later
     day.clock.set("2026-10-27T13:40:00Z")
     run = runner.run()
     assert run.status == "decided" and (run.attempt, run.kind, run.scheduled_for) == (2, "daily", RUN_AT)
     for r in (noon, stuck):
-        closed = ns.store.run(r.run_id)
+        closed = run_of(ns, r.run_id)
         assert closed.status == "failed" and "stopped without finishing" in closed.reason
-    assert [m.dedupe_key for m in ns.notifier.sent] == ["agent-crashed", "agent-crashed", f"run:{RUN_AT}"]
+    assert [m.dedupe_key for m in ns.notifier.sent] == ["agent-crashed", "no_decision:2026-10-27T07:00:00Z",
+                                                        "agent-crashed", f"run:{RUN_AT}"]
+    assert ns.notifier.sent[1].text.startswith("Tue 27 Oct 2026, 12:00 run: no decision (failed).\nWhy: The runner")
 
 
 class SubSecondClock(FrozenClock):

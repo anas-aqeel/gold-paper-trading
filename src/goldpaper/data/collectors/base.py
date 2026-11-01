@@ -20,7 +20,7 @@ from goldpaper.ids import new_id
 from goldpaper.timeutil import UTC, Clock, parse_utc, to_utc_str
 from goldpaper.types import CollectResult, FetchLog, HttpResponse
 
-BACKOFF_MAX_SECONDS = 6 * 3600
+BACKOFF_BASE_SECONDS, BACKOFF_MAX_SECONDS = 900, 6 * 3600
 RETRY_AFTER_MAX_SECONDS = 24 * 3600
 _REFUSED = {
     "source_inactive": ("source_inactive", "The feed or its source is not active; nothing was fetched."),
@@ -122,14 +122,13 @@ def _retry_after(raw: str, now: datetime) -> int | None:
 
 def backoff_state(feed: Mapping[str, Any], store: SqliteStoreReader, now: datetime, status: int | None,
                   headers: Mapping[str, str] | None) -> tuple[str, str, dict] | None:
-    """A 429 opens or extends the ('backoff', feed) row (Retry-After, else 2^strikes intervals, at most 6 h); a normal
+    """A 429 opens or extends the ('backoff', feed) row (Retry-After, else 2^strikes × 15 min, at most 6 h); a normal
     answer closes an open one."""
     prev, fid = store.state("backoff", feed["feed_id"]) or {}, feed["feed_id"]
     if status == 429:
         retry = _retry_after((http.header(headers, "Retry-After") or "").strip(), now)
         strikes = int(prev.get("strikes") or 0) + 1 if prev.get("open") else 1
-        wait = retry if retry is not None else \
-            min(BACKOFF_MAX_SECONDS, max(60, int(feed["every_seconds"])) * 2 ** strikes)
+        wait = retry if retry is not None else min(BACKOFF_MAX_SECONDS, BACKOFF_BASE_SECONDS * 2 ** strikes)
         until = to_utc_str(now + timedelta(seconds=wait))
         return "backoff", fid, {"open": True, "until": until, "strikes": strikes, "retry_after_seconds": retry,
                                 "since": prev.get("since") if prev.get("open") else to_utc_str(now),

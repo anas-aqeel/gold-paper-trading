@@ -168,8 +168,8 @@ def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Regis
     text += tail
     state.read_ids.extend([q.observation_id for q in quotes] + [n.item_id for n in news])
     state.stage1_pack_hash = bytes_hash(text.encode("utf-8"))
-    return Brief(text=text, pack_hash=state.stage1_pack_hash, prices=tuple(quotes), news=tuple(news),
-                 token_estimate=estimate_tokens(text), quote_nonce=nonce)
+    return Brief(text=text, pack_hash=state.stage1_pack_hash, news=tuple(news), token_estimate=estimate_tokens(text),
+                 quote_nonce=nonce)
 
 
 def decision_line(body: Mapping[str, Any]) -> str:

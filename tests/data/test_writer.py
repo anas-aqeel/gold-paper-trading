@@ -143,13 +143,13 @@ def test_news_first_stored_between_uses_the_first_version(writer, reader, frozen
 def test_article_text_is_a_verified_file_and_old_items_are_labelled(writer, reader, settings, conn):
     item = news(settings, published="2026-10-24T08:00:00Z")
     writer.append_news([item])
-    stored = reader.news_item(item.item_id)
+    stored = reader.news_versions(item.source_id, item.fixed_id)[-1]
     assert stored.text_ref == item.text_ref and stored.is_old
     assert "text" not in [r[1] for r in conn.execute("PRAGMA table_info(news_item)")]
     bad = replace(news(settings, fixed="40446002", text="x"), text_sha256="sha256:" + "0" * 64)
     missing = replace(news(settings, fixed="40446003", text="y"), text_ref="ab/" + "a" * 64 + ".txt")
     writer.append_news([bad, missing])                              # kept, without a text it can't vouch for
-    assert reader.news_item(bad.item_id).text_ref is None and reader.news_item(missing.item_id).text_ref is None
+    assert [reader.news_versions(i.source_id, i.fixed_id)[-1].text_ref for i in (bad, missing)] == [None, None]
 
 
 @pytest.mark.parametrize("change", [dict(source_id="src_ary"), dict(feed_id="feed_fed_monetary"), dict(fixed_id=""),

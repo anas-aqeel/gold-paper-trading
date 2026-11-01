@@ -37,6 +37,8 @@ from goldpaper.records.write_tools import WriteTools, decisions_on
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, slot_at, to_utc_str
 from goldpaper.types import Brief, Cutoff, DataGate, Problem, Run, RunState, SessionResult, to_dict
 
+NO_DECISION = {"no_decision_data": "data", "no_decision_budget": "usage budget", "no_decision_agent": "agent",
+               "failed": "failed"}   # run status → the label in its email
 SKILL_NAMES = ("read-prices", "sort-news", "form-view", "decide-trade", "self-check")
 DISALLOWED_TOOLS = (   # every built-in of the pinned CLI; the hook denies anything else
     # Shell, files, notebooks, web (PHASE1 Guardrails, Q17)
@@ -495,6 +497,8 @@ class DailyRunner:
         text = (f"The runner stopped without finishing the run started at {fmt_pkt(run.started_at or run.as_of)} "
                 "(the process ended: out of memory, the service timeout or a restart); nothing was decided.")
         self._alert(log, "agent-crashed", text)
+        if run.attempt > 1:   # no retry is left: the slot's email says why
+            self._no_decision_message(log, RunState(cutoff=self._cutoff(run)), "failed", text, [])
         return self._finish(run, "failed", text)
 
     def _recent_runs(self, slot: str) -> list[Run]:
@@ -531,15 +535,14 @@ class DailyRunner:
         self._settle_cutoff(run.as_of)
         log = RunLog(run_id=run.run_id, writer=self.writer, clock=self.clock)
         log.log("trigger", "runner", data={"slot": slot, "attempt": attempt, "cutoff": run.as_of})
-        state = RunState(cutoff=self._cutoff(run))
-        checked = self._prechecks(run, log, state)
-        if isinstance(checked, Run):
-            return checked
+        state, checked = RunState(cutoff=self._cutoff(run)), None
         try:
-            return self._session(run, attempt, log, state, checked)
+            checked = self._prechecks(run, log, state)
+            return checked if isinstance(checked, Run) else self._session(run, attempt, log, state, checked)
         except Exception as exc:  # our own code failed around the session: record it, alert, never leave 'started'
             shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
-            log.log("error", "runner", data={"where": "session setup or wrap-up", "error": type(exc).__name__})
+            log.log("error", "runner", data={"where": "prechecks, session setup or wrap-up",
+                                             "error": type(exc).__name__})
             if state.decision_id:   # stored: the run is decided, never 'failed' (no second decision)
                 text = (f"The decision was stored; the wrap-up after it failed inside the system "
                         f"({type(exc).__name__}). The message was still sent.")
@@ -568,9 +571,9 @@ class DailyRunner:
         log.log("precheck", "runner", data={"check": "data", "ok": gate.ok, "reasons": list(gate.reasons),
                                             "news_failed": gate.news_failed})
         if not gate.ok:
-            self._no_decision_message(log, state, "No decision (data): the data below failed its checks, so no "
-                                                  "session was started.", list(gate.reasons))
-            return self._finish(run, "no_decision_data", "No decision (data): " + " ".join(gate.reasons))
+            self._no_decision_message(log, state, "no_decision_data", "The data below failed its checks, so no "
+                                                                      "session was started.", list(gate.reasons))
+            return self._finish(run, "no_decision_data", " ".join(gate.reasons))
         budget = self.governor.allow()
         log.log("precheck", "runner", data={"check": "budget", "ok": budget.allowed, "reason": budget.reason,
                                             "sessions_today": budget.sessions_today,
@@ -580,7 +583,7 @@ class DailyRunner:
         if self.governor.stop_all_in_force():
             self._alert(log, "agent-stopped", budget.reason)
             return self._finish(run, "aborted", budget.reason)
-        self._no_decision_message(log, state, f"No decision (usage budget): {budget.reason}", [])
+        self._no_decision_message(log, state, "no_decision_budget", budget.reason, [])
         return self._finish(run, "no_decision_budget", budget.reason)
 
     def _settle_cutoff(self, as_of: str) -> None:
@@ -662,7 +665,7 @@ class DailyRunner:
         elif status == "aborted" or result.error_class == "guardrail":
             self._alert(log, f"agent-{result.error_class or status}", reason)
         if status not in ("decided", "aborted") and not retry:
-            self._no_decision_message(log, state, reason, [])
+            self._no_decision_message(log, state, status, reason, [])
             if status == "failed":
                 self._alert(log, "agent-failed", reason)
         return self._finish(run, status, reason)
@@ -685,8 +688,7 @@ class DailyRunner:
         if state.decision_id:
             return "decided", "The decision was made and stored."
         if ec == "guardrail":
-            return ("no_decision_agent", f"No decision (agent): the session was ended after "
-                    f"{state.blocked_tools} blocked tool attempts.")
+            return "no_decision_agent", f"The session was ended after {state.blocked_tools} blocked tool attempts."
         if ec == "startup_check" or verdict == "stop_all":
             stop = self.governor.stop_all_in_force() or {}
             return "aborted", stop.get("reason") or f"Claude stopped with a {ec} error; runs are stopped."
@@ -694,13 +696,12 @@ class DailyRunner:
             until = f" until {fmt_pkt(result.resets_at)}" if result.resets_at else ""
             return "no_decision_budget", f"Claude usage limit reached{until}; this run is skipped, with no retry."
         if exhausted := [t for t in ("write_opinion", "write_decision") if gateway.resends_left(t) == 0]:
-            return ("no_decision_agent", "No decision (agent): the writes were refused after two resends "
-                    f"({', '.join(exhausted)}).")
+            return "no_decision_agent", f"The writes were refused after two resends ({', '.join(exhausted)})."
         if verdict == "retry":
             return "failed", f"The Claude session ended without a decision ({ec})."
         if gateway.failures:
             return "failed", "The session hit an internal tool failure and made no decision."
-        return "no_decision_agent", "No decision (agent): the session ended without a decision."
+        return "no_decision_agent", "The session ended without a decision."
 
     def _archive(self, run: Run, log: RunLog, spec: SessionSpec, brief: Brief, gateway: Gateway,
                  result: SessionResult) -> None:
@@ -755,9 +756,10 @@ class DailyRunner:
                                        slot=state.cutoff.slot, clock=self.clock)
         self._send(log, make)
 
-    def _no_decision_message(self, log: RunLog, state: RunState, reason: str, failed: list[str]) -> None:
-        self._send(log, lambda: compose.no_decision_message(reason=reason, failed_data=failed, slot=state.cutoff.slot,
-                                                            ledger_lines=self._ledger(state), clock=self.clock))
+    def _no_decision_message(self, log: RunLog, state: RunState, status: str, reason: str, failed: list[str]) -> None:
+        self._send(log, lambda: compose.no_decision_message(
+            label=NO_DECISION[status], reason=reason, failed_data=failed, slot=state.cutoff.slot,
+            ledger_lines=self._ledger(state), clock=self.clock))
 
     def _alert(self, log: RunLog, key: str, text: str) -> None:
         self._send(log, lambda: compose.alert_message(key=key, text=text, cleared=False, clock=self.clock))

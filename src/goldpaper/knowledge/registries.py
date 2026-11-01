@@ -49,7 +49,7 @@ def opinion_input_schema() -> dict:
     p = {"type": "number", "minimum": 0, "maximum": 1}
     return {"type": "object", "additionalProperties": False, "required": ["up", "flat", "down", "reason"],
             "properties": {"up": p | {"description": "P(up): the TT-bar sell ends above the flat band."},
-                           "flat": p | {"description": "P(flat): it ends within ±0.5% of today's value."},
+                           "flat": p | {"description": "P(flat): it ends within the flat band named in the brief."},
                            "down": p | {"description": "P(down): it ends below the flat band."},
                            "reason": {"type": "string", "minLength": 1, "maxLength": 300,
                                       "description": "One sentence."}}}

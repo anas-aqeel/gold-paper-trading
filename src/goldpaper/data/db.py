@@ -22,7 +22,7 @@ _COLUMNS = {
     "fetch_log": """fetch_id TEXT PRIMARY KEY, feed_id TEXT NOT NULL, source_id TEXT NOT NULL, collector TEXT NOT NULL,
         url TEXT, started_at TEXT NOT NULL, finished_at TEXT NOT NULL, outcome TEXT NOT NULL, http_status INTEGER,
         etag TEXT, last_modified TEXT, bytes INTEGER, content_sha256 TEXT, problem TEXT,
-        late INTEGER NOT NULL DEFAULT 0, items_new INTEGER NOT NULL DEFAULT 0, items_updated INTEGER NOT NULL DEFAULT 0,
+        items_new INTEGER NOT NULL DEFAULT 0, items_updated INTEGER NOT NULL DEFAULT 0,
         items_skipped INTEGER NOT NULL DEFAULT 0, stored_at TEXT NOT NULL""",
     "observation": """observation_id TEXT PRIMARY KEY, asset TEXT, name TEXT NOT NULL, side TEXT NOT NULL,
         value TEXT NOT NULL, unit TEXT NOT NULL, source_id TEXT NOT NULL, source_tool TEXT NOT NULL, source_ts TEXT,
@@ -34,7 +34,7 @@ _COLUMNS = {
         modified_at TEXT, fetched_at TEXT NOT NULL, available_at TEXT NOT NULL, first_stored_at TEXT NOT NULL,
         stored_at TEXT NOT NULL, language TEXT NOT NULL, text_ref TEXT, text_sha256 TEXT,
         categories TEXT NOT NULL DEFAULT '[]', keywords_version TEXT, is_old INTEGER NOT NULL DEFAULT 0,
-        late INTEGER NOT NULL DEFAULT 0, fetch_id TEXT, mode TEXT NOT NULL, kind TEXT NOT NULL,
+        fetch_id TEXT, mode TEXT NOT NULL, kind TEXT NOT NULL,
         schema_version TEXT NOT NULL, UNIQUE (source_id, fixed_id, version)""",
     "record": """seq INTEGER PRIMARY KEY, record_type TEXT NOT NULL, record_id TEXT NOT NULL UNIQUE, body TEXT NOT NULL,
         content_hash TEXT NOT NULL, prev_hash TEXT UNIQUE, hash TEXT NOT NULL UNIQUE, run_id TEXT, root_run_id TEXT,
@@ -50,7 +50,7 @@ _COLUMNS = {
         stored_at TEXT NOT NULL""",
 }
 _INDEXES = ("observation (name, side, observed_at)", "observation (name, side, stored_at)",
-            "observation (name, session_date)", "news_item (first_stored_at)", "news_item (source_id, fixed_id)",
+            "news_item (first_stored_at)", "news_item (source_id, fixed_id)",
             "record (record_type, stored_at)", "record (root_run_id)", "fetch_log (feed_id, started_at)",
             "run (run_id)", "run (as_of)", "state (kind, key)")
 _UNIQUE_KEYS = {"fetch_log": (("fetch_id",),), "observation": (("observation_id",),),
@@ -181,22 +181,14 @@ class SqliteStoreReader:
 
     def latest_observation(self, name: str, side: str, *, stored_by: UtcStr | None = None,
                            observed_by: UtcStr | None = None, observed_from: UtcStr | None = None,
-                           mode: RunMode = "live", usable: bool = False, other_source: str | None = None,
-                           session_date: str | None = None) -> Observation | None:
+                           mode: RunMode = "live", usable: bool = False, other_source: str | None = None
+                           ) -> Observation | None:
         """reference.latest_observation; usable: not suspect; other_source: from another source."""
         return self._one(Observation, "observation", [
             ("name = ?", name), ("side = ?", side), ("mode = ?", mode), ("stored_at <= ?", stored_by),
             ("observed_at <= ?", observed_by), ("observed_at >= ?", observed_from),
-            ("status != ?", "suspect" if usable else None), ("source_id != ?", other_source),
-            ("session_date = ?", session_date)], "observed_at DESC, stored_at DESC, observation_id DESC")
-
-    def observations(self, name: str, side: str, *, observed_from: UtcStr | None = None,
-                     observed_to: UtcStr | None = None, stored_by: UtcStr | None = None,
-                     mode: RunMode = "live") -> list[Observation]:
-        return self.select(Observation, "observation", [
-            ("name = ?", name), ("side = ?", side), ("mode = ?", mode), ("observed_at >= ?", observed_from),
-            ("observed_at <= ?", observed_to), ("stored_at <= ?", stored_by)],
-            "observed_at, stored_at, observation_id")
+            ("status != ?", "suspect" if usable else None), ("source_id != ?", other_source)],
+            "observed_at DESC, stored_at DESC, observation_id DESC")
 
     def news_first_stored_between(self, after: UtcStr | None, until: UtcStr, *, mode: RunMode = "live"
                                   ) -> list[NewsItem]:
@@ -205,9 +197,6 @@ class SqliteStoreReader:
         rows = self._rows(sql + " ORDER BY n.first_stored_at DESC, n.item_id DESC",
                           [mode, until, until, until] + ([after] if after else []))
         return [from_plain(NewsItem, r) for r in rows]
-
-    def news_item(self, item_id: RecordId) -> NewsItem | None:
-        return self._one(NewsItem, "news_item", [("item_id = ?", item_id)], "item_id")
 
     def news_versions(self, source_id: str, fixed_id: str) -> list[NewsItem]:
         return self.select(NewsItem, "news_item", [("source_id = ?", source_id), ("fixed_id = ?", fixed_id)], "version")
@@ -242,11 +231,11 @@ class SqliteStoreReader:
     def record(self, record_id: RecordId) -> StoredRecord | None:
         return self._one(StoredRecord, "record", [("record_id = ?", record_id)], "seq")
 
-    def records(self, record_type: str, *, stored_by: UtcStr | None = None, root_run_id: RecordId | None = None,
+    def records(self, record_type: str, *, root_run_id: RecordId | None = None,
                 where: Mapping[str, Any] | None = None) -> list[StoredRecord]:
         """Records of one type in seq order; where: equality on top-level body fields."""
-        out = self.select(StoredRecord, "record", [("record_type = ?", record_type), ("stored_at <= ?", stored_by),
-                                                   ("root_run_id = ?", root_run_id)], "seq")
+        out = self.select(StoredRecord, "record", [("record_type = ?", record_type), ("root_run_id = ?", root_run_id)],
+                          "seq")
         return [r for r in out if all(k in r.body and r.body[k] == v for k, v in (where or {}).items())]
 
     def chain(self) -> list[StoredRecord]:
@@ -254,9 +243,6 @@ class SqliteStoreReader:
 
     def chain_head(self) -> StoredRecord | None:
         return self._one(StoredRecord, "record", [], "seq DESC")
-
-    def run(self, run_id: RecordId) -> Run | None:
-        return self._one(Run, "run", [("run_id = ?", run_id)], "row_id DESC")
 
     def runs(self, *, since: UtcStr | None = None) -> list[Run]:
         """The latest row of every run in scheduled_for order."""

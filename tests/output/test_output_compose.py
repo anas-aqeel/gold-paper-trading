@@ -101,21 +101,21 @@ def test_a_buy_run_message_line_by_line(msg_clock):
                  "open-market dollar held steady. The payroll report on Friday is the main risk.", ""]),
 ])
 def test_sell_and_hold_run_messages(msg_clock, action, tolas, lines):
-    t = compose.run_message(slot=SLOT, decision=_decision(action, tolas), prices=[], ledger_lines=[],
+    t = compose.run_message(slot=SLOT, decision=_decision(action, tolas), prices=_quotes()[:2], ledger_lines=[],
                             clock=msg_clock).text
     assert t.splitlines()[:len(lines) + 2] == lines + ["Balance sheet:", "- Not available."]
-    # no quotes passed: the decision's own frozen market values are shown
-    assert "- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156 a tola (17:50 PKT)" in t
+    assert "- TT-bar (Rawalpindi/Islamabad) buy: Rs 420,956 a tola (pakgold.net, 17:50 PKT, one source)" in t
     _common_checks(t)
 
 
 def test_two_runs_a_day_are_two_messages(msg_clock):
     noon = "2026-10-27T07:00:00Z"
-    a = compose.run_message(slot=noon, decision=_decision("HOLD", 0, as_of="2026-10-27T07:05:00Z"), prices=[],
-                            ledger_lines=LEDGER, clock=msg_clock)
-    b = compose.no_decision_message(slot=SLOT, reason="No decision (data): x", failed_data=[], ledger_lines=LEDGER,
+    a = compose.run_message(slot=noon, decision=_decision("HOLD", 0, as_of="2026-10-27T07:05:00Z"),
+                            prices=_quotes()[:2], ledger_lines=LEDGER, clock=msg_clock)
+    b = compose.no_decision_message(slot=SLOT, label="data", reason="x", failed_data=[], ledger_lines=LEDGER,
                                     clock=msg_clock)
-    c = compose.run_message(slot=SLOT, decision=_decision("BUY"), prices=[], ledger_lines=LEDGER, clock=msg_clock)
+    c = compose.run_message(slot=SLOT, decision=_decision("BUY"), prices=_quotes()[:2], ledger_lines=LEDGER,
+                            clock=msg_clock)
     assert [m.dedupe_key for m in (a, b, c)] == [f"run:{noon}", f"no_decision:{SLOT}", f"run:{SLOT}"]
     assert a.text.startswith("Tue 27 Oct 2026, 12:00 run: HOLD") and "(cutoff 12:05 PKT)" in a.text
     assert b.text.startswith("Tue 27 Oct 2026, 18:00 run: no decision (data).")
@@ -140,8 +140,8 @@ def test_a_long_run_message_is_shortened_but_keeps_disclaimer(msg_clock):
 
 
 def test_a_no_decision_data_message_line_by_line(msg_clock):
-    n = compose.no_decision_message(slot=SLOT, reason="No decision (data): The price data was missing, failed or "
-                                                      "suspect, so no session was started.",
+    n = compose.no_decision_message(slot=SLOT, label="data", reason="The price data was missing, failed or "
+                                                                    "suspect, so no session was started.",
                                     failed_data=["TT-bar sell: failed, last read 15:40 PKT",
                                                  "TT-bar buy: suspect, 12% from parity"],
                                     ledger_lines=LEDGER, clock=msg_clock)
@@ -154,19 +154,14 @@ def test_a_no_decision_data_message_line_by_line(msg_clock):
     _common_checks(n.text)
 
 
-@pytest.mark.parametrize("reason,label,why", [   # the runner's wording (goldpaper.agent.runner)
-    ("No decision (data): TT-bar sell is failed; TT-bar buy is suspect", "data",
-     "Why: TT-bar sell is failed; TT-bar buy is suspect"),
-    ("No decision (usage budget): weekly use is 86%", "usage budget", "Why: weekly use is 86%"),
-    ("No decision (agent): the session ended without a decision.", "agent",
-     "Why: the session ended without a decision."),
-    ("No decision: The usage limit holds.", "other", "Why: The usage limit holds."),
-    ("The writer service did not answer.", "other", "The writer service did not answer."),
-])
-def test_no_decision_reasons(msg_clock, reason, label, why):
-    t = compose.no_decision_message(slot=SLOT, reason=reason, failed_data=[], ledger_lines=[], clock=msg_clock).text
-    assert t.splitlines()[0] == f"Tue 27 Oct 2026, 18:00 run: no decision ({label})."
-    assert why in t and "Data that failed" not in t
+@pytest.mark.parametrize("reason,why", [("The session ended\nwithout a decision.",
+                                         "Why: The session ended without a decision."),
+                                        ("", "Why: No reason was recorded.")])
+def test_no_decision_reasons(msg_clock, reason, why):
+    t = compose.no_decision_message(slot=SLOT, label="agent", reason=reason, failed_data=[], ledger_lines=[],
+                                    clock=msg_clock).text
+    assert t.splitlines()[:2] == ["Tue 27 Oct 2026, 18:00 run: no decision (agent).", why]
+    assert "Data that failed" not in t
     _common_checks(t)
 
 

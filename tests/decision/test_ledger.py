@@ -38,6 +38,8 @@ def test_refused_buy_and_sell_in_plain_english():
     assert lg.refusal(one, "SELL", 2, D(430000), RULES) == "You hold 1 tola, so you can't sell 2."
     assert lg.refusal(START, "SELL", 1, D(430000), RULES) == "You hold 0 tolas, so you can't sell 1."
     assert lg.refusal(START, "HOLD", 0, D(430000), RULES) is None and lg.apply(one, "HOLD", 0, D(0)) == one
+    assert lg.refusal(lg.Book(D(849000)), "BUY", 2, D(424000), RULES).endswith(
+        "The most you can buy is 1."), "849,000 // (424,000 + 2,000 packing)"
 
 
 def test_a_partial_sell_takes_its_share_of_the_cost_to_the_paisa_half_even():
@@ -47,6 +49,10 @@ def test_a_partial_sell_takes_its_share_of_the_cost_to_the_paisa_half_even():
     assert (b.cost, b.realised, b.average_cost()) == (D("606000.67"), D("6999.67"), D("303000.34"))
     half = lg.apply(lg.Book(D(0), 2, D("606000.65")), "SELL", 1, D(0))
     assert half.cost == D("303000.33"), "303,000.325 takes 303,000.32: half-even, never half-up"
+    three = lg.Book(D(0), 3, D("1000000.01"))                       # average 333,333.336… shown as 333,333.34
+    assert three.unrealised(D(340000)) == D("19999.99"), "held × TT-bar buy − cost held, not the shown average"
+    two = lg.apply(three, "SELL", 2, D(680000))                      # takes 666,666.67, not 2 × 333,333.34
+    assert (two.cost, two.realised) == (D("333333.34"), D("13333.33"))
     b = sell(b, 2, 305000)                                           # the last tolas take the rest exactly
     assert (b.tolas, b.cost, b.average_cost(), b.realised) == (0, D(0), None, D(10999))
     assert b.cash == D(1000000) - D(909001) + D(920000) == D(1010999)

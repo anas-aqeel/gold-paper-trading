@@ -412,7 +412,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
     assert [email(m) for m in msgs] == EMAILS
     assert all(m.endswith("Paper test, not advice.\n") and "http" not in m for m in msgs)
     assert msgs[3].splitlines()[1:6] == [
-        "Why: the data below failed its checks, so no session was started.", "", "Data that failed:",
+        "Why: The data below failed its checks, so no session was started.", "", "Data that failed:",
         "- TT-bar (Rawalpindi/Islamabad) sell is suspect: 10.71% from parity (Rs 424,518): more than 10%, maybe a "
         "wrong unit such as a per-10 g price read as per tola.",
         "- TT-bar (Rawalpindi/Islamabad) buy is suspect: 10.43% from parity (Rs 424,518): more than 10%, maybe a "

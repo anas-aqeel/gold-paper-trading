@@ -22,7 +22,7 @@ from goldpaper.types import (Cutoff, FetchLog, NewsItem, Observation, PendingRec
                              StoredRecord)
 
 WORLD_SERIES = _W[0]
-OK_FETCH = ("ok", "not_modified", "skipped_overlap")
+OK_FETCH = ("ok", "not_modified")
 SERIES_LABELS = {
     TT_SERIES: "TT-bar (Rawalpindi/Islamabad)",
     RAWA: "Rawa (Rawalpindi/Islamabad)",

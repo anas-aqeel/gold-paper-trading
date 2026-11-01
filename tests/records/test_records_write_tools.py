@@ -115,6 +115,8 @@ def test_two_resends_then_no_decision_agent(rig):
 
 def test_a_buy_is_filled_at_the_stored_tt_bar_sell_plus_packing_with_its_snapshot(rig):
     rig.gateway.dispatch("write_opinion", view())
+    tt = "gold.pk.rwp.tt_bar.tola_24k"
+    rig.store.prices(shift(RUN_AT, minutes=1), overrides={(tt, "sell"): "430000", (tt, "buy"): "428800"})  # too late
     rig.clock.advance(minutes=4)
     r = rig.tools.write_decision(decide("BUY", 2))
     rec = rig.store.reader.record(r.record_id)
