@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from goldpaper import cli
-from goldpaper.config import REPO_ROOT
+from goldpaper.config import REPO_ROOT, SECRET_ENV
 
 DEPLOY, UNITS = REPO_ROOT / "deploy", REPO_ROOT / "deploy" / "systemd"
 PY = "/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli"
@@ -110,8 +110,11 @@ def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
 
 def test_each_job_calls_a_real_cli_command():
     parser = cli.build_parser()
+    sock = tomllib.loads((DEPLOY / "config.example.toml").read_text())["paths"]["writer_socket"]
+    wait = f"/bin/sh -c 'until [ -S {sock} ]; do sleep 0.2; done'"   # jobs After= the writer find its socket
+    assert SERVICES["goldpaper-writer.service"]["Service"]["ExecStartPost"] == [wait]
     for name, u in SERVICES.items():
-        for cmd in u["Service"]["ExecStart"] + u["Service"].get("ExecStartPost", []):
+        for cmd in [c for c in u["Service"]["ExecStart"] + u["Service"].get("ExecStartPost", []) if c != wait]:
             assert cmd.startswith(PY + " "), f"{name}: the installed release with python -I"
             instance = {"goldpaper-run@.service": "daily", "goldpaper-prices@.service": "sarafa"}.get(name, "src_app")
             argv = [a.replace("%i", instance) for a in cmd[len(PY) + 1:].split()]
@@ -140,6 +143,10 @@ def test_each_service_loads_only_its_own_secret_and_only_the_sender_delivers():
     assert "IPAddressDeny" not in run["Service"]               # the egress drop-in adds it once the proxy exists
     egress = parse_unit(DEPLOY / "agent-egress.conf")
     assert egress["Service"]["IPAddressDeny"] == ["any"] and egress["Service"]["IPAddressAllow"] == ["localhost"]
+    (run_timers,) = re.findall(r"^RUN_TIMERS=\((.*)\)$", (DEPLOY / "install.sh").read_text(), re.M)
+    assert f"enable --now {run_timers}\n" in (DEPLOY / "agent-egress.conf").read_text()   # its steps turn runs on
+    (names,) = re.findall(r"^NAMES=\((.*)\)$", (DEPLOY / "set-secret.sh").read_text(), re.M)
+    assert sorted(names.split()) == sorted(holders) == sorted(SECRET_ENV)   # install.sh and set-secret.sh use NAMES
 
 
 def _next(spec: str, base: str, n: int) -> list[str]:
@@ -297,6 +304,9 @@ ask_address to "your inbox"
     cfg.write_text('[run]\nmode = "live"\n')
     _helpers(cfg, "set_notifier_key from ai-sender@example.com")
     assert tomllib.loads(cfg.read_text())["notifier"] == {"from": "ai-sender@example.com"}
+    before = cfg.read_text()
+    _helpers(cfg, "(ulimit -f 0; set_notifier_key to you@example.org) || true")   # a full disk
+    assert cfg.read_text() == before
 
 
 def _installer(tmp_path: Path, body: str) -> str:
@@ -325,6 +335,8 @@ def _lines(start: str, end: str) -> str:
 REMOVED, RESTARTED, STAY = "Removing the half-installed release", "Restarting the timers of the running release.", \
     "timers stay stopped"
 SWITCH = 'ln -sfn "$REL" "$PREFIX/current"'
+AT_UNITS = 'CREATED_REL=1 TIMERS_STOPPED=1 TAG=v0.1 UNIT_DIR=$PREFIX/units; install -d "$REL/deploy/systemd"; '
+SWAP = _lines('ln -sfn "$REL"', "systemctl stop goldpaper-writer")      # the switch, then the units
 
 
 @pytest.mark.parametrize("state, stop, says", [
@@ -338,6 +350,8 @@ SWITCH = 'ln -sfn "$REL" "$PREFIX/current"'
     (f"CREATED_REL=1; {_lines('site=$(', 'printf ')}", "", {REMOVED}),       # a failed $(...): stopped once
     ("CREATED_REL=1 TIMERS_STOPPED=1; cleanup_tests() { false; }; trap cleanup_tests EXIT", "false",
      {REMOVED, RESTARTED}),                                                  # a failure in the EXIT trap: not again
+    (AT_UNITS + "systemctl() { [[ $1 != daemon-reload ]] || return 1; }", SWAP, {STAY}),   # units swapped after the switch
+    (AT_UNITS + 'touch "$REL/deploy/systemd/goldpaper-x.service" "$UNIT_DIR"', SWAP, {STAY}),   # a failed copy stops
 ])
 def test_every_stop_runs_the_clean_up_once(tmp_path, state, stop, says):
     rel = tmp_path / "releases" / "v0.1"
@@ -388,8 +402,35 @@ while :; do sleep 0.1; done
     assert err.count(REMOVED) == 1 and not rel.exists() and rel.parent.is_dir()
 
 
-def test_installer_check_mode_refuses_an_untagged_checkout_and_changes_nothing():
+@pytest.mark.parametrize("listed, refused", [("goldpaper-run@daily.service loaded activating start run", True),
+                                              ("", False)])
+def test_an_update_refuses_while_a_run_is_running(tmp_path, listed, refused):
+    """A oneshot run is 'activating' while it runs: is-active says no (exit 3), list-units with that state lists it."""
+    stub = f'systemctl() {{ [[ $* == "list-units "*activating* ]] || return 3; echo "{listed}"; }}'
+    body = f'{stub}\ninstall -d "$PREFIX/releases/v0.0"; ln -s "$PREFIX/releases/v0.0" "$PREFIX/current"\n' + \
+        _lines("if [[ -L $PREFIX/current", 'say "Installing')
+    r = subprocess.run(["bash", "-c", _installer(tmp_path, body)], capture_output=True, text=True, timeout=30)
+    assert ("STOPPED: a predictor run is in progress" in r.stderr) is refused and r.returncode == refused, r.stderr
+
+
+def test_installer_check_mode_refuses_an_untagged_checkout_and_changes_nothing(tmp_path):
+    """In a throwaway repo with one commit and no tag; run as 'nobody' (the installer's own test run) it stops first
+    at the root check."""
+    (tmp_path / "deploy").mkdir()
+    for f in ("install.sh", "set-secret.sh"):
+        shutil.copy(DEPLOY / f, tmp_path / "deploy" / f)
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "deploy"], ["commit", "-qm", "untagged"]):
+        subprocess.run(git + args, check=True, capture_output=True, timeout=30)
     before = [Path(p).exists() for p in ("/opt/goldpaper", "/var/lib/goldpaper", "/etc/goldpaper")]
-    r = subprocess.run(["bash", str(DEPLOY / "install.sh"), "--check"], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["bash", str(tmp_path / "deploy" / "install.sh"), "--check"], capture_output=True, text=True,
+                       timeout=60)
     assert r.returncode == 1 and "STOPPED" in r.stderr
+    assert "STOPPED: HEAD is not a tagged release" in r.stderr or not IS_ROOT, r.stderr
     assert [Path(p).exists() for p in ("/opt/goldpaper", "/var/lib/goldpaper", "/etc/goldpaper")] == before
+
+
+def test_installer_help_prints_the_header_only():
+    text = (DEPLOY / "install.sh").read_text()
+    r = subprocess.run(["bash", str(DEPLOY / "install.sh"), "--help"], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and r.stdout == text[text.index("\n") + 1:text.index("\nset -Eeuo pipefail") + 1]

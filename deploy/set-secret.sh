@@ -13,10 +13,12 @@
 # Values are written root-only (0600) to /etc/goldpaper/credentials/NAME. A new gmail_app_password lifts a hold on
 # email and, with both addresses set, switches [notifier] adapter to "gmail_smtp"; check with: sudo goldpaper notify-test
 #
-# Sourced by install.sh, it only defines the [notifier] helpers (CONFIG is the admin TOML; the caller defines say).
+# Sourced by install.sh: NAMES and the [notifier] helpers only (CONFIG is the admin TOML; the caller defines say).
 # Only lines inside [notifier] count; a key is replaced where it stands (a duplicate TOML key would stop every service)
 # and the file keeps its owner and mode. The addresses are personal data: nothing here prints them.
 set -Eeuo pipefail
+
+NAMES=(claude_oauth_token healthchecks_ping_url backup_age_recipient gmail_app_password)
 
 # One plain email address (the same rule as goldpaper.output.notifier.EMAIL_ADDRESS): no name, no list, ASCII only.
 EMAIL_RE='^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$'
@@ -47,7 +49,8 @@ set_notifier_key() {  # key value: replace that line, else add it under [notifie
     else
         edited=$(cat "$CONFIG"; printf '\n[notifier]\n%s = "%s"\n' "$key" "$value")
     fi
-    printf '%s\n' "$edited" > "$CONFIG"
+    printf '%s\n' "$edited" > "$CONFIG.tmp" && chown --reference="$CONFIG" "$CONFIG.tmp" \
+        && chmod --reference="$CONFIG" "$CONFIG.tmp" && mv -f -- "$CONFIG.tmp" "$CONFIG"   # a full disk leaves it whole
 }
 
 interactive() { [[ -t 0 ]]; }   # someone can answer (the tests replace this)
@@ -83,7 +86,6 @@ umask 077
 CRED=${GOLDPAPER_CREDENTIALS_DIR:-/etc/goldpaper/credentials}
 CONFIG=${GOLDPAPER_CONFIG:-/etc/goldpaper/config.toml}
 DATA=${GOLDPAPER_DATA_DIR:-/var/lib/goldpaper}
-NAMES=(claude_oauth_token healthchecks_ping_url backup_age_recipient gmail_app_password)
 die() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*" >&2; }
 

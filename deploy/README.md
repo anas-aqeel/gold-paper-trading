@@ -29,12 +29,22 @@ Gmail account to your one address over `smtp.gmail.com:465`. A temporary failure
 and health alerts you; fix it, then `sudo goldpaper notify-test`. One refused message: `sudo goldpaper notify skip NAME`.
 
 ## Egress
-- Agent: only Anthropic, through a local filtering proxy (pending your approval). Install `agent-egress.conf` as
-  `/etc/systemd/system/goldpaper-run@.service.d/egress.conf`; until then the run timers stay off. This blocks go-live.
+- Agent: only Anthropic, through a local filtering proxy (pending your approval). Until `agent-egress.conf` is
+  installed as `/etc/systemd/system/goldpaper-run@.service.d/egress.conf` the run timers stay off (this blocks
+  go-live); once it is, turn them on:
+  ```sh
+  sudo systemctl daemon-reload && sudo systemctl enable --now goldpaper-run-daily.timer goldpaper-run-retry.timer
+  ```
 - Collectors: the registry's sources; robots.txt is not checked during private paper testing; permission is sought
   before going public. Sender: `smtp.gmail.com:465`; health: healthchecks.io; writer, backup, resolve, weekly and
   alerts: no network.
 
 ## Commands
 `sudo goldpaper notify list | notify-test | scoreboard | verify-chain | budget show | budget clear-stop --note "..." |
-source resume SOURCE_ID`. Backups are restored daily by your private backup repo with `restore-test.sh`.
+source resume SOURCE_ID`. Backups are restored daily by your private backup repo with `restore-test.sh`. It pulls
+`backups/latest.tar.gz.age` as its own SSH user (here `backup-pull`), never root or a member of group goldpaper (that
+group reads the admin config and can block runs); give it the backups only (package `acl`):
+```sh
+sudo setfacl -m u:backup-pull:x /var/lib/goldpaper
+sudo setfacl -m u:backup-pull:rx -d -m u:backup-pull:r /var/lib/goldpaper/backups
+```

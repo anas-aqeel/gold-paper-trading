@@ -20,10 +20,9 @@ DATA=/var/lib/goldpaper
 ETC=/etc/goldpaper
 CRED=$ETC/credentials
 UNIT_DIR=/etc/systemd/system
-PYTHON=${GOLDPAPER_PYTHON:-python3.12}
+PYTHON=python3.12
 GROUP=goldpaper
 USERS=(goldpaper-collector goldpaper-writer goldpaper-agent goldpaper-sender)
-SECRETS=(claude_oauth_token healthchecks_ping_url backup_age_recipient gmail_app_password)
 NEWS_SOURCES=(src_brecorder src_app src_fed)
 PRICE_TOOLS=(live-gold-rate sarafa)
 KEEP_RELEASES=3
@@ -75,12 +74,12 @@ for arg in "$@"; do
     case $arg in
         --check) CHECK_ONLY=1 ;;
         --allow-open-egress) ALLOW_OPEN_EGRESS=1 ;;
-        -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "unknown option $arg" ;;
     esac
 done
 
-# The [notifier] helpers (is_email, notifier_value, set_notifier_key, ask_address) act on CONFIG.
+# The [notifier] helpers (is_email, notifier_value, set_notifier_key, ask_address) act on CONFIG; NAMES: the secrets.
 CONFIG=$ETC/config.toml
 # shellcheck source=deploy/set-secret.sh
 source "$SRC/deploy/set-secret.sh"
@@ -96,8 +95,7 @@ as_user() {  # run the goldpaper CLI of the new release as one service user, wit
 for cmd in "$PYTHON" git systemctl systemd-analyze runuser useradd groupadd install tar age; do
     command -v "$cmd" >/dev/null 2>&1 || die "'$cmd' is missing. Ubuntu: sudo apt install python3.12 python3.12-venv git age"
 done
-"$PYTHON" -c 'import sys, venv; assert sys.version_info >= (3, 11)' 2>/dev/null \
-    || die "$PYTHON must be 3.11 or newer with venv (sudo apt install python3.12-venv)."
+"$PYTHON" -c 'import ensurepip, venv' 2>/dev/null || die "$PYTHON needs venv (sudo apt install python3.12-venv)."
 sd_version=$(systemctl --version | awk 'NR==1 {print $2}')
 [[ $sd_version =~ ^[0-9]+$ && $sd_version -ge $MIN_SYSTEMD ]] || die "systemd $MIN_SYSTEMD or newer is needed."
 TAG=$(git -C "$SRC" describe --exact-match --tags HEAD 2>/dev/null) \
@@ -111,9 +109,8 @@ UPDATE=0
 if [[ -L $PREFIX/current ]]; then
     UPDATE=1
     PREV=$(readlink -f "$PREFIX/current")
-    if systemctl is-active --quiet goldpaper-run@daily.service goldpaper-run@retry.service; then
-        die "a predictor run is in progress; update after it has finished (after 21:00 PKT is safest)."
-    fi
+    [[ -z $(systemctl list-units --no-legend --state=activating,active 'goldpaper-run@*') ]] \
+        || die "a predictor run is in progress; update after it has finished (after 21:00 PKT is safest)."
 fi
 say "Installing goldpaper $TAG from $SRC ($([[ $UPDATE -eq 1 ]] && echo "update from $PREV" || echo "first install"))."
 if [[ $CHECK_ONLY -eq 1 ]]; then
@@ -192,7 +189,7 @@ ask_address from "the AI's own Gmail address, the sender (its app password is en
 ask_address to "your own inbox, where the messages go (exactly one address)"
 PROMPTING=0
 missing=()
-for s in "${SECRETS[@]}"; do
+for s in "${NAMES[@]}"; do
     [[ -f $CRED/$s ]] || install -o root -g root -m 0600 /dev/null "$CRED/$s"   # empty = not set (read_secret)
     [[ -s $CRED/$s ]] || missing+=("$s")
 done
@@ -215,25 +212,22 @@ if [[ $UPDATE -eq 1 ]]; then
     systemctl start goldpaper-verify-chain.service || die "the record chain check failed; not updating. Look at it first."
 fi
 
-# ------------------------------------------------------------------ 7. units, switch, migrate forward, verify, start
+# ------------------------------------------------------------------ 7. switch, units, migrate forward, verify, start
+ln -sfn "$REL" "$PREFIX/current.new"
+mv -T "$PREFIX/current.new" "$PREFIX/current"
+say "Switched $PREFIX/current to $TAG."
 for f in "$UNIT_DIR"/goldpaper*; do                 # remove units the new release no longer ships (drop-in folders
     [[ -f $f ]] || continue                         # such as the admin's egress.conf stay)
     [[ -f $REL/deploy/systemd/$(basename "$f") ]] || rm -f -- "$f"
 done
-(cd "$REL/deploy/systemd" && find . -type f -exec install -D -o root -g root -m 0644 {} "$UNIT_DIR"/{} \;)
+cp -rT --no-preserve=mode "$REL/deploy/systemd" "$UNIT_DIR"   # new files root-owned 0644; a failure stops
 systemctl daemon-reload
-
-ln -sfn "$REL" "$PREFIX/current.new"
-mv -T "$PREFIX/current.new" "$PREFIX/current"
-say "Switched $PREFIX/current to $TAG."
 
 systemctl stop goldpaper-writer.service 2>/dev/null || true
 say "Migrating the store forward (never backwards)..."
 as_user goldpaper-writer init-db
 systemctl enable goldpaper.target goldpaper-writer.service >/dev/null
-systemctl start goldpaper-writer.service
-for _ in $(seq 1 20); do [[ -S /run/goldpaper/writer.sock ]] && break; sleep 0.5; done
-[[ -S /run/goldpaper/writer.sock ]] || die "the store writer did not start (journalctl -u goldpaper-writer)."
+systemctl start goldpaper-writer.service || die "the store writer did not start (journalctl -u goldpaper-writer)."
 say "Verifying the record chain after the update..."
 systemctl start goldpaper-verify-chain.service || die "the record chain check failed after the migration."
 
