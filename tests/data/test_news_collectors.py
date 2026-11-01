@@ -42,6 +42,8 @@ def test_parse_rss(fixtures_dir, registries):
                             registries.feed("feed_fed_monetary"))
     assert fed[0].fixed_id.endswith("monetary20261028a.htm") and fed[0].published_at == "2026-10-28T18:00:00Z"
     assert fed[0].text.startswith("(Illustrative) The Federal Open Market Committee")          # description
+    assert news.parse_rss(b'<?xml version="1.0"?>\n<!-- generator -->\n<rss version="2.0"><channel/></rss>',
+                          registries.feed("feed_brecorder_latest")) == ([], [])
 
 
 @pytest.mark.parametrize("body,field", [

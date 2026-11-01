@@ -148,7 +148,8 @@ def test_two_runs_a_day_are_two_messages(msg_clock):
     assert b.text.startswith("Tue 27 Oct 2026, 18:00 run: no decision (data).")
 
 
-@pytest.mark.parametrize("words", [PREMORTEM, PREMORTEM.replace(" world", " https://example.org/chart world")])
+@pytest.mark.parametrize("words", [PREMORTEM, PREMORTEM.replace(" world", " https://example.org/chart world"),
+                                   PREMORTEM.replace(" world", " goldrates.pk/offer world")])
 def test_the_models_own_words_are_kept_whole_with_links_cut(msg_clock, words):
     r = REASONING | {"premortem": {**REASONING["premortem"], "assume_it_lost_because": words}}
     t = compose.run_message(slot=SLOT, decision=_decision(reason=words), reasoning=r, prices=_quotes(),
@@ -218,20 +219,3 @@ UNIT = "goldpaper-collect.service"
 def test_alert_text_keeps_our_names_and_cuts_links(msg_clock, text, body):
     a = compose.alert_message(key="k", text=text, cleared=False, clock=msg_clock)
     assert a.text.splitlines()[0] == f"Alert: {body}" and not LINK.search(a.text)
-
-
-@pytest.mark.parametrize("text,expected", [
-    ("<p>Gold <b>rose</b> 1%</p><script>alert(1)</script>", "Gold rose 1%"),
-    ("See [the report](https://example.org/r) and ![chart](https://example.org/c.png).", "See the report and chart."),
-    ("Rates at www.example.com and example.org/path today.", "Rates at and today."),
-    ("**Bold** _italic_ ~strike~ `code` but tt_bar stays", "Bold italic strike code but tt_bar stays"),
-    ("# Heading\n> quoted\n- item", "Heading\nquoted\nitem"),
-    ("Gold​ rose‮ quietly", "Gold rose quietly"),
-    ("Rs 422,136 &amp; $3,996 per ounce", "Rs 422,136 & $3,996 per ounce"),
-    ("Mail us at desk@example.org.", "Mail us at."),
-    ("  lots   of\t\tspace  ", "lots of space"),
-    ("", ""),
-])
-def test_balance_sheet_lines_lose_markup_and_links(text, expected):
-    assert compose._clean(text) == expected
-

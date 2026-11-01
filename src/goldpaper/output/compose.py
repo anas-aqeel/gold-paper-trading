@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import html
 import re
-import unicodedata
 from datetime import date
 from typing import Any, Mapping, Sequence
 
@@ -19,27 +17,7 @@ MAX_CHARS = 4000
 LIST_MAX_ITEMS = 15
 
 
-_SCRIPT = re.compile(r"(?is)<(script|style)\b.*?</\1\s*>")
-_TAG = re.compile(r"(?s)<[^<>]{0,500}>")
-_MD_IMAGE = re.compile(r"!\[([^\]]{0,300})\]\([^)]{0,500}\)")
-_MD_LINK = re.compile(r"\[([^\]]{0,300})\]\([^)]{0,500}\)")
-_URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]{1,20}://|www\.)\S+")
-_EMAIL = re.compile(r"(?i)\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
-_BARE_DOMAIN = re.compile(
-    r"(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
-    r"(?:com|org|net|pk|io|co|info|biz|xyz|app|me|ly|gl|link|site|top|tv|online|live|shop|club|news|ai)\b(?:/\S*)?")
-_LINE_MARKUP = re.compile(r"(?m)^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?=\S))")
-_EMPHASIS = re.compile(r"[*~`]+|(?<!\w)_+|_+(?!\w)")
-
-
-def _clean(text: str) -> str:
-    t = "".join(ch for ch in html.unescape(str(text))
-                if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf", "Co", "Cs"))
-    for pattern, repl in ((_SCRIPT, " "), (_TAG, " "), (_MD_IMAGE, r"\1"), (_MD_LINK, r"\1"), (_URL, " "),
-                          (_EMAIL, " "), (_BARE_DOMAIN, " "), (_LINE_MARKUP, ""), (_EMPHASIS, "")):
-        t = pattern.sub(repl, t)
-    lines = [re.sub(r"\s+([.,;:!?])", r"\1", re.sub(r"[ \t ]+", " ", ln)).strip() for ln in t.splitlines()]
-    return "\n".join(ln for ln in lines if ln)
+_URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]{1,20}://|www\.)\S+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}/\S*")
 
 
 def _one_line(text: str, limit: int) -> str:
@@ -93,7 +71,7 @@ def _notification(kind: NotificationKind, lines: Sequence[str], clock: Clock, *,
 
 
 def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
-    return ["", "Balance sheet:"] + _bullets([_clean(x) for x in ledger_lines], "- Not available.")
+    return ["", "Balance sheet:"] + _bullets(list(ledger_lines), "- Not available.")
 
 
 def _reasoning(r: Mapping[str, Any] | None) -> list[str]:

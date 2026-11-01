@@ -389,7 +389,7 @@ class BudgetDecision:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Notification:
-    """One plain-text message, already sanitised by output.compose."""
+    """One plain-text message, built by output.compose."""
     msg_id: RecordId
     kind: NotificationKind
     created_at: UtcStr
