@@ -143,7 +143,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 - You enter the tokens and the two email addresses on the VPS; they never go in the repo (Q11).
 
 ## Not in Phase 1
-Paper account, more data, specialists, conversation, decision model and lessons in use: see [ARCHITECTURE.md](ARCHITECTURE.md) §5.
+Paper account, more data, specialists, conversation, decision model, lessons in use.
 
 ## Decisions (Q1–Q19)
 1. Counter hours Mon–Sat 11:00–21:00 PKT, plus a holiday list you correct.
@@ -164,4 +164,4 @@ Paper account, more data, specialists, conversation, decision model and lessons 
 16. Backups: GitHub pulls encrypted copies over Tailscale; healthchecks.io watches a heartbeat.
 17. No on-demand GDELT searches during a run.
 18. One private repo for gold and, later, stocks.
-19. Record formats and starting lists are fixed for Phase 1; record fields are only added.
+19. Record formats and starting lists are fixed for Phase 1; once it is live, record fields are only added.

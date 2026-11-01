@@ -3,8 +3,7 @@
 ## 1. The rule
 - Stores are append-only: rows and records are never edited; outcomes and corrections are new records.
 - One writer service owns the store; every other job reads it read-only.
-- Observations, reports, predictions and requests carry `asset` (gold first), so other assets reuse the core.
-- Record fields are only added, never renamed or removed (PHASE1 Q19).
+- Observations, reports and predictions carry `asset` (gold first), so other assets reuse the core.
 
 ## 2. Layers at a glance
 | Layer | Phase 1 parts | Module |
@@ -42,12 +41,3 @@ context builder ──▶ stage-1 brief ──▶ [ predictor session ] ◀─�
                  records + snapshot (hash chain) ──▶ checks engine ──▶ outcomes ──▶ scoreboard ──▶ email
 every step ──▶ run log
 ```
-
-## 5. Later phases
-- **P2:** more data and news, summaries, analysis tools, paper account, variants, dashboard, lessons in use.
-- **P3:** four specialists and an orchestrator, per-agent scoring, tool workshop, open cases.
-- **P4:** persistent specialist threads, cross-questioning, memory analyst.
-- **P5:** decision model, scenario voting rights, knowledge graph, replay harness, training-data export.
-- **Later:** Shariah PSX and US stocks on the same core.
-
-Full design: branch design-history

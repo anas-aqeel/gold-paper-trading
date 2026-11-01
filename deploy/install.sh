@@ -7,11 +7,11 @@
 #                                                you watch); without it they stay off until the drop-in is in place
 #
 # From a checkout of a reviewed, tagged release on the VPS (Ubuntu 24.04): a read-only, root-owned release under
-# /opt/goldpaper/releases/<tag> with hash-locked packages, service users, folders, systemd units; the tests and the
-# contract checks run as 'nobody'; it STOPS AT THE FIRST FAILURE and cleans up once, leaving the running release as it
-# was. An update also refuses during a run, stops the timers, backs up, verifies the chain, switches, migrates the
-# store forward only, verifies again and restarts. No secret, address or model name is in here: it asks for the two
-# email addresses and leaves [notifier] adapter on "outbox" until you enter the Gmail app password.
+# /opt/goldpaper/releases/<tag> with hash-locked packages, service users, folders, systemd units; the tests run as
+# 'nobody'; it STOPS AT THE FIRST FAILURE and cleans up once, leaving the running release as it was. An update also
+# refuses during a run, stops the timers, backs up, verifies the chain, switches, migrates the store forward only,
+# verifies again and restarts. No secret, address or model name is in here: it asks for the two email addresses and
+# leaves [notifier] adapter on "outbox" until you enter the Gmail app password.
 set -Eeuo pipefail
 umask 022
 
@@ -159,7 +159,7 @@ printf '%s\n' "$REL/src" > "$site/goldpaper-src.pth"   # the package is used fro
 "$REL/.venv/bin/python" -I -c 'import goldpaper.cli' || die "the new release does not import."
 "$REL/.venv/bin/python" -m compileall -q "$REL/src" "$site" >/dev/null
 
-# ------------------------------------------------------------------ 4. tests and contract checks (stop on failure)
+# ------------------------------------------------------------------ 4. tests (stop on failure)
 TESTDIR=$(mktemp -d /tmp/goldpaper-test.XXXXXX)
 cleanup_tests() { rm -rf -- "$TESTDIR"; }
 trap cleanup_tests EXIT

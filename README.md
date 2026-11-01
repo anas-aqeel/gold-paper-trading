@@ -21,10 +21,6 @@ Paper only: nothing in it can place a real order. Research, not advice.
 | `docs/` | [PHASE1.md](docs/PHASE1.md) (plan), [ARCHITECTURE.md](docs/ARCHITECTURE.md), [DEV.md](docs/DEV.md) (rules) |
 
 ## Develop
-```sh
-python3.12 -m venv .venv
-.venv/bin/pip install --require-hashes --no-deps -r requirements-dev.lock
-.venv/bin/python -m pytest -q
-```
+See [docs/DEV.md](docs/DEV.md).
 
 No secrets, email addresses or model names in the repo: they are entered on the VPS.
