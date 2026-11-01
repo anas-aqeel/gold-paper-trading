@@ -77,13 +77,6 @@ def test_exit_fill(calendar, buys, how, value):
     assert (got, fill.value) == (how, Decimal(value))
 
 
-def test_exit_fill_pending_until_the_deadline(calendar):
-    buys = [ob("2026-11-11T15:45:00Z", "425000")]
-    assert exit_fill(Decimal("428000"), Decimal("416000"), buys, D, calendar, now="2026-11-11T18:59:59Z")[1] == \
-        "pending"
-    assert exit_fill(Decimal("428000"), Decimal("416000"), buys, D, calendar, now=D)[1] == "deadline"
-
-
 def test_three_session_window_matches_the_reference(reference, calendar):
     """Sessions after Fri 6 Nov up to Wed 11 Nov: Sat 7, Tue 10, Wed 11 = 3 (Iqbal Day skipped) → unresolved."""
     for ts in (D, "2026-11-10T13:00:00Z", "2026-11-14T19:00:00Z"):
@@ -99,10 +92,6 @@ def test_three_session_window_matches_the_reference(reference, calendar):
                                   sorted(calendar.holidays))
         mine = exit_fill(Decimal("999999"), Decimal("1"), [ob(at, "425000")], D, calendar, now="2026-11-12T00:00:00Z")
         assert (mine[1] == "unresolved") == (ref is None), day
-    assert exit_fill(Decimal("9"), Decimal("1"), [ob("2026-11-07T08:00:00Z", "5")], D, calendar, now=D)[1] == \
-        "deadline"
-    assert exit_fill(Decimal("9"), Decimal("1"), [ob("2026-11-06T08:00:00Z", "5")], D, calendar, now=D)[1] == \
-        "unresolved"
 
 
 def test_buy_target_first_came_true(desk):

@@ -85,17 +85,15 @@ class Rules:
     disk_free_min_pct: int = 15
     backup_max_age_minutes: int = 90
 
-    def as_dict(self) -> dict[str, Any]:
-        return {k: str(v) if isinstance(v, Decimal) else list(v) if isinstance(v, tuple) else v
-                for k, v in asdict(self).items()}
-
 
 RULES = Rules()
 
 
 def rules_hash(rules: Rules = RULES) -> str:
     from goldpaper.contracts import content_hash  # local import: contracts imports config
-    return content_hash({"rules_version": RULES_VERSION, "rules": rules.as_dict()})
+    plain = {k: str(v) if isinstance(v, Decimal) else list(v) if isinstance(v, tuple) else v
+             for k, v in asdict(rules).items()}
+    return content_hash({"rules_version": RULES_VERSION, "rules": plain})
 
 
 @dataclass(frozen=True, slots=True)

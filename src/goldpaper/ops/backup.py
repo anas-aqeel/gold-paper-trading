@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import tarfile
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,11 +47,8 @@ class RestoreReport:
 
 
 def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
     with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
 def snapshot_database(src: Path, dest: Path) -> None:
@@ -61,16 +59,10 @@ def snapshot_database(src: Path, dest: Path) -> None:
     if dest.exists():
         raise BackupError(f"Refusing to overwrite {dest}.")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    source = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True)
-    try:
-        copy = sqlite3.connect(dest)
-        try:
-            source.backup(copy)
-            result = copy.execute("PRAGMA quick_check").fetchone()
-        finally:
-            copy.close()
-    finally:
-        source.close()
+    with (closing(sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True)) as source,
+          closing(sqlite3.connect(dest)) as copy):
+        source.backup(copy)
+        result = copy.execute("PRAGMA quick_check").fetchone()
     if not result or result[0] != "ok":
         dest.unlink(missing_ok=True)
         raise BackupError(f"The store copy failed its quick check: {result[0] if result else 'no answer'}.")

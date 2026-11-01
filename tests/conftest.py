@@ -117,20 +117,16 @@ def reference():
     return ref
 
 
-def load_fixture_json(rel: str) -> Any:
-    return json.loads((FIXTURES / rel).read_text(encoding="utf-8"))
-
-
 @pytest.fixture
 def sample_live_gold_rate() -> dict:
     """Your live_gold_rate v3 output of 27 Oct 2026 (TT-bar sell 422,156 / buy 420,956; world spot 4,061.16)."""
-    return json.loads((REPO_ROOT / "tests/fixtures/live-gold-rate-2026-10-27.json").read_text(encoding="utf-8"))
+    return json.loads((FIXTURES / "live-gold-rate-2026-10-27.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
 def sample_sarafa_card() -> dict:
     """Your sarafa.pk card (association_rate v2) output of 27 Oct 2026 (Rs 418,800)."""
-    return json.loads((REPO_ROOT / "tests/fixtures/sarafa-card-2026-10-27.json").read_text(encoding="utf-8"))
+    return json.loads((FIXTURES / "sarafa-card-2026-10-27.json").read_text(encoding="utf-8"))
 
 
 class FixtureTransport:
@@ -174,5 +170,4 @@ class FixtureTransport:
 
 @pytest.fixture
 def fake_transport() -> FixtureTransport:
-    doc = load_fixture_json("http_map.json")
-    return FixtureTransport(doc["routes"], FIXTURES)
+    return FixtureTransport(json.loads((FIXTURES / "http_map.json").read_text(encoding="utf-8"))["routes"], FIXTURES)

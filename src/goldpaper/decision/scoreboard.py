@@ -10,7 +10,7 @@ record() and rate() are the twins of reference.record and reference.rate.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
 
@@ -45,7 +45,7 @@ class Scoreboard:
     buy: CallLine
     avoid: CallLine
     too_few_to_judge: bool
-    lines: tuple[str, ...] = field(default_factory=tuple)
+    lines: tuple[str, ...] = ()
 
 
 def record(outcomes: Sequence[Mapping[str, Any]], run: Mapping[str, Any]) -> dict:

@@ -4,6 +4,7 @@ your one inbox, with retries, a pause after repeated failures and a hold on a re
 from __future__ import annotations
 
 import base64
+import contextlib
 import email.policy
 import hashlib
 import json
@@ -19,7 +20,7 @@ from email.utils import format_datetime, formataddr, getaddresses
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
-from goldpaper.config import Settings, read_secret
+from goldpaper.config import Settings, load_settings, read_secret
 from goldpaper.timeutil import Clock, karachi_date, parse_utc, to_pkt, to_utc_str
 from goldpaper.types import Notification, SendResult, from_plain, to_dict
 
@@ -356,7 +357,7 @@ class GmailNotifier:
     secret_name = APP_PASSWORD_SECRET
 
     def __init__(self, *, settings: Settings, clock: Clock, environ: Mapping[str, str] | None = None,
-                 smtp_factory: Callable[..., Any] | None = None, timeout: float = SMTP_TIMEOUT_SECONDS):
+                 smtp_factory: Callable[..., Any] | None = None):
         self.clock = clock
         self.recipient = check_email_recipient(settings.notify_to)
         sender = settings.notify_from
@@ -377,7 +378,7 @@ class GmailNotifier:
         login = f"\0{self.sender}\0{password}".encode("utf-8")
         self._hidden = tuple(sorted({password, base64.b64encode(password.encode()).decode(),
                                      base64.b64encode(login).decode()}, key=len, reverse=True))
-        self._smtp_factory, self.timeout = smtp_factory, timeout
+        self._smtp_factory = smtp_factory
 
     def __repr__(self) -> str:
         return f"GmailNotifier(host={GMAIL_HOST!r}, port={GMAIL_PORT})"   # never the password or the addresses
@@ -413,7 +414,7 @@ class GmailNotifier:
         context = ssl.create_default_context()
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         smtp = (self._smtp_factory or smtplib.SMTP_SSL)(GMAIL_HOST, GMAIL_PORT, local_hostname="localhost",
-                                                        timeout=self.timeout, context=context)
+                                                        timeout=SMTP_TIMEOUT_SECONDS, context=context)
         try:
             smtp.set_debuglevel(0)            # never echo the session (the AUTH line carries the password)
             _one_login_mechanism(smtp)        # one login per try, never PLAIN then LOGIN with the same password
@@ -423,10 +424,8 @@ class GmailNotifier:
             try:
                 smtp.quit()
             except (smtplib.SMTPException, OSError):
-                try:
+                with contextlib.suppress(OSError):
                     smtp.close()
-                except OSError:
-                    pass
 
     def _failure(self, message: Notification, e: Exception) -> SendResult:
         """An exception from the SMTP session → 'not now' (queued) or 'refused for good' (a hold)."""
@@ -505,9 +504,8 @@ def get_notifier(settings: Settings, clock: Clock) -> Notifier:
     return GmailNotifier(settings=settings, clock=clock)
 
 
-def delivery_adapter(environ: Mapping[str, str] | None = None) -> str:
-    from goldpaper.config import load_settings
-    env = {k: v for k, v in (os.environ if environ is None else environ).items() if k != "GOLDPAPER_NOTIFIER"}
+def delivery_adapter() -> str:
+    env = {k: v for k, v in os.environ.items() if k != "GOLDPAPER_NOTIFIER"}   # past a unit's outbox pin
     return load_settings(env).notifier or OutboxNotifier.name
 
 

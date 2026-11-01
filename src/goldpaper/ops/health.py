@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import shutil
 import socket
 from datetime import date, datetime, timedelta
@@ -16,6 +15,7 @@ from goldpaper.data import checks
 from goldpaper.data.collectors.news import NEWS_FEED_KINDS
 from goldpaper.data.writer import clock_offset
 from goldpaper.output.compose import alert_message
+from goldpaper.ops.backup import STAMPED
 from goldpaper.output.notifier import Outbox, delivery_adapter
 from goldpaper.timeutil import UTC, Clock, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import HealthCheck
@@ -29,7 +29,6 @@ NOTIFY_FAILED_ATTEMPTS = 3
 NOTIFY_WAITING_MAX_MINUTES = 30
 STUCK_RUN_GRACE_MINUTES = 10
 HEARTBEAT_TIMEOUT_SECONDS = 10.0
-BACKUP_NAME = re.compile(r"^(\d{8}T\d{6}Z)\.tar\.gz\.age$")
 EGRESS_DROPINS = (Path("/etc/systemd/system/goldpaper-run@.service.d/egress.conf"),)
 RELAY = "relay:"
 
@@ -118,20 +117,16 @@ def _clock_offset(settings: Settings, store: Any, now: datetime) -> HealthCheck:
                   f"fixed.", now)
 
 
-def newest_backup(backups_dir: Path) -> tuple[Path, datetime] | None:
-    found = [(p, datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC))
-             for p in Path(backups_dir).glob("*.tar.gz.age") if (m := BACKUP_NAME.match(p.name))]
-    return max(found, key=lambda x: x[1], default=None)
-
-
 def _backup_age(settings: Settings, now: datetime) -> HealthCheck:
-    limit_m, nb = settings.rules.backup_max_age_minutes, newest_backup(settings.backups_dir)
-    if nb is None:
+    limit_m = settings.rules.backup_max_age_minutes
+    stamps = [p.name.split(".")[0] for p in settings.backups_dir.glob("*.tar.gz.age") if STAMPED.match(p.name)]
+    if not stamps:
         return _check("backup_age", False, "none", f"{limit_m} minutes", "No backup has been made yet.", now)
-    age = (now - nb[1]).total_seconds()
+    made = datetime.strptime(max(stamps), "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    age = (now - made).total_seconds()
     return _check("backup_age", age <= limit_m * 60, _minutes(age), f"{limit_m} minutes",
                   f"Newest backup is {_minutes(age)} old." if age <= limit_m * 60 else
-                  f"Newest backup is {_minutes(age)} old (limit {limit_m} minutes); made {fmt_pkt(nb[1])}.", now)
+                  f"Newest backup is {_minutes(age)} old (limit {limit_m} minutes); made {fmt_pkt(made)}.", now)
 
 
 def _chain_verified(store: Any, now: datetime) -> HealthCheck:
@@ -237,16 +232,14 @@ def _stuck_runs(settings: Settings, store: Any, now: datetime) -> HealthCheck:
 
 
 def _writer_alive(settings: Settings, now: datetime) -> HealthCheck:
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(2.0)
-    try:
-        s.connect(str(settings.writer_socket))
-        ok, msg = True, "The store writer is answering."
-    except OSError as e:
-        ok, msg = False, (f"The store writer is not answering on its socket ({e.strerror or type(e).__name__}); "
-                          "no new prices or news can be saved.")
-    finally:
-        s.close()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(2.0)
+        try:
+            s.connect(str(settings.writer_socket))
+            ok, msg = True, "The store writer is answering."
+        except OSError as e:
+            ok, msg = False, (f"The store writer is not answering on its socket ({e.strerror or type(e).__name__}); "
+                              "no new prices or news can be saved.")
     return _check("writer_alive", ok, "up" if ok else "down", "up", msg, now)
 
 

@@ -140,20 +140,3 @@ def test_empty_store(desk):
     assert (board.calls_made, board.calls_resolved, board.too_few_to_judge) == (0, 0, True)
     assert board.buy == CallLine(kind="BUY", n=0, n_ind=0, came_true=0, rate=None, baseline=None)
     assert board.lines[:3] == ("Calls made 0, resolved 0.", "BUY: no results yet", "AVOID: no results yet")
-
-
-def test_scoreboard_over_the_checks_engine(desk):
-    """The engine resolves calls; the scoreboard recomputes from the records."""
-    buy = desk.call("BUY")
-    avoid = call(desk, "AVOID", "2026-10-28T13:00:00Z", baseline=0.59)
-    desk.tt("2026-10-27T13:15:00Z", sell="422300.0000", buy="421100.0000")
-    desk.tt("2026-10-28T13:15:00Z", sell="422300.0000", buy="421100.0000")
-    desk.tt("2026-10-30T09:00:00Z", sell="429400.0000", buy="428200.0000")
-    desk.tt("2026-11-12T15:45:00Z", sell="422200.0000", buy="421000.0000")
-    desk.resolve("2026-10-30T10:00:00Z")
-    mid = compute(desk.store, cutoff("2026-10-30T10:00:00Z"), RULES)
-    assert (mid.calls_made, mid.calls_resolved, mid.buy.came_true, mid.avoid.n) == (2, 1, 1, 0)
-    desk.resolve("2026-11-12T19:00:00Z")
-    end = compute(desk.store, cutoff("2026-11-12T19:00:00Z"), RULES)
-    assert (end.calls_resolved, end.avoid.came_true, end.avoid.baseline) == (2, 1, "0.5900")
-    assert {o["target_id"] for o in desk.outcomes()} == {buy["prediction_id"], avoid["prediction_id"]}

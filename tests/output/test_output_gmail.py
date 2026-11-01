@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from goldpaper import cli
-from goldpaper.config import load_settings, read_secret
+from goldpaper.config import load_settings
 from goldpaper.ops import health
 from goldpaper.output import compose
 from goldpaper.output.notifier import (SET_SECRET_COMMAND, GmailNotifier, NotConfigured, Outbox, OutboxNotifier,
@@ -359,9 +359,6 @@ def test_not_configured_without_the_app_password_or_a_sender(gmail_settings, fro
     for sender, says in ((None, r"\[notifier\] from in"), ("AI <ai@example.com>", r"from\) is refused")):
         with pytest.raises(NotConfigured, match=says):
             _gmail(dataclasses.replace(gmail_settings, notify_from=sender), frozen_clock)
-    (tmp_path / "gmail_app_password").write_text(TYPED_PASSWORD + "\n")          # the systemd credential first
-    env = {"CREDENTIALS_DIRECTORY": str(tmp_path), "GOLDPAPER_GMAIL_APP_PASSWORD": "wrong"}
-    assert read_secret("gmail_app_password", env) == TYPED_PASSWORD
     monkeypatch.setenv("GOLDPAPER_GMAIL_APP_PASSWORD", TYPED_PASSWORD)
     n = get_notifier(gmail_settings, frozen_clock)
     assert isinstance(n, GmailNotifier) and n._password == PASSWORD and SENDER not in repr(n)

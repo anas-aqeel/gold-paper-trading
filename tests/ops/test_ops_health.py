@@ -98,7 +98,6 @@ def test_clock_offset(settings, healthy, frozen_clock, calendar, offset, ok):
 
 
 def test_missing_states_fail(kstore, settings, frozen_clock, calendar, writer_socket):
-    (settings.backups_dir).mkdir(exist_ok=True)
     checks = _run(settings, make_healthy(kstore, settings, skip=("clock", "chain", "token")), frozen_clock, calendar)
     assert not checks["clock_offset"].ok and not checks["chain_verified"].ok
     assert "has not been entered" in checks["token_expiry_days"].message

@@ -116,17 +116,12 @@ def lenient(schema: Mapping[str, Any]) -> dict:
     return s
 
 
-def _load(path: Path) -> Any:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
 class Registries:
     """The registry files in contracts/; the same accessors as reference.Registries."""
 
     def __init__(self, root: Path | None = None):
         self.root = Path(root) if root else CONTRACTS_DIR
-        self.raw = {name: _load(self.root / f"{name}.json") for name in REGISTRY_FILES}
-        self.calendar = self.raw["calendar"]
+        self.raw = {n: json.loads((self.root / f"{n}.json").read_text(encoding="utf-8")) for n in REGISTRY_FILES}
         self.categories = self.raw["categories"]["items"]
         self.keywords = [{"category": c["code"], "any": c["keywords"], "status": c["status"]}
                          for c in self.categories if "keywords" in c]
@@ -144,9 +139,6 @@ class Registries:
 
     def card(self, name: str) -> dict | None:
         return next((p for p in self.producers["producers"] if p["name"] == name), None)
-
-    def asset(self, code: str) -> dict | None:
-        return next((a for a in self.vocab["assets"] if a["value"] == code), None)
 
     def values_for(self, binding: str, card: Mapping[str, Any]) -> list:
         """reference.values_for."""
@@ -187,7 +179,7 @@ class Registries:
 
     def reference_series(self, asset: str = "gold.pk.24k") -> tuple[str, str, str, str]:
         """(series, side, flat_band_pct, resolution rule) of an asset's view reference."""
-        a = self.asset(asset)
+        a = next((a for a in self.vocab["assets"] if a["value"] == asset), None)
         if a is None:
             raise KeyError(asset)
         return a["view_reference"]["series"], a["view_reference"]["side"], a["flat_band_pct"], a["view_resolution_rule"]
@@ -198,9 +190,9 @@ class Registries:
         return RegistryStamp(versions=versions, hash=content_hash(self.raw))
 
 
-@lru_cache(maxsize=4)
-def registries(root: str | None = None) -> Registries:
-    return Registries(Path(root) if root else None)
+@lru_cache(maxsize=None)
+def registries() -> Registries:
+    return Registries()
 
 
 def problem(code: str, message: str, *, field: str | None = None, source: str | None = None,

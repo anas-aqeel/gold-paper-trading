@@ -6,18 +6,18 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import fcntl
+import functools
 import json
 import logging
 import os
 import pwd
 import re
-import shutil
 import sys
 import tempfile
 import time
 import traceback
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
@@ -51,6 +51,7 @@ NOTIFY_TEST_POLL_SECONDS = 2
 JOB_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
 
 log = logging.getLogger("goldpaper.cli")
+Command = Callable[[argparse.Namespace, Settings], int]
 
 
 class JobBusy(RuntimeError):
@@ -96,8 +97,7 @@ def _pkt(ts: Any) -> str:
     return fmt_pkt(ts) if ts else "an unknown time"
 
 
-def _clock():
-    return SystemClock()
+_clock, _sleep = SystemClock, time.sleep   # seams the tests replace
 
 
 def _calendar():
@@ -120,10 +120,6 @@ def _outbox(settings: Settings, clock):
     return nt.OutboxNotifier(settings.outbox_dir, clock)
 
 
-def _sleep(seconds: float) -> None:
-    time.sleep(seconds)
-
-
 def _locked(job: str, settings: Settings, body: Callable[[], int]) -> int:
     try:
         with job_lock(job, settings.locks_dir):
@@ -131,6 +127,16 @@ def _locked(job: str, settings: Settings, body: Callable[[], int]) -> int:
     except JobBusy as e:
         say(str(e))
         return SKIPPED
+
+
+def locked(job: str) -> Callable[[Command], Command]:
+    """The command runs under job_lock(job), '{what}' filled from its arguments; a busy job is skipped (exit 3)."""
+    def wrap(cmd: Command) -> Command:
+        @functools.wraps(cmd)
+        def run(args: argparse.Namespace, settings: Settings) -> int:
+            return _locked(job.format(**vars(args)), settings, lambda: cmd(args, settings))
+        return run
+    return wrap
 
 
 def _collect_context(settings: Settings, clock, store, writer):
@@ -157,31 +163,28 @@ def _collectors(what: str) -> list[Any] | None:
         ([association.AssociationReader()] if any(f.get("carries_association_rate") for f in feeds) else [])
 
 
+@locked("collect-{what}")
 def cmd_collect(args: argparse.Namespace, settings: Settings) -> int:
-
-    def body() -> int:
-        steps = _collectors(args.what)
-        if not steps:
-            say(f"Unknown source or tool {args.what!r}." if steps is None else
-                f"Source {args.what!r} is not active in contracts/sources.json; nothing fetched.")
-            return NOT_BUILT if steps is None else SKIPPED
-        clock, store, writer = _clock(), _store(settings), _writer(settings)
-        ctx, crashed = _collect_context(settings, clock, store, writer), 0
-        for collector in steps:
-            name = getattr(collector, "feed_id", None) or collector.name
-            try:
-                r = base.run_collector(collector, ctx, writer)
-            except Exception as e:  # noqa: BLE001 - one feed's crash must not stop the next feed
-                crashed += 1
-                say(f"{name}: crashed ({type(e).__name__}: {e}); the next one still runs.")
-                traceback.print_exc(file=sys.stderr)
-                continue
-            outcomes = ", ".join(f"{k} {v}" for k, v in sorted(Counter(f.outcome for f in r.fetch_logs).items()))
-            say(f"{name}: {len(r.observations)} price rows, {len(r.news)} news items, {len(r.fetch_logs)} fetches "
-                f"({outcomes or 'none'}), {len(r.problems)} problems")
-        return FAILED if crashed else OK
-
-    return _locked(f"collect-{args.what}", settings, body)
+    steps = _collectors(args.what)
+    if not steps:
+        say(f"Unknown source or tool {args.what!r}." if steps is None else
+            f"Source {args.what!r} is not active in contracts/sources.json; nothing fetched.")
+        return NOT_BUILT if steps is None else SKIPPED
+    clock, store, writer = _clock(), _store(settings), _writer(settings)
+    ctx, crashed = _collect_context(settings, clock, store, writer), 0
+    for collector in steps:
+        name = getattr(collector, "feed_id", None) or collector.name
+        try:
+            r = base.run_collector(collector, ctx, writer)
+        except Exception as e:  # noqa: BLE001 - one feed's crash must not stop the next feed
+            crashed += 1
+            say(f"{name}: crashed ({type(e).__name__}: {e}); the next one still runs.")
+            traceback.print_exc(file=sys.stderr)
+            continue
+        outcomes = ", ".join(f"{k} {v}" for k, v in sorted(Counter(f.outcome for f in r.fetch_logs).items()))
+        say(f"{name}: {len(r.observations)} price rows, {len(r.news)} news items, {len(r.fetch_logs)} fetches "
+            f"({outcomes or 'none'}), {len(r.problems)} problems")
+    return FAILED if crashed else OK
 
 
 def _writer_roles() -> dict[int, Any]:
@@ -197,35 +200,26 @@ def _writer_roles() -> dict[int, Any]:
     return roles
 
 
+@locked("writer")
 def cmd_writer(args: argparse.Namespace, settings: Settings) -> int:
-
-    def body() -> int:
-        settings.writer_socket.parent.mkdir(parents=True, exist_ok=True)
-        local = wr.LocalWriter(db.connect_rw(settings.db_path), clock=_clock(), registries=Registries(),
-                               rules=settings.rules, calendar=_calendar(), articles_dir=settings.articles_dir,
-                               live_store=settings.mode == "live")
-        roles = _writer_roles()
-        say(f"Store writer serving {settings.writer_socket} for "
-            f"{', '.join(f'uid {u} ({r.name})' for u, r in sorted(roles.items()))}.")
-        wr.WriterServer(settings.writer_socket, local, roles=roles).serve_forever()
-        return OK
-
-    return _locked("writer", settings, body)
+    settings.writer_socket.parent.mkdir(parents=True, exist_ok=True)
+    local = wr.LocalWriter(db.connect_rw(settings.db_path), clock=_clock(), registries=Registries(),
+                           rules=settings.rules, calendar=_calendar(), articles_dir=settings.articles_dir,
+                           live_store=settings.mode == "live")
+    roles = _writer_roles()
+    say(f"Store writer serving {settings.writer_socket} for "
+        f"{', '.join(f'uid {u} ({r.name})' for u, r in sorted(roles.items()))}.")
+    wr.WriterServer(settings.writer_socket, local, roles=roles).serve_forever()
+    return OK
 
 
+@locked("init-db")
 def cmd_init_db(args: argparse.Namespace, settings: Settings) -> int:
-
-    def body() -> int:
-        path = settings.db_path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        conn = db.connect_rw(path)
-        try:
-            emit({"db": str(path), "schema_version": db.migrate(conn)})
-        finally:
-            conn.close()
-        return OK
-
-    return _locked("init-db", settings, body)
+    path = settings.db_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(db.connect_rw(path)) as conn:
+        emit({"db": str(path), "schema_version": db.migrate(conn)})
+    return OK
 
 
 def cmd_prune_articles(args: argparse.Namespace, settings: Settings) -> int:
@@ -240,33 +234,26 @@ def cmd_prune_articles(args: argparse.Namespace, settings: Settings) -> int:
     return OK
 
 
+@locked("run")   # one lock for daily and retry: they never overlap
 def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
-
-    def body() -> int:
-        clock, store, writer = _clock(), _store(settings), _writer(settings)
-        run = runner.DailyRunner(
-            settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store, writer=writer,
-            registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
-            governor=BudgetGovernor(store=store, writer=writer, rules=settings.rules, clock=clock)).run(kind=args.kind)
-        emit({"run_id": run.run_id, "kind": run.kind, "status": run.status, "reason": run.reason,
-              "attempt": run.attempt})
-        say(f"Run {run.run_id}: {run.status}" + (f" ({run.reason})" if run.reason else ""))
-        return RUN_EXIT.get(run.status, FAILED)
-
-    return _locked("run", settings, body)   # one lock for daily and retry: they never overlap
+    clock, store, writer = _clock(), _store(settings), _writer(settings)
+    run = runner.DailyRunner(
+        settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store, writer=writer,
+        registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
+        governor=BudgetGovernor(store=store, writer=writer, rules=settings.rules, clock=clock)).run(kind=args.kind)
+    emit({"run_id": run.run_id, "kind": run.kind, "status": run.status, "reason": run.reason, "attempt": run.attempt})
+    say(f"Run {run.run_id}: {run.status}" + (f" ({run.reason})" if run.reason else ""))
+    return RUN_EXIT.get(run.status, FAILED)
 
 
+@locked("resolve")
 def cmd_resolve(args: argparse.Namespace, settings: Settings) -> int:
-
-    def body() -> int:
-        clock = _clock()
-        outcomes = ChecksEngine(store=_store(settings), writer=_writer(settings), calendar=_calendar(),
-                                rules=settings.rules, clock=clock).resolve(clock.now())
-        emit({"outcomes": [{"outcome_id": o.outcome_id, "target_id": o.target_id, "component": o.component,
-                            "result": o.result} for o in outcomes]})
-        return OK
-
-    return _locked("resolve", settings, body)
+    clock = _clock()
+    outcomes = ChecksEngine(store=_store(settings), writer=_writer(settings), calendar=_calendar(),
+                            rules=settings.rules, clock=clock).resolve(clock.now())
+    emit({"outcomes": [{"outcome_id": o.outcome_id, "target_id": o.target_id, "component": o.component,
+                        "result": o.result} for o in outcomes]})
+    return OK
 
 
 def cmd_scoreboard(args: argparse.Namespace, settings: Settings) -> int:
@@ -278,22 +265,19 @@ def cmd_scoreboard(args: argparse.Namespace, settings: Settings) -> int:
     return OK
 
 
+@locked("weekly")
 def cmd_weekly(args: argparse.Namespace, settings: Settings) -> int:
-
-    def body() -> int:
-        clock = _clock()
-        msg = weekly_message(**weekly_inputs(_store(settings), clock.now(), settings.rules), clock=clock)
-        res = _outbox(settings, clock).send(msg)
-        say(f"Weekly summary {msg.msg_id}: {res.detail}")
-        return OK if res.ok else FAILED
-
-    return _locked("weekly", settings, body)
+    clock = _clock()
+    msg = weekly_message(**weekly_inputs(_store(settings), clock.now(), settings.rules), clock=clock)
+    res = _outbox(settings, clock).send(msg)
+    say(f"Weekly summary {msg.msg_id}: {res.detail}")
+    return OK if res.ok else FAILED
 
 
 def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
     clock, outbox = _clock(), nt.Outbox(settings.outbox_dir)
     if args.action == "list":
-        waiting = outbox.waiting() if outbox.dir("queue").is_dir() else []
+        waiting = outbox.waiting()
         for w in waiting[-args.limit:] if args.limit else waiting:
             print(f"--- {_pkt(w.message.created_at)} · {w.message.kind} · {w.name}\n{w.message.text}\n")
         say(f"{len(waiting)} message(s) waiting in the outbox.")
@@ -356,8 +340,7 @@ def _notify_retry(settings: Settings, outbox: Any, clock: Any) -> int:
 
 
 def _notify_skip(target: str, outbox: Any, clock: Any) -> int:
-    found = [w for w in (outbox.waiting() if outbox.dir("queue").is_dir() else [])
-             if target and target in (w.name, w.message.msg_id)]
+    found = [w for w in outbox.waiting() if target and target in (w.name, w.message.msg_id)]
     if not found:
         say(f"No waiting message is called {target!r}. The names are in: sudo goldpaper notify list")
         return NOT_BUILT
@@ -431,66 +414,52 @@ def _await_delivery(outbox: Any, name: str, since: str, wait: int, hint: str) ->
         waited += NOTIFY_TEST_POLL_SECONDS
 
 
+@locked("health")
 def cmd_health(args: argparse.Namespace, settings: Settings) -> int:
-
-    def body() -> int:
-        clock, store = _clock(), _store(settings)
-        checks = health.run_health(settings, store=store, clock=clock, calendar=_calendar())
-        emit([dataclasses.asdict(c) for c in checks])
-        failing = [c for c in checks if not c.ok]
-        for c in failing:
-            say(f"FAIL {c.name}: {c.message}")
-        if not args.no_alerts:
-            n = health.relay(checks, store=store, writer=_writer(settings), notifier=_outbox(settings, clock),
-                             clock=clock)
-            say(f"{len(failing)} of {len(checks)} checks failing; {n} message(s) queued.")
-            if url := read_secret("healthchecks_ping_url"):
-                pinged = health.heartbeat(url, ok=not failing, transport=_transport())
-                say("Heartbeat sent." if pinged else "Heartbeat could not be sent (see the warning above).")
-        return OK
-
-    return _locked("health", settings, body)
+    clock, store = _clock(), _store(settings)
+    checks = health.run_health(settings, store=store, clock=clock, calendar=_calendar())
+    emit([dataclasses.asdict(c) for c in checks])
+    failing = [c for c in checks if not c.ok]
+    for c in failing:
+        say(f"FAIL {c.name}: {c.message}")
+    if not args.no_alerts:
+        n = health.relay(checks, store=store, writer=_writer(settings), notifier=_outbox(settings, clock), clock=clock)
+        say(f"{len(failing)} of {len(checks)} checks failing; {n} message(s) queued.")
+        if url := read_secret("healthchecks_ping_url"):
+            pinged = health.heartbeat(url, ok=not failing, transport=_transport())
+            say("Heartbeat sent." if pinged else "Heartbeat could not be sent (see the warning above).")
+    return OK
 
 
+@locked("backup")
 def cmd_backup(args: argparse.Namespace, settings: Settings) -> int:
-
-    def body() -> int:
-        try:
-            path = backup.make_backup(settings, _clock())
-        except backup.BackupError as e:
-            say(f"Backup failed: {e}")
-            return FAILED
-        emit({"backup": str(path), "bytes": path.stat().st_size})
-        return OK
-
-    return _locked("backup", settings, body)
+    try:
+        path = backup.make_backup(settings, _clock())
+    except backup.BackupError as e:
+        say(f"Backup failed: {e}")
+        return FAILED
+    emit({"backup": str(path), "bytes": path.stat().st_size})
+    return OK
 
 
 def cmd_restore_test(args: argparse.Namespace, settings: Settings) -> int:
-    work = Path(args.work_dir) if args.work_dir else Path(tempfile.mkdtemp(prefix="goldpaper-restore-"))
-    try:
-        report = backup.restore_test(Path(args.backup), Path(args.identity), work)
-    finally:
-        if not args.work_dir:
-            shutil.rmtree(work, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="goldpaper-restore-", ignore_cleanup_errors=True) as tmp:
+        report = backup.restore_test(Path(args.backup), Path(args.identity), Path(args.work_dir or tmp))
     emit(dataclasses.asdict(report))
     say(report.message)
     return OK if report.ok else FAILED
 
 
+@locked("verify-chain")
 def cmd_verify_chain(args: argparse.Namespace, settings: Settings) -> int:
     """Writes ('chain', 'verify'): no new call while it is not ok."""
-
-    def body() -> int:
-        v = chain.verify_chain(_store(settings))
-        data = {"ok": bool(v.ok), "checked": v.checked, "head_hash": v.head_hash, "first_bad_seq": v.first_bad_seq,
-                "message": v.message, "checked_at": to_utc_str(_clock().now())}
-        _writer(settings).append_state("chain", "verify", data)
-        emit(data)
-        say(f"Record chain: {'ok' if v.ok else 'BROKEN'}, {v.checked} records checked. {v.message}".strip())
-        return OK if v.ok else FAILED
-
-    return _locked("verify-chain", settings, body)
+    v = chain.verify_chain(_store(settings))
+    data = {"ok": bool(v.ok), "checked": v.checked, "head_hash": v.head_hash, "first_bad_seq": v.first_bad_seq,
+            "message": v.message, "checked_at": to_utc_str(_clock().now())}
+    _writer(settings).append_state("chain", "verify", data)
+    emit(data)
+    say(f"Record chain: {'ok' if v.ok else 'BROKEN'}, {v.checked} records checked. {v.message}".strip())
+    return OK if v.ok else FAILED
 
 
 def cmd_token(args: argparse.Namespace, settings: Settings) -> int:
@@ -544,7 +513,7 @@ def cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
     return OK
 
 
-COMMANDS: dict[str, Callable[[argparse.Namespace, Settings], int]] = {
+COMMANDS: dict[str, Command] = {
     "collect": cmd_collect, "writer": cmd_writer, "init-db": cmd_init_db, "run": cmd_run, "resolve": cmd_resolve,
     "scoreboard": cmd_scoreboard, "weekly": cmd_weekly, "notify": cmd_notify, "notify-test": cmd_notify_test,
     "health": cmd_health, "backup": cmd_backup, "restore-test": cmd_restore_test,

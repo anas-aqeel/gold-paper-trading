@@ -1,16 +1,7 @@
-"""The checks engine: resolves due calls and views from stored TT-bar readings (PHASE1 Checks engine, flow 13).
+"""The checks engine (PHASE1 Checks engine): resolves due calls and views from stored TT-bar readings.
 
-- A usable reading is verified or unverified; a fill (entry or exit) also needs counter hours and no market_closed flag.
-- Entry: the first fillable TT-bar sell after written_at while the market order is valid (entry.valid_for sessions,
-  up to that session's counter close); > rules.fill_guard_pct above the sell the call saw → not_filled.
-- BUY exit: the first fillable TT-bar buy at or past target or stop, filled at that reading; else the time exit at the
-  last fillable buy by the deadline. Came true ⇔ target AND net > 0. AVOID: shadow buy at entry, sell at the deadline;
-  came true ⇔ net ≤ 0. net = (exit − entry) × 2 tola − Rs 2,000 packing.
-- Views (blind and final): res.view.dir3.v1 and its 80% range at ends_at on the last usable sell stored by then;
-  res.std_e12.v1 (P(E)) is a 12-session round trip, came true ⇔ net > 0.
-- No usable reading in the last unresolved_window_sessions sessions before a deadline → unresolved, never guessed.
-- Deadlines are the ones fixed when written (exit_rules.deadline_at, view.events[].deadline_at).
-  Every outcome reads the store as it stood at min(now, deadline), so it never changes; outcomes are write-once records.
+A fill (entry or exit) needs a verified or unverified reading in counter hours without market_closed. Every outcome
+reads the store as it stood at min(now, deadline), so it never changes; deadlines are the ones fixed when written.
 """
 
 from __future__ import annotations
@@ -25,7 +16,7 @@ from goldpaper.config import RULES, Rules
 from goldpaper.contracts import dec, dec_str
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import deadline_day, fmt_pct as _pct, fmt_rs as _rs
-from goldpaper.timeutil import Clock, MarketCalendar, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
+from goldpaper.timeutil import Clock, MarketCalendar, fmt_day, fmt_pkt, parse_utc, to_pkt, to_utc_str
 from goldpaper.types import Observation, Outcome, PendingRecord, RunRef, StoredRecord, to_dict
 
 CALL_RULES = {"BUY": "res.call.buy.v1", "AVOID": "res.call.avoid.v1"}
@@ -122,7 +113,8 @@ class ChecksEngine:
                 new += self.resolve_view(rec, at, skip={c for t, c in done if t == rec.record_id})
         if not new:
             return []
-        stored = self.writer.append_records([self.outcome_record(o) for o in new])
+        stored = self.writer.append_records([PendingRecord(record_type="outcome", record_id=o.outcome_id,
+                                                           body=to_dict(o), run=o.run, as_of=None) for o in new])
         return [dataclasses.replace(o, stored_at=s.stored_at, prev_hash=s.prev_hash, hash=s.hash)
                 for o, s in zip(new, stored)]
 
@@ -198,14 +190,14 @@ class ChecksEngine:
     def entry_valid_until(self, written_at: str, valid_for: Mapping[str, Any]) -> str:
         """The counter's close on the last valid_for session."""
         n = max(1, int(valid_for["value"]))
-        k = parse_utc(written_at).astimezone(self.calendar.counter_close_at(karachi_date(written_at)).tzinfo)
+        k = to_pkt(written_at)
         first = k.date() if self.calendar.is_session(k.date()) and k < self.calendar.counter_close_at(k.date()) \
             else self.calendar.nth_session_after(written_at, 1)
         last = first if n == 1 else self.calendar.nth_session_after(first, n - 1)
         return to_utc_str(self.calendar.counter_close_at(last))
 
     # --- views
-    def resolve_view(self, rec: StoredRecord, at: datetime, skip: set[str] = frozenset()) -> list[Outcome]:
+    def resolve_view(self, rec: StoredRecord, at: datetime, skip: set[str]) -> list[Outcome]:
         body, v = rec.body, rec.body["view"]
         base = dict(target_id=rec.record_id, target_as_of=body["as_of"], at=at, run=body["run"], baseline=None,
                     tags=(), rule=v["resolution_rule"])
@@ -272,11 +264,6 @@ class ChecksEngine:
                                    f"packing. The {body['opinion_stage']} view gave P(E) {_pct(p_event)}.")
 
     # --- records and readings
-    def outcome_record(self, outcome: Outcome) -> PendingRecord:
-        body = to_dict(outcome) | {"stored_at": None, "prev_hash": None, "hash": None}
-        return PendingRecord(record_type="outcome", record_id=outcome.outcome_id, body=body, run=outcome.run,
-                             as_of=None)
-
     def _readings(self, name: str, side: str, after: str, until: str, stored_by: str, mode: str) -> list[Observation]:
         rows = self.store.observations(name, side, observed_from=after, observed_to=until, stored_by=stored_by,
                                        mode=mode)

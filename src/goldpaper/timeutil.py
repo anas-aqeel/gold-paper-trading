@@ -40,7 +40,6 @@ class SystemClock:
 
 
 class FrozenClock:
-
     def __init__(self, at: datetime | str):
         self.set(at)
 
@@ -147,7 +146,7 @@ def parse_source_time(text: str | None, *, source: str | None = None, field: str
     return None, prob("UNKNOWN_VALUE", f"Unreadable time {s[:40]!r}; left null.")
 
 
-def is_future(ts: str, now: datetime, tolerance_seconds: int = 0) -> bool:
+def is_future(ts: str, now: datetime, tolerance_seconds: int) -> bool:
     return parse_utc(ts) > _aware(now) + timedelta(seconds=tolerance_seconds)
 
 

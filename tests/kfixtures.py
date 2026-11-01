@@ -290,12 +290,13 @@ def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of:
     return rig
 
 
-def add_outcome(kstore: KStore, prediction_id: str, *, result: str = "came_true", stored_at: str):
+def add_outcome(kstore: KStore, prediction_id: str, *, result: str = "came_true", stored_at: str,
+                component: str = "call"):
     """An outcome record as the checks engine writes it (goldpaper.types.Outcome, write-once, its own record)."""
     from goldpaper.types import Outcome, PendingRecord, RunRef, to_dict
     pred = kstore.reader.record(prediction_id)
     o = Outcome(outcome_id=new_id("out", parse_utc(stored_at)), target_id=prediction_id,
-                target_as_of=pred.body["as_of"], component="call", rule="res.call.p1", resolves_at=stored_at,
+                target_as_of=pred.body["as_of"], component=component, rule="res.call.p1", resolves_at=stored_at,
                 resolved_at=stored_at, result=result, realized_value=None, baseline=pred.body["baseline"],
                 run=RunRef(run_id=None, root_run_id=None, mode="live"), net_pkr="6000.0000", stored_at=stored_at)
     kstore.at(stored_at)

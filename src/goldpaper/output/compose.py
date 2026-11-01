@@ -14,7 +14,7 @@ from goldpaper.contracts import dec, registries
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import (SERIES_LABELS, cut, deadline_day, fmt_amount, fmt_pct as _pct, fmt_rs as _rs,
                                          resolved_calls)
-from goldpaper.timeutil import PKT, UTC, Clock, fmt_pkt, karachi_date, to_utc_str
+from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, pkt_at, to_utc_str
 from goldpaper.types import Cutoff, Notification, NotificationKind, PriceQuote, RunState
 
 DISCLAIMER = "Paper test, not advice."
@@ -207,12 +207,6 @@ def no_decision_message(*, reason: str, failed_data: Sequence[str], scoreboard_l
     return _notification("no_decision", lines, clock, dedupe_key=f"no_decision:{today.isoformat()}")
 
 
-def week_start(now: datetime) -> datetime:
-    """Monday 00:00 Karachi time of the week `now` closes, as UTC."""
-    monday = now.astimezone(PKT).date() - timedelta(days=now.astimezone(PKT).weekday())
-    return datetime(monday.year, monday.month, monday.day, tzinfo=PKT).astimezone(UTC)
-
-
 def live_cutoff(now: datetime) -> Cutoff:
     """A fresh live cutoff at `now` for a read outside a run (scoreboard, weekly)."""
     rid = new_id("run", now)
@@ -221,7 +215,9 @@ def live_cutoff(now: datetime) -> Cutoff:
 
 def weekly_inputs(store: Any, now: datetime, rules: Rules) -> dict:
     from goldpaper.decision.scoreboard import compute
-    since, until = to_utc_str(week_start(now)), to_utc_str(now)
+    today = karachi_date(now)
+    monday = pkt_at(today - timedelta(days=today.weekday()), "00:00")
+    since, until = to_utc_str(monday), to_utc_str(now)
     state = RunState(cutoff=live_cutoff(now))
     results = {p.record_id: o.body["result"] for p, o in resolved_calls(store, state)}
     calls = [dict(r.body, result=results.get(r.record_id)) for r in store.records("prediction", stored_by=until)

@@ -9,13 +9,12 @@ from goldpaper.decision.checks_engine import ChecksEngine
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import TT_SERIES, deadline_note
 from goldpaper.timeutil import FrozenClock, parse_utc
-from goldpaper.types import Outcome, PendingRecord, RunRef, to_dict
+from goldpaper.types import PendingRecord, RunRef
 
-from kfixtures import make_rig, opinion, shift, stage1, stage2
+from kfixtures import add_outcome, make_rig, opinion, shift, stage1, stage2
 
 CALL_AS_OF = "2026-10-27T13:00:00Z"
 CALL_WRITTEN = "2026-10-27T13:08:00Z"
-DEADLINE = "2026-11-11T19:00:00Z"
 VIEW_ENDS = "2026-11-10T13:00:00Z"         # as_of + 14 calendar days
 SEEN_SELL, SEEN_BUY = "422156.0000", "420956.0000"
 
@@ -48,7 +47,7 @@ def prediction_body(kind: str, *, target: str, stop: str, as_of: str, written_at
 
 class Desk:
     """One test's store: TT-bar readings, calls, views, outcomes and the engine over them."""
-    CALL_AS_OF, CALL_WRITTEN, DEADLINE, VIEW_ENDS = CALL_AS_OF, CALL_WRITTEN, DEADLINE, VIEW_ENDS
+    CALL_AS_OF, VIEW_ENDS = CALL_AS_OF, VIEW_ENDS
 
     def __init__(self, kstore: Any, settings: Any) -> None:
         self.k, self.settings, self.clock = kstore, settings, FrozenClock(CALL_WRITTEN)
@@ -87,18 +86,10 @@ class Desk:
         assert blind.status == final.status == "accepted", (blind, final)
         return self.store.record(blind.record_id), self.store.record(final.record_id)
 
-    def settle(self, p: dict, result: str, *, days: int = 15, component: str = "call",
-               baseline: Any = "call") -> dict:
+    def settle(self, p: dict, result: str, *, days: int = 15, component: str = "call") -> None:
         """An outcome for a call `days` after its cutoff, as the checks engine writes it."""
-        at = shift(p["as_of"], days=days)
-        out = Outcome(outcome_id=new_id("out", parse_utc(at)), target_id=p["prediction_id"], target_as_of=p["as_of"],
-                      component=component, rule="res.call.buy.v1", resolves_at=at, resolved_at=at,  # type: ignore
-                      result=result, realized_value=None,  # type: ignore[arg-type]
-                      baseline=p["baseline"] if baseline == "call" else baseline,
-                      run=RunRef(run_id=None, root_run_id=None, mode="live"))
-        body = to_dict(out) | {"stored_at": None, "prev_hash": None, "hash": None}
-        return dict(self.k.at(at).writer.append_records([PendingRecord(record_type="outcome", record_id=out.outcome_id,
-                                                                       body=body, run=out.run, as_of=None)])[0].body)
+        add_outcome(self.k, p["prediction_id"], result=result, stored_at=shift(p["as_of"], days=days),
+                    component=component)
 
     def engine(self, calendar: Any = None) -> ChecksEngine:
         return ChecksEngine(store=self.store, writer=self.k.writer,

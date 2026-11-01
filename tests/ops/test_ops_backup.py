@@ -8,12 +8,14 @@ import tarfile
 
 import pytest
 
+from goldpaper.data.db import connect_rw
+from goldpaper.data.writer import LocalWriter
 from goldpaper.ops import backup
 from goldpaper.ops.backup import BackupError, make_backup, restore_test, snapshot_database
+from goldpaper.types import PendingRecord, RunRef
 
 AGE = shutil.which("age")
 AGE_KEYGEN = shutil.which("age-keygen")
-needs_age = pytest.mark.skipif(not (AGE and AGE_KEYGEN), reason="age is not installed (apt install age)")
 
 
 def _make_store(path, *, rows=3):
@@ -97,7 +99,6 @@ def test_backup_reports_a_missing_age_program(populated, frozen_clock, monkeypat
     assert [p.name for p in populated.backups_dir.iterdir()] == []   # temp folder removed, nothing plain left
 
 
-@needs_age
 def test_backup_is_encrypted_and_leaves_out_articles(populated, frozen_clock, monkeypatch, age_keys, tmp_path):
     identity, recipient = age_keys
     monkeypatch.setenv("GOLDPAPER_BACKUP_RECIPIENT", recipient)
@@ -116,7 +117,6 @@ def test_backup_is_encrypted_and_leaves_out_articles(populated, frozen_clock, mo
     assert not any("art" in n for n in names)                          # article text never backed up (Q6)
 
 
-@needs_age
 def test_backup_prunes_old_local_copies(populated, frozen_clock, monkeypatch, age_keys):
     monkeypatch.setenv("GOLDPAPER_BACKUP_RECIPIENT", age_keys[1])
     for h in range(50):
@@ -130,13 +130,10 @@ def test_backup_prunes_old_local_copies(populated, frozen_clock, monkeypatch, ag
 
 @pytest.fixture
 def made(populated, frozen_clock, monkeypatch, age_keys):
-    if not AGE:
-        pytest.skip("age is not installed")
     monkeypatch.setenv("GOLDPAPER_BACKUP_RECIPIENT", age_keys[1])
     return make_backup(populated, frozen_clock, age_binary=AGE), age_keys[0]
 
 
-@needs_age
 def test_restore_test_passes(made, tmp_path, monkeypatch):
     out, identity = made
     monkeypatch.setattr(backup, "_verify_chain", lambda conn: (True, "sha256:aa", "1 records checked"))
@@ -147,7 +144,6 @@ def test_restore_test_passes(made, tmp_path, monkeypatch):
     assert r.message.startswith("Restore test passed: 4 rows in 2 tables")
 
 
-@needs_age
 def test_restore_test_reports_a_broken_chain(made, tmp_path, monkeypatch):
     out, identity = made
     monkeypatch.setattr(backup, "_verify_chain", lambda conn: (False, None, "chain breaks at record 1"))
@@ -156,7 +152,6 @@ def test_restore_test_reports_a_broken_chain(made, tmp_path, monkeypatch):
     assert "record chain: chain breaks at record 1" in r.message
 
 
-@needs_age
 def test_restore_test_runs_the_real_chain_verifier(made, tmp_path):
     """Without the fake, the knowledge builder's verify_chain runs (or says it is not built yet). The hand-made store
     here has no real record table, so either way the chain cannot be confirmed: the report must say so, not crash."""
@@ -165,7 +160,6 @@ def test_restore_test_runs_the_real_chain_verifier(made, tmp_path):
     assert r.integrity_ok and not r.chain_ok and not r.ok and "record chain" in r.message
 
 
-@needs_age
 def test_restore_test_wrong_key(made, tmp_path):
     out, _ = made
     other = tmp_path / "other.key"
@@ -174,7 +168,6 @@ def test_restore_test_wrong_key(made, tmp_path):
     assert not r.ok and "could not be decrypted" in r.message
 
 
-@needs_age
 def test_restore_test_tampered_archive(made, tmp_path, monkeypatch, age_keys):
     """A backup whose files don't match its manifest fails, even if it decrypts."""
     out, identity = made
@@ -199,18 +192,10 @@ def test_restore_test_missing_file(tmp_path):
     assert not r.ok and "does not exist" in r.message
 
 
-@needs_age
 def test_backup_and_restore_with_the_real_store_and_chain(settings, frozen_clock, monkeypatch, age_keys, tmp_path,
                                                           registries, calendar):
-    """End to end: records appended by the data builder's writer, backed up, restored, and the record chain
-    re-verified by the knowledge builder's verify_chain on the restored copy."""
-    try:
-        from goldpaper.data.db import connect_rw
-        from goldpaper.data.writer import LocalWriter
-        conn = connect_rw(settings.db_path)
-    except NotImplementedError:
-        pytest.skip("the data builder's store is not built yet")
-    from goldpaper.types import PendingRecord, RunRef
+    """End to end: records appended by the real writer, backed up, restored, and the chain re-verified."""
+    conn = connect_rw(settings.db_path)
     w = LocalWriter(conn, clock=frozen_clock, registries=registries, rules=settings.rules, calendar=calendar,
                     articles_dir=settings.articles_dir, live_store=True)
     run = RunRef(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", root_run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", mode="live")
