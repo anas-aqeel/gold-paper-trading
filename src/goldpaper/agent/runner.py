@@ -24,7 +24,7 @@ from goldpaper.config import (AGENT_TOKEN_ENV, RULES, SECRET_ENV, Settings, forb
                               is_forbidden_agent_env, read_secret, rules_hash)
 from goldpaper.contracts import Registries, bytes_hash, content_hash
 from goldpaper.data.db import SqliteStoreReader
-from goldpaper.data.writer import StoreWriter
+from goldpaper.data.writer import StoreWriter, prune_article_texts
 from goldpaper.ids import new_id
 from goldpaper.knowledge import context
 from goldpaper.knowledge import reports as rp
@@ -141,8 +141,7 @@ def _agent_home_problems(settings: Settings, uid: int) -> list[Problem]:
     if settings.mode != "live":
         return []  # development checkouts are writable; the read-only rule is for the VPS
     writable = [str(p.relative_to(home)) or "." for p in [home, *sorted(home.rglob("*"))]
-                if (st := p.lstat()).st_uid == uid or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
-                or stat.S_ISLNK(st.st_mode)]
+                if (st := p.lstat()).st_uid == uid or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)]   # a symlink: 0777
     if not writable:
         return []
     return [_p(P_HOME_WRITABLE, "The agent home must be admin-owned and read-only for goldpaper-agent; these are owned "
@@ -690,6 +689,7 @@ class DailyRunner:
                       claude_code_version=result.claude_code_version)
         self._archive(run, log, spec, brief, gateway, result)
         shutil.rmtree(spec.config_dir, ignore_errors=True)
+        prune_article_texts(self.settings.packs_dir, clock=self.clock, days=self.rules.article_text_days, pattern="*")
         verdict = self.governor.record_result(result)
         log.log("session_end", "runner", data={
             "ok": result.ok, "error_class": result.error_class, "num_turns": result.num_turns,
@@ -736,6 +736,8 @@ class DailyRunner:
         if ec == "rate_limit" and result.resets_at:
             wait = parse_utc(result.resets_at)
             return "no_decision_budget", f"Claude usage limit reached; it resets at {fmt_pkt(wait)}.", "wait", wait
+        if ec == "rate_limit":
+            return "no_decision_budget", "Claude usage limit reached with no reset time; today is skipped.", None, None
         if verdict == "wait_reset":
             wait = self.clock.now() + timedelta(minutes=OVERLOAD_BACKOFF_MINUTES)
             return "failed", "Claude was overloaded; the run tries again shortly.", "wait", wait

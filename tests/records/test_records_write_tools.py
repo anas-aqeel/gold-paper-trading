@@ -225,6 +225,14 @@ def test_code_fills_ids_times_prices_and_writes_the_snapshot_in_the_same_batch(r
     assert rig.runlog.events[-1].data["deadline_at"] == p["exit_rules"]["deadline_at"]
 
 
+def test_the_buy_baseline_starts_at_todays_tt_bar_buy(rig, monkeypatch):
+    ready(rig)
+    seen = []
+    monkeypatch.setattr(wt, "buy_baseline", lambda start, *a, **k: seen.append(start))
+    write(rig, "write_prediction", **buy_call())
+    assert seen == [BUY_SIDE]
+
+
 def test_a_failed_receipt_write_leaves_the_stored_call_on_the_run(rig, monkeypatch):
     ready(rig)
     append = rig.tools.writer.append_records

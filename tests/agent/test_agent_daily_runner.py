@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 from dataclasses import replace
@@ -37,6 +38,8 @@ def statuses(ns):
 def test_a_decided_day(make_runner, agent, reference, settings):
     fake = FakeModel(agent.steps())
     runner, ns = make_runner(fake, max_turns=25, session_timeout_seconds=900)
+    (old := Path(settings.packs_dir) / "sha256-old").write_text("a brief quoting news")
+    os.utime(old, (t := parse_utc(RUN_AT).timestamp() - 91 * 86400, t))
     run = runner.run()
     assert fake.expect_failures == [] and run.status == "decided" and (run.attempt, run.kind) == (1, "daily")
     assert (runner.last_spec.max_turns, runner.last_spec.timeout_seconds) == (25, 900), "the caps come from Rules"
@@ -52,7 +55,7 @@ def test_a_decided_day(make_runner, agent, reference, settings):
     assert pred["provenance"]["session_id"] == run.session_id and pred["provenance"]["model"] == "example-model-id"
     assert pred["provenance"]["policy_hash"].startswith("sha256:")
     assert not (Path(ns.settings.data_dir) / "agent" / run.run_id).exists(), "the fresh config folder is wiped"
-    assert (Path(ns.settings.packs_dir) / g.state.stage1_pack_hash.split(":")[1]).is_file()
+    assert (Path(ns.settings.packs_dir) / g.state.stage1_pack_hash.split(":")[1]).is_file() and not old.exists()
 
 
 def test_the_archive_keeps_quoted_news_only_as_ids(make_runner, agent):
@@ -221,12 +224,13 @@ def test_an_internal_tool_failure_without_a_call_gets_a_retry(make_runner, agent
     assert run.status == "decided" and run.attempt == 2 and statuses(ns) == ["failed", "decided"]
 
 
-def test_a_usage_limit_resetting_after_2100_ends_the_day_without_waiting(make_runner):
-    fake = FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="rate_limit",
-                     resets_at="2026-10-27T16:30:00Z")      # 21:30 PKT
+@pytest.mark.parametrize("resets_at,words", [("2026-10-27T16:30:00Z", "No retry is possible today"),   # 21:30 PKT
+                                             (None, "no reset time; today is skipped")])
+def test_a_usage_limit_resetting_after_2100_or_never_ends_the_day_without_waiting(make_runner, resets_at, words):
+    fake = FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="rate_limit", resets_at=resets_at)
     runner, ns = make_runner(fake)
     run = runner.run()
-    assert run.status == "no_decision_budget" and "No retry is possible today" in run.reason
+    assert run.status == "no_decision_budget" and words in run.reason
     assert ns.sleeps == [] and fake.sessions == 1
 
 

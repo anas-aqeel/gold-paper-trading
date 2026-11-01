@@ -15,8 +15,7 @@ from goldpaper.contracts import content_hash, dec, dec_str, problem
 from goldpaper.data import http
 from goldpaper.data.checks import ASSET, FX_SERIES, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
 from goldpaper.data.collectors import live_gold_rate, sarafa
-from goldpaper.data.collectors.base import (CollectContext, Fetch, backoff_state, fetch, pause_on_block, refused,
-                                            refused_log)
+from goldpaper.data.collectors.base import CollectContext, Fetch, backoff_state, fetch, pause_on_block, refused
 from goldpaper.data.writer import alert_state
 from goldpaper.ids import new_id
 from goldpaper.timeutil import Clock, karachi_date, parse_source_time, parse_utc, to_utc_str
@@ -147,8 +146,8 @@ def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId,
 
 
 class _ToolCollector:
-    """One guarded, host-spaced run of a page reader; one FetchLog per page, from its own per-page report. A paused
-    second site's pages are left out; the feed's own source paused stops the run."""
+    """One guarded, host-spaced run of a page reader; one FetchLog per page, from its own per-page report. A second
+    site paused or backing off (its own 'feed:source' back-off row) is left out; the feed's own source stops the run."""
     name = feed_id = ""
     pages: Mapping[str, tuple[str, str]] = {}
     read: Callable[[Clock, list[str]], Mapping[str, Any]]
@@ -172,8 +171,10 @@ class _ToolCollector:
         feed = ctx.registries.feed(self.feed_id)
         if no := refused(ctx, feed, self.name, [p for p in self.pages.values() if feed and p[1] == feed["source_id"]]):
             return no
-        skip = {k: refused_log(ctx, feed, self.name, url, "source_paused", source_id=sid)
-                for k, (url, sid) in self.pages.items() if (ctx.store.state("source", sid) or {}).get("paused")}
+        own = {sid: feed if sid == feed["source_id"] else {**feed, "feed_id": f"{self.feed_id}:{sid}", "source_id": sid}
+               for _, sid in self.pages.values()}
+        skip = {k: replace(no.fetch_logs[0], feed_id=self.feed_id) for k, (url, sid) in self.pages.items()
+                if sid != feed["source_id"] and (no := refused(ctx, own[sid], self.name, [(url, sid)]))}
         keys = [k for k in self.pages if k not in skip]
         for host in {urlsplit(self.pages[k][0]).hostname for k in keys}:
             ctx.throttle.wait(host, float(feed["min_interval_seconds"]))
@@ -195,9 +196,10 @@ class _ToolCollector:
                    for k, lg in logs.items()}, **skip}
         problems += [lg.problem for k, lg in logs.items() if k in left or k in skip]
         rows = [o for o in rows if o.fetch_id not in {fetch_ids.get(k) for k in left}]
-        limited = any(lg.outcome == "rate_limited" for lg in logs.values())
-        if row := backoff_state(feed, ctx.store, finished, 429 if limited else 200, None):
-            self.pending_states.append(row)
+        for sid in {self.pages[k][1] for k in keys}:
+            limited = any(lg.outcome == "rate_limited" and lg.source_id == sid for lg in logs.values())
+            if row := backoff_state(own[sid], ctx.store, finished, 429 if limited else 200, None):
+                self.pending_states.append(row)
         return CollectResult(observations=tuple(rows), fetch_logs=tuple(logs.values()), problems=tuple(problems))
 
     def _left_host(self, redirects: list[tuple[str, str]]) -> dict[str | None, str]:
@@ -212,8 +214,7 @@ class _ToolCollector:
     def _page_log(self, ctx: CollectContext, log: FetchLog, rep: Mapping[str, Any], left_to: str | None) -> FetchLog:
         code, status = (rep.get("error") or {}).get("code"), rep.get("http_status")
         log = replace(log, http_status=status if isinstance(status, int) else None)
-        if code:
-            pause_on_block(self, ctx, log.source_id, log.url, log.http_status)
+        pause_on_block(self, ctx, log.source_id, log.url, log.http_status)
         if left_to:
             return replace(log, outcome="bad_content", problem=problem(
                 "SOURCE_FAILED", f"{log.url} redirected the reader to another host ({left_to}); the redirect was not "

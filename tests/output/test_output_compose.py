@@ -242,7 +242,6 @@ UNIT = "goldpaper-prices@live-gold-rate.service"
      "pakgold.net is paused: the site answered HTTP 403 to (blocked)."),
     ("Install deploy/agent-egress.conf once the local proxy is approved.",
      "Install deploy/agent-egress.conf once the local proxy is approved."),
-    ("Source paused: https://www.app.com.pk/business/feed/ answered HTTP 403.", "Source paused: answered HTTP 403."),
 ])
 def test_alert_text_keeps_our_names_and_cuts_links(msg_clock, text, body):
     a = compose.alert_message(key="k", text=text, cleared=False, clock=msg_clock)

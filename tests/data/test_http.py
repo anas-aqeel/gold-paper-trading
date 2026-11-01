@@ -19,10 +19,13 @@ def get(settings, clock, transport, url=BR, **kw):
 
 
 def test_get_then_not_modified(settings, frozen_clock, fake_transport):
-    r = get(settings, frozen_clock, fake_transport, expect=RSS, expect_prefix=b"<")
-    assert (r.status, r.problem, r.not_modified, http.outcome_of(r)) == (200, None, False, "ok")
+    timeouts = []
+    r = get(settings, frozen_clock, lambda *rq: timeouts.append(rq[2]) or fake_transport(*rq), expect=RSS,
+            expect_prefix=b"<")
+    assert (r.status, r.problem, r.not_modified, http.outcome_of(r), timeouts) == (200, None, False, "ok", [20.0])
     assert r.body.startswith(b"<?xml") and r.fetched_at == "2026-10-27T13:00:00Z"
-    assert fake_transport.requests[-1][1]["User-Agent"] == settings.user_agent
+    assert fake_transport.requests[-1][1]["User-Agent"] == \
+        "goldpaper/0.1 (personal non-commercial research; paper trading only)"
     cond = http.Conditional(etag='"br-latest-1"', last_modified="Tue, 27 Oct 2026 13:41:06 GMT")
     r = get(settings, frozen_clock, fake_transport, conditional=cond, expect=RSS)
     assert r.not_modified and r.status == 304 and r.body is None and http.outcome_of(r) == "not_modified"

@@ -90,10 +90,10 @@ def stage_article_text(articles_dir: Path, text: str) -> tuple[str, str]:
     return article_text_ref(sha), sha
 
 
-def prune_article_texts(articles_dir: Path, *, clock: Clock, days: int) -> int:
-    """Delete article texts older than `days` (Q6: 90); rows are never touched."""
+def prune_article_texts(folder: Path, *, clock: Clock, days: int, pattern: str = "*/*.txt") -> int:
+    """Delete article texts (or stage-1 packs, which quote them) older than `days` (Q6: 90); rows are never touched."""
     cutoff = clock.now().timestamp() - days * 86400
-    old = [p for p in Path(articles_dir).glob("*/*.txt") if p.stat().st_mtime < cutoff]
+    old = [p for p in Path(folder).glob(pattern) if p.stat().st_mtime < cutoff]
     for p in old:
         p.unlink()
     return len(old)

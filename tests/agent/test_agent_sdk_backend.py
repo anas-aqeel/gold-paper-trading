@@ -222,11 +222,12 @@ def test_a_warnings_reset_time_is_not_a_limits(setup, status, cls):
 
 def test_paid_extra_usage_stops_the_session(setup):
     g, spec, _ = setup
-    over = RateLimitEvent(rate_limit_info=RateLimitInfo(status="allowed", rate_limit_type="overage"), uuid="u",
-                          session_id="s")
+    over = RateLimitEvent(rate_limit_info=RateLimitInfo(status="allowed", rate_limit_type="overage",
+                                                        overage_resets_at=1793451000), uuid="u", session_id="s")
     cli = FakeCli([("init",), ("msg", over), ("tool", "mcp__gold__ask", {"producer": "prices"})],
                   init=default_init(spec, "sess-1"))
-    assert run(SdkBackend(query_fn=cli), spec, g).error_class == "rate_limit" and g.calls == []
+    res = run(SdkBackend(query_fn=cli), spec, g)
+    assert (res.error_class, res.resets_at, g.calls) == ("rate_limit", "2026-10-31T12:50:00Z", [])
 
 
 @pytest.mark.parametrize("msg,cls", [

@@ -3,7 +3,6 @@
 ## 1. The rule
 - Stores are append-only: rows and records are never edited; outcomes and corrections are new records.
 - One writer service owns the store; every other job reads it read-only.
-- Collectors: robots.txt is not checked during private paper testing; permission is sought before going public.
 - Observations, reports and predictions carry `asset` (gold first), so other assets reuse the core.
 
 ## 2. Layers at a glance

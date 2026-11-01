@@ -54,7 +54,7 @@ def pages(monkeypatch, frozen_clock):
               live_gold_rate.URLS["converted_spot_pkr"]: lpg(False), sarafa.SOURCE_URL: sarafa_page()}
 
     def https_open(handler, req):
-        ua = sarafa.USER_AGENT if req.full_url == sarafa.SOURCE_URL else live_gold_rate.USER_AGENT
+        ua = "GoldPriceReader/1.0" if req.full_url == sarafa.SOURCE_URL else "Mozilla/5.0 GoldMarketReader/3.0"
         assert (req.get_header("User-agent"), req.timeout) == (ua, 20)
         if isinstance(page := routes[req.full_url], Exception):
             raise page
@@ -91,7 +91,9 @@ def test_live_gold_rate_reads_its_three_pages(pages, frozen_clock):
     ((203, {}), "INVALID_RESPONSE", None),
     (TimeoutError("read timed out"), "TIMEOUT", None),
     ("x" * 3_000_001, "INVALID_RESPONSE", None),                              # over the size cap
-    (PAKGOLD.replace("422,156", "410,000"), "EXTRACTION_FAILED", 200)])         # crossed buy/sell: fail closed
+    (PAKGOLD.replace("422,156", "410,000"), "EXTRACTION_FAILED", 200),          # crossed buy/sell: fail closed
+    (PAKGOLD.replace("</div></div>", '</div><div class="v2-cur-line">USD <b>1</b> <b>2</b></div></div>'),
+     "EXTRACTION_FAILED", 200)])                                                # two dollar rows: never pick one
 def test_a_failed_pakgold_page_is_reported_never_guessed(pages, frozen_clock, page, code, status):
     pages[PAKGOLD_URL] = page
     raw = live_gold_rate.live_gold_rate(frozen_clock)
@@ -118,6 +120,14 @@ def test_a_paused_second_site_still_lets_pakgold_be_read(pages, ctx, writer):
     spot = next(o for o in result.observations if o.name == "gold.world.spot.usd_oz")
     assert (len(result.observations), spot.source_id, spot.value, spot.extra["tool_status"]) == \
         (7, "src_pakgold", "4058.7700", "partial")              # pakgold's world spot card: nothing fetched there
+
+
+def test_a_429_on_the_second_site_still_lets_the_next_run_read_pakgold(pages, ctx, writer):
+    pages[live_gold_rate.URLS["international_usd"]] = (429, {})
+    run_collector(prices.LiveGoldRateCollector(), ctx, writer)
+    result = run_collector(prices.LiveGoldRateCollector(), ctx, writer)
+    assert sorted((f.source_id, f.outcome) for f in result.fetch_logs) == \
+        [("src_livepriceofgold", "rate_limited")] * 2 + [("src_pakgold", "ok")]
 
 
 def test_the_shared_transport_keeps_its_guards(pages):

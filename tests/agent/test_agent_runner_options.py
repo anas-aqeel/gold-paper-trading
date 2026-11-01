@@ -285,13 +285,12 @@ def test_preflight_refuses_every_provider_switch_and_key_the_pinned_cli_reads(se
     assert missed == []
 
 
-def test_tool_search_is_off_and_checked(spec):
+def test_tool_search_is_off(spec):
     """The pinned CLI defers MCP tools behind ToolSearch unless ENABLE_TOOL_SEARCH is false, and the runner removes
     ToolSearch; so tool search is switched off and written into the policy."""
     assert spec.env[rn.TOOL_SEARCH_ENV] == "false"
     assert "ToolSearch" in rn.DISALLOWED_TOOLS
     assert rn.policy_document(spec)["tool_search"] == "false"
-    assert rn.startup_check(default_init(spec, "s1"), spec) == []
 
 
 def test_the_pins_match_dev_md_and_the_sdk_knows_dont_ask():

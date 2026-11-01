@@ -35,9 +35,8 @@ and health alerts you; fix it, then `sudo goldpaper notify-test`. One refused me
   ```sh
   sudo systemctl daemon-reload && sudo systemctl enable --now goldpaper-run-daily.timer goldpaper-run-retry.timer
   ```
-- Collectors: the registry's sources; robots.txt is not checked during private paper testing; permission is sought
-  before going public. Sender: `smtp.gmail.com:465`; health: healthchecks.io; writer, backup, resolve, weekly and
-  alerts: no network.
+- Collectors: the registry's sources; sender: `smtp.gmail.com:465`; health: healthchecks.io; writer, backup, resolve,
+  weekly and alerts: no network.
 
 ## Commands
 `sudo goldpaper notify list | notify-test | scoreboard | verify-chain | budget show | budget clear-stop --note "..." |

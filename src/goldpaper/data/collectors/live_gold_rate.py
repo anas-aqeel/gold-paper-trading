@@ -57,13 +57,12 @@ class DOM(HTMLParser):
 
 def number(text):
     if not isinstance(text,str): raise ExtractionError("Missing amount")
-    negative="▼" in text or "−" in text
-    t=re.sub(r"Rs\.?|PKR|USD|\$|▲|▼|%", "",text.replace("−","-")).strip()
+    t=re.sub(r"Rs\.?|PKR|USD|\$|▲", "",text).strip()
     if t.startswith("(") and t.endswith(")"): t=t[1:-1].strip()
     t=re.sub(r"(?<=\d)\s+(?=\d)","",t)
     if not re.fullmatch(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?",t): raise ExtractionError("Invalid amount")
-    n=Decimal(t.replace(",","")); n=-abs(n) if negative else n
-    if not n.is_finite() or n<=0: raise ExtractionError("Nonpositive amount")
+    n=Decimal(t.replace(",",""))
+    if n<=0: raise ExtractionError("Nonpositive amount")
     return n
 
 def amount(n):
@@ -112,20 +111,19 @@ def international_template():
     return {"status":"unavailable","source":None,"currency":"USD","unit":"troy_ounce",
         "classification":"direct_international_spot_not_converted_local_gold","spot":None,
         "buy":None,"sell":None,"source_updated_at":None,
-        "timestamp_kind":None,"exchange_tick_timestamp_verified":False,"age_seconds":None,"freshness":"unavailable"}
+        "timestamp_kind":None,"exchange_tick_timestamp_verified":False}
 def product(): return {"purity_karat":24,"unit":"tola","buy":None,"sell":None}
 def local_template():
     return {"status":"unavailable","source":"local_pkr","currency":"PKR","market":"Rawalpindi/Islamabad",
         "classification":"provider_published_local_bullion","pricing_method":"local_base_with_provider_international_adjustments",
         "source_updated_at":None,"timestamp_kind":"page_updated","exchange_tick_timestamp_verified":False,
-        "age_seconds":None,"freshness":"unavailable","base_confirmed_at":None,"base_confirmation_age_seconds":None,
-        "rawa":product(),"tt_bar":product()}
+        "base_confirmed_at":None,"rawa":product(),"tt_bar":product()}
 def empty_result():
     return {"schema_version":"3.0","status":"error","retrieved_at":"",
         "amount_format":"decimal_string_4dp","read_mode":"website_snapshot_not_stream",
         "international":international_template(),"local":local_template(),
         "international_cross_check":{"source":"local_pkr","currency":"USD","unit":"troy_ounce","spot":None,
-            "source_updated_at":None,"difference_from_primary":None,"same_instant_comparison":False},
+            "source_updated_at":None},
         "fx":{"base_currency":"USD","quote_currency":"PKR","pakgold_open_market":{"buy":None,"sell":None}},
         "sources":{s:source_template(s) for s in URLS},"warnings":[],"errors":[]}
 
@@ -206,17 +204,11 @@ def live_gold_rate(clock,keys=tuple(URLS)):
     if pk:
         r["local"]=pk["local"]; r["fx"]["pakgold_open_market"]=pk["fx"]
         r["international_cross_check"].update(spot=pk["international"]["spot"],source_updated_at=pk["updated_at"])
-        loc=r["local"]; loc["base_confirmation_age_seconds"]=age(loc["base_confirmed_at"],now)
-        if loc["base_confirmation_age_seconds"] is None or loc["base_confirmation_age_seconds"]>MAX_AGE_SECONDS:
+        if (a:=age(r["local"]["base_confirmed_at"],now)) is None or a>MAX_AGE_SECONDS:
             r["warnings"].append(issue("local_pkr","LOCAL_CONFIRMATION_OLD_OR_UNKNOWN","local.base_confirmed_at"))
     q=r["international"]
     if q["spot"]:
         r["warnings"].append(issue(q["source"],"GENUINE_INTERNATIONAL_BID_ASK_NOT_PUBLISHED","international.buy_sell"))
-    for key in ("international","local"):
-        block=r[key]
-        if block["status"]=="available": block["freshness"],block["age_seconds"]=freshness(block["source_updated_at"],now)
-    cross=r["international_cross_check"]
-    if q["spot"] and cross["spot"] and q["source"]!="local_pkr": cross["difference_from_primary"]=amount(Decimal(cross["spot"])-Decimal(q["spot"]))
     usable=q["spot"] is not None or r["local"]["rawa"]["sell"] is not None
     complete=all(i["status"]=="ok" and i["freshness"]=="fresh" for i in r["sources"].values())
     r["status"]="success" if complete else "partial" if usable else "error"
