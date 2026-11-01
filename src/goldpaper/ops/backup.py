@@ -126,11 +126,11 @@ def make_backup(settings: Settings, clock: Clock, *, age_binary: str = "age") ->
             tf.add(db_copy, arcname=f"{ARCHIVE_ROOT}/store.sqlite3", filter=_plain_member)
             files.append({"path": f"{ARCHIVE_ROOT}/store.sqlite3", "sha256": _sha256(db_copy),
                           "bytes": db_copy.stat().st_size})
-            for name, folder in (("packs", settings.packs_dir), ("runs", settings.runs_dir)):
-                _add_tree(tf, Path(folder), f"{ARCHIVE_ROOT}/{name}", Path(settings.articles_dir), files)
+            _add_tree(tf, Path(settings.runs_dir), f"{ARCHIVE_ROOT}/runs", Path(settings.articles_dir), files)
             manifest = {"format": "goldpaper-backup/1", "created_at": to_utc_str(now), "goldpaper": __version__,
                         "release_tag": RELEASE_TAG, "files": files,
-                        "excluded": ["articles (article text is never backed up, Q6)"]}
+                        "excluded": ["articles (article text is never backed up, Q6)",
+                                     "packs (the briefs quote article excerpts; runs/ keeps them cut, Q6)"]}
             data = json.dumps(manifest, indent=1, sort_keys=True).encode("utf-8")
             info = tarfile.TarInfo(f"{ARCHIVE_ROOT}/MANIFEST.json")
             info.size, info.mtime, info.mode = len(data), int(now.timestamp()), 0o640

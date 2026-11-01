@@ -421,7 +421,9 @@ def cmd_health(args: argparse.Namespace, settings: Settings) -> int:
         n = health.relay(checks, store=store, writer=_writer(settings), notifier=_outbox(settings, clock), clock=clock)
         say(f"{len(failing)} of {len(checks)} checks failing; {n} message(s) queued.")
         if url := read_secret("healthchecks_ping_url"):
-            pinged = health.heartbeat(url, ok=not failing, transport=_transport())
+            # /fail only when email is broken: a check failing for days must not hide a silent VPS
+            pinged = health.heartbeat(url, ok=not any(c.name == "notify_delivery" for c in failing),
+                                      transport=_transport())
             say("Heartbeat sent." if pinged else "Heartbeat could not be sent (see the warning above).")
     return OK
 

@@ -33,6 +33,10 @@ def only(outcomes, component="call", target=None):
     return hits[0]
 
 
+def test_every_rule_code_written_is_in_the_registry(registries):
+    assert set(CALL_RULES.values()) | {EVENT_RULE} <= {r["code"] for r in registries.rules}
+
+
 def test_net_pkr_is_exact():
     assert net_pkr(Decimal("422156"), Decimal("430000"), RULES) == Decimal("13688")      # 7,844 × 2 − 2,000
     assert net_pkr(Decimal("422156"), Decimal("420956"), RULES) == Decimal("-4400")      # the cost line: Rs 4,400
@@ -86,7 +90,8 @@ def test_three_session_window_matches_the_reference(reference, calendar):
             continue
         at = f"{day}T08:00:00Z"
         ref = reference.end_value([{"observation_id": "obs_x", "name": TT_SERIES, "side": "buy", "value": "425000",
-                                    "observed_at": at, "run": {"root_run_id": None, "mode": "live"}, "stored_at": at}],
+                                    "status": "unverified", "observed_at": at,
+                                    "run": {"root_run_id": None, "mode": "live"}, "stored_at": at}],
                                   {"name": TT_SERIES, "side": "buy"}, D,
                                   {"root_run_id": None, "mode": "live", "as_of": "2026-11-12T00:00:00Z"},
                                   sorted(calendar.holidays))
@@ -333,6 +338,23 @@ def test_a_tied_top_class_is_false(desk):
     assert only(desk.resolve(desk.VIEW_ENDS), "view_dir3", final.record_id).result == "false"
 
 
+def test_a_suspect_last_sell_never_ends_a_view(desk, reference, calendar):
+    """A per-10 g misread after the last good sell on the view's last day: the view ends on the good one."""
+    _, final = desk.views()
+    view_prices(desk)
+    desk.tt("2026-11-10T12:50:00Z", sell="42500.0000")                        # 17:50 PKT: per-10 g read as tola
+    rows = desk.store.observations(TT_SERIES, "sell", stored_by=desk.VIEW_ENDS)
+    assert rows[-1].status == "suspect"
+    d3 = only(desk.resolve(desk.VIEW_ENDS), "view_dir3", final.record_id)
+    assert (d3.result, d3.realized_value) == ("came_true", "425000.0000")
+    ref = reference.end_value([{k: getattr(o, k) for k in ("observation_id", "name", "side", "value", "status",
+                                                            "observed_at", "stored_at")}
+                               | {"run": {"root_run_id": None, "mode": "live"}} for o in rows],
+                              {"name": TT_SERIES, "side": "sell"}, desk.VIEW_ENDS,
+                              reference.at_deadline(desk.VIEW_ENDS), sorted(calendar.holidays))
+    assert ref["value"] == d3.realized_value
+
+
 def test_view_unresolved_or_read_as_stored_by_ends_at(desk):
     _, final = desk.views()
     entered(desk)
@@ -358,3 +380,12 @@ def test_view_p_event_at_twelve_sessions(desk, exit_buy, result, net):
     assert (ev.rule, ev.resolves_at, ev.result, ev.net_pkr) == (EVENT_RULE, D, result, net)
     assert "P(E) 48%" in ev.notes and only(outs, "p_event", blind.record_id).result == result
     assert desk.resolve("2026-11-13T00:00:00Z") == []                         # blind and final, each once
+
+
+def test_p_event_unresolved_without_a_buy_in_the_last_three_sessions(desk):
+    """The last TT-bar buy is on Fri 6 Nov; none on Sat 7, Tue 10 or Wed 11 (the deadline): unresolved, never false."""
+    _, final = desk.views()
+    entered(desk)
+    desk.tt("2026-11-06T10:00:00Z", sell="425200.0000", buy="424000.0000")
+    ev = only(desk.resolve(D), "p_event", final.record_id)
+    assert (ev.result, ev.exit_observation_id, ev.net_pkr) == ("unresolved", None, None) and "never guessed" in ev.notes

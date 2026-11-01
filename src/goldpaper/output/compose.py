@@ -251,8 +251,9 @@ def weekly_message(*, calls: Sequence[Mapping[str, Any]], scoreboard_lines: Sequ
 
 
 def alert_message(*, key: str, text: str, cleared: bool, clock: Clock) -> Notification:
-    """An alert or its all-clear, sharing dedupe_key."""
-    body, now = _one_line(text, 600) or "No details were recorded.", fmt_pkt(clock.now())
+    """An alert or its all-clear, sharing dedupe_key. Our own text, not quoted news: only links are cut."""
+    body = cut(" ".join(_URL.sub(" ", str(text or "")).split()), 600) or "No details were recorded."
+    now = fmt_pkt(clock.now())
     if cleared:
         return _notification("alert_cleared", [f"Cleared: {body}", f"At {now}."], clock, dedupe_key=key)
     return _notification("alert", [f"Alert: {body}", f"Since {now}. You will get another message when it clears."],

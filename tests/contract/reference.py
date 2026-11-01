@@ -365,13 +365,13 @@ def at_deadline(deadline_at):
 
 
 def end_value(observations, series, deadline_at, run, holidays=()):
-    """The end value at a deadline: the last value of the series observed at or before deadline_at and stored by
-    deadline_at (at_deadline), whatever the run's later cutoff; None before the deadline, or if there is none in the
-    3 sessions up to the deadline session (then the call is unresolved)."""
+    """The end value at a deadline: the last verified or unverified value (observations carry status) of the series
+    observed at or before deadline_at and stored by deadline_at (at_deadline), whatever the run's later cutoff; None
+    before the deadline, or if there is none in the 3 sessions up to the deadline session (then it is unresolved)."""
     if utc(run["as_of"]) < utc(deadline_at):
         return None
-    last = latest_observation(observations, series["name"], series["side"], at_deadline(deadline_at),
-                              at_or_before=deadline_at)
+    last = latest_observation([o for o in observations if o["status"] in ("verified", "unverified")], series["name"],
+                              series["side"], at_deadline(deadline_at), at_or_before=deadline_at)
     if last is None:
         return None
     if sessions_between(utc(last["observed_at"] or last["stored_at"]), deadline_session(deadline_at),

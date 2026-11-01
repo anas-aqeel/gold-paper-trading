@@ -13,7 +13,7 @@ import pytest
 from goldpaper import cli
 from goldpaper.ops import health
 from goldpaper.cli import JobBusy, job_lock
-from goldpaper.output.notifier import NotConfigured, OutboxNotifier
+from goldpaper.output.notifier import NotConfigured, Outbox, OutboxNotifier
 from goldpaper.records.chain import ChainVerdict
 from goldpaper.types import CollectResult, FetchLog, Run
 
@@ -172,7 +172,7 @@ def test_health_alerts_relays_and_pings(env, monkeypatch, capsys):
     out = capsys.readouterr()
     checks = {c["name"]: c for c in json.loads(out.out)}
     assert not checks["tt_bar_age"]["ok"] and "FAIL tt_bar_age" in out.err and pings == [
-        "https://ping.example.org/cli-test/fail"]
+        "https://ping.example.org/cli-test"]                           # a failing check alerts by email, not /fail
     texts = _queued(env.settings)
     assert any("expires in 24 days" in t for t in texts) and any(t.startswith("Alert: APP is paused.") for t in texts)
     assert cli.main(["health"]) == 0 and len(_queued(env.settings)) == len(texts)   # nothing new: no repeats
@@ -182,6 +182,8 @@ def test_health_alerts_relays_and_pings(env, monkeypatch, capsys):
     assert cli.main(["source", "resume", "src_app"]) == 0 and "is not paused" in capsys.readouterr().err
     assert cli.main(["source", "resume", "src_nope"]) == 2
     assert cli.main(["health", "--no-alerts"]) == 0 and len(pings) == 3
+    Outbox(env.settings.outbox_dir).hold_not_started("gmail", "Login refused.", "2026-10-27T12:00:00Z")
+    assert cli.main(["health"]) == 0 and pings[-1] == "https://ping.example.org/cli-test/fail"   # email is broken
 
 
 @pytest.mark.parametrize("ok,code", [(True, 0), (False, 1)])

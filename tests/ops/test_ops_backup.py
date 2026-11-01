@@ -112,9 +112,9 @@ def test_backup_is_encrypted_and_leaves_out_articles(populated, frozen_clock, mo
     plain = tmp_path / "plain.tar.gz"
     subprocess.run([AGE, "--decrypt", "--identity", str(identity), "--output", str(plain), str(out)], check=True)
     names = _members(plain)
-    assert names == ["goldpaper-backup/MANIFEST.json", "goldpaper-backup/packs/sha256-abc",
-                     "goldpaper-backup/runs/run_1/transcript.jsonl", "goldpaper-backup/store.sqlite3"]
-    assert not any("art" in n for n in names)                          # article text never backed up (Q6)
+    assert names == ["goldpaper-backup/MANIFEST.json", "goldpaper-backup/runs/run_1/transcript.jsonl",
+                     "goldpaper-backup/store.sqlite3"]
+    assert not any("art" in n or "packs" in n for n in names)          # article text and excerpts never backed up (Q6)
 
 
 def test_backup_prunes_old_local_copies(populated, frozen_clock, monkeypatch, age_keys):
@@ -177,7 +177,7 @@ def test_restore_test_tampered_archive(made, tmp_path, monkeypatch, age_keys):
     work = tmp_path / "x"
     with tarfile.open(plain) as tf:
         tf.extractall(work, filter="data")
-    (work / "goldpaper-backup" / "packs" / "sha256-abc").write_text("edited brief")
+    (work / "goldpaper-backup" / "runs" / "run_1" / "transcript.jsonl").write_text("edited\n")
     rebuilt = tmp_path / "rebuilt.tar.gz"
     with tarfile.open(rebuilt, "w:gz") as tf:
         tf.add(work / "goldpaper-backup", arcname="goldpaper-backup")

@@ -5,10 +5,13 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
+from goldpaper.ids import new_id
 from goldpaper.output import compose
 from goldpaper.output.compose import DISCLAIMER, MAX_CHARS, REMOVED, sanitise
-from goldpaper.timeutil import FrozenClock
+from goldpaper.timeutil import FrozenClock, parse_utc
 from goldpaper.types import PriceQuote
+
+from kfixtures import full_run
 
 LINK = re.compile(r"https?://|www\.|example\.org", re.I)
 
@@ -207,6 +210,16 @@ def test_weekly_summary_empty_week():
     _common_checks(t)
 
 
+def test_weekly_inputs_take_only_this_weeks_calls_and_proposals(kstore, settings):
+    """Sunday 1 Nov: the week starts Mon 26 Oct, 00:00 PKT; Tue 20 Oct is the week before."""
+    for as_of in ("2026-10-20T13:00:00Z", "2026-10-27T13:00:00Z"):
+        rig = full_run(kstore, settings, run_id=new_id("run", parse_utc(as_of)), as_of=as_of)
+        assert rig.tools.remember(f"(Illustrative) Lesson of {as_of[:10]}.").status == "accepted"
+    got = compose.weekly_inputs(kstore.reader, parse_utc("2026-11-01T14:00:00Z"), settings.rules)
+    assert [c["as_of"] for c in got["calls"]] == ["2026-10-27T13:00:00Z"]
+    assert got["lesson_proposals"] == ["(Illustrative) Lesson of 2026-10-27."]
+
+
 def test_alert_and_all_clear_share_the_key(msg_clock):
     a = compose.alert_message(key="tt_bar_age", text="TT-bar price is 50 minutes old (limit 35 minutes).",
                               cleared=False, clock=msg_clock)
@@ -220,11 +233,20 @@ def test_alert_and_all_clear_share_the_key(msg_clock):
     assert a.msg_id != c.msg_id
 
 
-def test_alert_text_from_a_source_is_cleaned(msg_clock):
-    a = compose.alert_message(key="source:src_app", text="Source paused: https://www.app.com.pk/business/feed/ "
-                                                          "answered HTTP 403.", cleared=False,
-                              clock=msg_clock)
-    assert not LINK.search(a.text)
+UNIT = "goldpaper-prices@live-gold-rate.service"
+
+
+@pytest.mark.parametrize("text,body", [
+    (f"The job {UNIT} failed. Its log: journalctl -u {UNIT}", f"The job {UNIT} failed. Its log: journalctl -u {UNIT}"),
+    ("pakgold.net is paused: the site answered HTTP 403 to https://www.pakgold.net/ (blocked).",
+     "pakgold.net is paused: the site answered HTTP 403 to (blocked)."),
+    ("Install deploy/agent-egress.conf once the local proxy is approved.",
+     "Install deploy/agent-egress.conf once the local proxy is approved."),
+    ("Source paused: https://www.app.com.pk/business/feed/ answered HTTP 403.", "Source paused: answered HTTP 403."),
+])
+def test_alert_text_keeps_our_names_and_cuts_links(msg_clock, text, body):
+    a = compose.alert_message(key="k", text=text, cleared=False, clock=msg_clock)
+    assert a.text.splitlines()[0] == f"Alert: {body}" and not LINK.search(a.text)
 
 
 def test_sanitise_cuts_the_fixture_injection(fixtures_dir):
