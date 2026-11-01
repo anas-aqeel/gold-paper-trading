@@ -9,7 +9,7 @@ from goldpaper.contracts import Registries, load_schema
 from goldpaper.units import GRAMS, KINDS
 
 PREDICTOR_TOOLS = ("ask", "get_report", "get_finding", "convert_units", "convert_currency", "write_opinion",
-                   "write_decision")
+                   "write_reasoning", "write_decision")
 ASKABLE = ("prices", "news")
 REPORT_SECTIONS = ("summary", "view", "findings", "metrics", "evidence", "children")
 _ID = "[0-9A-HJKMNP-TV-Z]{26}$"
@@ -53,6 +53,13 @@ def opinion_input_schema() -> dict:
                            "down": p | {"description": "P(down): it ends below the flat band."},
                            "reason": {"type": "string", "minLength": 1, "maxLength": 300,
                                       "description": "One sentence."}}}
+
+
+def reasoning_input_schema() -> dict:
+    """write_reasoning's input: the reasoning record's scenarios and pre-mortem; code adds the ids, times and run."""
+    props = load_schema("reasoning")["properties"]
+    return {"type": "object", "additionalProperties": False, "required": ["scenarios", "premortem"],
+            "properties": {k: props[k] for k in ("scenarios", "premortem")}}
 
 
 def decision_input_schema() -> dict:
@@ -106,6 +113,9 @@ def predictor_tools(reg: Registries) -> list[ToolSpec]:
                                        **{"from": ccy, "to": ccy})),
         ToolSpec("write_opinion", "write", d["write_opinion"] + " Write it first, before you see your portfolio.",
                  opinion_input_schema()),
-        ToolSpec("write_decision", "write", d["write_decision"] + " Exactly one per run, after your portfolio is "
-                 "shown. You write only judgement: code fills in every id, time and price.", decision_input_schema()),
+        ToolSpec("write_reasoning", "write", d["write_reasoning"] + " Once per run, after your portfolio is shown and "
+                 "before write_decision. Evidence: ids from the brief or a tool answer, never invented.",
+                 reasoning_input_schema()),
+        ToolSpec("write_decision", "write", d["write_decision"] + " Exactly one per run, after your reasoning is "
+                 "stored. You write only judgement: code fills in every id, time and price.", decision_input_schema()),
     ]

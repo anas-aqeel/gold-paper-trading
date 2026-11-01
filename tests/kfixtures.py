@@ -226,6 +226,20 @@ def view(up: float = 0.45, flat: float = 0.35, down: float = 0.2,
     return {"up": up, "flat": flat, "down": down, "reason": reason}
 
 
+def reasoning(state: RunState, *, directions: Sequence[str] = ("up", "down", "flat"), **scenario: Any) -> dict:
+    """A write_reasoning input citing the run's first read: one scenario per direction (the first kept, the rest
+    rejected), each with `scenario` merged in, and a pre-mortem."""
+    return {"scenarios": [{
+        "direction": d, "premise": f"(Illustrative) The TT-bar ends {d} as world gold moves.",
+        "why_it_could_happen": "(Illustrative) World moves reach the TT-bar within a day or two.",
+        "what_we_would_see": "(Illustrative) World spot and the TT-bar moving the same way.",
+        "evidence": [state.read_ids[0]], "counter_argument": "(Illustrative) The rupee could offset it.",
+        "verdict": "keep" if i == 0 else "reject", "verdict_reason": "(Illustrative) The stored prices say so."}
+        | scenario for i, d in enumerate(directions)],
+        "premortem": {"assume_it_lost_because": "(Illustrative) The rupee firmed and the TT-bar fell.",
+                      "would_reverse_if": "(Illustrative) World spot falls 2% by the next run."}}
+
+
 def decide(action: str = "BUY", tolas: int | None = 1, **kw: Any) -> dict:
     """A write_decision input."""
     return {"action": action, "reason": "(Illustrative) World strength usually reaches the local rate late."} | \
@@ -267,8 +281,8 @@ def rig(kstore: KStore, settings: Settings) -> Rig:
 
 def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT,
              decision: dict | None = None, overrides: dict | None = None) -> Rig:
-    """One whole run at `as_of`: prices seeded 10 minutes before, stage 1, ask prices, blind view, stage 2, one
-    decision (default BUY 1). Returns the rig (state holds the ids)."""
+    """One whole run at `as_of`: prices seeded 10 minutes before, stage 1, ask prices, blind view, stage 2, reasoning,
+    one decision (default BUY 1). Returns the rig (state holds the ids)."""
     kstore.prices(shift(as_of, minutes=-10), overrides=overrides)
     rig = make_rig(kstore, settings, state=make_state(run_id=run_id, as_of=as_of))
     stage1(rig)
@@ -276,6 +290,7 @@ def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of:
     r = rig.tools.write_opinion(view())
     assert r.status == "accepted", r
     stage2(rig)
+    assert rig.tools.write_reasoning(reasoning(rig.state)).status == "accepted"
     r = rig.tools.write_decision(decision or decide())
     assert r.status == "accepted", r
     return rig

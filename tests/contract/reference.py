@@ -175,10 +175,12 @@ def stage_problems(events, run):
     """Order rules for one run's event log (run events: blind_view, reveal).
     events: [{seq, type, read?, answer?, write?, receipt_id?}], in seq order. A read logs the gateway's answer
     ('ok' or a problem code); it must be what gateway() answers given whether the blind_view came first.
-    The blind_view (with its accepted Receipt) comes before the reveal, and the decision after the reveal."""
+    The blind_view (with its accepted Receipt) comes before the reveal, the reasoning after the reveal, and the decision
+    after the reasoning."""
     out = []
     blind = next((e for e in events if e["type"] == "blind_view"), None)
     reveal = next((e for e in events if e["type"] == "reveal"), None)
+    reasoning = next((e for e in events if (e.get("write") or {}).get("tool") == "write_reasoning"), None)
     if reveal and (not blind or blind["seq"] > reveal["seq"]):
         out.append("reveal before the blind view")
     if blind and not blind.get("receipt_id"):
@@ -190,8 +192,10 @@ def stage_problems(events, run):
             if e.get("answer", "ok") != expected:
                 out.append(f"seq {e['seq']}: answered {e.get('answer', 'ok')}, the gateway must answer {expected}")
         tool = (e.get("write") or {}).get("tool")
-        if tool == "write_decision" and (not reveal or e["seq"] < reveal["seq"]):
-            out.append(f"seq {e['seq']}: decision before the reveal")
+        if tool == "write_reasoning" and (not reveal or e["seq"] < reveal["seq"]):
+            out.append(f"seq {e['seq']}: reasoning before the reveal")
+        if tool == "write_decision" and (not reasoning or e["seq"] < reasoning["seq"]):
+            out.append(f"seq {e['seq']}: decision before the reasoning")
         if tool == "write_opinion" and reveal and e["seq"] > reveal["seq"]:
             out.append(f"seq {e['seq']}: blind opinion after the reveal")
     return out

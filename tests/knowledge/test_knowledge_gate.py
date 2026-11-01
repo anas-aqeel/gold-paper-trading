@@ -94,12 +94,16 @@ def test_answers_logged_as_the_gateway_gives_them_pass_the_stage_check(reference
         assert reference.stage_problems(events, R5) == []
 
 
-def test_the_decision_comes_after_the_reveal(reference):
+def test_the_reasoning_comes_after_the_reveal_and_the_decision_after_it(reference):
     events = [{"seq": 1, "type": "blind_view", "receipt_id": "rcp_b"}, {"seq": 2, "type": "reveal"},
-              {"seq": 3, "type": "tool_call", "write": {"tool": "write_decision"}}]
+              {"seq": 3, "type": "tool_call", "write": {"tool": "write_reasoning"}},
+              {"seq": 4, "type": "tool_call", "write": {"tool": "write_decision"}}]
     assert reference.stage_problems(events, R5) == []
-    early = [events[0], dict(events[2], seq=2), dict(events[1], seq=3)]
-    assert reference.stage_problems(early, R5) == ["seq 2: decision before the reveal"]
+    early = [events[0], dict(events[2], seq=2), dict(events[1], seq=3), events[3]]
+    assert reference.stage_problems(early, R5) == ["seq 2: reasoning before the reveal"]
+    assert reference.stage_problems([events[0], events[1], dict(events[3], seq=3), dict(events[2], seq=4)], R5) == \
+        ["seq 3: decision before the reasoning"]
+    assert reference.stage_problems(events[:2] + events[3:], R5) == ["seq 4: decision before the reasoning"]
 
 
 def test_gate_views_of_stored_rows(kstore):

@@ -12,7 +12,8 @@ prices and news, forms a blind view, sees its portfolio and makes one decision. 
 3. The data gate: no session when the TT-bar buy or sell is missing, failed or suspect, or the clock is 2 s off.
 4. The budget governor allows the session; the context builder writes the stage-1 brief (no portfolio).
 5. One locked-down Claude session reads the brief and the readers, then writes its blind view.
-6. Stage 2 shows the portfolio and the last 5 decisions; the predictor makes exactly one decision.
+6. Stage 2 shows the portfolio and the last 5 decisions; the predictor argues against its own view (reasoning), then
+   makes exactly one decision.
 7. Code fills it at the TT-bar prices stored by the cutoff, stores it with its snapshot in the record chain, and the
    paper ledger is recomputed from the decision records.
 8. The run is archived; you get one email; an encrypted backup follows.
@@ -88,13 +89,16 @@ prices and news, forms a blind view, sees its portfolio and makes one decision. 
 
 ### Predictor v1
 - Blind view first: chances of up, flat (±0.5%) or down for the TT-bar over about 14 days, and one sentence (Q12).
+- Then, at high reasoning effort, it challenges that view: 3 to 5 competing scenarios (at least one up, one down),
+  each with why it could happen, what we would see, stored evidence by id, the case against it and keep or reject;
+  then a pre-mortem.
 - Then exactly one decision a run: BUY n, SELL n or HOLD, n whole tolas ≥ 1, with a one- or two-sentence reason
   (Q13). No targets, stops or horizon: it decides again every run.
 
 ### Write tools and record chain
-- The model writes only judgement; code fills in every id, time and price.
-- `write_opinion` (the blind view) and `write_decision` return "saved" or what's wrong; two resends, then
-  "no decision (agent)". A decision is refused before the blind view, after this run's decision, when it costs more
+- The model writes only judgement and the ids it cites as evidence; code fills in every other id, time and price.
+- `write_opinion` (the blind view), `write_reasoning` and `write_decision` return "saved" or what's wrong; two resends,
+  then "no decision (agent)". A decision is refused before the reasoning, after this run's decision, when it costs more
   than the cash or sells more tolas than are held.
 - The decision and a snapshot of everything the model saw are stored in one batch; each record carries the hash of
   the one before; if the daily re-check fails, new decisions pause and you're alerted.

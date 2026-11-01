@@ -119,7 +119,10 @@ def test_stage1_brief_holds_rules_goal_cutoff_prices_cost_and_quoted_news(seeded
     assert "Goal: grow the paper portfolio" in t and "write_decision: BUY n, SELL n or HOLD" in t
     assert "only with convert_units" in t and "only with\n  convert_currency; never convert in your head" in t
     assert f"Cutoff: {RUN_AT} (27 Oct 2026, 18:00 PKT)" in t
-    assert "- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156, read 27 Oct 2026, 17:50 PKT, unverified" in t
+    tt = seeded.reader.latest_observation(TT, "sell", stored_by=RUN_AT)
+    assert f"- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156, read 27 Oct 2026, 17:50 PKT, unverified (source " \
+           f"pakgold.net, id {tt.observation_id})." in t, "each price and news item ends with its id (evidence)"
+    assert f"id {b.news[0].item_id}\n" in t and tt.observation_id in rig.state.read_ids
     assert "Costs: BUY n costs n × (TT-bar sell Rs 422,156 + Rs 2,000 packing) = n × Rs 424,156" in t
     assert "P(down) for 10 Nov 2026, 18:00 PKT, 14 days ahead (flat means within ±0.5% of today's value)" in t
     assert "Cash" not in t and "Tolas held" not in t and "last decisions" not in t, "no portfolio before the blind view"
@@ -199,7 +202,8 @@ def test_stage2_shows_the_ledger_from_past_decisions_as_facts(kstore, settings):
     b = stage2(rig)
     assert "- Cash: Rs 151,688\n- Tolas held: 2 (average cost Rs 424,156 a tola)\n" in b.text
     assert "- Unrealised P&L: -Rs 6,400 (at the TT-bar buy Rs 420,956)\n- Net worth: Rs 993,600\n" in b.text
-    assert "Now write exactly one decision (write_decision)" in b.text and "your view" not in b.text.lower()
+    assert "Now challenge your blind view with write_reasoning: 3 to 5 competing scenarios" in b.text
+    assert "Then write exactly one decision (write_decision)" in b.text and "your view" not in b.text.lower()
     assert rig.state.revealed and rig.state.stage2_pack_hash == b.pack_hash == bytes_hash(b.text.encode())
     assert rig.state.read_ids == before
 

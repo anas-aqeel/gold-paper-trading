@@ -27,7 +27,7 @@ from goldpaper.decision import ledger
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
-from kfixtures import decide, must, shift, stage_events, view
+from kfixtures import decide, must, reasoning, shift, stage_events, view
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
 SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when the live_gold_rate sample was read (its retrieved_at)
@@ -237,7 +237,7 @@ def text_of(answer: dict) -> str:
 def session(decision: dict, *, checks: Sequence[FakeStep] = (), refused: Sequence[FakeStep] = (),
             stage2: Callable[[str], bool] = lambda s: True) -> list[FakeStep]:
     """One run's session as the skills describe it: read prices, sort news, blind view, see the portfolio (stage 2),
-    exactly one decision (after any `refused` writes)."""
+    challenge the view (reasoning citing what it read), exactly one decision (after any `refused` writes)."""
     return [
         FakeStep("Skill", {"skill": "read-prices"}),
         FakeStep("ask", {"producer": "prices"}, expect=must(lambda a: "digest" in a)),
@@ -251,6 +251,9 @@ def session(decision: dict, *, checks: Sequence[FakeStep] = (), refused: Sequenc
         FakeStep("Skill", {"skill": "form-view"}),
         FakeStep("write_opinion", view(), expect=must(lambda a: a.get("receipt", {}).get("status") == "accepted"
                                                       and isinstance(a.get("stage2"), str) and stage2(a["stage2"]))),
+        FakeStep("Skill", {"skill": "challenge-premises"}),
+        FakeStep("write_reasoning", lambda st: reasoning(st, evidence=[st.read_ids[0], st.read_ids[-1]]),
+                 expect=must(lambda a: a.get("status") == "accepted")),
         FakeStep("Skill", {"skill": "decide-trade"}),
         *refused,
         FakeStep("write_decision", decision, expect=must(lambda a: a.get("status") == "accepted")),
@@ -336,6 +339,9 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
     packs = json.dumps(snap["packs"])
     assert g.state.stage1_pack_hash in packs and g.state.stage2_pack_hash in packs      # both stages of the pack
     assert snap["blind_view_ref"] == g.state.blind_report_id
+    (rsn,) = [r.body for r in c.store.records("reasoning")]          # written between the reveal and the decision
+    assert snap["reasoning_ref"] == rsn["reasoning_id"] == g.state.reasoning_id
+    assert set(rsn["scenarios"][0]["evidence"]) <= set(snap["read_ids"])     # its evidence: what the run read
     stages = [r.body.get("opinion_stage") for r in c.store.records("report", root_run_id=run.root_run_id)
               if r.body.get("producer", {}).get("name") == "predictor"]
     assert stages == ["blind"]
@@ -405,12 +411,15 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
 
     # ---- the record chain and the final books; one email per run
     assert [r.body["action"] for r in c.store.records("decision")] == ["BUY", "HOLD", "HOLD", "SELL", "SELL"]
-    assert len(c.store.records("snapshot")) == 5 and verify_chain(c.store).ok
+    assert len(c.store.records("snapshot")) == len(c.store.records("reasoning")) == 5 and verify_chain(c.store).ok
     final = ledger.book_of(ledger.decisions(c.store, runner.last_gateway.state.cutoff), c.settings.rules)
     assert final == ledger.Book(Decimal("1014188.00"), 0, Decimal("0.00"), Decimal("14188.00"))
     msgs = c.outbox()
     assert [email(m) for m in msgs] == EMAILS
     assert all(m.endswith("Paper test, not advice.\n") and "http" not in m for m in msgs)
+    assert ["\nReasoning:\n- up, kept: " in m for m in msgs] == [True, True, True, False, True, True]
+    assert "\nIf it loses, likely why: (Illustrative) The rupee firmed and the TT-bar fell.\nWould reverse if: " in \
+        msgs[0]
     assert msgs[3].splitlines()[1:6] == [
         "Why: The data below failed its checks, so no session was started.", "", "Data that failed:",
         "- TT-bar (Rawalpindi/Islamabad) sell is suspect: 10.71% from parity (Rs 424,518): more than 10%, maybe a "

@@ -33,8 +33,8 @@ collect at run start ──▶ writer (checks, dedupe) ──▶ store (append-o
                                                │  cutoff after collection (12:00 and 18:00 PKT runs)
                                                ▼
 context builder ──▶ stage-1 brief ──▶ [ predictor session ] ◀──▶ gateway: readers (gate, blind lock), write tools
-                                               │  blind view → stage 2 (portfolio) → one decision
+                                               │  blind view → stage 2 (portfolio) → reasoning → one decision
                                                ▼
-                 decision + snapshot (hash chain) ──▶ paper ledger ──▶ email ──▶ encrypted backup
+     reasoning, decision + snapshot (hash chain) ──▶ paper ledger ──▶ email ──▶ encrypted backup
 every step ──▶ run log
 ```

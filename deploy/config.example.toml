@@ -6,6 +6,8 @@ writer_socket = "/run/goldpaper/writer.sock"
 [agent]
 # The model name lives only here, on the VPS (the most capable on your plan); runs refuse to start without it.
 # model = ""
+# effort = "high"   # how hard Claude thinks each run: low, medium, high (default), xhigh or max; a level the model
+#                   # does not support is lowered by Claude Code, which fails the startup check and stops all runs
 
 [notifier]
 # "outbox": messages wait in the outbox; set-secret.sh gmail_app_password switches this to "gmail_smtp".

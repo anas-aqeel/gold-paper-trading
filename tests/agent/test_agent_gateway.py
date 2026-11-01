@@ -10,7 +10,7 @@ from goldpaper.agent import gateway as gw
 from goldpaper.agent.gateway import Gateway
 from goldpaper.knowledge.registries import PREDICTOR_TOOLS, predictor_tools
 
-from kfixtures import PREV_RUN_ID, decide, full_run, make_rig, seeded_rig, stage_events, view
+from kfixtures import PREV_RUN_ID, decide, full_run, make_rig, reasoning, seeded_rig, stage_events, view
 
 
 def events(rig):
@@ -94,12 +94,14 @@ def test_the_blind_view_unlocks_and_reveals_stage_two_in_the_same_answer(kstore,
     assert second["status"] == "rejected" and "stage2" not in second
     assert "Tolas held: 1 (average cost Rs 424,156 a tola)" in a["stage2"], "yesterday's BUY 1"
     assert g.dispatch("get_report", {"report_id": prev.state.blind_report_id})["report"]["opinion_stage"] == "blind"
+    assert "Write your reasoning first" in g.dispatch("write_decision", decide())["errors"][0]["message"]
+    assert g.dispatch("write_reasoning", reasoning(rig.state))["status"] == "accepted"
     assert g.dispatch("write_decision", decide())["status"] == "accepted"
     staged = stage_events(rig.runlog)
     assert reference.stage_problems(staged, rig.state.gate_run()) == []
     lie = [dict(e, answer="ok") if e.get("answer") == "RECORD_LOCKED_UNTIL_BLIND" else e for e in staged]
     assert reference.stage_problems(lie, rig.state.gate_run()), "a locked read logged as 'ok' is caught"
-    assert [r["status"] for r in g.receipts] == ["rejected", "accepted", "rejected", "accepted"]
+    assert [r["status"] for r in g.receipts] == ["rejected", "accepted", "rejected", "rejected", "accepted", "accepted"]
 
 
 def test_a_reveal_failure_is_reported_and_counted(rig):

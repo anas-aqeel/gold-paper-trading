@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "producers": [
-    {"name": "predictor", "kind": "composite", "version": "1.0.0", "status": "active", "phase": 1, "description": "The main agent. Asks prices and news, writes a blind view (write_opinion) before it may see its portfolio, then one decision (write_decision). Its report lists the reports it asked for as children.", "categories": [], "metrics": [], "params": {}, "default_max_findings": 25, "implementation": "claude_agent_sdk"},
+    {"name": "predictor", "kind": "composite", "version": "1.0.0", "status": "active", "phase": 1, "description": "The main agent. Asks prices and news, writes a blind view (write_opinion) before it may see its portfolio, then its reasoning (write_reasoning), then one decision (write_decision). Its report lists the reports it asked for as children.", "categories": [], "metrics": [], "params": {}, "default_max_findings": 25, "implementation": "claude_agent_sdk"},
     {"name": "prices", "kind": "tool", "version": "1.0.0", "status": "active", "phase": 1, "description": "Latest stored gold and dollar prices with source and time: sarafa.pk Karachi card, TT-bar and Rawa buy/sell, world spot, open-market USD/PKR.", "categories": [], "metrics": ["gold.pk.khi.sarafa_card.tola_24k", "gold.pk.rwp.tt_bar.tola_24k", "gold.pk.rwp.rawa.tola_24k", "gold.world.spot.usd_oz", "fx.usdpkr.open_market"], "params": {}, "default_max_findings": 0, "implementation": "adapters over live_gold_rate v3 and association_rate v2"},
     {"name": "news", "kind": "tool", "version": "1.0.0", "status": "active", "phase": 1, "description": "Recent news that could matter for gold, each item categorised (geopolitics, US economy, local market...): stored RSS items and GDELT results, categorised by keyword rules, no judgement.", "categories": ["geopolitics", "macro", "markets", "local.pk", "gold", "sentiment"], "metrics": [], "params": {"query": "optional search words"}, "default_max_findings": 20, "implementation": "rss+gdelt+keyword_rules"}
   ],
@@ -13,6 +13,7 @@
   ],
   "write_tools": [
     {"name": "write_opinion", "phase": 1, "description": "Stores the blind view (chances of up, flat and down on the TT-bar sell over about two weeks, and one sentence) as the predictor's Report. Its Receipt unlocks stage 2: the portfolio."},
+    {"name": "write_reasoning", "phase": 1, "description": "Stores the run's self-questioning after the portfolio is shown: 3 to 5 competing scenarios (at least one up and one down), each with why it could happen, what we would see, the stored evidence, the case against it and a keep or reject verdict, then a pre-mortem. write_decision is refused until it is stored."},
     {"name": "write_decision", "phase": 1, "description": "Stores the run's one paper decision, BUY n, SELL n or HOLD, filled by code at the TT-bar prices stored by the cutoff (write-once, hashed), with a decision snapshot of exactly what the model saw."}
   ]
 }

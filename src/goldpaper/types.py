@@ -27,8 +27,8 @@ FetchOutcome = Literal["ok", "not_modified", "http_error", "network_error", "bad
 RunKind = Literal["daily", "replay", "test"]
 RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent", "no_decision_budget",
                     "skipped_holiday", "aborted", "failed"]
-RunEventType = Literal["trigger", "context", "tool_call", "message", "report", "decision", "error", "blind_view",
-                       "reveal", "precheck", "refusal", "session_start", "session_end", "archive"]
+RunEventType = Literal["trigger", "context", "tool_call", "message", "report", "reasoning", "decision", "error",
+                       "blind_view", "reveal", "precheck", "refusal", "session_start", "session_end", "archive"]
 NotificationKind = Literal["run", "no_decision", "alert", "alert_cleared", "test"]
 
 T = TypeVar("T")
@@ -296,6 +296,7 @@ class RunState:
     cutoff: Cutoff
     blind_receipt_id: RecordId | None = None
     blind_report_id: RecordId | None = None
+    reasoning_id: RecordId | None = None
     decision_id: RecordId | None = None
     revealed: bool = False
     stage1_pack_hash: str | None = None

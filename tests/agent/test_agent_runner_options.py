@@ -57,6 +57,8 @@ def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
     assert set(val("--disallowedTools").split(",")) == set(rn.DISALLOWED_TOOLS)
     assert val("--permission-mode") == "dontAsk" and val("--max-turns") == "30"
     assert val("--model") == EXAMPLE_MODEL_ID
+    assert (o.thinking, o.effort) == ({"type": "adaptive"}, "high") and o.max_thinking_tokens is None
+    assert val("--thinking") == "adaptive" and val("--effort") == "high", "high reasoning effort by default"
     assert val("--system-prompt-file") == str(Path(settings.agent_home) / "CLAUDE.md")
     assert "--setting-sources=project" in cmd and "--strict-mcp-config" in cmd and "--no-session-persistence" in cmd
     assert json.loads(val("--mcp-config")) == {"mcpServers": {"gold": {"type": "sdk", "name": "gold"}}}
@@ -78,6 +80,13 @@ def test_policy_hash_is_stable_and_holds_no_secret(spec, agent):
     assert "CLAUDE_CODE_OAUTH_TOKEN" in doc["env_keys"]
     assert rn.policy_document(spec) == rn.policy_document(replace(spec, prompt="another brief"))
     assert rn.policy_document(spec) != rn.policy_document(replace(spec, max_turns=31))
+    assert (doc["thinking"], doc["effort"]) == ({"type": "adaptive"}, "high")
+    assert rn.policy_document(spec) != rn.policy_document(replace(spec, effort="max")), "the effort is pinned"
+
+
+def test_the_effort_levels_are_the_sdks():
+    from claude_agent_sdk.types import EffortLevel
+    assert rn.EFFORT_LEVELS == typing.get_args(EffortLevel) and rn.DEFAULT_EFFORT in rn.EFFORT_LEVELS
 
 
 def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, agent):
@@ -129,6 +138,7 @@ API_LIKE = "sk-ant-" + "api03-" + "z" * 30   # built at run time: never a litera
     ({}, {}, 1000, [rn.P_TOKEN_MISSING]),
     ({}, {"CLAUDE_CODE_OAUTH_TOKEN": API_LIKE}, 1000, [rn.P_TOKEN_IS_API_KEY]),
     ({"model": None}, OK_ENV, 1000, [rn.P_MODEL_MISSING]),
+    ({"effort": "very high"}, OK_ENV, 1000, [rn.P_EFFORT]),
     ({}, OK_ENV, 0, [rn.P_ROOT]),
     ({"model": None}, {"ANTHROPIC_API_KEY": "k"}, 0, [rn.P_ENV_FORBIDDEN, rn.P_TOKEN_MISSING, rn.P_MODEL_MISSING,
                                                       rn.P_ROOT]),

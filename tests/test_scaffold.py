@@ -73,17 +73,19 @@ def test_slot_is_the_latest_run_time_at_or_before(at, slot):
 
 def test_settings_from_env_and_no_model_default(tmp_path):
     s = config.load_settings({"GOLDPAPER_DATA_DIR": str(tmp_path), "GOLDPAPER_CONFIG": str(tmp_path / "none.toml")})
-    assert s.model is None and s.notifier == "outbox" and s.mode == "live"
+    assert s.model is None and s.notifier == "outbox" and s.mode == "live" and s.effort == "high"
     assert s.db_path == tmp_path / "store" / "live.sqlite3"
     assert (s.agent_home / "CLAUDE.md").is_file()
 
 
 def test_settings_from_admin_toml(tmp_path):
     cfg = tmp_path / "config.toml"
-    cfg.write_text(f'[paths]\ndata_dir = "{tmp_path}/d"\n[agent]\nmodel = "{config.EXAMPLE_MODEL_ID}"\n'
+    cfg.write_text(f'[paths]\ndata_dir = "{tmp_path}/d"\n[agent]\nmodel = "{config.EXAMPLE_MODEL_ID}"\neffort = "max"\n'
                    '[notifier]\nadapter = "outbox"\nto = "channel:test"\n')
     s = config.load_settings({"GOLDPAPER_CONFIG": str(cfg)})
     assert s.model == config.EXAMPLE_MODEL_ID and s.notify_to == "channel:test" and s.data_dir == tmp_path / "d"
+    assert s.effort == "max" and config.load_settings({"GOLDPAPER_CONFIG": str(cfg), "GOLDPAPER_EFFORT": "xhigh"}
+                                                      ).effort == "xhigh"
     s2 = config.load_settings({"GOLDPAPER_CONFIG": str(cfg), "GOLDPAPER_MODEL": "other-placeholder"})
     assert s2.model == "other-placeholder"                        # env wins
 

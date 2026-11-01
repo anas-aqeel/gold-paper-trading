@@ -12,14 +12,15 @@ from goldpaper.agent.gateway import SERVER_NAME, Gateway, tool_id
 from goldpaper.agent.runner import (PERMISSION_MODE, PINNED_CLI_VERSION, SKILL_NAMES, SessionSpec, Transcript,
                                     make_pretool_hook)
 from goldpaper.knowledge.registries import PREDICTOR_TOOLS
-from goldpaper.types import SessionResult
+from goldpaper.types import RunState, SessionResult
 
 
 @dataclass(frozen=True, slots=True)
 class FakeStep:
-    """A gold tool or any other name (to test the guardrail), its input, an optional check of the answer."""
+    """A gold tool or any other name (to test the guardrail), its input (or a function of the run state, for an input
+    that cites this run's ids), an optional check of the answer."""
     tool: str
-    tool_input: Mapping[str, Any] = field(default_factory=dict)
+    tool_input: Mapping[str, Any] | Callable[[RunState], Mapping[str, Any]] = field(default_factory=dict)
     expect: Callable[[dict], None] | None = None
 
 
@@ -77,7 +78,7 @@ class FakeModel:
 
     async def _step(self, n: int, step: FakeStep, spec: SessionSpec, gateway: Gateway, hook: Any,
                     transcript: Transcript) -> tuple[dict, bool]:
-        tool_input = dict(step.tool_input)
+        tool_input = dict(step.tool_input(gateway.state) if callable(step.tool_input) else step.tool_input)
         wire, use_id = tool_id(step.tool) if step.tool in PREDICTOR_TOOLS else step.tool, f"toolu_fake_{n:03d}"
         transcript.add("AssistantMessage", {"content": [{"type": "tool_use", "id": use_id, "name": wire,
                                                          "input": tool_input}], "model": spec.model})

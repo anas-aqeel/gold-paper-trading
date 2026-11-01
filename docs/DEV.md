@@ -56,12 +56,12 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, blind lock, digest (twins of `reference.py`) | knowledge | Readers |
 | `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news Reports; `ask`, `get_report`, `get_finding`, `convert_units`, `convert_currency` | knowledge | Readers |
 | `src/goldpaper/knowledge/context.py` | Stage-1 brief, stage-2 reveal (the portfolio), cost line, data gate | knowledge | Context builder |
-| `src/goldpaper/records/*` | Write tools (`write_opinion`, `write_decision`), receipts, chain verify, snapshot, run log | knowledge | Write tools and record chain |
+| `src/goldpaper/records/*` | Write tools (`write_opinion`, `write_reasoning`, `write_decision`), receipts, chain verify, snapshot, run log | knowledge | Write tools and record chain |
 | `contracts/producers.json`, `metrics.json` | Producer cards and tools, metrics | knowledge | Registries |
 | `src/goldpaper/agent/gateway.py` | SDK MCP server `gold` over readers and write tools | agent | Readers, Guardrails |
 | `src/goldpaper/agent/runner.py`, `fake_model.py` | Session runner, SDK options, guardrail hook, fake model | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor | agent | Session runner and budget governor |
-| `agent_home/` | System prompt, goal, 5 skills | agent | Predictor v1 |
+| `agent_home/` | System prompt, goal, 6 skills | agent | Predictor v1 |
 | `src/goldpaper/decision/ledger.py` | Paper ledger from the decision records: cash, tolas, average cost, P&L, net worth, buy-and-hold | decision | Paper ledger |
 | `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages | ops | Notifier |
 | `src/goldpaper/ops/*` | Health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
@@ -114,7 +114,8 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 4. The model calls `mcp__gold__<tool>` → `Gateway.dispatch` (the one input check against the tool's schema; refused
    writes counted, two resends) → `Readers` (gate and lock first) or `WriteTools`. An accepted blind `write_opinion` sets
    `RunState.blind_receipt_id`; dispatch then returns stage 2 (`context.build_stage2`) in the same answer.
-5. `write_decision` (one per run slot, `write_tools.decisions_on`; checked against `decision.ledger`) writes the
+5. `write_reasoning` (once, after the reveal; evidence must be ids the run showed) sets `RunState.reasoning_id`; then
+   `write_decision` (one per run slot, `write_tools.decisions_on`; checked against `decision.ledger`) writes the
    decision, filled at the TT-bar prices stored by the cutoff, and its snapshot in one writer batch
    (`PendingRecord.links`).
 6. After the session: archive the run; one message per run slot (`compose.run_message` or `no_decision_message`)
@@ -140,8 +141,9 @@ its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit h
 - `claude-agent-sdk` 0.2.176 bundles CLI 2.1.316 (`claude_agent_sdk/_bundled/claude`); the runner refuses any other.
 - `ClaudeAgentOptions` used: `tools`, `allowed_tools`, `disallowed_tools`, `permission_mode` (`'dontAsk'`),
   `setting_sources` (`['project']`), `skills`, `hooks`, `max_turns`, `cwd`, `env`, `model`, `mcp_servers`,
-  `strict_mcp_config`, `system_prompt`, `verbatim_prompts`, `settings`, `extra_args`; never `continue_conversation`
-  or `resume`.
+  `strict_mcp_config`, `system_prompt`, `verbatim_prompts`, `settings`, `extra_args`, `thinking` (`{'type':
+  'adaptive'}`), `effort` (`[agent] effort`, default `'high'`; the hook input's `effort.level` must match); never
+  `continue_conversation` or `resume`.
 - `skills=[names]` adds `Skill(<name>)` to `allowed_tools`. The pinned CLI defers MCP tools behind ToolSearch unless
   `ENABLE_TOOL_SEARCH=false`; it answers tools the session doesn't offer "No such tool" before any hook.
 - `agent_home/CLAUDE.md` is passed as `system_prompt={'type': 'file', ...}`; `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops

@@ -323,11 +323,13 @@ def test_each_service_user_writes_only_what_it_needs(serve, make_obs, settings, 
     for row in refused:
         with pytest.raises(PermissionError):
             client.append_state(*row)
-    may_write = {"agent": {"report", "decision", "snapshot", "receipt"}, "collector": set(), "sender": set()}
-    for rt in ("decision", "report", "snapshot", "receipt"):
+    may_write = {"agent": {"report", "reasoning", "decision", "snapshot", "receipt"}, "collector": set(),
+                 "sender": set()}
+    for rt in ("decision", "report", "reasoning", "snapshot", "receipt"):
         if rt not in may_write[role]:
             with pytest.raises(PermissionError):
                 client.append_records([pending(rt, "dcn_01M5Z80K90E4M2JBPP4EF0ZKYE")])
+    assert WRITER_ROLES[role].record_types == may_write[role]
     if role != "collector":                                         # nobody else types in prices or news
         for call in (lambda: client.append_observations([make_obs(TT, "sell", "400000", T12)]),
                      lambda: client.append_news([news(settings, at=T12)])):

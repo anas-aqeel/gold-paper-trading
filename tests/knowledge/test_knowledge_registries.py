@@ -13,7 +13,7 @@ from goldpaper.knowledge import registries as kr
 def test_tools_are_exactly_the_phase_one_list_with_closed_schemas(registries):
     specs = kr.predictor_tools(registries)
     assert tuple(s.name for s in specs) == kr.PREDICTOR_TOOLS
-    assert [s.kind for s in specs] == ["ask", "read", "read", "read", "read", "write", "write"]
+    assert [s.kind for s in specs] == ["ask", "read", "read", "read", "read", "write", "write", "write"]
     for s in specs:
         Draft7Validator.check_schema(s.input_schema)
         assert s.input_schema["additionalProperties"] is False and s.description, s.name

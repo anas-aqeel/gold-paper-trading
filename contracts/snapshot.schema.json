@@ -56,6 +56,10 @@
       "type": "string", "pattern": "^rpt_[0-9A-HJKMNP-TV-Z]{26}$",
       "description": "The predictor's blind Report in this run (opinion_stage blind), stored before the reveal."
     },
+    "reasoning_ref": {
+      "type": "string", "pattern": "^rsn_[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "This run's reasoning (write_reasoning), stored after the reveal and before the decision."
+    },
     "market_values": {
       "type": "array",
       "maxItems": 30,

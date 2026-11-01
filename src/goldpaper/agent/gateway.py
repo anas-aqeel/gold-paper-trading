@@ -54,6 +54,13 @@ def tool_result(answer: Mapping[str, Any]) -> dict:
     return {"content": content, "is_error": is_refusal(answer)}
 
 
+def _rule(e: Any) -> str:
+    """jsonschema's message, with a list's copy replaced by the rule it broke: 'the list is too short (minItems 3)'."""
+    if isinstance(e.instance, list):
+        return e.message.replace(repr(e.instance), "the list") + f" ({e.validator} {e.validator_value})"
+    return e.message
+
+
 def _problem(code: str, message: str, field: str | None = None) -> dict:
     level = "error" if code in (INVALID_INPUT, INTERNAL_FAILURE) else "warning"
     return Problem(code=code, message=message, field=field, source="gateway", level=level).contract() | {"level": level}
@@ -111,7 +118,7 @@ class Gateway:
         if errors:
             return {"problems": [_problem(INVALID_INPUT, f"Your input to {name} does not match its schema"
                                           + (f" at '{p}'" if (p := "/".join(map(str, e.path))) else "")
-                                          + f": {e.message[:300]}. Fix it and call again.", p or None)
+                                          + f": {_rule(e)[:300]}. Fix it and call again.", p or None)
                                  for e in errors]}
         self.readers.last_reads = []
         try:
@@ -132,6 +139,7 @@ class Gateway:
             "convert_units": lambda: r.convert_units(d),
             "convert_currency": lambda: r.convert_currency(d),
             "write_opinion": lambda: w.write_opinion(d),
+            "write_reasoning": lambda: w.write_reasoning(d),
             "write_decision": lambda: w.write_decision(d),
         }[name]()
         if isinstance(answer, Receipt):

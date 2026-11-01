@@ -1,6 +1,7 @@
 """The session runner: one locked-down Claude session per run slot. preflight refuses API keys and other providers,
 bare mode, root, a missing token or model, a writable agent home and version drift; build_options gives the SDK only
-the gold tools and the 5 skills, a deny-by-default hook, project settings, never resume."""
+the gold tools and the 6 skills, adaptive thinking at the configured effort, a deny-by-default hook, project settings,
+never resume."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 from goldpaper import RELEASE_TAG
 from goldpaper.agent.budget import BudgetGovernor, _utc_from_unix
 from goldpaper.agent.gateway import Gateway, allowed_tool_ids
-from goldpaper.config import (AGENT_TOKEN_ENV, RULES, SECRET_ENV, Settings, forbidden_agent_env,
+from goldpaper.config import (AGENT_TOKEN_ENV, DEFAULT_EFFORT, RULES, SECRET_ENV, Settings, forbidden_agent_env,
                               is_forbidden_agent_env, read_secret, rules_hash)
 from goldpaper.contracts import Registries, bytes_hash, content_hash
 from goldpaper.data.db import SqliteStoreReader
@@ -39,7 +40,7 @@ from goldpaper.types import Brief, Cutoff, DataGate, Problem, Run, RunState, Ses
 
 NO_DECISION = {"no_decision_data": "data", "no_decision_budget": "usage budget", "no_decision_agent": "agent",
                "failed": "failed"}   # run status → the label in its email
-SKILL_NAMES = ("read-prices", "sort-news", "form-view", "decide-trade", "self-check")
+SKILL_NAMES = ("read-prices", "sort-news", "form-view", "challenge-premises", "decide-trade", "self-check")
 DISALLOWED_TOOLS = (   # every built-in of the pinned CLI; the hook denies anything else
     # Shell, files, notebooks, web (PHASE1 Guardrails, Q17)
     "Bash", "BashOutput", "KillShell", "KillBash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead",
@@ -53,6 +54,8 @@ DISALLOWED_TOOLS = (   # every built-in of the pinned CLI; the hook denies anyth
 )
 BUILTIN_TOOLS = ("Skill",)
 PERMISSION_MODE = "dontAsk"
+THINKING = {"type": "adaptive"}                              # ClaudeAgentOptions.thinking: --thinking adaptive
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")   # claude_agent_sdk.types.EffortLevel: --effort
 SETTING_SOURCES = ("project",)
 PINNED_SDK_VERSION = "0.2.176"
 PINNED_CLI_VERSION = "2.1.316"
@@ -72,7 +75,7 @@ TOOL_SEARCH_ENV, TOOL_SEARCH_OFF = "ENABLE_TOOL_SEARCH", "false"   # else MCP to
 P_ENV_FORBIDDEN, P_BARE_MODE, P_TOKEN_MISSING = "AGENT_ENV_FORBIDDEN", "AGENT_BARE_MODE", "AGENT_TOKEN_MISSING"
 P_TOKEN_IS_API_KEY, P_MODEL_MISSING, P_ROOT = "AGENT_TOKEN_IS_API_KEY", "AGENT_MODEL_MISSING", "AGENT_RUNS_AS_ROOT"
 P_HOME_MISSING, P_HOME_WRITABLE, P_VERSION = "AGENT_HOME_MISSING", "AGENT_HOME_WRITABLE", "AGENT_VERSION_MISMATCH"
-P_STARTUP = "STARTUP_MISMATCH"
+P_STARTUP, P_EFFORT = "STARTUP_MISMATCH", "AGENT_EFFORT_INVALID"
 
 
 def _p(code: str, message: str, field: str | None = None) -> Problem:
@@ -88,6 +91,7 @@ class SessionSpec:
     model: str
     allowed_tools: tuple[str, ...]
     config_dir: Path                  # a fresh CLAUDE_CONFIG_DIR, wiped after the run is archived
+    effort: str = DEFAULT_EFFORT
     max_turns: int = RULES.max_turns
     timeout_seconds: int = RULES.session_timeout_seconds
     env: Mapping[str, str] = field(default_factory=dict)
@@ -125,6 +129,9 @@ def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | Non
     if not settings.model:
         out.append(_p(P_MODEL_MISSING, "No model is configured. Set [agent] model in the admin config on the VPS "
                                        "(or GOLDPAPER_MODEL); the model name is never kept in the repo.", "model"))
+    if settings.effort not in EFFORT_LEVELS:
+        out.append(_p(P_EFFORT, f"The reasoning effort {settings.effort!r} is not one of {', '.join(EFFORT_LEVELS)}. "
+                                "Fix [agent] effort in the admin config (or GOLDPAPER_EFFORT).", "effort"))
     uid = os.geteuid() if euid is None else euid
     if uid == 0:
         out.append(_p(P_ROOT, "The runner is running as root. Run it as the goldpaper-agent service user.", "euid"))
@@ -224,6 +231,7 @@ def policy_document(spec: SessionSpec) -> dict:
             "setting_sources": list(SETTING_SOURCES), "skills": list(SKILL_NAMES), "max_turns": spec.max_turns,
             "timeout_seconds": spec.timeout_seconds, "blocked_tool_limit": spec.blocked_tool_limit,
             "system_prompt": "file:CLAUDE.md", "strict_mcp_config": True, "verbatim_prompts": True,
+            "thinking": THINKING, "effort": spec.effort,
             "flag_settings": FLAG_SETTINGS, "extra_args": EXTRA_ARGS, "env_keys": sorted(spec.env),
             "tool_search": spec.env.get(TOOL_SEARCH_ENV), "hook": "PreToolUse deny-by-default",
             "rules_hash": rules_hash()}
@@ -239,7 +247,8 @@ def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[
         system_prompt={"type": "file", "path": str(Path(spec.agent_home) / "CLAUDE.md")},
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])]}, mcp_servers={"gold": mcp_server},
         strict_mcp_config=True, max_turns=spec.max_turns, cwd=str(spec.agent_home), env=dict(spec.env),
-        model=spec.model, continue_conversation=False, resume=None, verbatim_prompts=True,
+        model=spec.model, thinking=dict(THINKING), effort=spec.effort, continue_conversation=False, resume=None,
+        verbatim_prompts=True,
         settings=json.dumps(FLAG_SETTINGS, sort_keys=True), extra_args=dict(EXTRA_ARGS))
 
 
@@ -365,6 +374,15 @@ class _SdkSession:
             self.fail("startup_check")
         return bool(problems)
 
+    def check_effort(self, hook_input: Mapping[str, Any]) -> None:
+        """The CLI reports the effort in effect on each tool call (after any downgrade for the model); any effort but
+        the pinned one fails the startup check."""
+        if (level := (hook_input.get("effort") or {}).get("level")) not in (None, self.spec.effort):
+            self.ok = False
+            self.fail("startup_check")
+            self.gateway.runlog.log("error", "runner", data={"where": "effort", "reported": level,
+                                                             "pinned": self.spec.effort})
+
     def on_rate_limit(self, info: Any) -> bool:
         """A rejected window, or extra usage about to be used, stops the session."""
         if self.spec.on_rate_limit:
@@ -417,6 +435,7 @@ class SdkBackend:
         async def hook(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
             with contextlib.suppress(asyncio.TimeoutError):   # fail closed: no tool runs before the startup check
                 await asyncio.wait_for(s.verified.wait(), self.init_wait_seconds)
+            s.check_effort(input_data)
             if not s.ok:
                 return _deny("The session failed its startup check.", "Startup check failed.")
             return await inner(input_data, tool_use_id, ctx)
@@ -612,7 +631,7 @@ class DailyRunner:
         (config_dir / "tmp").mkdir(parents=True, exist_ok=False)
         os.chmod(config_dir, 0o700)
         spec = SessionSpec(run_id=run.run_id, prompt=brief.text, agent_home=Path(s.agent_home), model=str(s.model),
-                           allowed_tools=allowed_tool_ids(), max_turns=self.rules.max_turns,
+                           allowed_tools=allowed_tool_ids(), effort=s.effort, max_turns=self.rules.max_turns,
                            timeout_seconds=self.rules.session_timeout_seconds, config_dir=config_dir,
                            env=agent_env(self.environ, config_dir=config_dir),
                            blocked_tool_limit=self.rules.blocked_tool_limit)
@@ -695,7 +714,8 @@ class DailyRunner:
         if ec == "rate_limit":
             until = f" until {fmt_pkt(result.resets_at)}" if result.resets_at else ""
             return "no_decision_budget", f"Claude usage limit reached{until}; this run is skipped, with no retry."
-        if exhausted := [t for t in ("write_opinion", "write_decision") if gateway.resends_left(t) == 0]:
+        if exhausted := [t for t in ("write_opinion", "write_reasoning", "write_decision")
+                         if gateway.resends_left(t) == 0]:
             return "no_decision_agent", f"The writes were refused after two resends ({', '.join(exhausted)})."
         if verdict == "retry":
             return "failed", f"The Claude session ended without a decision ({ec})."
@@ -751,7 +771,9 @@ class DailyRunner:
     def _run_message(self, log: RunLog, state: RunState, gate: DataGate | None) -> None:
         def make() -> Any:
             quotes = (gate or context.data_gate(state, self.store, rules=self.rules, registries=self.registries)).quotes
-            return compose.run_message(decision=dict(self.store.record(state.decision_id).body),
+            decision = dict(self.store.record(state.decision_id).body)
+            ref = self.store.record(decision["snapshot_ref"]).body.get("reasoning_ref")
+            return compose.run_message(decision=decision, reasoning=ref and dict(self.store.record(ref).body),
                                        prices=list(quotes), ledger_lines=self._ledger(state),
                                        slot=state.cutoff.slot, clock=self.clock)
         self._send(log, make)

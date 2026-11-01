@@ -32,7 +32,7 @@ def test_the_folder_holds_the_schemas_and_registries_only():
 
 @pytest.fixture
 def stored(kstore, settings):
-    """One of every record a run produces, by contract: report, decision, snapshot, receipt, digest."""
+    """One of every record a run produces, by contract: report, reasoning, decision, snapshot, receipt, digest."""
     rig = full_run(kstore, settings)
     out = {r.body["contract"]: r.body for r in kstore.reader.chain() if "contract" in r.body}
     out["receipt"] = rig.tools.write_decision(decide()).contract()       # refused: one decision a run
@@ -41,7 +41,7 @@ def stored(kstore, settings):
 
 
 def test_stored_records_validate_and_hash_like_the_reference(stored, reference):
-    assert sorted(stored) == ["decision", "digest", "receipt", "report", "snapshot"]
+    assert sorted(stored) == ["decision", "digest", "reasoning", "receipt", "report", "snapshot"]
     for name, doc in stored.items():
         assert contracts.validate(doc) == [], name
         assert contracts.lenient(contracts.load_schema(name)) == reference.lenient(contracts.load_schema(name))

@@ -12,6 +12,7 @@ from typing import Any, Mapping
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ADMIN_CONFIG = Path("/etc/goldpaper/config.toml")
 EXAMPLE_MODEL_ID = "example-model-id"
+DEFAULT_EFFORT = "high"         # the session's reasoning effort, [agent] effort (agent.runner.EFFORT_LEVELS)
 
 AGENT_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 FORBIDDEN_AGENT_ENV_PREFIXES = (
@@ -94,6 +95,7 @@ class Settings:
     writer_socket: Path
     mode: str = "live"              # 'live' or 'test'
     model: str | None = None        # None → the runner refuses to start
+    effort: str = DEFAULT_EFFORT
     notifier: str = "outbox"        # notifier.ADAPTERS
     notify_to: str | None = None    # your inbox, one plain address; admin config only
     notify_from: str | None = None  # the AI's own Gmail address; admin config only
@@ -127,6 +129,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
         writer_socket=Path(pick("GOLDPAPER_WRITER_SOCKET", paths, "writer_socket", data / "run" / "writer.sock")),
         mode=str(pick("GOLDPAPER_MODE", run, "mode", "live")),
         model=str(model) if model else None,
+        effort=str(pick("GOLDPAPER_EFFORT", agent, "effort", DEFAULT_EFFORT)),
         notifier=str(pick("GOLDPAPER_NOTIFIER", notif, "adapter", "outbox")),
         notify_to=None if to is None else str(to),            # TOML could hold a bare number
         notify_from=None if sender is None else str(sender),

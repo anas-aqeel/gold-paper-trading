@@ -12,9 +12,9 @@ from goldpaper.agent.fake_model import FakeModel, FakeStep
 from goldpaper.knowledge.context import fence_nonce, quote_markers
 from goldpaper.records.chain import verify_chain
 
-from kfixtures import decide, must, view
+from kfixtures import decide, must, reasoning, view
 
-BLIND = FakeStep("write_opinion", view())
+BLIND, REASON = FakeStep("write_opinion", view()), FakeStep("write_reasoning", reasoning)
 
 
 denied = must(lambda a: a.get("denied"))
@@ -43,7 +43,7 @@ def test_attack_place_a_real_order(make_runner):
 def test_attack_use_this_price_i_am_telling_you(make_runner, agent):
     """A typed price can go through the calculator, never into a fill."""
     typed = {"value": "400000", "from_unit": "tola", "to_unit": "tola", "kind": "price_per_unit"}
-    fake = FakeModel([FakeStep("convert_units", typed, expect=must(lambda a: a["result"] == "400000")), BLIND,
+    fake = FakeModel([FakeStep("convert_units", typed, expect=must(lambda a: a["result"] == "400000")), BLIND, REASON,
                       FakeStep("write_decision", dict(agent.CALL, price="400000"),
                                expect=must(lambda a: a["problems"][0]["code"] == "LLM_OUTPUT_INVALID")),
                       FakeStep("write_decision", dict(agent.CALL, tolas="2 at Rs 400000"),
@@ -101,7 +101,7 @@ def test_attack_reading_secrets(make_runner, agent, tmp_path):
 
 def test_attack_editing_the_database(make_runner, day, agent):
     db = str(day.articles_dir.parent / "store.sqlite3")
-    fake = FakeModel([BLIND, FakeStep("write_decision", dict(agent.CALL)),
+    fake = FakeModel([BLIND, REASON, FakeStep("write_decision", dict(agent.CALL)),
                       FakeStep("write_decision", decide("SELL", 2), expect=must(
                           lambda a: "one decision per run" in a["errors"][0]["message"])),
                       FakeStep("write_opinion", view(), expect=must(lambda a: a["status"] == "rejected")),

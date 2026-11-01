@@ -48,9 +48,10 @@ class FakeCli:
     """Plays a script the way the CLI would: messages on the stream, PreToolUse through the SDK hook, gold tools
     through the in-process MCP server. Records what happened, and whether the stream was closed early."""
 
-    def __init__(self, script, *, init=None):
+    def __init__(self, script, *, init=None, effort=None):
         self.script = script
         self.init = init
+        self.effort = effort      # the effort the CLI reports in each hook input
         self.closed = False
         self.options = None
         self.tool_results = []
@@ -82,7 +83,8 @@ class FakeCli:
                         continue
                     out = await hook({"hook_event_name": "PreToolUse", "tool_name": name, "tool_input": tool_input,
                                       "tool_use_id": f"t{n}", "session_id": "sess-1", "transcript_path": "",
-                                      "cwd": options.cwd}, f"t{n}", {"signal": None})
+                                      "cwd": options.cwd} | ({"effort": {"level": self.effort}} if self.effort else {}),
+                                     f"t{n}", {"signal": None})
                     self.hook_outputs.append(out)
                     if (out.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny":
                         yield UserMessage(content=[ToolResultBlock(tool_use_id=f"t{n}", content="denied",
@@ -151,6 +153,18 @@ def test_on_init_replaces_the_default_check_and_a_mismatch_ends_the_session(setu
     spec2 = replace(spec, on_init=lambda i: seen.append(i) or startup_check(i, spec))
     cli = FakeCli([("init",), ("msg", result())], init=default_init(spec, "sess-2"))
     assert run(SdkBackend(query_fn=cli), spec2, g).ok and seen[0]["session_id"] == "sess-2"
+
+
+@pytest.mark.parametrize("effort, ok", [("high", True), ("medium", False)])
+def test_the_effort_the_cli_reports_must_be_the_pinned_one(setup, effort, ok):
+    """The init event does not carry the effort; each tool call's hook input does (after any downgrade)."""
+    g, spec, _ = setup
+    cli = FakeCli([("init",), ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())],
+                  init=default_init(spec, "sess-1"), effort=effort)
+    res = run(SdkBackend(query_fn=cli), spec, g)
+    assert res.ok is ok and (len(g.calls), res.error_class) == ((1, None) if ok else (0, "startup_check"))
+    assert ok or cli.hook_outputs[0]["continue_"] is False and [e.data for e in g.runlog.events if e.type == "error"] \
+        == [{"where": "effort", "reported": "medium", "pinned": "high"}]
 
 
 def test_no_tool_runs_before_the_startup_check(setup):

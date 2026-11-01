@@ -21,7 +21,7 @@ STOP_REASONS = {
     "billing": "Claude reported a billing or plan problem with your account.",
     "model_not_found": "The configured model was not found. Check [agent] model in the admin config on the VPS.",
     "unknown": "Claude stopped with an error the runner does not recognise.",
-    "startup_check": "The session's startup check found a mismatch (version, model, tools or permission rules).",
+    "startup_check": "The session's startup check found a mismatch (version, model, effort, tools or permissions).",
 }
 
 

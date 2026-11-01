@@ -142,8 +142,19 @@ def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
     return ["", "Balance sheet:"] + _bullets([_clean(x) for x in ledger_lines], "- Not available.")
 
 
-def run_message(*, decision: Mapping[str, Any], prices: Sequence[PriceQuote], ledger_lines: Sequence[str],
-                slot: str, clock: Clock) -> Notification:
+def _reasoning(r: Mapping[str, Any] | None) -> list[str]:
+    """Each scenario on one line, then the pre-mortem in two; the model's words are sanitised like quoted text."""
+    if not r:
+        return []
+    pm = r["premortem"]
+    lines = [f"- {s['direction']}, {'kept' if s['verdict'] == 'keep' else 'rejected'}: {_one_line(s['premise'], 200)}"
+             for s in r["scenarios"]]
+    return ["", "Reasoning:", *lines, f"If it loses, likely why: {_one_line(pm['assume_it_lost_because'], 300)}",
+            f"Would reverse if: {_one_line(pm['would_reverse_if'], 300)}"]
+
+
+def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | None = None,
+                prices: Sequence[PriceQuote], ledger_lines: Sequence[str], slot: str, clock: Clock) -> Notification:
     d, f, n = decision, decision["fill"], decision["tolas"]
     today, tolas = karachi_date(d["as_of"]), f"{n} tola{'s' * (n != 1)}"
     lines = [f"{_run(slot)}: {d['action']}" + (f" {tolas}" if n else "") + " (paper only).",
@@ -153,8 +164,8 @@ def run_message(*, decision: Mapping[str, Any], prices: Sequence[PriceQuote], le
                      f"{_rs(f['amount'])} paid.")
     elif f:
         lines.append(f"Trade: {tolas} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])} received.")
-    lines += _balance_sheet(ledger_lines) + ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"]
-    lines += [_price_line(q, today) for q in prices]
+    lines += _reasoning(reasoning) + _balance_sheet(ledger_lines)
+    lines += ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"] + [_price_line(q, today) for q in prices]
     return _notification("run", lines + ["", DISCLAIMER], clock, dedupe_key=f"run:{slot}")
 
 
