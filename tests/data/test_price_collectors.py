@@ -100,6 +100,12 @@ def test_a_blocked_page_pauses_its_source_and_the_tool_never_runs_again(ctx, wri
     assert calls == [1] and result.observations == () and [f.outcome for f in result.fetch_logs] == ["source_paused"]
 
 
+def test_page_readers_keep_the_host_spacing(ctx, writer, sample_live_gold_rate, sleeps):
+    for _ in range(2):
+        run_collector(prices.LiveGoldRateCollector(tool=lambda: sample_live_gold_rate), ctx, writer)
+    assert sleeps == [60.0, 60.0]               # feeds.json min_interval_seconds, for each of the two hosts
+
+
 def test_tool_failures_are_logged_never_guessed(ctx, writer, reader, sample_live_gold_rate, frozen_clock):
     def broken():
         raise TimeoutError("read timed out")
@@ -168,7 +174,11 @@ def test_gold_api_row(fixtures_dir):
 
 def test_gold_api_collector_and_clock(ctx, writer, reader, frozen_clock, fake_transport, sleeps):
     frozen_clock.set("2026-10-27T17:48:31Z")                   # the Date header says 17:48:31 GMT
-    result = run_collector(prices.GoldApiCollector(), ctx, writer)
+
+    def slow(*request):                                        # the answer arrives at 17:48:33
+        frozen_clock.advance(seconds=2)
+        return fake_transport(*request)
+    result = run_collector(prices.GoldApiCollector(), dataclasses.replace(ctx, transport=slow), writer)
     assert [(f.outcome, f.items_new, f.http_status) for f in result.fetch_logs] == [("ok", 1, 200)]
     assert reader.state("clock", "offset")["offset_seconds"] == 0.0 and reader.state("alert", "clock_offset") is None
     frozen_clock.set("2026-10-27T17:48:34Z")                   # our clock 3 s ahead: the alert opens once

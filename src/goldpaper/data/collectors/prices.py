@@ -15,7 +15,8 @@ from goldpaper.contracts import content_hash, dec, dec_str, problem
 from goldpaper.data import http
 from goldpaper.data.checks import ASSET, FX_SERIES, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
 from goldpaper.data.collectors import live_gold_rate, sarafa
-from goldpaper.data.collectors.base import CollectContext, backoff_state, fetch, pause_on_block, refused
+from goldpaper.data.collectors.base import (CollectContext, Fetch, backoff_state, fetch, pause_on_block, refused,
+                                            refused_log)
 from goldpaper.data.writer import alert_state
 from goldpaper.ids import new_id
 from goldpaper.timeutil import Clock, karachi_date, parse_source_time, parse_utc, to_utc_str
@@ -146,21 +147,22 @@ def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId,
 
 
 class _ToolCollector:
-    """One guarded run of a page reader; one FetchLog per page it read, from its own per-page report."""
+    """One guarded, host-spaced run of a page reader; one FetchLog per page, from its own per-page report. A paused
+    second site's pages are left out; the feed's own source paused stops the run."""
     name = feed_id = ""
     pages: Mapping[str, tuple[str, str]] = {}
-    read: Callable[[Clock], Mapping[str, Any]]
+    read: Callable[[Clock, list[str]], Mapping[str, Any]]
 
     def __init__(self, tool: Callable[[], Mapping[str, Any]] | None = None):
         self._tool = tool
         self.pending_states: list[tuple[str, str, dict]] = []
 
-    def _run_tool(self, ctx: CollectContext) -> tuple[Any, str | None, list[tuple[str, str]]]:
+    def _run_tool(self, ctx: CollectContext, keys: list[str]) -> tuple[Any, str | None, list[tuple[str, str]]]:
         """(result, failure text, refused redirects)."""
         guard, previous = http.SameHostRedirects(), getattr(urllib.request, "_opener", None)
         urllib.request.install_opener(urllib.request.build_opener(guard))
         try:
-            return self._tool() if self._tool else self.read(ctx.clock), None, guard.refused
+            return self._tool() if self._tool else self.read(ctx.clock, keys), None, guard.refused
         except Exception as e:  # noqa: BLE001 (a reader failing is logged, never guessed)
             return None, f"The {self.name} reader failed: {type(e).__name__}: {str(e)[:200]}", guard.refused
         finally:
@@ -168,24 +170,30 @@ class _ToolCollector:
 
     def collect(self, ctx: CollectContext) -> CollectResult:
         feed = ctx.registries.feed(self.feed_id)
-        if no := refused(ctx, feed, self.name, list(self.pages.values())):
+        if no := refused(ctx, feed, self.name, [p for p in self.pages.values() if feed and p[1] == feed["source_id"]]):
             return no
+        skip = {k: refused_log(ctx, feed, self.name, url, "source_paused", source_id=sid)
+                for k, (url, sid) in self.pages.items() if (ctx.store.state("source", sid) or {}).get("paused")}
+        keys = [k for k in self.pages if k not in skip]
+        for host in {urlsplit(self.pages[k][0]).hostname for k in keys}:
+            ctx.throttle.wait(host, float(feed["min_interval_seconds"]))
         started = ctx.clock.now()
-        raw, failure, redirects = self._run_tool(ctx)
+        raw, failure, redirects = self._run_tool(ctx, keys)
         finished = ctx.clock.now()
-        fetch_ids = {key: new_id("fch", started) for key in self.pages}
+        fetch_ids = {key: new_id("fch", started) for key in keys}
         logs = {k: FetchLog(fetch_id=fetch_ids[k], feed_id=self.feed_id, source_id=sid, collector=self.name, url=url,
                             started_at=to_utc_str(started), finished_at=to_utc_str(finished), outcome="ok")
-                for k, (url, sid) in self.pages.items()}
+                for k, (url, sid) in self.pages.items() if k not in skip}
         if not isinstance(raw, Mapping):
             text = failure or f"The {self.name} reader returned nothing usable."
             out = tuple(replace(lg, outcome="bad_content", problem=problem("SOURCE_FAILED", text, source=lg.source_id))
-                        for lg in logs.values())
+                        for lg in logs.values()) + tuple(skip.values())
             return CollectResult(fetch_logs=out, problems=tuple(lg.problem for lg in out))
         rows, problems = self._map(raw, fetch_ids, to_utc_str(finished), ctx.settings.mode)
         left = self._left_host(redirects)
-        logs = {k: self._page_log(ctx, lg, self._page_reports(raw).get(k) or {}, left.get(k)) for k, lg in logs.items()}
-        problems += [lg.problem for k, lg in logs.items() if k in left]
+        logs = {**{k: self._page_log(ctx, lg, self._page_reports(raw).get(k) or {}, left.get(k))
+                   for k, lg in logs.items()}, **skip}
+        problems += [lg.problem for k, lg in logs.items() if k in left or k in skip]
         rows = [o for o in rows if o.fetch_id not in {fetch_ids.get(k) for k in left}]
         limited = any(lg.outcome == "rate_limited" for lg in logs.values())
         if row := backoff_state(feed, ctx.store, finished, 429 if limited else 200, None):
@@ -232,7 +240,7 @@ class LiveGoldRateCollector(_ToolCollector):
 
 class SarafaCardCollector(_ToolCollector):
     name, feed_id, pages = "association_rate", "feed_sarafa_card", SARAFA_CARD_PAGES
-    read = staticmethod(sarafa.read)
+    read = staticmethod(lambda clock, keys: sarafa.read(clock))
 
     def _map(self, raw, fetch_ids, fetched_at, mode):
         return observations_from_sarafa_card(raw, fetch_id=fetch_ids["sarafa"], fetched_at=fetched_at, mode=mode)
@@ -284,17 +292,17 @@ class GoldApiCollector:
             got = observation_from_gold_api(payload, fetch_id=f.fetch_id, fetched_at=f.resp.fetched_at,
                                             mode=ctx.settings.mode) if isinstance(payload, dict) else \
                 problem("SOURCE_FAILED", "gold-api.com did not return a JSON object.", source="src_gold_api")
-        self._measure_clock(f.resp, ctx)
+        self._measure_clock(f, ctx)
         log = f.log(outcome="bad_content", problem=got) if isinstance(got, Problem) else f.log()
         return CollectResult(observations=(got,) if isinstance(got, Observation) else (), fetch_logs=(log,),
                              problems=(log.problem,) if log.problem else ())
 
-    def _measure_clock(self, resp: Any, ctx: CollectContext) -> None:
+    def _measure_clock(self, f: Fetch, ctx: CollectContext) -> None:
         try:
-            offset = clock_offset_seconds(http.header(resp.headers, "Date"), parse_utc(resp.fetched_at))
+            offset = clock_offset_seconds(http.header(f.resp.headers, "Date"), f.started, parse_utc(f.resp.fetched_at))
         except ValueError:
             return
-        at, limit = resp.fetched_at, ctx.settings.rules.clock_skew_alert_seconds
+        at, limit = f.resp.fetched_at, ctx.settings.rules.clock_skew_alert_seconds
         self.pending_states.append(("clock", "offset", {"offset_seconds": offset, "measured_at": at,
                                                         "source": "https Date header of api.gold-api.com"}))
         text = f"The VPS clock is {offset:+.0f} s off internet time (limit {limit} s). No new call is made until it " \

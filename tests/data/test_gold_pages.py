@@ -1,5 +1,6 @@
 """The two page readers on small hand-made pages (Illustrative; the 27 Oct sample values). No network: a fake HTTPS
-handler serves the pages through urllib's real opener, so fetch_html and the same-host guard run as in production."""
+handler serves the pages through urllib's real opener, so fetch_html, urllib_transport and the same-host guard run as in
+production."""
 from __future__ import annotations
 
 import email.message
@@ -99,6 +100,36 @@ def test_a_failed_pakgold_page_is_reported_never_guessed(pages, frozen_clock, pa
             raw["international"]["spot"]) == ("partial", code, status, "unavailable", "4061.1600")
 
 
+def test_parts_nothing_stores_cannot_fail_a_page(pages, frozen_clock):
+    pages[PAKGOLD_URL] = PAKGOLD + '<b id="vB21">call us</b><b id="vB21">x</b>'           # an unread duplicate id
+    pages[live_gold_rate.URLS["international_usd"]] = lpg(True).split("<table>")[0]       # no weight tables
+    raw = live_gold_rate.live_gold_rate(frozen_clock)
+    assert (raw["status"], raw["local"]["tt_bar"]["sell"], raw["international"]["spot"]) == \
+        ("success", "422156.0000", "4061.1600")
+    pages[sarafa.SOURCE_URL] = sarafa_page().replace("413,200", "412,800")               # another Pathoor discount
+    assert sarafa.read(frozen_clock)["price"] == 418800
+
+
+def test_a_paused_second_site_still_lets_pakgold_be_read(pages, ctx, writer):
+    writer.append_state("source", "src_livepriceofgold", {"paused": True})
+    result = run_collector(prices.LiveGoldRateCollector(), ctx, writer)
+    assert sorted((f.source_id, f.outcome) for f in result.fetch_logs) == \
+        [("src_livepriceofgold", "source_paused")] * 2 + [("src_pakgold", "ok")]
+    spot = next(o for o in result.observations if o.name == "gold.world.spot.usd_oz")
+    assert (len(result.observations), spot.source_id, spot.value, spot.extra["tool_status"]) == \
+        (7, "src_pakgold", "4058.7700", "partial")              # pakgold's world spot card: nothing fetched there
+
+
+def test_the_shared_transport_keeps_its_guards(pages):
+    """urllib_transport (gold-api, every news feed): the handler checks the 20 s timeout; no other host is asked."""
+    ua = {"User-Agent": live_gold_rate.USER_AGENT}
+    pages[PAKGOLD_URL] = (302, {"Location": live_gold_rate.URLS["international_usd"]})
+    assert http.urllib_transport(PAKGOLD_URL, ua, 20.0)[0] == 302
+    pages[PAKGOLD_URL] = "x" * (http.MAX_BYTES + 1)
+    with pytest.raises(OSError, match="too large"):
+        http.urllib_transport(PAKGOLD_URL, ua, 20.0)
+
+
 def test_a_cross_host_redirect_on_a_real_read_stores_nothing_from_that_page(pages, ctx, writer):
     pages[PAKGOLD_URL] = (302, {"Location": "https://challenge.example.net/"})
     result = run_collector(prices.LiveGoldRateCollector(), ctx, writer)
@@ -111,9 +142,6 @@ def test_sarafa_card(pages, frozen_clock, ctx, writer):
     raw = sarafa.read(frozen_clock)
     assert (raw["status"], raw["price"], raw["pathoor_price_per_tola"], raw["source_updated_at"], raw["retrieved_at"]) \
         == ("success", 418800, 413200, "27-Oct-2026, 5:37 pm", READ_AT)
-    assert raw["detailed_rates_by_purity"]["24K"] == {"ratti": 4400, "masha": 34800, "gram_1": 35800, "gram_10": 359000,
-                                                      "ounce": 1123400, "tola": 418800, "tola_10": 4213200,
-                                                      "kilogram_1": 35906000}
     assert [o.value for o in run_collector(prices.SarafaCardCollector(), ctx, writer).observations] == ["418800"]
     pages[sarafa.SOURCE_URL] = sarafa_page(rate=428830)                       # the embedded data disagrees
     assert sarafa.read(frozen_clock)["error"]["code"] == "EXTRACTION_FAILED"

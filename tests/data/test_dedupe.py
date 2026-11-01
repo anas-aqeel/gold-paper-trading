@@ -99,6 +99,7 @@ def test_group_lead_window_and_outlets():
     same_outlet = [item(SAME, "2026-10-27T09:00:00Z", url="https://a.example/1"),
                    item(SAME, "2026-10-27T10:00:00Z", url="https://a.example/2")]
     assert dedupe.group_stories(same_outlet, RULES)[0].also_reported_by == 0
+    assert dedupe.outlet(item(SAME, "2026-10-27T09:00:00Z", url="https://[::1/a")) == "src_gdelt"   # a malformed link
 
 
 @pytest.mark.parametrize("a, b", [

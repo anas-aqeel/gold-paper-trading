@@ -89,6 +89,13 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
         capsys.readouterr().err
 
 
+def test_one_association_reader_at_a_time(collected, settings, capsys):
+    with job_lock("association-reader", settings.locks_dir):                # the other news job is reading
+        assert cli.main(["collect", "src_brecorder"]) == 0
+    assert collected == ["feed_brecorder_latest", "feed_brecorder_markets"]
+    assert "association_reader: another job is reading association rates" in capsys.readouterr().err
+
+
 class FakeRunner:
     made: dict = {}
 

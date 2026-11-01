@@ -121,11 +121,14 @@ def parse_gdelt(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], li
     items, problems = [], []
     for art in (a for a in doc.get("articles") or [] if isinstance(a, Mapping)):
         url = str(art.get("url") or "").strip()
-        url = url if url.startswith(("https://", "http://")) else ""
+        try:
+            url = clean_url(url) if url.startswith(("https://", "http://")) else ""
+        except ValueError:      # a malformed link (bad port, broken host): the item is skipped, the rest kept
+            url = ""
         ts, p = parse_source_time(art.get("seendate"), source=feed["source_id"], field="seendate")
         lang = str(art.get("language") or "English").strip().lower()
         _add(items, problems, feed, {"url": url}, title=normalise_text(str(art.get("title") or "")), times=(p,),
-             url=clean_url(url), text=None, published_at=ts, modified_at=None,
+             url=url, text=None, published_at=ts, modified_at=None,
              language=GDELT_LANGUAGES.get(lang, lang[:16] or "und"))
     return items, problems
 

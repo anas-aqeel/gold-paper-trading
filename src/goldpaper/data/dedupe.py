@@ -109,7 +109,10 @@ def conflicting_titles(a: str, b: str) -> bool:
 
 
 def outlet(item: NewsItem) -> str:
-    host = (urlsplit(item.url).hostname or "") if item.url else ""
+    try:
+        host = urlsplit(item.url or "").hostname or ""
+    except ValueError:          # a malformed link
+        host = ""
     return host.lower().removeprefix("www.") or item.source_id
 
 

@@ -1,5 +1,5 @@
-"""Sarafa.pk's Karachi PKR gold card (v2 dict): the HTML card, checked against the page's embedded rate data and
-its expanded table rebuilt with the site's own float rounding."""
+"""Sarafa.pk's Karachi PKR gold card (v2 dict): the HTML card, checked against the page's embedded Karachi rate with the
+site's own rounding."""
 
 import json
 import math
@@ -13,9 +13,6 @@ from goldpaper.timeutil import to_utc_str
 SOURCE_URL = "https://sarafa.pk/en/"
 MAX_HTML_BYTES = 5_000_000
 USER_AGENT = "GoldPriceReader/1.0"
-PURITIES = ("24K", "22K", "21K", "18K", "16K", "14K", "12K")
-WEIGHTS = ("ratti", "masha", "gram_1", "gram_10", "ounce", "tola", "tola_10", "kilogram_1")
-GRAMS_IN_TOLA = 11.6638038
 
 ERROR_MESSAGES = {
     "HTTP_ERROR": "The source returned an unsuccessful HTTP status.",
@@ -119,12 +116,7 @@ def _embedded_rates(parser):
 
 
 def parse_gold_card(html):
-    """Read summary HTML and reproduce the expanded table's exact site logic.
-
-    The site builds the table locally, rather than serving expanded table HTML.
-    Ounce and 10-tola values use currencyRates.PKR when available, exactly as
-    its frontend does; they are not simple multiples of the Karachi price.
-    """
+    """The 24K card price, its update time and Pathoor; the card must match the embedded Karachi rate."""
     parser, text = _page_text(html)
     matches = list(_PRICE.finditer(text))
     if len(matches) != 1:
@@ -149,12 +141,6 @@ def parse_gold_card(html):
     except (ValueError, KeyError) as exc:
         raise ExtractionError("Invalid update timestamp") from exc
     price = int(match.group(1).replace(",", ""))
-    summary = {"24K": price}
-    for purity in PURITIES[1:]:
-        matches = re.findall(re.escape(purity) + r"\s*/\s*Tola\s+Rs\.\s*" + _AMOUNT + r"(?![\d,.])", card)
-        if len(matches) != 1:
-            raise ExtractionError("Missing or ambiguous purity price")
-        summary[purity] = int(matches[0].replace(",", ""))
     pathoor_matches = re.findall(r"Pathoor\s*\(local 24K\)\s+Rs\.\s*" + _AMOUNT + r"\s*/\s*Tola", card)
     if len(pathoor_matches) != 1:
         raise ExtractionError("Missing or ambiguous Pathoor price")
@@ -164,39 +150,16 @@ def parse_gold_card(html):
         cities = [x for x in data["goldCities"] if x.get("slug") == "karachi"]
         if len(cities) != 1:
             raise ExtractionError("Missing or ambiguous Karachi base rate")
-        base = _number(cities[0]["rate24kTola"])
-        currency = data["currencyRates"]["PKR"]
-        ounce_base = _number(currency["ounce"]) if currency.get("ounce") else None
-        ten_tola_base = _number(currency["tola10"]) if currency.get("tola10") else None
-        milliseconds = _number(data["fetchedAt"])
-        source_timestamp = datetime.fromtimestamp(milliseconds / 1000, timezone.utc).isoformat(
+        if _round_site(_number(cities[0]["rate24kTola"])) != price:
+            raise ExtractionError("HTML and embedded prices disagree")
+        source_timestamp = datetime.fromtimestamp(_number(data["fetchedAt"]) / 1000, timezone.utc).isoformat(
             timespec="milliseconds").replace("+00:00", "Z")
-        details = {}
-        for purity in PURITIES:
-            factor = int(purity[:-1]) / 24
-            tola = _round_site(base * factor)
-            if tola != summary[purity]:
-                raise ExtractionError("HTML and embedded prices disagree")
-            gram = tola / GRAMS_IN_TOLA
-            raw = {
-                "ratti": tola / 96, "masha": tola / 12,
-                "gram_1": gram, "gram_10": 10 * gram,
-                "ounce": ounce_base * factor if ounce_base else 31.1034768 * gram,
-                "tola": tola,
-                "tola_10": ten_tola_base * factor if ten_tola_base else 10 * tola,
-                "kilogram_1": 1000 * gram,
-            }
-            details[purity] = {weight: _round_site(raw[weight]) for weight in WEIGHTS}
-        if pathoor != _round_site(_round_site(base - 5500)):
-            raise ExtractionError("HTML and embedded Pathoor prices disagree")
     except (KeyError, TypeError, AttributeError, ValueError, OverflowError) as exc:
         raise ExtractionError("Incomplete or inconsistent embedded data") from exc
     return {
         "price": price, "source_updated_at": stamp,
         "source_data_timestamp": source_timestamp,
         "pathoor_price_per_tola": pathoor,
-        "gold_rates_per_tola": summary,
-        "detailed_rates_by_purity": details,
     }
 
 
@@ -215,8 +178,6 @@ def read(clock):
         "source_timezone": None,
         "source_data_timestamp": None,
         "pathoor_price_per_tola": None,
-        "gold_rates_per_tola": {purity: None for purity in PURITIES},
-        "detailed_rates_by_purity": {purity: {weight: None for weight in WEIGHTS} for purity in PURITIES},
         "retrieved_at": "",
         "error": None,
     }

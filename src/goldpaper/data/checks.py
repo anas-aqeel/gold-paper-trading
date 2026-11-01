@@ -156,10 +156,13 @@ def association_formula_ok(rate_tola: Decimal, quoted_usd_oz: Decimal, rules: Ru
     return dec(rate_tola) == 100 * dec(quoted_usd_oz) + rules.association_offset_pkr
 
 
-def clock_offset_seconds(http_date_header: str, local_received_at: datetime) -> float:
-    """Our clock minus internet time from an HTTPS Date header; ValueError when it is not an HTTP date."""
+def clock_offset_seconds(http_date_header: str, sent_at: datetime, received_at: datetime) -> float:
+    """Our clock minus internet time, as far as it is proven: the server stamped its whole-second Date header between
+    our whole-second send and receive times, so network delay never counts; ValueError when it is not an HTTP date."""
     try:
         server = parsedate_to_datetime(http_date_header)
     except (TypeError, ValueError, IndexError) as e:
         raise ValueError(f"not an HTTP date: {http_date_header!r}") from e
-    return (parse_utc(local_received_at) - (server if server.tzinfo else server.replace(tzinfo=UTC))).total_seconds()
+    server = server if server.tzinfo else server.replace(tzinfo=UTC)
+    lo, hi = (parse_utc(sent_at) - server).total_seconds() - 1, (parse_utc(received_at) - server).total_seconds() + 1
+    return lo if lo > 0 else hi if hi < 0 else 0.0

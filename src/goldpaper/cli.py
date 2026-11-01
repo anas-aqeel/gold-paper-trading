@@ -166,8 +166,13 @@ def cmd_collect(args: argparse.Namespace, settings: Settings) -> int:
     ctx, crashed = _collect_context(settings, clock, store), 0
     for collector in steps:
         name = getattr(collector, "feed_id", None) or collector.name
-        try:
-            r = base.run_collector(collector, ctx, writer)
+        try:   # one association reader at a time across jobs, so a rate is never stored twice
+            with job_lock("association-reader", settings.locks_dir) if isinstance(
+                    collector, association.AssociationReader) else nullcontext():
+                r = base.run_collector(collector, ctx, writer)
+        except JobBusy:
+            say(f"{name}: another job is reading association rates; the next run catches up.")
+            continue
         except Exception as e:  # noqa: BLE001 - one feed's crash must not stop the next feed
             crashed += 1
             say(f"{name}: crashed ({type(e).__name__}: {e}); the next one still runs.")

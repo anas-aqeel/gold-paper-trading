@@ -114,12 +114,15 @@ def test_clock_skew_flag(make_obs, skew, flagged):
     assert ("clock_suspect" in v.flags) is flagged and v.status == "unverified"
 
 
-def test_clock_offset_from_http_date():
-    received = parse_utc("2026-10-27T17:48:33Z")
-    assert checks.clock_offset_seconds("Tue, 27 Oct 2026 17:48:31 GMT", received) == 2.0
-    assert checks.clock_offset_seconds("Tue, 27 Oct 2026 17:48:34 -0000", received) == -1.0
+@pytest.mark.parametrize("date,sent,received,offset", [
+    ("17:48:31 GMT", "17:48:31", "17:48:33", 0.0),     # a slow answer is not a wrong clock
+    ("17:48:31 GMT", "17:48:34", "17:48:34", 2.0),     # 3 s ahead in whole seconds: 2 s proven
+    ("17:48:34 -0000", "17:48:31", "17:48:31", -2.0)])
+def test_clock_offset_from_http_date(date, sent, received, offset):
+    sent, received = (parse_utc(f"2026-10-27T{t}Z") for t in (sent, received))
+    assert checks.clock_offset_seconds(f"Tue, 27 Oct 2026 {date}", sent, received) == offset
     with pytest.raises(ValueError):
-        checks.clock_offset_seconds("yesterday", received)
+        checks.clock_offset_seconds("yesterday", sent, received)
 
 
 @pytest.mark.parametrize("other,source,status", [("4062.10", "src_gold_api", "verified"),

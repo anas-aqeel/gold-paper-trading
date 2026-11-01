@@ -72,6 +72,10 @@ def test_parse_wp_rest_and_gdelt(fixtures_dir, registries):
     assert (items[0].text, items[0].published_at, items[0].language) == (None, "2026-10-27T11:30:00Z", "en")
     assert news.parse_gdelt((fixtures_dir / "news/gdelt-empty.json").read_bytes(), feed) == ([], [])
     assert news.parse_gdelt(b"Your query was too short.", feed)[1][0].field == "body"
+    bad = {"articles": [{"url": u, "title": "(Illustrative) Gold rises", "seendate": "20261027T113000Z"}
+                        for u in ("https://example.org:99999/a", "https://[::1/a", "https://example.org/b")]}
+    items, problems = news.parse_gdelt(json.dumps(bad).encode(), feed)     # a malformed link skips only its item
+    assert [i.url for i in items] == ["https://example.org/b"] and [p.code for p in problems] == ["UNKNOWN_VALUE"] * 2
 
 
 def test_to_news_item_and_feed_url(fixtures_dir, registries):

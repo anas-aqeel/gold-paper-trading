@@ -57,7 +57,7 @@ Phase 1 = the data foundation plus one predictor that reads gold prices and news
 - A change that differs from parity's change by more than 3% → suspect; cleared if it holds on two readings at least 30 min apart.
 - Status: verified (two sources agree), unverified (one source, passed the checks; Q7), stale, suspect.
 - World spot is fresh if ≤ 5 min old while its market is open; TT-bar if ≤ 35 min old in counter hours; otherwise "market closed".
-- A source time with no time zone is stored as missing; a future source time marks the row suspect; our clock 2 s or more off → alert and no new call.
+- A source time with no time zone is stored as missing; a future source time marks the row suspect; our clock proven 2 s or more off → alert and no new call.
 
 ### Store
 - SQLite, append-only; database triggers abort any edit or delete.
