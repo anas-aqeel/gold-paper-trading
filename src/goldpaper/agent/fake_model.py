@@ -1,5 +1,5 @@
 """A scripted stand-in for the model (DEV rule 6): plays steps through the same gateway a real session uses, with the
-CLI's init event and 'No such tool' handling."""
+CLI's init event, 'No such tool' handling and the web hooks (a web step answers with its scripted response)."""
 
 from __future__ import annotations
 
@@ -8,20 +8,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from goldpaper.agent.gateway import SERVER_NAME, Gateway, tool_id
+from goldpaper.agent.gateway import SERVER_NAME, WEB_TOOLS, Gateway, tool_id
 from goldpaper.agent.runner import (PERMISSION_MODE, PINNED_CLI_VERSION, SKILL_NAMES, SessionSpec, Transcript,
-                                    make_pretool_hook)
+                                    make_posttool_hook, make_pretool_hook)
 from goldpaper.knowledge.registries import PREDICTOR_TOOLS
 from goldpaper.types import RunState, SessionResult
 
 
 @dataclass(frozen=True, slots=True)
 class FakeStep:
-    """A gold tool or any other name (to test the guardrail), its input (or a function of the run state, for an input
-    that cites this run's ids), an optional check of the answer."""
+    """A gold tool, a web tool or any other name (to test the guardrail), its input (or a function of the run state,
+    for an input that cites this run's ids), a web tool's response (None: the call fails), an optional check of the
+    answer."""
     tool: str
     tool_input: Mapping[str, Any] | Callable[[RunState], Mapping[str, Any]] = field(default_factory=dict)
     expect: Callable[[dict], None] | None = None
+    response: Mapping[str, Any] | None = None
 
 
 def default_init(spec: SessionSpec, session_id: str) -> dict:
@@ -53,14 +55,14 @@ class FakeModel:
         transcript.add("SystemMessage", {"subtype": "init", "data": init})
         if spec.on_init is not None and spec.on_init(init):
             return self._result(gateway, sid, init, "startup_check", 0, transcript)
-        hook = make_pretool_hook(spec, gateway.record_block)
+        hooks = make_pretool_hook(spec, gateway.record_block), make_posttool_hook(gateway.log_web)
         error, turns = None, 0
         for n, step in enumerate(self.steps, start=1):
             if turns >= spec.max_turns:
                 error = "max_turns"
                 break
             turns += 1
-            answer, stop = await self._step(n, step, spec, gateway, hook, transcript)
+            answer, stop = await self._step(n, step, spec, gateway, hooks, transcript)
             if step.expect is not None:
                 try:
                     step.expect(answer)
@@ -76,7 +78,7 @@ class FakeModel:
             await asyncio.sleep(10 ** 6)
         return self._result(gateway, sid, init, error or self.error_class, turns, transcript)
 
-    async def _step(self, n: int, step: FakeStep, spec: SessionSpec, gateway: Gateway, hook: Any,
+    async def _step(self, n: int, step: FakeStep, spec: SessionSpec, gateway: Gateway, hooks: Any,
                     transcript: Transcript) -> tuple[dict, bool]:
         tool_input = dict(step.tool_input(gateway.state) if callable(step.tool_input) else step.tool_input)
         wire, use_id = tool_id(step.tool) if step.tool in PREDICTOR_TOOLS else step.tool, f"toolu_fake_{n:03d}"
@@ -88,13 +90,14 @@ class FakeModel:
             stop = gateway.record_block(wire) >= spec.blocked_tool_limit
             answer: dict = {"denied": True, "reason": f"No such tool available: {wire[:80]}"}
         else:
-            out = await hook({"hook_event_name": "PreToolUse", "tool_name": wire, "tool_input": tool_input,
-                              "tool_use_id": use_id, "session_id": "fake", "transcript_path": "",
-                              "cwd": str(spec.agent_home)}, use_id, {"signal": None})
+            base = {"tool_name": wire, "tool_input": tool_input, "tool_use_id": use_id, "session_id": "fake",
+                    "transcript_path": "", "cwd": str(spec.agent_home)}
+            out = await hooks[0](base | {"hook_event_name": "PreToolUse"}, use_id, {"signal": None})
             stop = out.get("continue_") is False
             denied = (out.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
             answer = ({"denied": True, "reason": out["hookSpecificOutput"]["permissionDecisionReason"]} if denied
                       else self._skill(spec, tool_input) if wire == "Skill"
+                      else await self._web(step, base, hooks[1], use_id) if wire in WEB_TOOLS
                       else gateway.dispatch(wire.removeprefix(f"mcp__{SERVER_NAME}__"), tool_input))
         if answer.get("denied"):
             self.denied.append(wire)
@@ -111,6 +114,15 @@ class FakeModel:
                              claude_code_version=str(init["claude_code_version"]), tools_seen=tuple(init["tools"]),
                              blocked_tool_attempts=gateway.state.blocked_tools, transcript_path=str(transcript.path),
                              resets_at=self.resets_at)
+
+    @staticmethod
+    async def _web(step: FakeStep, base: dict, post: Any, use_id: str) -> dict:
+        """The CLI runs the web tool itself, then calls the PostToolUse (or PostToolUseFailure) hook."""
+        if step.response is None:
+            await post(base | {"hook_event_name": "PostToolUseFailure", "error": "fetch failed"}, use_id, {})
+            return {"error": "fetch failed"}
+        await post(base | {"hook_event_name": "PostToolUse", "tool_response": dict(step.response)}, use_id, {})
+        return dict(step.response)
 
     @staticmethod
     def _skill(spec: SessionSpec, tool_input: Mapping[str, Any]) -> dict:

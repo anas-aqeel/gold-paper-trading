@@ -36,7 +36,7 @@ def news(kstore, article_text=None, **kw):
 def test_prices_complete_with_source_time_and_status(kstore):
     kstore.prices()
     r = prices(kstore)
-    assert r["status"] == "complete" and r["producer"]["name"] == "prices" and r["view"] is None
+    assert r["status"] == "complete" and r["producer"]["name"] == "prices"
     got = {(m["name"], m["side"]): m for m in r["metrics"]}
     card = kstore.registries.card("prices")["metrics"]
     assert {n for n, _ in got} >= set(card)
@@ -194,9 +194,8 @@ def test_statement_is_the_source_text_when_stored(kstore):
 
 
 @pytest.mark.parametrize("producer", ["prices", "news"])
-def test_tool_reports_are_tools_without_view_or_judgement(kstore, producer):
+def test_tool_reports_are_tools_without_judgement(kstore, producer):
     kstore.prices()
     kstore.fetches()
     body = {"prices": prices, "news": news}[producer](kstore)
     assert body["producer"]["kind"] == "tool" and body["producer"]["model"] is None
-    assert body["view"] is None and body["opinion_stage"] == "final"

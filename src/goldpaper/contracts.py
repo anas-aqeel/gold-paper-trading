@@ -164,13 +164,6 @@ class Registries:
         p = next((i for i in self.problems["items"] if i["code"] == code), None)
         return p["level"] if p else None
 
-    def reference_series(self, asset: str = "gold.pk.24k") -> tuple[str, str, str]:
-        """(series, side, flat_band_pct) of an asset's view reference."""
-        a = next((a for a in self.vocab["assets"] if a["value"] == asset), None)
-        if a is None:
-            raise KeyError(asset)
-        return a["view_reference"]["series"], a["view_reference"]["side"], a["flat_band_pct"]
-
     def stamp(self) -> RegistryStamp:
         """Every registry's version and one hash over all of them."""
         versions = {name: str(self.raw[name]["version"]) for name in REGISTRY_FILES}

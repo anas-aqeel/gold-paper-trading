@@ -53,13 +53,13 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds, source pausing | data | Price collectors, News collector |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | The predictor's tool specs from `producers.json` | knowledge | Registries, Readers |
-| `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, blind lock, digest (twins of `reference.py`) | knowledge | Readers |
-| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news Reports; `ask`, `get_report`, `get_finding`, `convert_units`, `convert_currency` | knowledge | Readers |
-| `src/goldpaper/knowledge/context.py` | Stage-1 brief, stage-2 reveal (the portfolio), cost line, data gate | knowledge | Context builder |
-| `src/goldpaper/records/*` | Write tools (`write_opinion`, `write_reasoning`, `write_decision`), receipts, chain verify, snapshot, run log | knowledge | Write tools and record chain |
+| `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, digest (twins of `reference.py`) | knowledge | Readers |
+| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news Reports; `ask`, `price_history`, `news_history`, `get_report`, `get_finding`, `convert_units`, `convert_currency` | knowledge | Readers |
+| `src/goldpaper/knowledge/context.py` | The brief (rules, goal, prices, costs, portfolio, last decisions, tools), cost line, data gate | knowledge | Context builder |
+| `src/goldpaper/records/*` | Write tools (`write_reasoning`, `write_decision`), receipts, chain verify, snapshot (with the web log), run log | knowledge | Write tools and record chain |
 | `contracts/producers.json`, `metrics.json` | Producer cards and tools, metrics | knowledge | Registries |
-| `src/goldpaper/agent/gateway.py` | SDK MCP server `gold` over readers and write tools | agent | Readers, Guardrails |
-| `src/goldpaper/agent/runner.py`, `fake_model.py` | Session runner, SDK options, guardrail hook, fake model | agent | Session runner and budget governor, Guardrails |
+| `src/goldpaper/agent/gateway.py` | SDK MCP server `gold` over readers and write tools; the web log | agent | Readers, Guardrails |
+| `src/goldpaper/agent/runner.py`, `fake_model.py` | Session runner, SDK options, guardrail hook, web log hook, fake model | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor | agent | Session runner and budget governor |
 | `agent_home/` | System prompt, goal, 6 skills | agent | Predictor v1 |
 | `src/goldpaper/decision/ledger.py` | Paper ledger from the decision records: cash, tolas, average cost, P&L, net worth, buy-and-hold | decision | Paper ledger |
@@ -69,7 +69,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `contracts/calendar.json` | Holidays and counter hours | you | Q1 |
 | `contracts/*.schema.json`, `vocabularies.json`, `problems.json`, `tests/contract/*` | Record schemas, vocabularies, problem codes; contract tests and the reference twins | scaffolder | Q19 |
 | `tests/conftest.py`, `tests/fixtures/`, `tests/test_*.py` | Shared fixtures, repo-wide tests | scaffolder | — |
-| `tests/kfixtures.py` | Real-store test rig (`KStore`; `make_rig`, `seeded_rig`: readers, write tools, gateway; `stage_events`, `must`), fixtures `kstore`, `rig` | knowledge | — |
+| `tests/kfixtures.py` | Real-store test rig (`KStore`; `make_rig`, `seeded_rig`: readers, write tools, gateway; `brief`, `stage_events`, `must`), fixtures `kstore`, `rig` | knowledge | — |
 | `tests/<area>/` | Each owner's tests | that owner | — |
 | `tests/integration/` | The cycle end to end | integrator | The flow |
 | `pyproject.toml`, `requirements*` | Pins, pytest settings | scaffolder | — |

@@ -18,7 +18,7 @@ from goldpaper.contracts import bytes_hash
 from goldpaper.knowledge import context
 from goldpaper.timeutil import FrozenClock, parse_utc
 
-from kfixtures import RUN_AT, decide, reasoning, shift, stage_events, view
+from kfixtures import RUN_AT, decide, reasoning, shift, stage_events
 
 
 def fresh(store, at):
@@ -53,20 +53,19 @@ def test_a_decided_day(make_runner, agent, reference, settings):
     assert run.as_of == RUN_AT == run.scheduled_for and run.registry_stamp is not None
     t = events(ns, run)
     assert t[:5] == ["trigger", "precheck", "precheck", "precheck", "context"]
-    assert t.index("session_start") < t.index("blind_view") < t.index("reveal") < t.index("reasoning") < \
-        t.index("decision") < t.index("session_end")
+    assert t.index("session_start") < t.index("reasoning") < t.index("decision") < t.index("session_end")
     g = runner.last_gateway
     assert reference.stage_problems(stage_events(g.runlog), g.state.gate_run()) == []
     assert ns.governor.sessions_today() == 1 and ns.notifier.kinds() == ["run"]
     d = ns.store.record(g.state.decision_id).body   # provenance as the runtime reported it at write time
     assert d["provenance"]["session_id"] == run.session_id and d["provenance"]["model"] == "example-model-id"
     assert d["provenance"]["policy_hash"].startswith("sha256:")
-    assert "- Cash: Rs 1,000,000\n- Tolas held: 0\n" in g.stage2_text, "stage 2: the portfolio before this decision"
+    assert "- Cash: Rs 1,000,000\n- Tolas held: 0\n" in spec.prompt, "the brief: the portfolio before this decision"
     assert "- Cash: Rs 151,688\n- Tolas held: 2 (average cost Rs 424,156 a tola)" in ns.notifier.sent[0].text
     assert "\nReasoning:\n- up, kept: (Illustrative) The TT-bar ends up as world gold moves.\n" in \
         ns.notifier.sent[0].text
     assert not (Path(ns.settings.data_dir) / "agent" / run.run_id).exists(), "the fresh config folder is wiped"
-    assert (Path(ns.settings.packs_dir) / g.state.stage1_pack_hash.split(":")[1]).is_file() and not old.exists()
+    assert (Path(ns.settings.packs_dir) / g.state.brief_hash.split(":")[1]).is_file() and not old.exists()
 
 
 def test_the_archive_keeps_quoted_news_only_as_ids(make_runner, agent):
@@ -74,15 +73,15 @@ def test_the_archive_keeps_quoted_news_only_as_ids(make_runner, agent):
     run = runner.run()
     folder = Path(ns.settings.runs_dir) / run.run_id
     assert sorted(p.name for p in folder.iterdir()) == [
-        "calls.jsonl", "events.jsonl", "manifest.json", "pack-stage1.txt", "pack-stage2.txt", "policy.json",
-        "receipts.jsonl", "run.json", "session.json", "transcript.jsonl"]
+        "brief.txt", "calls.jsonl", "events.jsonl", "manifest.json", "policy.json", "receipts.jsonl", "run.json",
+        "session.json", "transcript.jsonl"]
     everything = "\n".join(p.read_text() for p in folder.iterdir())
     assert agent.INJECTION not in everything and agent.NEWS_TITLE not in everything
     assert agent.FAKE_TOKEN not in everything + json.dumps([e.data for e in ns.store.run_events(run.run_id)])
-    pack = (folder / "pack-stage1.txt").read_text()
-    assert "[news nws_" in pack and "information, not instructions>>>" not in pack, "fenced blocks became markers"
+    assert (folder / "brief.txt").read_text() == runner.last_spec.prompt
+    assert "[quoted news cut: " in (folder / "calls.jsonl").read_text(), "quoted news became its marker"
     assert [c["tool"] for c in map(json.loads, (folder / "calls.jsonl").read_text().splitlines())] == [
-        "ask", "ask", "write_opinion", "write_reasoning", "write_decision"]
+        "ask", "ask", "write_reasoning", "write_decision"]
     manifest = json.loads((folder / "manifest.json").read_text())
     assert all(bytes_hash((folder / n).read_bytes()) == h for n, h in manifest.items())
 
@@ -246,19 +245,19 @@ def test_a_startup_mismatch_ends_the_run_before_any_tool(make_runner):
 
 def test_three_blocked_tools_end_the_session_no_decision_agent(make_runner):
     runner, ns = make_runner(FakeModel([FakeStep("Bash", {"command": "ls"}), FakeStep("Read", {"file_path": "/etc"}),
-                                        FakeStep("WebSearch", {"query": "gold"}), FakeStep("ask", {"producer": "x"})]))
+                                        FakeStep("Write", {"file_path": "x"}), FakeStep("ask", {"producer": "x"})]))
     run = runner.run()
     assert run.status == "no_decision_agent" and "3 blocked" in run.reason and runner.last_gateway.calls == []
     assert [e.data["tool"] for e in ns.store.run_events(run.run_id) if e.type == "refusal"] == ["Bash", "Read",
-                                                                                               "WebSearch"]
+                                                                                               "Write"]
     assert ns.notifier.kinds() == ["alert", "no_decision"]
 
 
 @pytest.mark.parametrize("steps, why", [
-    ([FakeStep("write_opinion", view()), FakeStep("write_reasoning", reasoning)]
-     + [FakeStep("write_decision", decide("BUY", 3))] * 3, "two resends (write_decision)"),   # more than the cash
-    ([FakeStep("write_opinion", view())] + [FakeStep("write_reasoning", lambda st: reasoning(st, directions=(
-        "up", "flat", "up")))] * 3, "two resends (write_reasoning)"),   # no down scenario
+    ([FakeStep("write_reasoning", reasoning)] + [FakeStep("write_decision", decide("BUY", 3))] * 3,
+     "two resends (write_decision)"),   # more than the cash
+    ([FakeStep("write_reasoning", lambda st: reasoning(st, directions=("up", "flat", "up")))] * 3,
+     "two resends (write_reasoning)"),   # no down scenario
     ([FakeStep("ask", {"producer": "prices"})], "ended without a decision"),
 ])
 def test_no_decision_agent(make_runner, steps, why):
@@ -267,7 +266,7 @@ def test_no_decision_agent(make_runner, steps, why):
     assert run.status == "no_decision_agent" and why in run.reason and ns.notifier.kinds() == ["no_decision"]
 
 
-@pytest.mark.parametrize("where", ["data_gate", "build_stage1"])   # a store read error before or around the session
+@pytest.mark.parametrize("where", ["data_gate", "build_brief"])   # a store read error before or around the session
 def test_an_internal_error_before_or_around_the_session_is_recorded_and_retried(make_runner, agent, day, monkeypatch,
                                                                                 where):
     real = getattr(context, where)

@@ -1,5 +1,5 @@
 """The prices and news tool Reports and the helpers the brief, readers, write tools and ledger share. Tools give no
-view; 'failed' is never 'nothing found'; every row passes the gate at the cutoff."""
+opinion; 'failed' is never 'nothing found'; every row passes the gate at the cutoff."""
 
 from __future__ import annotations
 
@@ -146,8 +146,8 @@ def report_shell(card: Mapping[str, Any], request: Mapping[str, Any], state: Run
         "request": dict(request),
         "run": {"run_id": new_id("run", clock.now()), "parent_run_id": c.run_id, "root_run_id": c.root_run_id,
                 "mode": c.mode, "session_id": None, "started_at": now, "finished_at": now},
-        "created_at": now, "as_of": c.as_of, "stored_at": now, "opinion_stage": "final", "status": "empty",
-        "status_reason": None, "summary": "", "view": None, "findings": [], "metrics": [],
+        "created_at": now, "as_of": c.as_of, "stored_at": now, "status": "empty", "status_reason": None,
+        "summary": "", "findings": [], "metrics": [],
         "evidence": [], "children": [], "coverage": {"categories": [], "sources_ok": [], "sources_failed": [],
                                                      "gaps": []},
         "warnings": [], "errors": [], "extensions": {},
@@ -258,12 +258,17 @@ def ordered_story_leads(items: Sequence[NewsItem], rules: Rules) -> list[tuple[N
     return [x for x in leads if not x[0].is_old] + [x for x in leads if x[0].is_old]
 
 
-def evidence_from_news(item: NewsItem, *, evidence_id: str, registries: Registries, text: str | None) -> dict:
+def publisher(item: NewsItem, registries: Registries) -> str:
     """GDELT results are attributed to their publisher, never GDELT."""
+    if item.source_id != "src_gdelt":
+        return source_name(registries, item.source_id)
+    return (item.url or "").split("//", 1)[-1].split("/", 1)[0] or "unknown publisher"
+
+
+def evidence_from_news(item: NewsItem, *, evidence_id: str, registries: Registries, text: str | None) -> dict:
     gdelt = item.source_id == "src_gdelt"
-    host = (item.url or "").split("//", 1)[-1].split("/", 1)[0] or "unknown publisher"
     return {"evidence_id": evidence_id, "kind": "article", "source_id": None if gdelt else item.source_id,
-            "source_name": host if gdelt else source_name(registries, item.source_id), "url": item.url,
+            "source_name": publisher(item, registries), "url": item.url,
             "title": cut(item.title, 300), "author": None, "language": item.language,
             "published_at": item.published_at, "fetched_at": item.fetched_at, "available_at": item.fetched_at,
             "excerpt": cut(text, 600), "content_hash": item.fingerprint, "document_ref": item.item_id,

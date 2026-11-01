@@ -6,7 +6,7 @@ from typing import Any, Literal, Mapping
 
 from goldpaper.contracts import ContractError, validate
 
-BUILD_DIGEST_VERSION = "2.0.0"
+BUILD_DIGEST_VERSION = "3.0.0"
 STATEMENT_DIGEST_CHARS = 300
 
 
@@ -19,11 +19,6 @@ def _cut_statement(st: str) -> str:
 def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] = "shown", top_n: int = 12) -> dict:
     """reference.build_digest; validated against digest.schema.json."""
     show = signals == "shown"
-    v = report["view"]
-    view = None
-    if show and v:
-        view = {k: v[k] for k in ("probabilities", "reference_series", "reference_side", "reference_unit",
-                                  "reference_value", "ends_at")}
     top = []
     for f in report["findings"][:top_n]:
         imp = f["impact"]
@@ -43,7 +38,7 @@ def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] 
         "report_id": report["report_id"], "asset": report["asset"],
         "producer": {k: report["producer"][k] for k in ("name", "kind", "version")},
         "status": report["status"], "status_reason": report["status_reason"], "as_of": report["as_of"],
-        "signals": signals, "summary": report["summary"], "view": view,
+        "signals": signals, "summary": report["summary"],
         "metrics": [{k: m[k] for k in ("metric_id", "name", "side", "value", "unit", "session_date", "observed_at",
                                        "status")} for m in report["metrics"]],
         "top": top,

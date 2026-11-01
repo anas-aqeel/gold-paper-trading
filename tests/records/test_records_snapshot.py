@@ -24,7 +24,7 @@ def test_file_hashes_of_the_agent_home():
         sn.named_file_hashes([f for f in files if f["path"] != "GOAL.md"])
 
 
-def test_build_snapshot_needs_the_blind_view_the_reasoning_and_both_packs():
+def test_build_snapshot_needs_the_brief_and_the_reasoning():
     st = make_state()
     kw = dict(snapshot_id="snp_01MEEWGPAGECJ6MZMX3BFKM0E0", decision_id="dcn_01MEEWGPAGZFES3MWWFGG2GTFK",
               decision_kind="BUY", market_values=[], provenance={
@@ -32,23 +32,23 @@ def test_build_snapshot_needs_the_blind_view_the_reasoning_and_both_packs():
                   "policy_hash": "sha256:" + "0" * 64, "release_tag": "p1-dev"},
               files=[{"path": "CLAUDE.md", "hash": "sha256:" + "1" * 64},
                      {"path": "GOAL.md", "hash": "sha256:" + "2" * 64}])
-    with pytest.raises(ValueError):
+    st.reasoning_id = "rsn_01MEM0WHR80F8ASSSYSK9K4Y6Z"
+    with pytest.raises(ValueError, match="brief"):
         sn.build_snapshot(st, **kw)
-    st.blind_report_id = "rpt_01MEM0WHR80F8ASSSYSK9K4Y6Z"
+    st.brief_hash, st.reasoning_id = "sha256:" + "3" * 64, None
     with pytest.raises(ValueError, match="reasoning"):
         sn.build_snapshot(st, **kw)
     st.reasoning_id = "rsn_01MEM0WHR80F8ASSSYSK9K4Y6Z"
-    st.stage1_pack_hash = "sha256:" + "3" * 64
-    with pytest.raises(ValueError):
-        sn.build_snapshot(st, **kw)
-    st.stage2_pack_hash = "sha256:" + "4" * 64
     st.read_ids = ["rpt_01MEM0WHR80F8ASSSYSK9K4Y6Z"] * 3 + ["obs_01MEM0WHR80F8ASSSYSK9K4Y6Z"]
     st.seen = [{"report_id": "rpt_01MEM0WHR80F8ASSSYSK9K4Y6Z", "content_hash": "sha256:" + "5" * 64,
                 "signals": "shown", "digest_builder_version": "1.0.0"}] * 2
+    st.web = [{"at": RUN_AT, "tool": "WebFetch", "input": "https://example.org/a", "result_hash": None,
+               "urls": ["https://example.org/a"], "error": "HTTP 403"}]
     pr = sn.build_snapshot(st, **kw)
     assert pr.links == {"decision_hash": (0, "hash")} and pr.record_type == "snapshot"
     assert pr.body["read_ids"] == ["rpt_01MEM0WHR80F8ASSSYSK9K4Y6Z", "obs_01MEM0WHR80F8ASSSYSK9K4Y6Z"]
     assert len(pr.body["seen"]) == 1 and pr.body["reasoning_ref"] == st.reasoning_id
+    assert pr.body["brief"] == st.brief_hash and pr.body["web"] == st.web
     assert validate(pr.body, "snapshot") == []
 
 
@@ -60,8 +60,7 @@ def test_snapshot_of_a_whole_run_is_complete(kstore, settings):
     assert validate(snap, "snapshot") == []
     assert snap["decision_id"] == st.decision_id and snap["decision_kind"] == "BUY"
     assert snap["decision_hash"] == dec.hash == dec.body["hash"]
-    assert snap["packs"] == {"stage1": st.stage1_pack_hash, "stage2": st.stage2_pack_hash}
-    assert snap["seen"] == st.seen and snap["blind_view_ref"] == st.blind_report_id
+    assert snap["brief"] == st.brief_hash and snap["web"] == [] and snap["seen"] == st.seen
     assert snap["reasoning_ref"] == st.reasoning_id and kstore.reader.record(st.reasoning_id).record_type == "reasoning"
     assert snap["read_ids"] == list(dict.fromkeys(st.read_ids))
     assert any(i.startswith("obs_") for i in snap["read_ids"]) and any(i.startswith("rpt_") for i in snap["read_ids"])

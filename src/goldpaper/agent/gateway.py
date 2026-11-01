@@ -1,5 +1,6 @@
 """The in-process MCP server 'gold': both backends call Gateway.dispatch (tool on the list, input checked against its
-schema once, refusals counted, reads gated); a fake-model test runs exactly the code a session runs."""
+schema once, refusals counted, reads gated); a fake-model test runs exactly the code a session runs. log_web records
+each built-in web search and fetch (the PostToolUse hook)."""
 
 from __future__ import annotations
 
@@ -10,13 +11,16 @@ from typing import Any, Callable, Mapping, Sequence
 from jsonschema import Draft7Validator
 
 from goldpaper.config import RULES, Rules
+from goldpaper.contracts import bytes_hash
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import PREDICTOR_TOOLS, ToolSpec
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.write_tools import WriteTools
-from goldpaper.types import Brief, Problem, Receipt, RunState
+from goldpaper.timeutil import Clock, to_utc_str
+from goldpaper.types import Problem, Receipt, RunState
 
 SERVER_NAME = "gold"
+WEB_TOOLS = ("WebSearch", "WebFetch")   # Claude Code's own web tools, allowed and logged
 MAX_RESULT_CHARS = 100_000   # every answer stays inline: the predictor has no Read tool
 UNKNOWN_TOOL, INVALID_INPUT, INTERNAL_FAILURE = "UNKNOWN_VALUE", "LLM_OUTPUT_INVALID", "SOURCE_FAILED"
 _ID_OR_HASH = re.compile(r"^(?:[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}|sha256:[0-9a-f]{64}|\d{4}-\d{2}-\d{2}T[\d:]+Z?)$")
@@ -31,7 +35,7 @@ def tool_id(name: str) -> str:
 
 
 def allowed_tool_ids() -> tuple[str, ...]:
-    return tuple(tool_id(n) for n in PREDICTOR_TOOLS) + ("Skill",)
+    return tuple(tool_id(n) for n in PREDICTOR_TOOLS) + ("Skill", *WEB_TOOLS)
 
 
 def is_refusal(answer: Mapping[str, Any]) -> bool:
@@ -46,12 +50,19 @@ def answer_code(answer: Mapping[str, Any]) -> str:
 
 
 def tool_result(answer: Mapping[str, Any]) -> dict:
-    """The answer as JSON text; a stage-2 reveal as a second, plain-text block."""
-    head = {k: v for k, v in answer.items() if k != "stage2"}
-    content = [{"type": "text", "text": json.dumps(head, ensure_ascii=False, default=str)}]
-    if isinstance(answer.get("stage2"), str):
-        content.append({"type": "text", "text": answer["stage2"]})
-    return {"content": content, "is_error": is_refusal(answer)}
+    return {"content": [{"type": "text", "text": json.dumps(answer, ensure_ascii=False, default=str)}],
+            "is_error": is_refusal(answer)}
+
+
+def web_urls(tool: str, tool_input: Mapping[str, Any], response: Any) -> list[str]:
+    """The URLs a web call names: a fetch's page (asked and final), a search's results."""
+    r = response if isinstance(response, Mapping) else {}
+    if tool == "WebFetch":
+        found = [tool_input.get("url"), r.get("url")]
+    else:
+        found = [c.get("url") for x in r.get("results") or () if isinstance(x, Mapping)
+                 for c in x.get("content") or () if isinstance(c, Mapping)]
+    return list(dict.fromkeys(u[:2000] for u in found if isinstance(u, str) and u))[:20]
 
 
 def _rule(e: Any) -> str:
@@ -72,19 +83,18 @@ def _problem(code: str, message: str, field: str | None = None) -> dict:
 class Gateway:
 
     def __init__(self, *, state: RunState, readers: Readers, write_tools: WriteTools, runlog: RunLog,
-                 tool_specs: Sequence[ToolSpec], reveal: Callable[[RunState], Brief], rules: Rules = RULES):
+                 tool_specs: Sequence[ToolSpec], clock: Clock, rules: Rules = RULES):
         names = [s.name for s in tool_specs]
         if sorted(names) != sorted(PREDICTOR_TOOLS):
             # PHASE1 Guardrails: the build fails if the predictor is given a tool not on its list.
             raise ValueError(f"the predictor's tools must be exactly {PREDICTOR_TOOLS}, not {names}")
         self.state, self.readers, self.write_tools, self.runlog = state, readers, write_tools, runlog
-        self.reveal, self.rules = reveal, rules
+        self.clock, self.rules = clock, rules
         self.specs = {s.name: s for s in tool_specs}
         self._validators = {s.name: Draft7Validator(s.input_schema) for s in tool_specs}
         self.calls: list[dict] = []        # every call {tool, input, answer_code, answer}, in order (the archive)
         self.receipts: list[dict] = []     # every receipt@1 returned
-        self.failures = 0                  # internal failures (a reader, write tool, reveal or the run log raised)
-        self.stage2_text: str | None = None
+        self.failures = 0                  # internal failures (a reader, write tool or the run log raised)
         self.quoted: dict[str, str] = {}   # quoted news strings seen in answers → their id marker (archive cut)
 
     def resends_left(self, tool: str) -> int:
@@ -109,10 +119,7 @@ class Gateway:
             if is_refusal(answer):
                 answer["problems"].append(_problem(INVALID_INPUT, f"Resends left for {name}: "
                                                                   f"{self.resends_left(name)}."))
-        answer = self._done(name, tool_input, answer)
-        if name == "write_opinion" and answer_code(answer) == "ok":
-            answer = self.calls[-1]["answer"] = self._after_blind(answer)   # logged after the write's tool_call
-        return answer
+        return self._done(name, tool_input, answer)
 
     def _checked_call(self, name: str, tool_input: Any) -> dict:
         if not isinstance(tool_input, Mapping):
@@ -137,18 +144,19 @@ class Gateway:
         r, w = self.readers, self.write_tools
         answer = {
             "ask": lambda: r.ask(d["producer"], {k: v for k, v in d.items() if k != "producer"}),
+            "price_history": lambda: r.price_history(d["series"], d["days"]),
+            "news_history": lambda: r.news_history(d["days"], d.get("query")),
             "get_report": lambda: r.get_report(d["report_id"], d.get("section")),
             "get_finding": lambda: r.get_finding(d["finding_id"]),
             "convert_units": lambda: r.convert_units(d),
             "convert_currency": lambda: r.convert_currency(d),
-            "write_opinion": lambda: w.write_opinion(d),
             "write_reasoning": lambda: w.write_reasoning(d),
             "write_decision": lambda: w.write_decision(d),
         }[name]()
         if isinstance(answer, Receipt):
             self.receipts.append(answer := answer.contract())
         body = answer.get("digest") or answer.get("report") or answer
-        if name == "get_finding" or (body.get("producer") or {}).get("name") == "news":
+        if name in ("get_finding", "news_history") or (body.get("producer") or {}).get("name") == "news":
             self._collect_quoted(answer)
         return answer
 
@@ -170,18 +178,15 @@ class Gateway:
             self.failures += 1
         return answer
 
-    def _after_blind(self, receipt: dict) -> dict:
-        try:
-            brief = self.reveal(self.state)
-        except Exception as exc:
-            self.failures += 1
-            self._log("error", data={"tool": "reveal", "error": type(exc).__name__})
-            return {"receipt": receipt, "stage2": None, "problems": [_problem(
-                INTERNAL_FAILURE, "Your blind view is saved, but your portfolio could not be shown because of an "
-                                  "internal error. Do not write a decision; say that the reveal failed.")]}
-        self.stage2_text = brief.text
-        self._log("reveal", data={"pack_hash": brief.pack_hash, "token_estimate": brief.token_estimate})
-        return {"receipt": receipt, "stage2": brief.text}
+    def log_web(self, tool: str, tool_input: Mapping[str, Any], response: Any = None, error: str | None = None) -> None:
+        """One web search or fetch: when, what was asked, a hash of what came back, the URLs it named."""
+        asked = tool_input.get("url" if tool == "WebFetch" else "query")
+        entry = {"at": to_utc_str(self.clock.now()), "tool": tool, "input": str(asked or "")[:2000],
+                 "result_hash": None if error is not None else bytes_hash(json.dumps(
+                     response, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")),
+                 "urls": web_urls(tool, tool_input, response)} | ({"error": error[:300]} if error is not None else {})
+        self.state.web.append(entry)
+        self._log("web", actor="predictor", data=entry)
 
     def record_block(self, tool_name: str, reason: str | None = None) -> int:
         """Count one blocked tool attempt and log a refusal; returns the run's total."""

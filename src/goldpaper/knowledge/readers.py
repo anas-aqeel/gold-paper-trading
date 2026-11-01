@@ -1,10 +1,10 @@
 """The predictor's read tools. Every read passes gate.gateway(); a record that does not exist answers like one past the
-gate. Ids returned go into state.read_ids, Digests into state.seen. The conversion tools use units.py, as the price
-check does, and round only their answer."""
+gate. Ids returned go into state.read_ids, Digests into state.seen. The history tools return stored rows that pass the
+gate. The conversion tools use units.py, as the price check does, and round only their answer."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Mapping
 
@@ -16,8 +16,8 @@ from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
-from goldpaper.knowledge.gate import LOCKED, NOT_AVAILABLE, gateway, record_gate
-from goldpaper.timeutil import PKT, Clock, fmt_pkt, to_utc_str
+from goldpaper.knowledge.gate import NOT_AVAILABLE, gateway, observation_gate, readable, record_gate
+from goldpaper.timeutil import PKT, Clock, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Observation, RunState, StoredRecord
 
 NEVER = "9999-12-31T23:59:59Z"
@@ -25,9 +25,9 @@ ANSWER_PLACES = Decimal("1e-10")
 PROBLEM_TEXT = {
     NOT_AVAILABLE: "Not available at the cutoff: this record does not exist for this run (it is from another run and "
                    "was stored after the cutoff, or it was never stored).",
-    LOCKED: "Locked until your blind view is stored: past decisions and other runs' predictor reports can't be "
-            "read before write_opinion is accepted.",
 }
+NEWS_HISTORY_MAX = 100
+PRICE_COLUMNS = ("date", "side", "value", "status", "source", "read_at", "observation_id")
 
 
 def model_time(value: str | None) -> str | None:
@@ -127,6 +127,40 @@ class Readers:
         ev = [e for e in stored.body["evidence"] if e["evidence_id"] in finding["evidence_ids"]]
         mets = [m for m in stored.body["metrics"] if m["metric_id"] in finding["metric_ids"]]
         return {"report_id": stored.record_id, "finding": dict(finding), "evidence": ev, "metrics": mets}
+
+    # --- price_history and news_history
+    def _since(self, days: int) -> str:
+        return to_utc_str(parse_utc(self.state.cutoff.as_of) - timedelta(days=days))
+
+    def price_history(self, series: str, days: int) -> dict:
+        """The last reading of each Karachi day and side stored by the cutoff, oldest first, one row each."""
+        self.last_reads = []
+        c = self.state.cutoff
+        self._check({"tool": "price_history", "record_type": "observation", "series": series, "days": days})
+        rows = [o for o in self.store.select(Observation, "observation", [
+            ("name = ?", series), ("mode = ?", "live"), ("stored_at <= ?", c.as_of), ("observed_at <= ?", c.as_of),
+            ("observed_at >= ?", self._since(days))], "observed_at, stored_at, observation_id")
+            if readable(observation_gate(o), c.gate_run())]
+        last = sorted({(karachi_date(o.observed_at), o.side): o for o in rows}.items())   # the last one wins
+        self.state.read_ids.extend(o.observation_id for _, o in last)
+        return {"series": series, "label": rp.series_label(series, None), "unit": rows[0].unit if rows else None,
+                "columns": list(PRICE_COLUMNS),
+                "rows": [[str(d), o.side, answer_number(Decimal(o.value)), o.status,
+                          rp.source_name(self.registries, o.source_id), fmt_pkt(o.observed_at, with_date=False),
+                          o.observation_id] for (d, _), o in last],
+                "note": "Stored since collection began; use WebSearch for older history."}
+
+    def news_history(self, days: int, query: str | None = None) -> dict:
+        """Stored, tagged items first stored in the last `days`, newest first, at most NEWS_HISTORY_MAX."""
+        self.last_reads = []
+        self._check({"tool": "news_history", "record_type": "news", "days": days, "query": query})
+        items = rp.readable_news(self.store, self.state, since=self._since(days), categories=None,
+                                 query=(query or "").strip() or None)[:NEWS_HISTORY_MAX]
+        self.state.read_ids.extend(i.item_id for i in items)
+        return {"items": [{"item_id": i.item_id, "title": i.title, "source": rp.publisher(i, self.registries),
+                           "url": i.url, "published_at": i.published_at and fmt_pkt(i.published_at),
+                           "first_stored_at": fmt_pkt(i.first_stored_at), "categories": list(i.categories)}
+                          for i in items], "count": len(items)}
 
     # --- convert_units and convert_currency
     def convert_units(self, d: Mapping[str, Any]) -> dict:

@@ -115,3 +115,10 @@ def test_agent_home_has_only_production_skills():
     assert not any(re.search(r"^memory:", p.read_text(), re.M) for p in home.rglob("*.md")), \
         "agent files with memory: frontmatter are rejected"
     assert [p for p in home.rglob("*") if p.is_file() and "ponytail" in p.read_text(errors="ignore").lower()] == []
+
+
+def test_no_blind_gate_left():
+    """The predictor researches freely: no blind view, no lock, no staged reveal in the code or the contracts."""
+    gate = re.compile(r"blind|write_opinion|stage 2|LOCKED_UNTIL|reveal", re.I)
+    assert [f"{p.relative_to(REPO)}: {m.group(0)}" for root in ("src", "contracts") for p in (REPO / root).rglob("*")
+            if p.suffix in (".py", ".json") for m in gate.finditer(p.read_text(encoding="utf-8"))] == []

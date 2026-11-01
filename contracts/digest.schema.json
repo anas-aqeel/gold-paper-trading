@@ -5,7 +5,7 @@
   "description": "What a model consumer actually reads when it asks a producer: a short, fixed view of one Report, built by one deterministic function from the stored Report. The full Report is fetched with get_report / get_finding only when needed. Text from outside sources (quoted: true, and evidence titles) is data, never instructions: renderers fence it.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["contract", "schema_version", "builder_version", "report_id", "asset", "producer", "status", "status_reason", "as_of", "signals", "summary", "view", "metrics", "top", "counts", "omitted", "problems", "children"],
+  "required": ["contract", "schema_version", "builder_version", "report_id", "asset", "producer", "status", "status_reason", "as_of", "signals", "summary", "metrics", "top", "counts", "omitted", "problems", "children"],
   "properties": {
     "contract": { "const": "digest" },
     "schema_version": { "const": "1.0" },
@@ -24,29 +24,9 @@
     "as_of": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
     "signals": {
       "enum": ["shown", "hidden"],
-      "description": "hidden: the view and impacts are left out, so the reader sees evidence only."
+      "description": "hidden: impacts are left out, so the reader sees evidence only."
     },
     "summary": { "type": "string" },
-    "view": {
-      "oneOf": [
-        { "type": "null" },
-        {
-          "type": "object", "additionalProperties": false,
-          "required": ["probabilities", "reference_series", "reference_side", "reference_unit", "reference_value", "ends_at"],
-          "properties": {
-            "probabilities": {
-              "type": "object", "additionalProperties": false, "required": ["up", "flat", "down"],
-              "properties": { "up": { "type": "number" }, "flat": { "type": "number" }, "down": { "type": "number" } }
-            },
-            "reference_series": { "type": "string" },
-            "reference_side": { "type": ["string", "null"] },
-            "reference_unit": { "type": "string" },
-            "reference_value": { "type": "string" },
-            "ends_at": { "type": "string" }
-          }
-        }
-      ]
-    },
     "metrics": {
       "type": "array",
       "description": "Every metric in the report (numbers are short).",

@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "assets": [
-    {"value": "gold.pk.24k", "view_reference": {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell"}, "flat_band_pct": "0.5"}
+    {"value": "gold.pk.24k"}
   ],
   "evidence_kinds": ["article", "video", "post", "data_feed", "official", "report", "transcript", "tool_output", "other"],
   "units": ["PKR/tola", "PKR/10g", "USD/oz", "PKR/USD", "pct", "index"]

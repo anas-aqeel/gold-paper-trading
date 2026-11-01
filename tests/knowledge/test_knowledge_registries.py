@@ -13,7 +13,7 @@ from goldpaper.knowledge import registries as kr
 def test_tools_are_exactly_the_phase_one_list_with_closed_schemas(registries):
     specs = kr.predictor_tools(registries)
     assert tuple(s.name for s in specs) == kr.PREDICTOR_TOOLS
-    assert [s.kind for s in specs] == ["ask", "read", "read", "read", "read", "write", "write", "write"]
+    assert [s.kind for s in specs] == ["ask"] + ["read"] * 6 + ["write"] * 2
     for s in specs:
         Draft7Validator.check_schema(s.input_schema)
         assert s.input_schema["additionalProperties"] is False and s.description, s.name
@@ -25,15 +25,23 @@ def test_tools_are_exactly_the_phase_one_list_with_closed_schemas(registries):
 
 
 def test_the_write_tools_take_judgement_only():
-    view, decision = Draft7Validator(kr.opinion_input_schema()), Draft7Validator(kr.decision_input_schema())
-    assert not list(view.iter_errors({"up": 0.5, "flat": 0.3, "down": 0.2, "reason": "One."}))
-    for bad in ({"up": 1.2}, {"reason": ""}, {"stage": "blind"}, {"report_id": "rpt_x"}):
-        assert list(view.iter_errors({"up": 0.5, "flat": 0.3, "down": 0.2, "reason": "One."} | bad)), bad
+    decision = Draft7Validator(kr.decision_input_schema())
     for ok in ({"action": "HOLD", "reason": "One."}, {"action": "SELL", "tolas": 2, "reason": "One."}):
         assert not list(decision.iter_errors(ok)), ok
     for bad in ({"tolas": 0}, {"tolas": 1.5}, {"tolas": "2"}, {"action": "AVOID"}, {"price": "422156"},
                 {"decision_id": "dcn_x"}):
         assert list(decision.iter_errors({"action": "BUY", "tolas": 1, "reason": "One."} | bad)), bad
+
+
+def test_the_history_tools_take_a_known_series_and_bounded_days(registries):
+    specs = {s.name: Draft7Validator(s.input_schema) for s in kr.predictor_tools(registries)}
+    prices, news = specs["price_history"], specs["news_history"]
+    assert not list(prices.iter_errors({"series": "gold.pk.rwp.tt_bar.tola_24k", "days": 365}))
+    assert not list(news.iter_errors({"days": 120, "query": "fed rates"})) and not list(news.iter_errors({"days": 1}))
+    for bad in ({"days": 366}, {"days": 0}, {"days": "30"}, {"series": "gold.pk.made_up"}, {"side": "sell"}):
+        assert list(prices.iter_errors({"series": "gold.pk.rwp.tt_bar.tola_24k", "days": 30} | bad)), bad
+    for bad in ({"days": 121}, {"query": "x" * 101}, {"since": "2026-01-01"}):
+        assert list(news.iter_errors({"days": 30} | bad)), bad
 
 
 def test_the_conversion_tools_take_decimal_strings_and_known_units_only(registries):

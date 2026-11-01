@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": [
     "contract", "schema_version", "report_id", "asset", "producer", "request", "run",
-    "created_at", "as_of", "stored_at", "opinion_stage", "status", "status_reason", "summary", "view",
+    "created_at", "as_of", "stored_at", "status", "status_reason", "summary",
     "findings", "metrics", "evidence", "children", "coverage", "warnings", "errors", "extensions"
   ],
   "properties": {
@@ -27,10 +27,6 @@
       "$ref": "#/definitions/utc",
       "description": "When our store received this Report (write-once), at or after created_at. The time gate uses it: a run from another root reads this Report only if it is live and stored_at is at or before that run's cutoff."
     },
-    "opinion_stage": {
-      "$ref": "#/definitions/word",
-      "description": "blind or final. The predictor writes only a blind view, before it may see its portfolio; tool Reports are final."
-    },
     "status": {
       "enum": ["complete", "partial", "empty", "failed"],
       "description": "complete: did the whole job. partial: something was missing (coverage, warnings say what). empty: worked and found nothing relevant. failed: could not do the job. Absent is not the same as nothing."
@@ -39,11 +35,7 @@
     "summary": {
       "type": "string",
       "maxLength": 1500,
-      "description": "Plain-text digest of the evidence: what happened and what was found. No direction or probability for gold here; those belong in view and impact, so a reader can hide signals and still read the facts."
-    },
-    "view": {
-      "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/view" }],
-      "description": "The predictor's blind view on the asset. Tools leave it null."
+      "description": "Plain-text digest of the evidence: what happened and what was found. No direction or probability for gold here; those belong in impact, so a reader can hide signals and still read the facts."
     },
     "findings": {
       "type": "array",
@@ -101,7 +93,6 @@
     "id_finding":  { "type": "string", "pattern": "^fnd_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_evidence": { "type": "string", "pattern": "^evd_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_metric":   { "type": "string", "pattern": "^met_[0-9A-HJKMNP-TV-Z]{26}$" },
-    "id_view":     { "type": "string", "pattern": "^viw_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_request":  { "type": "string", "pattern": "^req_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_run":      { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_source":   { "type": "string", "pattern": "^src_[a-z0-9_]{2,60}$" },
@@ -178,43 +169,10 @@
       }
     },
 
-    "view": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "The predictor's blind view on the asset's reference series. The model gives the probabilities and one sentence; code stamps the reference and the horizon.",
-      "required": [
-        "view_id", "probabilities", "reference_series", "reference_side", "reference_value", "reference_unit",
-        "reference_observed_at", "flat_band_pct", "horizon_days", "ends_at", "rationale"
-      ],
-      "properties": {
-        "view_id": { "$ref": "#/definitions/id_view" },
-        "probabilities": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["up", "flat", "down"],
-          "description": "Chance that, at ends_at, the reference series is above (up), within (flat) or below (down) the band of ±flat_band_pct around reference_value. They sum to 1.",
-          "properties": {
-            "up": { "$ref": "#/definitions/probability" },
-            "flat": { "$ref": "#/definitions/probability" },
-            "down": { "$ref": "#/definitions/probability" }
-          }
-        },
-        "reference_series": { "$ref": "#/definitions/code", "description": "The asset's view series from the registry (stamped by code)." },
-        "reference_side": { "$ref": "#/definitions/word_or_null" },
-        "reference_value": { "$ref": "#/definitions/decimal", "description": "The series value in force at as_of, frozen here." },
-        "reference_unit": { "type": "string", "maxLength": 20 },
-        "reference_observed_at": { "$ref": "#/definitions/utc_or_null" },
-        "flat_band_pct": { "$ref": "#/definitions/decimal", "description": "Copied from the registry when the view was made." },
-        "horizon_days": { "type": "integer", "minimum": 1, "maximum": 400 },
-        "ends_at": { "$ref": "#/definitions/utc", "description": "as_of + horizon_days (calendar days)." },
-        "rationale": { "type": "string", "maxLength": 300 }
-      }
-    },
-
     "impact": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How this finding could move the report's asset. Attribution input for the reader and the decision model; not a scored forecast (the view is). Null when a tool makes no judgement.",
+      "description": "How this finding could move the report's asset. Attribution input for the reader and the decision model; not a scored forecast. Null when a tool makes no judgement.",
       "required": ["direction", "strength", "horizon", "acts_on", "channels", "probability", "rationale"],
       "properties": {
         "direction": { "enum": ["up", "down", "neutral", "mixed", "unclear"] },

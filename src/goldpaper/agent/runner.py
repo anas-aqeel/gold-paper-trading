@@ -1,7 +1,7 @@
 """The session runner: one locked-down Claude session per run slot. preflight refuses API keys and other providers,
 bare mode, root, a missing token or model, a writable agent home and version drift; build_options gives the SDK only
-the gold tools and the 6 skills, adaptive thinking at the configured effort, a deny-by-default hook, project settings,
-never resume."""
+the gold tools, web search and fetch, and the skills, adaptive thinking at the configured effort, a deny-by-default
+hook, a hook that logs every web call, project settings, never resume."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 
 from goldpaper import RELEASE_TAG
 from goldpaper.agent.budget import BudgetGovernor, _utc_from_unix
-from goldpaper.agent.gateway import Gateway, allowed_tool_ids
+from goldpaper.agent.gateway import WEB_TOOLS, Gateway, allowed_tool_ids
 from goldpaper.config import (AGENT_TOKEN_ENV, DEFAULT_EFFORT, RULES, SECRET_ENV, Settings, forbidden_agent_env,
                               is_forbidden_agent_env, read_secret, rules_hash)
 from goldpaper.contracts import Registries, bytes_hash, content_hash
@@ -41,10 +41,10 @@ from goldpaper.types import Brief, Cutoff, DataGate, Problem, Run, RunState, Ses
 NO_DECISION = {"no_decision_data": "data", "no_decision_budget": "usage budget", "no_decision_agent": "agent",
                "failed": "failed"}   # run status → the label in its email
 SKILL_NAMES = ("read-prices", "sort-news", "form-view", "challenge-premises", "decide-trade", "self-check")
-DISALLOWED_TOOLS = (   # every built-in of the pinned CLI; the hook denies anything else
-    # Shell, files, notebooks, web (PHASE1 Guardrails, Q17)
+DISALLOWED_TOOLS = (   # every built-in of the pinned CLI but Skill and the web tools; the hook denies anything else
+    # Shell, files, notebooks (PHASE1 Guardrails, Q17)
     "Bash", "BashOutput", "KillShell", "KillBash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead",
-    "WebSearch", "WebFetch", "Glob", "Grep", "LS", "LSP", "REPL", "JavaScript",
+    "Glob", "Grep", "LS", "LSP", "REPL", "JavaScript",
     # Sub-agents, tasks, plans, questions, scheduling, messaging and the other built-ins of CLI 2.1.316
     "Task", "Agent", "TaskOutput", "TaskStop", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TodoWrite",
     "SlashCommand", "ExitPlanMode", "EnterPlanMode", "AskUserQuestion", "ToolSearch", "ListMcpResourcesTool",
@@ -52,7 +52,7 @@ DISALLOWED_TOOLS = (   # every built-in of the pinned CLI; the hook denies anyth
     "CronList", "ScheduleWakeup", "RemoteTrigger", "Monitor", "PushNotification", "EnterWorktree", "ExitWorktree",
     "Workflow", "Sleep", "Config", "StructuredOutput", "Artifact", "SendUserFile",
 )
-BUILTIN_TOOLS = ("Skill",)
+BUILTIN_TOOLS = ("Skill", *WEB_TOOLS)
 PERMISSION_MODE = "dontAsk"
 THINKING = {"type": "adaptive"}                              # ClaudeAgentOptions.thinking: --thinking adaptive
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")   # claude_agent_sdk.types.EffortLevel: --effort
@@ -198,8 +198,8 @@ def tool_allowed(tool_name: str, tool_input: Mapping[str, Any], allowed: Sequenc
                                                                f"{', '.join(SKILL_NAMES)}.")
     if tool_name in allowed:
         return True, ""
-    return False, (f"{tool_name[:80]} is not one of your tools. Use only the gold tools and your skills; shell, files, "
-                   "web and every other tool are off for this research run.")
+    return False, (f"{tool_name[:80]} is not one of your tools. Use only the gold tools, WebSearch, WebFetch and your "
+                   "skills; shell, files and every other tool are off for this research run.")
 
 
 def _deny(why: str, stop: str | None = None) -> dict:
@@ -225,6 +225,17 @@ def make_pretool_hook(spec: SessionSpec, on_block: Callable[[str], int]) -> Call
     return deny_by_default
 
 
+def make_posttool_hook(log_web: Callable[..., None]) -> Callable[..., Awaitable[dict]]:
+    """PostToolUse and PostToolUseFailure for WebSearch and WebFetch: log_web(tool, input, response, error)."""
+
+    async def log(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
+        failed = input_data.get("hook_event_name") == "PostToolUseFailure"
+        log_web(str(input_data.get("tool_name")), input_data.get("tool_input") or {}, input_data.get("tool_response"),
+                str(input_data.get("error") or "failed") if failed else None)
+        return {}
+    return log
+
+
 def policy_document(spec: SessionSpec) -> dict:
     return {"tools": list(BUILTIN_TOOLS), "allowed_tools": sorted(spec.allowed_tools),
             "disallowed_tools": sorted(DISALLOWED_TOOLS), "permission_mode": PERMISSION_MODE,
@@ -233,19 +244,23 @@ def policy_document(spec: SessionSpec) -> dict:
             "system_prompt": "file:CLAUDE.md", "strict_mcp_config": True, "verbatim_prompts": True,
             "thinking": THINKING, "effort": spec.effort,
             "flag_settings": FLAG_SETTINGS, "extra_args": EXTRA_ARGS, "env_keys": sorted(spec.env),
-            "tool_search": spec.env.get(TOOL_SEARCH_ENV), "hook": "PreToolUse deny-by-default",
+            "tool_search": spec.env.get(TOOL_SEARCH_ENV),
+            "hooks": ["PreToolUse deny-by-default", "PostToolUse and PostToolUseFailure log WebSearch|WebFetch"],
             "rules_hash": rules_hash()}
 
 
-def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[..., Awaitable[dict]]) -> Any:
+def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[..., Awaitable[dict]],
+                  posttool_hook: Callable[..., Awaitable[dict]]) -> Any:
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 
+    web = [HookMatcher(matcher="|".join(WEB_TOOLS), hooks=[posttool_hook])]
     return ClaudeAgentOptions(
         tools=list(BUILTIN_TOOLS), allowed_tools=[t for t in spec.allowed_tools if t != "Skill"],
         disallowed_tools=list(DISALLOWED_TOOLS), permission_mode=PERMISSION_MODE,
         setting_sources=list(SETTING_SOURCES), skills=list(SKILL_NAMES),
         system_prompt={"type": "file", "path": str(Path(spec.agent_home) / "CLAUDE.md")},
-        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])]}, mcp_servers={"gold": mcp_server},
+        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])], "PostToolUse": web,
+               "PostToolUseFailure": web}, mcp_servers={"gold": mcp_server},
         strict_mcp_config=True, max_turns=spec.max_turns, cwd=str(spec.agent_home), env=dict(spec.env),
         model=spec.model, thinking=dict(THINKING), effort=spec.effort, continue_conversation=False, resume=None,
         verbatim_prompts=True,
@@ -440,7 +455,8 @@ class SdkBackend:
                 return _deny("The session failed its startup check.", "Startup check failed.")
             return await inner(input_data, tool_use_id, ctx)
 
-        options = build_options(spec, mcp_server=gateway.sdk_server(), pretool_hook=hook)
+        options = build_options(spec, mcp_server=gateway.sdk_server(), pretool_hook=hook,
+                                posttool_hook=make_posttool_hook(gateway.log_web))
         try:
             async with contextlib.aclosing((self.query_fn or query)(prompt=spec.prompt, options=options)) as stream:
                 async for msg in stream:
@@ -612,20 +628,13 @@ class DailyRunner:
         if (wait := (parse_utc(as_of) + timedelta(seconds=1) - precise()).total_seconds() + 0.05) > 0:
             self.sleep(min(wait, 2.0))
 
-    def _reveal(self, state: RunState) -> Brief:
-        brief = context.build_stage2(state, self.store, self.rules)
-        context.store_pack(brief, self.settings)
-        return brief
-
     def _setup(self, run: Run, log: RunLog, state: RunState, gate: DataGate) -> tuple[Brief, SessionSpec, Gateway]:
         s = self.settings
-        article_text = rp.article_text_loader(Path(s.articles_dir))
-        brief = context.build_stage1(state, self.store, registries=self.registries, rules=self.rules,
-                                     article_text=article_text,
-                                     goal_text=(Path(s.agent_home) / "GOAL.md").read_text(encoding="utf-8"))
+        brief = context.build_brief(state, self.store, registries=self.registries, rules=self.rules,
+                                    goal_text=(Path(s.agent_home) / "GOAL.md").read_text(encoding="utf-8"))
         context.store_pack(brief, s)
-        log.log("context", "runner", data={"stage": 1, "pack_hash": brief.pack_hash, "news": len(brief.news),
-                                           "token_estimate": brief.token_estimate, "news_failed": gate.news_failed},
+        log.log("context", "runner", data={"pack_hash": brief.pack_hash, "token_estimate": brief.token_estimate,
+                                           "news_failed": gate.news_failed},
                 payload_ref=f"packs/{brief.pack_hash.split(':')[-1]}")
         config_dir = self._config_dir(run.run_id)
         (config_dir / "tmp").mkdir(parents=True, exist_ok=False)
@@ -639,9 +648,10 @@ class DailyRunner:
                 "policy_hash": content_hash(policy_document(spec)), "release_tag": RELEASE_TAG}
         common = {"state": state, "store": self.store, "writer": self.writer, "registries": self.registries,
                   "clock": self.clock, "rules": self.rules}
-        gateway = Gateway(state=state, readers=Readers(**common, article_text=article_text), runlog=log,
-                          write_tools=WriteTools(**common, settings=s, provenance=prov, runlog=log),
-                          tool_specs=predictor_tools(self.registries), reveal=self._reveal, rules=self.rules)
+        readers = Readers(**common, article_text=rp.article_text_loader(Path(s.articles_dir)))
+        gateway = Gateway(state=state, readers=readers, runlog=log, tool_specs=predictor_tools(self.registries),
+                          write_tools=WriteTools(**common, settings=s, provenance=prov, runlog=log), clock=self.clock,
+                          rules=self.rules)
 
         def on_init(init: Mapping[str, Any]) -> list[Problem]:
             problems = startup_check(init, spec)
@@ -714,7 +724,7 @@ class DailyRunner:
         if ec == "rate_limit":
             until = f" until {fmt_pkt(result.resets_at)}" if result.resets_at else ""
             return "no_decision_budget", f"Claude usage limit reached{until}; this run is skipped, with no retry."
-        if exhausted := [t for t in ("write_opinion", "write_reasoning", "write_decision")
+        if exhausted := [t for t in ("write_reasoning", "write_decision")
                          if gateway.resends_left(t) == 0]:
             return "no_decision_agent", f"The writes were refused after two resends ({', '.join(exhausted)})."
         if verdict == "retry":
@@ -728,9 +738,9 @@ class DailyRunner:
         folder = Path(self.settings.runs_dir) / run.run_id
         try:
             folder.mkdir(parents=True, exist_ok=False)
-            cut = NewsCutter(brief, gateway.quoted, *context.quote_markers(brief.quote_nonce))
+            cut = NewsCutter(gateway.quoted)
             files: dict[str, bytes] = {
-                "pack-stage1.txt": cut.text(brief.text).encode("utf-8"),
+                "brief.txt": brief.text.encode("utf-8"),
                 "calls.jsonl": _jsonl(cut.obj(c) for c in gateway.calls),
                 "receipts.jsonl": _jsonl(gateway.receipts),
                 "session.json": json.dumps(to_dict(result), indent=2, default=str).encode("utf-8"),
@@ -738,8 +748,6 @@ class DailyRunner:
                 "policy.json": json.dumps(policy_document(spec), indent=2, default=str).encode("utf-8"),
                 "events.jsonl": _jsonl(to_dict(e) for e in self.store.run_events(run.run_id)),
             }
-            if gateway.stage2_text is not None:
-                files["pack-stage2.txt"] = cut.text(gateway.stage2_text).encode("utf-8")
             if (raw := spec.transcript_file()).is_file():
                 files["transcript.jsonl"] = _jsonl(cut.obj(json.loads(x)) for x in raw.read_text("utf-8").splitlines())
             files["manifest.json"] = json.dumps({n: bytes_hash(d) for n, d in sorted(files.items())},
@@ -792,22 +800,12 @@ def _jsonl(items: Any) -> bytes:
 
 
 class NewsCutter:
-    """Cuts quoted news out of archived text: fenced blocks and verbatim copies become their item markers."""
+    """Cuts quoted news out of archived text: each verbatim copy becomes its item marker."""
 
-    def __init__(self, brief: Brief, quoted: Mapping[str, str], quote_open: str, quote_close: str):
-        self.lines = list(brief.news)
-        self.block = re.compile(re.escape(quote_open) + r".*?" + re.escape(quote_close), re.S)
-        pairs = dict(quoted) | {s: f"[news {n.item_id} {n.fingerprint}]" for n in self.lines
-                                for s in (n.title, n.excerpt) if s and len(s) >= 12}
-        self.pairs = sorted(pairs.items(), key=lambda kv: -len(kv[0]))   # a title inside an excerpt is cut once
-
-    def _block_marker(self, m: re.Match) -> str:
-        n = next((n for n in self.lines if (n.title and n.title in m.group(0))
-                  or (n.excerpt and n.excerpt in m.group(0))), None)
-        return f"[news {n.item_id} {n.fingerprint}]" if n else "[quoted news cut]"
+    def __init__(self, quoted: Mapping[str, str]):
+        self.pairs = sorted(quoted.items(), key=lambda kv: -len(kv[0]))   # a title inside an excerpt is cut once
 
     def text(self, s: str) -> str:
-        s = self.block.sub(self._block_marker, s)
         for needle, marker in self.pairs:
             s = s.replace(needle, marker)
         return s

@@ -18,7 +18,7 @@ from goldpaper.data.db import SqliteStoreReader, connect_rw
 from goldpaper.data.dedupe import fingerprint
 from goldpaper.data.writer import LocalWriter, stage_article_text
 from goldpaper.ids import new_id
-from goldpaper.knowledge.context import build_stage1, build_stage2
+from goldpaper.knowledge.context import build_brief
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import predictor_tools
 from goldpaper.records.runlog import RunLog
@@ -146,7 +146,7 @@ class KStore:
 
     # --- runs
     def shown_run(self, run_id: str, as_of: str) -> None:
-        """A past run that showed its stage-1 brief (session_start) and decided: news before it is used up."""
+        """A past run that showed its brief (session_start) and decided: news before it is used up."""
         self.at(as_of)
         run = Run(run_id=run_id, root_run_id=run_id, mode="live", kind="daily", scheduled_for=as_of, as_of=as_of,
                   started_at=as_of)
@@ -173,9 +173,7 @@ def stage_events(runlog: RunLog) -> list[dict]:
     out: list[dict] = []
     for e in runlog.events:
         d = e.data
-        if e.type == "blind_view":
-            out.append({"seq": e.seq, "type": e.type, "receipt_id": d.get("receipt_id")})
-        elif e.type == "tool_call" and (d.get("reads") or d.get("write")):
+        if e.type == "tool_call" and (d.get("reads") or d.get("write")):
             out += [{"seq": e.seq, "type": e.type, "read": r["read"], "answer": r["answer"]}
                     for r in d.get("reads", [])]
             out += [{"seq": e.seq, "type": e.type, "write": d["write"]}] if d.get("write") else []
@@ -214,15 +212,8 @@ def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = Non
     tools = WriteTools(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries, rules=RULES,
                        settings=settings, clock=clk, provenance=prov, runlog=runlog)
     gateway = Gateway(state=st, readers=readers, write_tools=tools, runlog=runlog,
-                      tool_specs=predictor_tools(kstore.registries),
-                      reveal=lambda s: build_stage2(s, kstore.reader, RULES))
+                      tool_specs=predictor_tools(kstore.registries), clock=clk)
     return Rig(state=st, store=kstore, readers=readers, tools=tools, runlog=runlog, clock=clk, gateway=gateway)
-
-
-def view(up: float = 0.45, flat: float = 0.35, down: float = 0.2,
-         reason: str = "(Illustrative) World gold rose and the TT-bar usually follows within days.") -> dict:
-    """A write_opinion input: the blind view."""
-    return {"up": up, "flat": flat, "down": down, "reason": reason}
 
 
 def reasoning(state: RunState, *, directions: Sequence[str] = ("up", "down", "flat"), **scenario: Any) -> dict:
@@ -248,25 +239,20 @@ def decide(action: str = "BUY", tolas: int | None = 1, **kw: Any) -> dict:
 GOAL = "Goal: grow the paper portfolio with one well-reasoned decision a run (test goal)."
 
 
-def stage1(rig: Rig, *, article_text: Any = None):
+def brief(rig: Rig, rules: Any = RULES):
     s = rig.store
-    return build_stage1(rig.state, s.reader, registries=s.registries, rules=RULES, goal_text=GOAL,
-                        article_text=article_text)
+    return build_brief(rig.state, s.reader, registries=s.registries, rules=rules, goal_text=GOAL)
 
 
-def stage2(rig: Rig):
-    return build_stage2(rig.state, rig.store.reader, RULES)
-
-
-def seeded_rig(kstore: KStore, settings: Settings, *, brief: bool = True) -> Rig:
-    """27 Oct prices, one news item, every feed fetched; then the stage-1 brief, or (brief=False) the store's clock two
+def seeded_rig(kstore: KStore, settings: Settings, *, shown: bool = True) -> Rig:
+    """27 Oct prices, one news item, every feed fetched; then the brief, or (shown=False) the store's clock two
     seconds past the cutoff, where the cycle's children are stored."""
     kstore.prices()
     kstore.news("(Illustrative) Gold price falls by Rs1,300 per tola", categories=("local.pk.gold_market",))
     kstore.fetches()
     rig = make_rig(kstore, settings)
-    if brief:
-        stage1(rig)
+    if shown:
+        brief(rig)
     else:
         kstore.at(shift(RUN_AT, seconds=2))
     return rig
@@ -274,21 +260,18 @@ def seeded_rig(kstore: KStore, settings: Settings, *, brief: bool = True) -> Rig
 
 @pytest.fixture
 def rig(kstore: KStore, settings: Settings) -> Rig:
-    """seeded_rig: the 27 Oct store with the stage-1 brief shown."""
+    """seeded_rig: the 27 Oct store with the brief shown."""
     return seeded_rig(kstore, settings)
 
 
 def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT,
              decision: dict | None = None, overrides: dict | None = None) -> Rig:
-    """One whole run at `as_of`: prices seeded 10 minutes before, stage 1, ask prices, blind view, stage 2, reasoning,
-    one decision (default BUY 1). Returns the rig (state holds the ids)."""
+    """One whole run at `as_of`: prices seeded 10 minutes before, the brief, ask prices, reasoning, one decision
+    (default BUY 1). Returns the rig (state holds the ids)."""
     kstore.prices(shift(as_of, minutes=-10), overrides=overrides)
     rig = make_rig(kstore, settings, state=make_state(run_id=run_id, as_of=as_of))
-    stage1(rig)
+    brief(rig)
     rig.readers.ask("prices", {})
-    r = rig.tools.write_opinion(view())
-    assert r.status == "accepted", r
-    stage2(rig)
     assert rig.tools.write_reasoning(reasoning(rig.state)).status == "accepted"
     r = rig.tools.write_decision(decision or decide())
     assert r.status == "accepted", r

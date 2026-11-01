@@ -12,7 +12,7 @@ from kfixtures import full_run
 
 @pytest.fixture
 def reports(kstore, settings):
-    """{producer name: Report body}: prices, news and the predictor's blind view of one whole run."""
+    """{producer name: Report body}: the prices and news Reports of one whole run."""
     kstore.news("(Illustrative) Gold price falls by Rs1,300 per tola", categories=("local.pk.gold_market",))
     kstore.fetches()
     full_run(kstore, settings).readers.ask("news", {})
@@ -23,12 +23,12 @@ def reports(kstore, settings):
 def test_every_stored_report_digests_exactly_like_the_reference(reports, reference, signals):
     assert (digest.BUILD_DIGEST_VERSION, digest.STATEMENT_DIGEST_CHARS) == \
         (reference.BUILD_DIGEST_VERSION, reference.STATEMENT_DIGEST_CHARS)
-    assert set(reports) == {"prices", "news", "predictor"} and reports["predictor"]["view"]
+    assert set(reports) == {"prices", "news"}
     for name, r in reports.items():
         ours = digest.build_digest(r, signals=signals)
         assert canonical_bytes(ours) == canonical_bytes(reference.build_digest(r, signals=signals)), name
         if signals == "hidden":
-            assert ours["view"] is None and all(t["impact"] is None for t in ours["top"])
+            assert all(t["impact"] is None for t in ours["top"])
 
 
 def test_top_n_cuts_and_long_statements_end_at_a_word(reports, reference):

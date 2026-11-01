@@ -5,10 +5,7 @@ import pytest
 from goldpaper.contracts import content_hash
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 
-from kfixtures import NEXT_RUN_ID, PREV_RUN_ID, RUN_AT, full_run, make_rig, make_state, seeded_rig
-
-YESTERDAY = "2026-10-26T13:00:00Z"
-
+from kfixtures import NEXT_RUN_ID, RUN_AT, make_rig, make_state, seeded_rig, shift
 
 def assert_answers_match_reference(rig, reference):
     for r in rig.readers.last_reads:
@@ -17,7 +14,7 @@ def assert_answers_match_reference(rig, reference):
 
 @pytest.fixture
 def rig(kstore, settings):
-    return seeded_rig(kstore, settings, brief=False)
+    return seeded_rig(kstore, settings, shown=False)
 
 
 def test_ask_returns_the_digest_and_records_what_was_seen(rig, reference):
@@ -72,20 +69,6 @@ def test_unknown_and_later_records_answer_the_same_not_available(kstore, setting
     assert rig.state.read_ids == []
 
 
-def test_other_runs_predictor_reports_are_locked_until_the_blind_view(kstore, settings, reference):
-    prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=YESTERDAY)
-    kstore.prices()
-    rig = make_rig(kstore, settings)
-    out = rig.readers.get_report(prev.state.blind_report_id)
-    assert out["problems"][0]["code"] == "RECORD_LOCKED_UNTIL_BLIND"
-    assert_answers_match_reference(rig, reference)
-    child = next(i for i in prev.state.read_ids if i.startswith("rpt_"))
-    assert "report" in rig.readers.get_report(child), "another run's tool Report is not locked"
-    rig.state.blind_receipt_id = "rcp_01M5Z87B3890YH3E0HGRJM6BBA"
-    assert rig.readers.get_report(prev.state.blind_report_id)["report"]["opinion_stage"] == "blind"
-    assert_answers_match_reference(rig, reference)
-
-
 def test_get_finding_with_its_evidence(rig, reference):
     rid = rig.readers.ask("news", {})["digest"]["report_id"]
     body = rig.store.reader.record(rid).body
@@ -98,12 +81,45 @@ def test_get_finding_with_its_evidence(rig, reference):
     assert_answers_match_reference(rig, reference)
 
 
-def test_a_predictor_report_from_a_later_run_is_not_available_even_before_the_blind_view(kstore, settings,
-                                                                                         reference):
-    nxt = full_run(kstore, settings, run_id=NEXT_RUN_ID, as_of="2026-10-28T13:00:00Z")
+def test_price_history_keeps_each_days_last_reading_per_side_up_to_the_cutoff(kstore, settings, reference):
+    tt = "gold.pk.rwp.tt_bar.tola_24k"
+    for day, sell in (("2026-10-25", "419000"), ("2026-10-26", "420500")):
+        kstore.prices(f"{day}T07:00:00Z", overrides={(tt, "sell"): "418000"})        # 12:00 PKT
+        kstore.prices(f"{day}T13:00:00Z", overrides={(tt, "sell"): sell})            # 18:00 PKT: the day's last
+    kstore.prices("2025-10-01T13:00:00Z")                                              # older than the window
+    kstore.prices(shift(RUN_AT, minutes=-10))
+    kstore.obs(tt, "sell", "430000", shift(RUN_AT, minutes=1))                         # after the cutoff: unseen
     rig = make_rig(kstore, settings)
-    out = rig.readers.get_report(nxt.state.blind_report_id)
-    assert out["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF", "the gate comes before the lock"
+    out = rig.readers.price_history(tt, 30)
+    assert out["columns"] == ["date", "side", "value", "status", "source", "read_at", "observation_id"]
+    assert (out["label"], out["unit"]) == ("TT-bar (Rawalpindi/Islamabad)", "PKR/tola") and "WebSearch" in out["note"]
+    assert [r[:6] for r in out["rows"]] == [
+        [d, s, v, "unverified", "pakgold.net", "18:00 PKT" if d != "2026-10-27" else "17:50 PKT"]
+        for d, ss in (("2026-10-25", "419000"), ("2026-10-26", "420500"), ("2026-10-27", "422156"))
+        for s, v in (("buy", "420956"), ("sell", ss))]
+    assert rig.state.read_ids == [r[6] for r in out["rows"]] and all(i.startswith("obs_") for i in rig.state.read_ids)
+    assert [r[0] for r in rig.readers.price_history(tt, 1)["rows"]] == ["2026-10-26"] * 2 + ["2026-10-27"] * 2, \
+        "one day back: 24 hours, to yesterday's 18:00 reading"
+    assert_answers_match_reference(rig, reference)
+
+
+def test_news_history_lists_tagged_items_newest_first_and_matches_words(kstore, settings, reference):
+    kstore.news("(Illustrative) Fed holds rates steady", source_id="src_fed", categories=("macro.us",),
+                stored_at="2026-10-20T10:00:00Z")
+    kstore.news("(Illustrative) Gold price falls by Rs1,300 per tola", categories=("local.pk.gold_market",))
+    kstore.news("(Illustrative) Untagged sports item", categories=())
+    kstore.news("(Illustrative) Gold after the cutoff", stored_at=shift(RUN_AT, minutes=1))
+    kstore.news("(Illustrative) Gold two months ago", stored_at="2026-08-20T10:00:00Z")
+    rig = make_rig(kstore, settings)
+    out = rig.readers.news_history(30)
+    assert [i["title"] for i in out["items"]] == ["(Illustrative) Gold price falls by Rs1,300 per tola",
+                                                  "(Illustrative) Fed holds rates steady"] and out["count"] == 2
+    first = out["items"][0]
+    assert first["source"] == "Business Recorder" and first["categories"] == ["local.pk.gold_market"]
+    assert first["first_stored_at"] == "27 Oct 2026, 15:50 PKT" and first["url"].startswith("https://example.org/")
+    assert rig.state.read_ids == [i["item_id"] for i in out["items"]]
+    assert [i["title"] for i in rig.readers.news_history(120, "gold")["items"]] == [
+        "(Illustrative) Gold price falls by Rs1,300 per tola", "(Illustrative) Gold two months ago"]
     assert_answers_match_reference(rig, reference)
 
 

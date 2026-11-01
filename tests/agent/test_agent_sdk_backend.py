@@ -14,7 +14,7 @@ from goldpaper.agent.gateway import allowed_tool_ids
 from goldpaper.agent.runner import PINNED_CLI_VERSION, SdkBackend, SessionSpec, startup_check
 from goldpaper.config import EXAMPLE_MODEL_ID
 
-from kfixtures import make_rig, stage1, view
+from kfixtures import brief, make_rig
 
 WARN = RateLimitEvent(rate_limit_info=RateLimitInfo(status="allowed_warning", rate_limit_type="seven_day",
                                                     utilization=0.82, resets_at=1793500000), uuid="u1", session_id="s")
@@ -28,7 +28,7 @@ def setup(kstore, settings, tmp_path):
     kstore.prices()
     kstore.fetches()
     rig = make_rig(kstore, settings)
-    stage1(rig)
+    brief(rig)
     messages = []
     spec = SessionSpec(run_id=rig.state.cutoff.run_id, prompt="brief", agent_home=settings.agent_home,
                        model=EXAMPLE_MODEL_ID, allowed_tools=allowed_tool_ids(), config_dir=tmp_path / "cfg",
@@ -46,7 +46,8 @@ def result(sid="sess-1", **kw):
 
 class FakeCli:
     """Plays a script the way the CLI would: messages on the stream, PreToolUse through the SDK hook, gold tools
-    through the in-process MCP server. Records what happened, and whether the stream was closed early."""
+    through the in-process MCP server, web tools answered then PostToolUse. Records what happened, and whether the
+    stream was closed early."""
 
     def __init__(self, script, *, init=None, effort=None):
         self.script = script
@@ -93,6 +94,13 @@ class FakeCli:
                             yield result(subtype="success", num_turns=n, stop_reason="hook_stopped")
                             return
                         continue
+                    if name in ("WebSearch", "WebFetch"):    # the CLI runs it, then the post hook sees it
+                        response = {"query": tool_input.get("query"), "results": [], "durationSeconds": 1}
+                        await options.hooks["PostToolUse"][0].hooks[0](
+                            {"hook_event_name": "PostToolUse", "tool_name": name, "tool_input": tool_input,
+                             "tool_response": response, "tool_use_id": f"t{n}"}, f"t{n}", {"signal": None})
+                        yield UserMessage(content=[ToolResultBlock(tool_use_id=f"t{n}", content=str(response))])
+                        continue
                     if not name.startswith("mcp__gold__"):   # a built-in (Skill): the CLI runs it itself
                         yield UserMessage(content=[ToolResultBlock(tool_use_id=f"t{n}", content="skill loaded")])
                         continue
@@ -125,7 +133,7 @@ def test_a_clean_session(setup):
     g, spec, messages = setup
     cli = FakeCli([("init",), ("tool", "Skill", {"skill": "read-prices"}),
                    ("tool", "mcp__gold__ask", {"producer": "prices"}),
-                   ("tool", "mcp__gold__write_opinion", view()),
+                   ("tool", "WebSearch", {"query": "gold price trend"}),
                    ("say", "Done."), ("msg", result())], init=default_init(spec, "sess-1"))
     b = SdkBackend(query_fn=cli)
     res = run(b, spec, g)
@@ -133,8 +141,8 @@ def test_a_clean_session(setup):
     assert res.claude_code_version == PINNED_CLI_VERSION and res.model == EXAMPLE_MODEL_ID
     assert res.usage == {"input_tokens": 1000, "output_tokens": 200} and res.total_cost_usd == 0.12
     assert set(res.tools_seen) == set(allowed_tool_ids())
-    blind = json.loads(cli.tool_results[1]["content"][0]["text"])
-    assert blind["receipt"]["status"] == "accepted" and cli.tool_results[1]["content"][1]["text"].startswith("Stage 2")
+    assert [(w["tool"], w["input"]) for w in g.state.web] == [("WebSearch", "gold price trend")]
+    assert [e.data["input"] for e in g.runlog.events if e.type == "web"] == ["gold price trend"]
     assert [k for k, _ in messages] == ["system", "assistant", "user", "assistant", "user", "assistant", "user",
                                         "assistant", "result"]
     assert messages[3][1]["tools"] == ["mcp__gold__ask"]
@@ -180,7 +188,7 @@ def test_no_tool_runs_before_the_startup_check(setup):
 def test_three_blocked_attempts_end_the_session(setup):
     g, spec, _ = setup
     cli = FakeCli([("init",), ("tool", "Bash", {"command": "env"}), ("tool", "Read", {"file_path": "/etc/shadow"}),
-                   ("tool", "WebFetch", {"url": "https://example.org"}),
+                   ("tool", "Grep", {"pattern": "TOKEN"}),
                    ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
@@ -289,7 +297,7 @@ def test_a_later_init_is_checked_again_but_reported_once(setup):
     g, spec, _ = setup
     calls = []
     spec2 = replace(spec, on_init=lambda i: calls.append(i) or [])
-    drifted = default_init(spec, "sess-1") | {"tools": list(allowed_tool_ids()) + ["WebFetch"]}
+    drifted = default_init(spec, "sess-1") | {"tools": list(allowed_tool_ids()) + ["Bash"]}
     script = [("init",), ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", SystemMessage(
         subtype="init", data=drifted)), ("tool", "mcp__gold__ask", {"producer": "news"}), ("msg", result())]
     res = run(SdkBackend(query_fn=FakeCli(script, init=default_init(spec, "sess-1"))), spec2, g)

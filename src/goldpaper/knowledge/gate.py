@@ -1,4 +1,4 @@
-"""The time gate and the blind lock: twins of reference.py (readable, gate_view, blind_locked, gateway)."""
+"""The time gate: twins of reference.py (readable, gate_view, gateway)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,6 @@ from typing import Any, Mapping
 from goldpaper.types import NewsItem, Observation, StoredRecord
 
 NOT_AVAILABLE = "NOT_AVAILABLE_AT_CUTOFF"
-LOCKED = "RECORD_LOCKED_UNTIL_BLIND"
-DECISION_RECORD_TYPES = ("decision", "snapshot")
 
 
 def _utc(s: str) -> datetime:
@@ -40,22 +38,10 @@ def readable(record: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
     return False
 
 
-def blind_locked(read: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
-    """reference.blind_locked: past decisions and other runs' predictor Reports until the blind receipt."""
-    if run.get("blind_receipt_id"):
-        return False
-    rt = read.get("record_type")
-    return (rt in DECISION_RECORD_TYPES
-            or (rt in ("report", "digest") and read.get("producer") == "predictor"
-                and read.get("root_run_id") != run["root_run_id"]))
-
-
 def gateway(read: Mapping[str, Any], run: Mapping[str, Any]) -> str | None:
-    """reference.gateway: the gate first, so a lock answer can't reveal that a later record exists."""
+    """reference.gateway: a read past the gate does not exist for this run."""
     if read.get("gate") is not None and not readable(read["gate"], run):
         return NOT_AVAILABLE
-    if blind_locked(read, run):
-        return LOCKED
     return None
 
 

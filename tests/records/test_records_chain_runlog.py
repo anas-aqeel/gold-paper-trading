@@ -79,11 +79,10 @@ def test_a_rejected_receipt_is_valid_and_names_no_record(frozen_clock):
     assert c["record_id"] is None and c["hash"] is None and c["errors"][0]["field"] == "tolas"
 
 
-def test_run_log_is_consecutive_hash_chained_and_logs_stage_markers_once(kstore):
+def test_run_log_is_consecutive_and_hash_chained(kstore):
     log = RunLog(run_id=RUN_ID, writer=kstore.writer, clock=FrozenClock(RUN_AT))
-    a = log.log("blind_view", "write_tools", data={"receipt_id": "rcp_a"})
+    a = log.log("web", "predictor", data={"tool": "WebSearch", "input": "gold"})
     b = log.log_tool_call("ask", {"producer": "prices"}, reads=[{"read": {"tool": "ask"}, "answer": "ok"}])
     assert (a.seq, b.seq) == (1, 2) and a.prev_hash is None and b.prev_hash == a.hash
-    assert log.log("blind_view", "gateway", data={"receipt_id": "rcp_a"}) is a
     assert [e.hash for e in kstore.reader.run_events(RUN_ID)] == [a.hash, b.hash]
     assert b.data["input_hash"].startswith("sha256:") and "producer" not in b.data

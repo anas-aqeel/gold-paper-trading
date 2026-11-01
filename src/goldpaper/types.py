@@ -28,7 +28,7 @@ RunKind = Literal["daily", "replay", "test"]
 RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent", "no_decision_budget",
                     "skipped_holiday", "aborted", "failed"]
 RunEventType = Literal["trigger", "context", "tool_call", "message", "report", "reasoning", "decision", "error",
-                       "blind_view", "reveal", "precheck", "refusal", "session_start", "session_end", "archive"]
+                       "web", "precheck", "refusal", "session_start", "session_end", "archive"]
 NotificationKind = Literal["run", "no_decision", "alert", "alert_cleared", "test"]
 
 T = TypeVar("T")
@@ -83,9 +83,8 @@ class Cutoff:
     slot: UtcStr
     signals: Literal["shown", "hidden"] = "shown"
 
-    def gate_run(self, blind_receipt_id: RecordId | None = None) -> dict:
-        return {"run_id": self.run_id, "root_run_id": self.root_run_id, "mode": self.mode, "as_of": self.as_of,
-                "blind_receipt_id": blind_receipt_id}
+    def gate_run(self) -> dict:
+        return {"run_id": self.run_id, "root_run_id": self.root_run_id, "mode": self.mode, "as_of": self.as_of}
 
     def ref(self) -> RunRef:
         return RunRef(run_id=self.run_id, root_run_id=self.root_run_id, mode=self.mode)
@@ -294,32 +293,17 @@ class RunEvent:
 class RunState:
     """One run's mutable state, shared by the gateway, readers, write tools and context builder."""
     cutoff: Cutoff
-    blind_receipt_id: RecordId | None = None
-    blind_report_id: RecordId | None = None
     reasoning_id: RecordId | None = None
     decision_id: RecordId | None = None
-    revealed: bool = False
-    stage1_pack_hash: str | None = None
-    stage2_pack_hash: str | None = None
+    brief_hash: str | None = None
     read_ids: list[RecordId] = field(default_factory=list)
     seen: list[dict] = field(default_factory=list)
+    web: list[dict] = field(default_factory=list)      # every web search and fetch, as the hook logged it
     rejected_writes: dict[str, int] = field(default_factory=dict)
     blocked_tools: int = 0
 
     def gate_run(self) -> dict:
-        return self.cutoff.gate_run(self.blind_receipt_id)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class BriefNewsLine:
-    item_id: RecordId
-    fingerprint: str
-    title: str
-    excerpt: str | None
-    published_at: UtcStr | None
-    first_stored_at: UtcStr
-    categories: tuple[str, ...]
-    is_old: bool = False
+        return self.cutoff.gate_run()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -327,9 +311,7 @@ class Brief:
     """A stored prompt pack: text is exactly what the model gets."""
     text: str
     pack_hash: str
-    news: tuple[BriefNewsLine, ...] = ()
     token_estimate: int = 0
-    quote_nonce: str | None = None   # this run's quote-fence code (knowledge.context.fence_nonce)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

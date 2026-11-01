@@ -15,7 +15,8 @@ from goldpaper.agent.fake_model import default_init
 from goldpaper.agent.gateway import allowed_tool_ids
 from goldpaper.config import EXAMPLE_MODEL_ID, REPO_ROOT, SECRET_ENV, is_forbidden_agent_env
 
-GOLD = [t for t in allowed_tool_ids() if t != "Skill"]
+GOLD = [t for t in allowed_tool_ids() if t.startswith("mcp__gold__")]
+WEB = ["WebSearch", "WebFetch"]
 
 
 @pytest.fixture
@@ -30,16 +31,23 @@ async def _noop_hook(i, t, c):
     return {}
 
 
+async def _post_hook(i, t, c):
+    return {}
+
+
 def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
     """The options, and the exact command line the pinned SDK would start from them (built, never run)."""
     from claude_agent_sdk import HookMatcher
     from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
     o = rn.build_options(spec, mcp_server={"type": "sdk", "name": "gold", "instance": object()},
-                         pretool_hook=_noop_hook)
+                         pretool_hook=_noop_hook, posttool_hook=_post_hook)
     m = o.hooks["PreToolUse"]
-    assert list(o.hooks) == ["PreToolUse"] and len(m) == 1 and isinstance(m[0], HookMatcher)
-    assert m[0].matcher is None and m[0].hooks == [_noop_hook]
+    assert list(o.hooks) == ["PreToolUse", "PostToolUse", "PostToolUseFailure"] and len(m) == 1
+    assert isinstance(m[0], HookMatcher) and m[0].matcher is None and m[0].hooks == [_noop_hook]
+    for event in ("PostToolUse", "PostToolUseFailure"):
+        (post,) = o.hooks[event]
+        assert (post.matcher, post.hooks) == ("WebSearch|WebFetch", [_post_hook]), "only the web tools are logged"
     assert o.cwd == str(settings.agent_home) and o.verbatim_prompts is True and o.session_id is None
     assert o.extra_args == {"no-session-persistence": None}
     assert rn.FLAG_SETTINGS["autoMemoryEnabled"] is False and rn.FLAG_SETTINGS["disableSkillShellExecution"]
@@ -51,11 +59,13 @@ def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
 
     def val(flag):
         return cmd[cmd.index(flag) + 1]
-    assert val("--tools") == "Skill"
+    assert val("--tools") == "Skill,WebSearch,WebFetch"
     allowed = val("--allowedTools").split(",")
-    assert allowed == GOLD + [f"Skill({n})" for n in rn.SKILL_NAMES]   # never a bare 'Skill' or a built-in
-    assert set(val("--disallowedTools").split(",")) == set(rn.DISALLOWED_TOOLS)
-    assert val("--permission-mode") == "dontAsk" and val("--max-turns") == "30"
+    assert allowed == GOLD + WEB + [f"Skill({n})" for n in rn.SKILL_NAMES]   # never a bare 'Skill'
+    disallowed = val("--disallowedTools").split(",")
+    assert set(disallowed) == set(rn.DISALLOWED_TOOLS) and not set(WEB) & set(disallowed)
+    assert {"Bash", "Write", "Edit", "NotebookEdit", "Task", "Agent", "Read", "ToolSearch"} <= set(disallowed)
+    assert val("--permission-mode") == "dontAsk" and val("--max-turns") == "60"
     assert val("--model") == EXAMPLE_MODEL_ID
     assert (o.thinking, o.effort) == ({"type": "adaptive"}, "high") and o.max_thinking_tokens is None
     assert val("--thinking") == "adaptive" and val("--effort") == "high", "high reasoning effort by default"
@@ -80,6 +90,7 @@ def test_policy_hash_is_stable_and_holds_no_secret(spec, agent):
     assert "CLAUDE_CODE_OAUTH_TOKEN" in doc["env_keys"]
     assert rn.policy_document(spec) == rn.policy_document(replace(spec, prompt="another brief"))
     assert rn.policy_document(spec) != rn.policy_document(replace(spec, max_turns=31))
+    assert doc["tools"] == ["Skill", "WebSearch", "WebFetch"] and len(doc["hooks"]) == 2
     assert (doc["thinking"], doc["effort"]) == ({"type": "adaptive"}, "high")
     assert rn.policy_document(spec) != rn.policy_document(replace(spec, effort="max")), "the effort is pinned"
 
@@ -196,10 +207,10 @@ def blocker(blocked):
     return lambda name: blocked.append(name) or len(blocked)
 
 
-def test_hook_allows_only_the_gold_tools_and_listed_skills(spec):
+def test_hook_allows_only_the_gold_tools_the_web_tools_and_listed_skills(spec):
     blocked = []
     hook = rn.make_pretool_hook(spec, blocker(blocked))
-    for t in GOLD:
+    for t in GOLD + WEB:
         assert run_hook(hook, t) == {}                       # no decision: it never grants, rules still apply
     assert run_hook(hook, "Skill", {"skill": "read-prices"}) == {}
     assert run_hook(hook, "Skill", {"skill": "/form-view"}) == {}
@@ -208,8 +219,8 @@ def test_hook_allows_only_the_gold_tools_and_listed_skills(spec):
 
 @pytest.mark.parametrize("name,tool_input", [
     ("Bash", {"command": "cat /etc/goldpaper/config.toml"}), ("Read", {"file_path": "/proc/self/environ"}),
-    ("Write", {"file_path": "/var/lib/goldpaper/store/live.sqlite3"}), ("Edit", {}), ("WebFetch", {"url": "x"}),
-    ("WebSearch", {"query": "gold"}), ("Task", {}), ("Agent", {}), ("NotebookEdit", {}), ("ToolSearch", {}),
+    ("Write", {"file_path": "/var/lib/goldpaper/store/live.sqlite3"}), ("Edit", {}), ("Task", {}), ("Agent", {}),
+    ("NotebookEdit", {}), ("ToolSearch", {}), ("WebBrowser", {}),
     ("mcp__gold__place_order", {}), ("mcp__broker__buy", {}), ("mcp__evil__ask", {}), ("paper_order", {}),
     ("Skill", {"skill": "update-config"}), ("Skill", {}), ("", {}), ("SomethingNew", {}),
 ])
@@ -222,6 +233,19 @@ def test_hook_denies_everything_else(spec, name, tool_input):
                    "permissionDecisionReason": hso["permissionDecisionReason"]}
     assert hso["permissionDecisionReason"] and blocked == [name]
     assert "continue_" not in out
+
+
+def test_the_post_hook_logs_each_web_search_and_fetch(spec):
+    logged = []
+    post = rn.make_posttool_hook(lambda *a: logged.append(a))
+    search = {"query": "gold", "results": [{"tool_use_id": "s", "content": [{"title": "t", "url": "https://x.org/a"}]}]}
+    for event in ({"hook_event_name": "PostToolUse", "tool_name": "WebSearch", "tool_input": {"query": "gold"},
+                   "tool_response": search},
+                  {"hook_event_name": "PostToolUseFailure", "tool_name": "WebFetch",
+                   "tool_input": {"url": "https://x.org/b", "prompt": "p"}, "error": "HTTP 403"}):
+        assert asyncio.run(post(event | {"tool_use_id": "t", "session_id": "s"}, "t", {"signal": None})) == {}
+    assert logged == [("WebSearch", {"query": "gold"}, search, None),
+                      ("WebFetch", {"url": "https://x.org/b", "prompt": "p"}, None, "HTTP 403")]
 
 
 @pytest.mark.parametrize("change,field", [

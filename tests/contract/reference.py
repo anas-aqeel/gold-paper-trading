@@ -1,5 +1,5 @@
 """Reference functions for the Phase 1 rules: canonical bytes and hashes, the lenient reader's view of a schema, the
-Digest, the time gate, the blind lock, the order of a run's stages and the latest observation. Production code gives
+Digest, the time gate, the order of a run's writes and the latest observation. Production code gives
 the same answer for the same input and is tested against these (docs/DEV.md rule 10); tests/contract/test_contracts.py
 pins them down.
 """
@@ -11,7 +11,7 @@ import re
 from datetime import datetime, timezone
 
 STATEMENT_DIGEST_CHARS = 300
-BUILD_DIGEST_VERSION = "2.0.0"   # bump whenever build_digest's output changes
+BUILD_DIGEST_VERSION = "3.0.0"   # bump whenever build_digest's output changes
 
 
 def canonical_bytes(obj):
@@ -71,13 +71,8 @@ def covers(scope, code):
 # ------------------------------------------------------------------ digest
 
 def build_digest(report, signals="shown", top_n=12):
-    """What a model consumer reads instead of the full Report. With signals hidden: no view or impact."""
+    """What a model consumer reads instead of the full Report. With signals hidden: no impact."""
     show = signals == "shown"
-    v = report["view"]
-    view = None
-    if show and v:
-        view = {k: v[k] for k in ("probabilities", "reference_series", "reference_side", "reference_unit",
-                                  "reference_value", "ends_at")}
     top = []
     for f in report["findings"][:top_n]:
         st = f["statement"]
@@ -99,7 +94,7 @@ def build_digest(report, signals="shown", top_n=12):
         "report_id": report["report_id"], "asset": report["asset"],
         "producer": {k: report["producer"][k] for k in ("name", "kind", "version")},
         "status": report["status"], "status_reason": report["status_reason"], "as_of": report["as_of"],
-        "signals": signals, "summary": report["summary"], "view": view,
+        "signals": signals, "summary": report["summary"],
         "metrics": [{k: m[k] for k in ("metric_id", "name", "side", "value", "unit", "session_date", "observed_at", "status")}
                     for m in report["metrics"]],
         "top": top,
@@ -144,60 +139,29 @@ def readable(record, run):
     return False
 
 
-# ------------------------------------------------------------------ the blind lock and stage order
-
-DECISION_RECORD_TYPES = ("decision", "snapshot")
-
-
-def blind_locked(read, run):
-    """Does RECORD_LOCKED_UNTIL_BLIND apply? read: {tool, record_type?, producer?, root_run_id?}.
-    run: {root_run_id, blind_receipt_id}. Until the run's blind Receipt exists, past decisions and their snapshots
-    and other runs' predictor Reports and Digests are locked."""
-    if run.get("blind_receipt_id"):
-        return False
-    rt = read.get("record_type")
-    return (rt in DECISION_RECORD_TYPES
-            or (rt in ("report", "digest") and read.get("producer") == "predictor"
-                and read.get("root_run_id") != run["root_run_id"]))
-
-
 def gateway(read, run):
-    """What the store gateway answers for one read: None (the data) or a problem code.
-    The gate comes first: a record past it does not exist for this run. read may carry 'gate' (a gate_view)."""
+    """What the store gateway answers for one read: None (the data) or a problem code. read may carry 'gate' (a
+    gate_view); a record past it does not exist for this run."""
     if read.get("gate") is not None and not readable(read["gate"], run):
         return "NOT_AVAILABLE_AT_CUTOFF"
-    if blind_locked(read, run):
-        return "RECORD_LOCKED_UNTIL_BLIND"
     return None
 
 
+# ------------------------------------------------------------------ the order of a run's writes
+
 def stage_problems(events, run):
-    """Order rules for one run's event log (run events: blind_view, reveal).
-    events: [{seq, type, read?, answer?, write?, receipt_id?}], in seq order. A read logs the gateway's answer
-    ('ok' or a problem code); it must be what gateway() answers given whether the blind_view came first.
-    The blind_view (with its accepted Receipt) comes before the reveal, the reasoning after the reveal, and the decision
-    after the reasoning."""
+    """Order rules for one run's event log. events: [{seq, type, read?, answer?, write?}], in seq order. A read logs
+    the gateway's answer ('ok' or a problem code); it must be what gateway() answers. The decision comes after the
+    reasoning."""
     out = []
-    blind = next((e for e in events if e["type"] == "blind_view"), None)
-    reveal = next((e for e in events if e["type"] == "reveal"), None)
     reasoning = next((e for e in events if (e.get("write") or {}).get("tool") == "write_reasoning"), None)
-    if reveal and (not blind or blind["seq"] > reveal["seq"]):
-        out.append("reveal before the blind view")
-    if blind and not blind.get("receipt_id"):
-        out.append("blind_view without its Receipt")
     for e in events:
         if e.get("read"):
-            state = dict(run, blind_receipt_id=blind["receipt_id"] if blind and blind["seq"] < e["seq"] else None)
-            expected = gateway(e["read"], state) or "ok"
+            expected = gateway(e["read"], run) or "ok"
             if e.get("answer", "ok") != expected:
                 out.append(f"seq {e['seq']}: answered {e.get('answer', 'ok')}, the gateway must answer {expected}")
-        tool = (e.get("write") or {}).get("tool")
-        if tool == "write_reasoning" and (not reveal or e["seq"] < reveal["seq"]):
-            out.append(f"seq {e['seq']}: reasoning before the reveal")
-        if tool == "write_decision" and (not reasoning or e["seq"] < reasoning["seq"]):
+        if (e.get("write") or {}).get("tool") == "write_decision" and (not reasoning or e["seq"] < reasoning["seq"]):
             out.append(f"seq {e['seq']}: decision before the reasoning")
-        if tool == "write_opinion" and reveal and e["seq"] > reveal["seq"]:
-            out.append(f"seq {e['seq']}: blind opinion after the reveal")
     return out
 
 

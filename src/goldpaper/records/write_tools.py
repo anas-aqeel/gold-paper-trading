@@ -1,24 +1,23 @@
-"""The write tools: write_opinion (the blind view), write_reasoning (scenarios argued for and against, a pre-mortem)
-and write_decision (BUY n, SELL n or HOLD, with its decision snapshot); their Receipts. The model writes only
-judgement and the ids it cites as evidence; code fills every other id, time and price."""
+"""The write tools: write_reasoning (scenarios argued for and against, a pre-mortem) and write_decision (BUY n, SELL n
+or HOLD, with its decision snapshot); their Receipts. The model writes only judgement and the ids or URLs it cites as
+evidence; code fills every other id, time and price."""
 
 from __future__ import annotations
 
 import re
-from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
 
 from goldpaper.config import Rules, Settings
-from goldpaper.contracts import Registries, assert_valid, bytes_hash, content_hash, dec, dec_str, problem, validate
+from goldpaper.contracts import Registries, assert_valid, bytes_hash, content_hash, dec, dec_str
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.decision import ledger
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.records.runlog import RunLog
-from goldpaper.timeutil import Clock, parse_utc, slot_at, to_utc_str
+from goldpaper.timeutil import Clock, slot_at, to_utc_str
 from goldpaper.types import Observation, PendingRecord, Problem, Receipt, RecordId, RunState, StoredRecord, to_dict
 
 INVALID = "LLM_OUTPUT_INVALID"
@@ -80,19 +79,16 @@ def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: Recor
                    provenance: Mapping[str, Any], files: Sequence[Mapping[str, str]]) -> PendingRecord:
     """What the model saw, from the run state; decision_hash is linked to the decision in the batch."""
     c = state.cutoff
-    if state.blind_report_id is None or state.reasoning_id is None:
-        raise ValueError("a decision snapshot needs this run's blind view and reasoning")
-    if not state.stage1_pack_hash or not state.stage2_pack_hash:
-        raise ValueError("a decision snapshot needs both pack hashes (stage 1 and the stage-2 reveal)")
+    if state.reasoning_id is None or not state.brief_hash:
+        raise ValueError("a decision snapshot needs this run's brief and reasoning")
     seen = [{k: s[k] for k in ("report_id", "content_hash", "signals", "digest_builder_version")} for s in state.seen]
     body = {
         "contract": "snapshot", "schema_version": "1.0", "snapshot_id": snapshot_id, "decision_id": decision_id,
         "decision_kind": decision_kind, "decision_hash": PLACEHOLDER_HASH,
         "run": to_dict(c.ref()), "as_of": c.as_of, "stored_at": c.as_of, "signals": c.signals,
-        "packs": {"stage1": state.stage1_pack_hash, "stage2": state.stage2_pack_hash},
-        "seen": [s for i, s in enumerate(seen) if s not in seen[:i]],
-        "read_ids": list(dict.fromkeys(state.read_ids))[:500],
-        "blind_view_ref": state.blind_report_id, "reasoning_ref": state.reasoning_id,
+        "brief": state.brief_hash, "seen": [s for i, s in enumerate(seen) if s not in seen[:i]][:200],
+        "read_ids": list(dict.fromkeys(state.read_ids))[:2000], "web": [dict(w) for w in state.web[:200]],
+        "reasoning_ref": state.reasoning_id,
         "market_values": [dict(m) for m in market_values],
         "provenance": {k: provenance[k] for k in PROVENANCE_KEYS} | {"file_hashes": named_file_hashes(files)},
     }
@@ -126,114 +122,40 @@ class WriteTools:
                   [r.receipt_id])
         return self._store_receipt(r)
 
-    def _accept(self, tool: str, pending: Sequence[PendingRecord], warnings: Sequence[Problem] = ()
-                ) -> tuple[list[StoredRecord], Receipt]:
+    def _accept(self, tool: str, pending: Sequence[PendingRecord]) -> tuple[list[StoredRecord], Receipt]:
         stored = self.writer.append_records(pending)
         return stored, self._store_receipt(receipt(tool, stored[0].record_type, run_id=self.state.cutoff.run_id,
-                                                   clock=self.clock, stored=stored[0], warnings=warnings))
-
-    def _warn(self, code: str, message: str, field: str | None = None) -> Problem:
-        return problem(code, message, field=field, reg=self.registries)
-
-    def write_opinion(self, tool_input: Mapping[str, Any]) -> Receipt:
-        """The blind view as the predictor's Report; accepted, it sets state.blind_receipt_id."""
-        st, tool = self.state, "write_opinion"
-        if st.blind_receipt_id:
-            return self._refuse(tool, "report", [_fe("Your blind view is already stored; go on with write_reasoning, "
-                                                     "then write_decision.", None)])
-        probs, n = {k: tool_input[k] for k in ("up", "flat", "down")}, sentences(tool_input["reason"])
-        total = sum(probs.values())
-        series, side, band = self.registries.reference_series(rp.ASSET)
-        ref = rp.readable_latest(self.store, st, series, side)
-        errors = [_fe(m, f) for bad, m, f in (
-            (abs(total - 1) > 0.02, f"Your chances add up to {total:.3f}; they must add up to 1.", "up"),
-            (n != 1, f"reason must be one sentence; yours has {n}.", "reason"),
-            (ref is None, "No TT-bar sell was stored by the cutoff, so a view can't be anchored.", None)) if bad]
-        if errors:
-            return self._refuse(tool, "report", errors)
-        warnings = []
-        if abs(total - 1) > 1e-9:
-            warnings.append(self._warn("PROBABILITIES_RENORMALISED", f"Your chances added up to {total:.3f}; "
-                                       "rescaled to 1.", "up"))
-            probs = {k: round(x / total, 4) for k, x in probs.items()}
-        report = self._blind_report(probs, tool_input["reason"].strip(), ref, band, warnings)
-        if errors := [_fe(f"The Report built from your view is not valid: {b}", None)
-                      for b in validate(report, "report")[:5]]:
-            return self._refuse(tool, "report", errors)
-        c = st.cutoff
-        (stored,), receipt = self._accept(tool, [PendingRecord(record_type="report", record_id=report["report_id"],
-                                                               body=report, run=c.ref(), as_of=c.as_of)], warnings)
-        st.blind_receipt_id, st.blind_report_id = receipt.receipt_id, stored.record_id
-        self._log("report", {"tool": tool, "report_id": stored.record_id, "receipt_id": receipt.receipt_id,
-                             "hash": stored.hash}, [stored.record_id, receipt.receipt_id])
-        self._log("blind_view", {"receipt_id": receipt.receipt_id, "report_id": stored.record_id},
-                  [receipt.receipt_id, stored.record_id])
-        return receipt
-
-    def _blind_report(self, probs: Mapping[str, float], reason: str, ref: Observation, band: str,
-                      warnings: Sequence[Problem]) -> dict:
-        st, c, now, reg, days = self.state, self.state.cutoff, self.clock.now(), self.registries, \
-            self.rules.view_horizon_days
-        prov = self.provenance
-        report = rp.report_shell(reg.card("predictor"), {
-            "request_id": new_id("req", now), "requested_by": "scheduler", "asset": rp.ASSET,
-            "question": f"Blind view: up, flat or down on the TT-bar sell over {days} days?", "categories": [],
-            "since": None, "as_of": c.as_of, "max_findings": None, "params": {}}, st, self.clock)
-        report["producer"].update(model=prov["model"], prompt_ref=st.stage1_pack_hash,
-                                  code_ref=rp.cut(str(prov.get("release_tag") or ""), 100) or None)
-        report["run"].update(run_id=c.run_id, parent_run_id=None if c.run_id == c.root_run_id else c.root_run_id,
-                             session_id=prov.get("session_id"), started_at=min(c.as_of, to_utc_str(now)))
-        children = [self.store.record(i) for i in dict.fromkeys(s["report_id"] for s in st.seen)]
-        report.update(
-            opinion_stage="blind", status="complete",
-            summary=f"Blind view on the TT-bar sell over {days} days: up {rp.fmt_pct(probs['up'])}, flat "
-                    f"{rp.fmt_pct(probs['flat'])}, down {rp.fmt_pct(probs['down'])}.",
-            view={"view_id": new_id("viw", now), "probabilities": dict(probs), "reference_series": ref.name,
-                  "reference_side": ref.side, "reference_value": dec_str(ref.value, 4),
-                  "reference_unit": (reg.metric(ref.name) or {"unit": ref.unit})["unit"],
-                  "reference_observed_at": ref.observed_at, "flat_band_pct": band, "horizon_days": days,
-                  "ends_at": to_utc_str(parse_utc(c.as_of) + timedelta(days=days)), "rationale": reason},
-            children=[{"report_id": r.record_id, "producer": r.body["producer"]["name"],
-                       "kind": r.body["producer"]["kind"], "status": r.body["status"], "content_hash": rp.body_hash(r),
-                       "summary": rp.cut(r.body["summary"], 400)} for r in children][:30],
-            warnings=[w.contract() for w in warnings])
-        return report
-
-    def _after_reveal(self) -> str | None:
-        st = self.state
-        return ("Write your blind view first (write_opinion); your portfolio is shown after it, then your reasoning "
-                "and decision." if not st.blind_receipt_id else
-                "Your portfolio could not be shown, so no reasoning or decision can be written in this run."
-                if not st.revealed else None)
+                                                   clock=self.clock, stored=stored[0]))
 
     def _shown_ids(self) -> set[str]:
-        """Ids this run showed the model: what it read (the snapshot's read_ids: the brief's prices and news, reports,
-        rates) and the findings, metrics and evidence inside the reports it read."""
+        """Ids this run showed the model: what it read (the snapshot's read_ids: the brief's prices, reports, history
+        rows, news items, rates) and the findings, metrics and evidence inside the reports it read."""
         ids = set(self.state.read_ids)
         reports = [self.store.record(i).body for i in ids if i.startswith("rpt_")]
         return ids | {x[k] for r in reports for part, k in (("findings", "finding_id"), ("metrics", "metric_id"),
                                                              ("evidence", "evidence_id")) for x in r[part]}
 
     def write_reasoning(self, tool_input: Mapping[str, Any]) -> Receipt:
-        """Once per run, after the reveal and before the decision: competing scenarios, at least one up and one down,
-        each citing ids this run showed; then a pre-mortem."""
+        """Once per run, before the decision: competing scenarios, at least one up and one down, each citing ids this
+        run showed or URLs it searched or fetched; then a pre-mortem."""
         st, tool = self.state, "write_reasoning"
-        if order := ("Your reasoning is already stored; now write your decision with write_decision."
-                     if st.reasoning_id else self._after_reveal()):
-            return self._refuse(tool, "reasoning", [_fe(order, None)])
-        scenarios, shown = tool_input["scenarios"], self._shown_ids()
+        if st.reasoning_id:
+            return self._refuse(tool, "reasoning", [_fe("Your reasoning is already stored; now write your decision "
+                                                        "with write_decision.", None)])
+        scenarios, shown = tool_input["scenarios"], self._shown_ids() | {u for w in st.web for u in w["urls"]}
         errors = [_fe(f"No scenario has the TT-bar going {d}: argue at least one way up and one way down.",
                       "scenarios") for d in ("up", "down") if d not in {s["direction"] for s in scenarios}]
-        errors += [_fe(f"Scenario {i + 1} cites {h}, which this run did not show you: cite only ids from the brief or "
-                       "a tool answer.", f"scenarios/{i}/evidence")
+        errors += [_fe(f"Scenario {i + 1} cites {h[:200]}, which this run did not show you: cite only ids from the "
+                       "brief or a tool answer, or URLs you searched or fetched in this run.",
+                       f"scenarios/{i}/evidence")
                    for i, s in enumerate(scenarios) for h in s["evidence"] if h not in shown]
         if errors:
             return self._refuse(tool, "reasoning", errors)
         c, now = st.cutoff, self.clock.now()
         rid = new_id("rsn", now)
         body = {"contract": "reasoning", "schema_version": "1.0", "reasoning_id": rid, "written_at": to_utc_str(now),
-                "as_of": c.as_of, "stored_at": to_utc_str(now), "run": to_dict(c.ref()),
-                "blind_view_ref": st.blind_report_id, "scenarios": scenarios, "premortem": tool_input["premortem"]}
+                "as_of": c.as_of, "stored_at": to_utc_str(now), "run": to_dict(c.ref()), "scenarios": scenarios,
+                "premortem": tool_input["premortem"]}
         (stored,), r = self._accept(tool, [PendingRecord(record_type="reasoning", record_id=rid, body=body,
                                                          run=c.ref(), as_of=c.as_of)])
         st.reasoning_id = rid
@@ -242,14 +164,14 @@ class WriteTools:
         return r
 
     def write_decision(self, tool_input: Mapping[str, Any]) -> Receipt:
-        """One decision per run, after the reasoning: the decision and its snapshot in one batch."""
+        """One decision per run slot, after the reasoning: the decision and its snapshot in one batch."""
         st, tool = self.state, "write_decision"
         action, k = tool_input["action"], sentences(tool_input["reason"])
         n = 0 if action == "HOLD" else tool_input.get("tolas")
         order = ("This run's decision is already stored; there is one decision per run."
-                 if decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt) else self._after_reveal() or
-                 ("Write your reasoning first (write_reasoning): competing scenarios argued for and against, then a "
-                  "pre-mortem." if not st.reasoning_id else None))
+                 if decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt) else
+                 "Write your reasoning first (write_reasoning): competing scenarios argued for and against, then a "
+                 "pre-mortem." if not st.reasoning_id else None)
         if order:
             return self._refuse(tool, "decision", [_fe(order, "action")])
         errors = [_fe(m, f) for bad, m, f in (

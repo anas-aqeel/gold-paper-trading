@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": [
     "contract", "schema_version", "snapshot_id", "decision_id", "decision_kind", "decision_hash", "run", "as_of", "stored_at",
-    "signals", "packs", "seen", "read_ids", "blind_view_ref", "market_values", "provenance"
+    "signals", "brief", "seen", "read_ids", "web", "reasoning_ref", "market_values", "provenance"
   ],
   "properties": {
     "contract": { "const": "snapshot" },
@@ -20,19 +20,10 @@
     "as_of": { "$ref": "#/definitions/utc", "description": "The decision's information cutoff." },
     "stored_at": { "$ref": "#/definitions/utc" },
     "signals": { "enum": ["shown", "hidden"], "description": "The run's signals setting. Every Digest in seen[] obeys it." },
-    "packs": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["stage1", "stage2"],
-      "description": "Hashes of the two prompt packs, whose bytes are stored under packs/<hash>. Stage 1: the rules, the goal, prices and news. Stage 2: what the reveal added (the portfolio).",
-      "properties": {
-        "stage1": { "$ref": "#/definitions/sha256" },
-        "stage2": { "$ref": "#/definitions/sha256" }
-      }
-    },
+    "brief": { "$ref": "#/definitions/sha256", "description": "Hash of the brief (the session's prompt), whose bytes are stored under packs/<hash>." },
     "seen": {
       "type": "array",
-      "maxItems": 60,
+      "maxItems": 200,
       "description": "Every Digest the model saw.",
       "items": {
         "type": "object",
@@ -48,17 +39,31 @@
     },
     "read_ids": {
       "type": "array",
-      "maxItems": 500,
+      "maxItems": 2000,
       "items": { "$ref": "#/definitions/id_record" },
       "description": "Every record id the model read in this decision's run, in order, as logged. Each one passed the time gate."
     },
-    "blind_view_ref": {
-      "type": "string", "pattern": "^rpt_[0-9A-HJKMNP-TV-Z]{26}$",
-      "description": "The predictor's blind Report in this run (opinion_stage blind), stored before the reveal."
+    "web": {
+      "type": "array",
+      "maxItems": 200,
+      "description": "Every web search and fetch of the run, in order, as the hook logged it.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "tool", "input", "result_hash", "urls"],
+        "properties": {
+          "at": { "$ref": "#/definitions/utc" },
+          "tool": { "enum": ["WebSearch", "WebFetch"] },
+          "input": { "type": "string", "maxLength": 2000, "description": "The search query or the URL fetched." },
+          "result_hash": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/sha256" }], "description": "Hash of the answer the model got; null when the call failed." },
+          "urls": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 2000 }, "description": "The URLs the answer named (a fetch: the page; a search: its results)." },
+          "error": { "type": "string", "maxLength": 300 }
+        }
+      }
     },
     "reasoning_ref": {
       "type": "string", "pattern": "^rsn_[0-9A-HJKMNP-TV-Z]{26}$",
-      "description": "This run's reasoning (write_reasoning), stored after the reveal and before the decision."
+      "description": "This run's reasoning (write_reasoning), stored before the decision."
     },
     "market_values": {
       "type": "array",

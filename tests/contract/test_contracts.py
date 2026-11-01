@@ -90,8 +90,6 @@ def test_registries_are_consistent(registries):
     assert all(m["unit"] in registries.vocab["units"] for m in metrics.values())
     for card in registries.producers["producers"]:
         assert set(card["categories"]) <= set(cats) and set(card["metrics"]) <= set(metrics), card["name"]
-    series, side, _ = registries.reference_series()
-    assert side in metrics[series]["sides"]
     assert all(registries.source(f["source_id"]) for f in registries.feeds)
     st = registries.stamp()
     assert set(st.versions) == set(contracts.REGISTRY_FILES) and st.hash == contracts.content_hash(registries.raw)
@@ -105,7 +103,6 @@ def test_phase1_registry_entries(registries):
                                                                    "src_app", "src_gdelt"}
     assert len(registries.active_feeds("gdelt_doc")) == 1                       # one fixed search (Q5)
     assert registries.metric("gold.pk.khi.association.tola_24k") is None          # the sarafa.pk card only (Q3)
-    assert registries.reference_series() == ("gold.pk.rwp.tt_bar.tola_24k", "sell", "0.5")
 
 
 def test_problem_codes(registries):

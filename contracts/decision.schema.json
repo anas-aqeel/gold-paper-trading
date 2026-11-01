@@ -27,7 +27,7 @@
     "asset": { "$ref": "#/definitions/code", "description": "From the asset list: gold.pk.24k (24K gold per tola, PKR)." },
     "action": { "enum": ["BUY", "SELL", "HOLD"] },
     "tolas": { "type": "integer", "minimum": 0, "description": "Whole tolas bought or sold; 0 for HOLD." },
-    "reason": { "type": "string", "maxLength": 400, "description": "One or two sentences." },
+    "reason": { "type": "string", "maxLength": 400, "description": "Why, in one or two plain-English sentences a non-trader understands." },
     "fill": {
       "oneOf": [
         { "type": "null" },

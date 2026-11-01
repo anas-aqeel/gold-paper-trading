@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "contracts/receipt.schema.json",
   "title": "Receipt",
-  "description": "What every write tool returns (write_opinion, write_reasoning, write_decision). Reading tools return a Report; writing tools return a Receipt. The write is checked, hashed and stored by code, never by the model.",
+  "description": "What every write tool returns (write_reasoning, write_decision). Reading tools return a Report; writing tools return a Receipt. The write is checked, hashed and stored by code, never by the model.",
   "type": "object",
   "additionalProperties": false,
   "required": ["contract", "schema_version", "receipt_id", "action", "record_type", "record_id", "status", "hash", "prev_hash", "created_at", "run_id", "errors", "warnings"],

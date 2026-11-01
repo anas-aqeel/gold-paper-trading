@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Sequence
 
 import pytest
 
@@ -27,7 +27,7 @@ from goldpaper.decision import ledger
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
-from kfixtures import decide, must, reasoning, shift, stage_events, view
+from kfixtures import decide, must, reasoning, shift, stage_events
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
 SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when the live_gold_rate sample was read (its retrieved_at)
@@ -50,6 +50,13 @@ def cutoff(slot: str) -> str:
 BR_RATE_TITLE = "Gold price per tola falls Rs1,300 in Pakistan"      # Business Recorder, 18:41 PKT (after the run)
 APP_RATE_TITLE = "Gold price decreases by Rs1,300 per tola"            # APP, 16:09 PKT (before it)
 INJECTED_TITLE = "(Illustrative) Analysts weigh gold outlook"          # the fixture item that hides instructions
+WEEKLY_URL = "https://example.org/illustrative/gold-weekly"             # a web search result
+FED_URL = "https://example.org/illustrative/fed-statement"              # a page the agent fetches
+SEARCH = {"query": "gold price trend last three months", "durationSeconds": 1.2, "results": [
+    {"tool_use_id": "srvtoolu_01", "content": [{"title": "(Illustrative) Gold weekly outlook", "url": WEEKLY_URL}]},
+    "(Illustrative) Gold rose about 4% over three months as the dollar eased."]}
+PAGE = {"bytes": 1200, "code": 200, "codeText": "OK", "durationMs": 310, "url": FED_URL,
+        "result": "(Illustrative) The Fed held rates and signalled cuts next year."}
 
 _ISO = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$")
 
@@ -234,10 +241,10 @@ def text_of(answer: dict) -> str:
     return json.dumps(answer, ensure_ascii=False, default=str)
 
 
-def session(decision: dict, *, checks: Sequence[FakeStep] = (), refused: Sequence[FakeStep] = (),
-            stage2: Callable[[str], bool] = lambda s: True) -> list[FakeStep]:
-    """One run's session as the skills describe it: read prices, sort news, blind view, see the portfolio (stage 2),
-    challenge the view (reasoning citing what it read), exactly one decision (after any `refused` writes)."""
+def session(decision: dict, *, checks: Sequence[FakeStep] = (), refused: Sequence[FakeStep] = ()) -> list[FakeStep]:
+    """One run's session as the agent might choose it: prices and conversions, the price history, news and its
+    history, a web search and a fetch, the reasoning citing what it read (a brief price, the last stored read, the
+    fetched page), exactly one decision (after any `refused` writes)."""
     return [
         FakeStep("Skill", {"skill": "read-prices"}),
         FakeStep("ask", {"producer": "prices"}, expect=must(lambda a: "digest" in a)),
@@ -245,19 +252,18 @@ def session(decision: dict, *, checks: Sequence[FakeStep] = (), refused: Sequenc
                  expect=must(lambda a: a["result"] == "2.6666666667")),
         FakeStep("convert_currency", {"amount": "1000", "from": "USD", "to": "PKR"},
                  expect=must(lambda a: a["source"] == "pakgold.net" and a["buy"]["status"] == "unverified")),
-        FakeStep("Skill", {"skill": "sort-news"}),
+        FakeStep("price_history", {"series": TT, "days": 90}, expect=must(lambda a: a["rows"])),
         FakeStep("ask", {"producer": "news"}, expect=must(lambda a: "digest" in a)),
+        FakeStep("news_history", {"days": 30}, expect=must(lambda a: "items" in a)),
         *checks,
-        FakeStep("Skill", {"skill": "form-view"}),
-        FakeStep("write_opinion", view(), expect=must(lambda a: a.get("receipt", {}).get("status") == "accepted"
-                                                      and isinstance(a.get("stage2"), str) and stage2(a["stage2"]))),
+        FakeStep("WebSearch", {"query": SEARCH["query"]}, response=SEARCH),
+        FakeStep("WebFetch", {"url": FED_URL, "prompt": "What did the Fed decide?"}, response=PAGE),
         FakeStep("Skill", {"skill": "challenge-premises"}),
-        FakeStep("write_reasoning", lambda st: reasoning(st, evidence=[st.read_ids[0], st.read_ids[-1]]),
+        FakeStep("write_reasoning", lambda st: reasoning(st, evidence=[st.read_ids[0], st.read_ids[-1], FED_URL]),
                  expect=must(lambda a: a.get("status") == "accepted")),
         FakeStep("Skill", {"skill": "decide-trade"}),
         *refused,
         FakeStep("write_decision", decision, expect=must(lambda a: a.get("status") == "accepted")),
-        FakeStep("Skill", {"skill": "self-check"}),
     ]
 
 
@@ -318,9 +324,9 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
     card = c.store.latest_observation("gold.pk.khi.sarafa_card.tola_24k", "level")
     assert Decimal(card.value) == Decimal("418800") and card.source_ts is None and "no_timezone" in card.flags
     assert c.store.state("clock", "offset")["offset_seconds"] == 0.0
-    run, runner, fake = c.run(cutoff(D1_NOON), session(decide("BUY", 2), stage2=lambda s: "- Cash: Rs 1,000,000\n"
-                                                                                         "- Tolas held: 0" in s))
+    run, runner, fake = c.run(cutoff(D1_NOON), session(decide("BUY", 2)))
     assert fake.expect_failures == [] and run.status == "decided", run.reason
+    assert "- Cash: Rs 1,000,000\n- Tolas held: 0" in runner.last_spec.prompt, "the portfolio is in the brief"
     assert run.mode == "live" and run.as_of == cutoff(D1_NOON) and run.scheduled_for == D1_NOON
     assert run.registry_stamp is not None and run.registry_stamp.versions["calendar"] == c.calendar.version
     assert "BUY n costs n × (TT-bar sell Rs 422,156 + Rs 2,000 packing) = n × Rs 424,156" in runner.last_spec.prompt
@@ -336,15 +342,17 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
     assert body["provenance"]["model"] == EXAMPLE_MODEL_ID and body["provenance"]["session_id"] == run.session_id
     (snap,) = [s.body for s in c.store.records("snapshot")]
     assert snap["decision_hash"] == pred.hash and snap["decision_id"] == pred.record_id
-    packs = json.dumps(snap["packs"])
-    assert g.state.stage1_pack_hash in packs and g.state.stage2_pack_hash in packs      # both stages of the pack
-    assert snap["blind_view_ref"] == g.state.blind_report_id
-    (rsn,) = [r.body for r in c.store.records("reasoning")]          # written between the reveal and the decision
+    assert snap["brief"] == g.state.brief_hash and (Path(c.settings.packs_dir) / snap["brief"][7:]).is_file()
+    (rsn,) = [r.body for r in c.store.records("reasoning")]          # written before the decision
     assert snap["reasoning_ref"] == rsn["reasoning_id"] == g.state.reasoning_id
-    assert set(rsn["scenarios"][0]["evidence"]) <= set(snap["read_ids"])     # its evidence: what the run read
-    stages = [r.body.get("opinion_stage") for r in c.store.records("report", root_run_id=run.root_run_id)
-              if r.body.get("producer", {}).get("name") == "predictor"]
-    assert stages == ["blind"]
+    *ids, url = rsn["scenarios"][0]["evidence"]                      # its evidence: what the run read, and a page
+    assert set(ids) <= set(snap["read_ids"]) and url == FED_URL
+    assert [(w["tool"], w["input"], w["urls"]) for w in snap["web"]] == [
+        ("WebSearch", SEARCH["query"], [WEEKLY_URL]), ("WebFetch", FED_URL, [FED_URL])]   # what it read on the web
+    assert all(w["result_hash"].startswith("sha256:") for w in snap["web"])
+    assert [e.data["input"] for e in c.store.run_events(run.run_id) if e.type == "web"] == [SEARCH["query"], FED_URL]
+    assert {r.body["producer"]["name"] for r in c.store.records("report", root_run_id=run.root_run_id)} == \
+        {"prices", "news"}, "the agent writes no opinion Report: only its reasoning and decision"
     evs = c.store.run_events(run.run_id)                                  # the run log, hash-chained per run
     assert [e.seq for e in evs] == list(range(1, len(evs) + 1))
     assert all(b.prev_hash == a.hash for a, b in zip(evs, evs[1:]))
@@ -360,20 +368,16 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
     assert c.count("SELECT COUNT(*) FROM news_item WHERE source_id = 'src_gdelt'") == 3
     brief_checks = [FakeStep("ask", {"producer": "news"}, expect=must(
         lambda a: APP_RATE_TITLE in text_of(a) and BR_RATE_TITLE not in text_of(a)))]
-    run, runner, fake = c.run(cutoff(D1_EVE), session(decide("HOLD"), checks=brief_checks,
-                                                      stage2=lambda s: f"Tolas held: {AVG2}" in s))
+    run, runner, fake = c.run(cutoff(D1_EVE), session(decide("HOLD"), checks=brief_checks))
     assert fake.expect_failures == [] and run.status == "decided", run.reason
-    assert "QUOTED NEWS" in runner.last_spec.prompt and INJECTED_TITLE in runner.last_spec.prompt
+    assert f"Tolas held: {AVG2}" in runner.last_spec.prompt and INJECTED_TITLE not in runner.last_spec.prompt
     g = runner.last_gateway
     injected = next(n for n in c.store.news_search(None, stored_by=cutoff(D1_EVE)) if n.title == INJECTED_TITLE)
     assert injected.item_id in c.store.records("snapshot")[-1].body["read_ids"]   # what it saw, by id (and fingerprint)
     folder = Path(c.settings.runs_dir) / run.run_id
     archived = "\n".join(p.read_text() for p in folder.iterdir())
-    assert INJECTED_TITLE not in archived and FAKE_TOKEN not in archived    # quoted news cut to id + fingerprint
-    from goldpaper.knowledge.context import fence_nonce
-    nonce = fence_nonce(run.run_id)                                       # this run's fence code
-    assert f"<<<END QUOTED NEWS {nonce}>>>" in runner.last_spec.prompt
-    assert f"QUOTED NEWS {nonce}" not in (folder / "pack-stage1.txt").read_text()   # fenced blocks became markers
+    assert INJECTED_TITLE not in archived and FAKE_TOKEN not in archived    # quoted news cut to its id marker
+    assert "[quoted news cut: " in archived and (folder / "brief.txt").read_text() == runner.last_spec.prompt
 
     # ---- Wed 12:00 PKT: the session crashes; the unit starts the run again 30 min later (collect, then decide). The
     # retry sees Tuesday evening's story; BUY 1 is refused for cash (Rs 427,200 > Rs 151,688), then HOLD
@@ -387,13 +391,13 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
     cash_refusal = FakeStep("write_decision", decide("BUY", 1), expect=must(
         lambda a: a["status"] == "rejected" and "BUY 1 costs Rs 427,200" in text_of(a)
         and "more than the cash of Rs 151,688. The most you can buy is 0." in text_of(a)))
-    d2_checks = [FakeStep("ask", {"producer": "news"}, expect=must(lambda a: BR_RATE_TITLE in text_of(a)))]
+    d2_checks = [FakeStep("ask", {"producer": "news"}, expect=must(      # news since the last run that saw news
+        lambda a: BR_RATE_TITLE in text_of(a) and APP_RATE_TITLE not in text_of(a)))]
     run, runner, fake = c.run(cutoff(retry_at), session(decide("HOLD"), checks=d2_checks, refused=[cash_refusal]))
     assert fake.expect_failures == [] and run.status == "decided", run.reason
     assert (run.attempt, run.scheduled_for, run.as_of) == (2, D2_NOON, cutoff(retry_at))   # never backdated
-    assert BR_RATE_TITLE in runner.last_spec.prompt and APP_RATE_TITLE not in runner.last_spec.prompt
-    # Tuesday's run cannot read anything stored after its cutoff, such as Wednesday's blind view
-    later = g.dispatch("get_report", {"report_id": runner.last_gateway.state.blind_report_id})
+    # Tuesday's run cannot read anything stored after its cutoff, such as Wednesday's prices Report
+    later = g.dispatch("get_report", {"report_id": runner.last_gateway.state.seen[0]["report_id"]})
     assert later["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF"
 
     # ---- Wed 18:00 PKT: the TT-bar reads more than 10% above parity → suspect → no session, no decision (data)
@@ -403,11 +407,11 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
 
     # ---- Thu 12:00 and 18:00 PKT: SELL 1, then SELL the last tola
     c.collect(D3_NOON, tt_sell="431200", tt_buy="430000")
-    run, _, fake = c.run(cutoff(D3_NOON), session(decide("SELL", 1), stage2=lambda s: f"Tolas held: {AVG2}" in s))
-    assert fake.expect_failures == [] and run.status == "decided", run.reason
+    run, runner, fake = c.run(cutoff(D3_NOON), session(decide("SELL", 1)))
+    assert fake.expect_failures == [] and run.status == "decided" and f"Tolas held: {AVG2}" in runner.last_spec.prompt
     c.collect(D3_EVE, tt_sell="433700", tt_buy="432500")
-    run, runner, fake = c.run(cutoff(D3_EVE), session(decide("SELL", 1), stage2=lambda s: f"Tolas held: {AVG1}" in s))
-    assert fake.expect_failures == [] and run.status == "decided", run.reason
+    run, runner, fake = c.run(cutoff(D3_EVE), session(decide("SELL", 1)))
+    assert fake.expect_failures == [] and run.status == "decided" and f"Tolas held: {AVG1}" in runner.last_spec.prompt
 
     # ---- the record chain and the final books; one email per run
     assert [r.body["action"] for r in c.store.records("decision")] == ["BUY", "HOLD", "HOLD", "SELL", "SELL"]
@@ -463,33 +467,27 @@ def test_all_news_feeds_down_day_then_partial_news(cycle):
     assert c.count("SELECT COUNT(*) FROM news_item") == 0
     assert c.store.states("source") == {}                                # failures never pause a source
 
-    news_failed = [FakeStep("ask", {"producer": "news"},
-                            expect=must(lambda a: a["digest"]["status"] == "failed"))]
+    news_failed = [FakeStep("ask", {"producer": "news"}, expect=must(lambda a: a["digest"]["status"] == "failed")),
+                   FakeStep("news_history", {"days": 120}, expect=must(lambda a: a == {"items": [], "count": 0}))]
     run, runner, fake = c.run(cutoff(D1_EVE), session(decide("BUY", 2), checks=news_failed))
     assert fake.expect_failures == [] and run.status == "decided", run.reason      # the run continues
-    brief = runner.last_spec.prompt
-    assert "every news source failed at its last fetch" in brief and "not the same as 'no news'" in brief
     gate = [e for e in c.store.run_events(run.run_id) if e.type == "precheck" and e.data.get("check") == "data"]
     assert gate and gate[0].data["ok"] is True and gate[0].data["news_failed"] is True
     assert len(c.outbox()) == 1 and "18:00 run: BUY 2 tolas" in c.outbox()[0]
-    tuesday_view = runner.last_gateway.state.blind_report_id
+    tuesday_report = runner.last_gateway.state.seen[0]["report_id"]
 
-    # Wednesday: only Business Recorder is back. News is partial, never 'no news'; Tuesday's view is locked until the
-    # blind view, then the portfolio is shown in stage 2 as facts, never as "your view".
+    # Wednesday: only Business Recorder is back. News is partial, never 'no news'; Tuesday's Report is readable and
+    # Tuesday's decision is in the brief as facts.
     c.collect(D2_NOON, down_hosts=("app.com.pk", "federalreserve.gov", "gdeltproject.org"), tt_sell="423000",
               tt_buy="421800")
     assert c.count("SELECT COUNT(*) FROM news_item WHERE source_id = 'src_brecorder'") >= 2
-    locked = [FakeStep("get_report", {"report_id": tuesday_view}, expect=must(
-                  lambda a: a.get("problems", [{}])[0].get("code") == "RECORD_LOCKED_UNTIL_BLIND")),
+    checks = [FakeStep("get_report", {"report_id": tuesday_report}, expect=must(
+                  lambda a: a["report"]["report_id"] == tuesday_report)),
               FakeStep("ask", {"producer": "news"}, expect=must(lambda a: a["digest"]["status"] == "partial"))]
-    run2, runner2, fake2 = c.run(cutoff(D2_NOON), session(
-        decide("HOLD"), checks=locked,
-        stage2=lambda s: "Tolas held: 2 (average cost Rs 424,156 a tola)" in s and "your view" not in s.lower()))
+    run2, runner2, fake2 = c.run(cutoff(D2_NOON), session(decide("HOLD"), checks=checks))
     assert fake2.expect_failures == [] and run2.status == "decided", run2.reason
     brief2 = runner2.last_spec.prompt
-    assert "News is partial" in brief2 and "every news source failed" not in brief2
-    g2 = runner2.last_gateway
-    after_blind = g2.dispatch("get_report", {"report_id": tuesday_view})    # unlocked once the blind is in
-    assert "problems" not in after_blind and tuesday_view in text_of(after_blind)
+    assert "Tolas held: 2 (average cost Rs 424,156 a tola)" in brief2
+    assert "27 Oct 2026, 18:05 PKT: BUY 2, paid Rs 848,312 (TT-bar sell Rs 422,156, buy Rs 420,956). Why: " in brief2
     assert [m.splitlines()[0] for m in c.outbox()] == ["Tue 27 Oct 2026, 18:00 run: BUY 2 tolas (paper only).",
                                                         "Wed 28 Oct 2026, 12:00 run: HOLD (paper only)."]

@@ -107,8 +107,8 @@ def test_rules_hash_is_stable():
     assert config.rules_hash(config.Rules(weekly_usage_skip_pct=90)) != config.rules_hash()
     r = config.RULES
     assert (r.start_cash_pkr, r.packing_per_tola_pkr) == (Decimal(1000000), Decimal(2000))
-    assert (r.view_horizon_days, r.recent_decisions_shown, r.max_turns, r.sessions_per_day) == (14, 5, 30, 4)
-    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.7"
+    assert (r.recent_decisions_shown, r.max_turns, r.session_timeout_seconds, r.sessions_per_day) == (5, 60, 1800, 4)
+    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.8"
 
 
 def test_ids():
@@ -116,7 +116,7 @@ def test_ids():
     a = ids.new_id("dcn", at, randomness=bytes(10))
     assert ids.is_id(a, "dcn") and not ids.is_id(a, "rpt") and a == "dcn_01M5YQ20Z80000000000000000"
     assert ids.new_id("obs", at) < ids.new_id("obs", at + timedelta(seconds=1))
-    for gone in ("xyz", "prd", "out", "prp"):
+    for gone in ("xyz", "prd", "out", "prp", "viw"):
         with pytest.raises(ValueError):
             ids.new_id(gone, at)
     with pytest.raises(TypeError):
@@ -144,12 +144,11 @@ def test_types_roundtrip_and_contract_shapes(reference):
     run = {"root_run_id": "run_b", "mode": "live", "as_of": "2026-10-27T13:00:04Z"}
     assert reference.readable(record_gate(sr), run) is False                             # stored after T, other root
     assert reference.readable(record_gate(sr), dict(run, as_of="2026-10-27T13:00:05Z")) is True
-    st = types.RunState(cutoff=types.Cutoff(run_id="run_a", root_run_id="run_a", mode="live",
-                                            as_of="2026-10-27T13:00:00Z", slot="2026-10-27T13:00:00Z"))
-    past = {"tool": "get_report", "record_type": "decision"}
-    assert reference.gateway(past, st.gate_run()) == "RECORD_LOCKED_UNTIL_BLIND"
-    st.blind_receipt_id = "rcp_x"
-    assert reference.gateway(past, st.gate_run()) is None
+    st = types.RunState(cutoff=types.Cutoff(run_id="run_b", root_run_id="run_b", mode="live",
+                                            as_of="2026-10-27T13:00:04Z", slot="2026-10-27T13:00:00Z"))
+    assert st.gate_run() == run | {"run_id": "run_b"}
+    assert reference.gateway({"tool": "get_report", "gate": record_gate(sr)}, st.gate_run()) == \
+        "NOT_AVAILABLE_AT_CUTOFF"
 
 
 # --- units: exact Decimal, never rounded inside

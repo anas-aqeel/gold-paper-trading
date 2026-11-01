@@ -28,7 +28,7 @@ SECRET_ENV = {   # secret name (systemd credential file) → the one environment
     "gmail_app_password": "GOLDPAPER_GMAIL_APP_PASSWORD",   # the sender only
     "backup_age_recipient": "GOLDPAPER_BACKUP_RECIPIENT",   # an age PUBLIC key; the VPS never holds the private one
 }
-RULES_VERSION = "p1.7"
+RULES_VERSION = "p1.8"
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +36,6 @@ class Rules:
     # Paper ledger (Q14): 1-tola bars, bought at the TT-bar sell plus packing, sold at the TT-bar buy
     start_cash_pkr: Decimal = Decimal("1000000")
     packing_per_tola_pkr: Decimal = Decimal("2000")
-    view_horizon_days: int = 14                             # the blind view (Q12)
     # Data checks
     parity_wide_pct: Decimal = Decimal("10")                # > 10% from parity (world × dollar mid) → suspect
     world_verify_pct: Decimal = Decimal("0.5")              # two world sources within 0.5%...
@@ -52,15 +51,13 @@ class Rules:
     gdelt_min_interval_seconds: int = 5
     article_text_days: int = 90                             # never backed up (Q6)
     # Brief and readers
-    brief_max_news: int = 20
-    brief_max_tokens: int = 12000
-    recent_decisions_shown: int = 5                         # in stage 2
+    recent_decisions_shown: int = 5                         # in the brief
     reader_news_default: int = 20
     # Write tools
     write_resends: int = 2
     # Session runner and budget governor (Q2, Q9, Q10)
-    max_turns: int = 30
-    session_timeout_seconds: int = 20 * 60
+    max_turns: int = 60
+    session_timeout_seconds: int = 30 * 60
     sessions_per_day: int = 4                               # two runs, each with one retry
     weekly_usage_skip_pct: int = 80
     blocked_tool_limit: int = 3
