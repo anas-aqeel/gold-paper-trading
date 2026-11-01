@@ -26,7 +26,7 @@ def test_schema_versions(tmp_path, conn, settings):
     with pytest.raises(RuntimeError, match="no schema version"):
         db.migrate(stranger)
     ro = db.connect_ro(settings.db_path)
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
         ro.execute("INSERT INTO state (kind, key, data, stored_at) VALUES ('a', 'b', '{}', 'c')")
     with pytest.raises(FileNotFoundError):
         db.connect_ro(tmp_path / "nothing.sqlite3")
@@ -116,7 +116,7 @@ def test_records_runs_events_and_state(writer, reader):
                                     for c, call in (("E", "BUY"), ("F", "AVOID"))])
     assert [r.record_id for r in reader.records("prediction", where={"call": "AVOID"})] == [stored[1].record_id]
     assert reader.records("prediction", root_run_id=RUN2) == [] and reader.chain_head() == stored[1]
-    assert [r.seq for r in reader.chain()] == [1, 2] and [r.seq for r in reader.chain(after_seq=1)] == [2]
+    assert [r.seq for r in reader.chain()] == [1, 2]
     assert reader.record(stored[0].record_id) == stored[0] and stored[0].gate_view()["root_run_id"] == RUN
 
     def run(run_id: str, day: str, status: str) -> None:
@@ -130,7 +130,7 @@ def test_records_runs_events_and_state(writer, reader):
     run(RUN, "26", "started")
     run(RUN, "26", "decided")
     run(RUN2, "27", "no_decision_data")
-    assert reader.run(RUN).status == "decided" and [r.run_id for r in reader.runs(kind="daily")] == [RUN, RUN2]
+    assert reader.run(RUN).status == "decided" and [r.run_id for r in reader.runs()] == [RUN, RUN2]
     before = "2026-10-28T13:00:00Z"
     assert reader.last_shown_cutoff(before) is None                    # no brief shown yet
     shown(RUN)

@@ -137,12 +137,10 @@ def test_association_rate(make_obs, mine, other, flags, status):
     assert v.status == status and ("formula_break" in v.flags) is (mine == "422236")
 
 
-def test_association_formula_and_chain():
+def test_association_formula():
     assert checks.association_formula_ok(Decimal("422136"), Decimal("3996"), RULES)
     assert checks.association_formula_ok(Decimal("487136"), Decimal("4646"), RULES)       # 24 Aug
     assert not checks.association_formula_ok(Decimal("422236"), Decimal("3996"), RULES)
-    assert checks.association_chain_ok(Decimal("423436"), Decimal("-1300"), Decimal("422136"))
-    assert not checks.association_chain_ok(Decimal("483036"), Decimal("-1800"), Decimal("466136"))
 
 
 def quote(name, observed_at, side="sell"):

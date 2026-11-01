@@ -296,7 +296,7 @@ def observation_from_gold_api(payload: Mapping[str, Any], *, fetch_id: RecordId,
         return failed(f"answered for {payload.get('symbol')}/{payload.get('currency')}, not XAU/USD.")
     price = payload.get("price")
     try:
-        value = Decimal(repr(price) if isinstance(price, float) else str(price))
+        value = Decimal(str(price))
     except InvalidOperation:
         return failed(f"gave a price that is not a number: {str(price)[:40]!r}.")
     if not value.is_finite() or value <= 0:

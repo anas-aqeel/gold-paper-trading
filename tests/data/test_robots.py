@@ -14,29 +14,28 @@ def robots_fetches(fake_transport, url=None):
 
 def test_allowed_feed_is_logged_and_cached_24_hours(robots, fake_transport, reader, frozen_clock, settings, registries,
                                                      writer):
-    v = robots.check(BR_FEED, "src_brecorder")
-    assert v.allowed and v.reason == "allowed"
+    assert robots.check(BR_FEED, "src_brecorder") == "allowed"
     logs = reader.fetch_logs(feed_id="robots")
     assert [(lg.outcome, lg.url) for lg in logs] == [("ok", "https://www.brecorder.com/robots.txt")]
     assert reader.state("robots", "www.brecorder.com")["status"] == "ok" and not robots.is_paused("src_brecorder")
     restarted = rb.RobotsGuard(settings=settings, registries=registries, transport=fake_transport, clock=frozen_clock,
                                store=reader, writer=writer)              # reads the cached verdict from the store
     frozen_clock.advance(hours=23)
-    assert restarted.check(BR_FEED, "src_brecorder").allowed and len(robots_fetches(fake_transport)) == 1
+    assert restarted.check(BR_FEED, "src_brecorder") == "allowed" and len(robots_fetches(fake_transport)) == 1
     frozen_clock.advance(hours=1)                                       # 24 h old: fetched again
-    assert restarted.check(BR_FEED, "src_brecorder").allowed and len(robots_fetches(fake_transport)) == 2
+    assert restarted.check(BR_FEED, "src_brecorder") == "allowed" and len(robots_fetches(fake_transport)) == 2
 
 
 def test_disallowed_path_pauses_the_source_and_alerts_once(robots, reader, writer):
-    assert not robots.check("https://www.brecorder.com/news/40446128/gold/print", "src_brecorder").allowed  # wildcard
-    v = robots.check("https://www.brecorder.com/search?q=gold", "src_brecorder")
-    assert (v.allowed, v.reason) == (False, "source_paused") and robots.is_paused("src_brecorder")
+    assert robots.check("https://www.brecorder.com/news/40446128/gold/print", "src_brecorder") == "disallowed"
+    assert robots.check("https://www.brecorder.com/search?q=gold", "src_brecorder") == "source_paused"
+    assert robots.is_paused("src_brecorder")
     alert = reader.state("alert", "source_paused:src_brecorder")
     assert alert["open"] is True and "Business Recorder is paused" in alert["text"]
-    assert robots.check(BR_FEED, "src_brecorder").reason == "source_paused"
+    assert robots.check(BR_FEED, "src_brecorder") == "source_paused"
     assert reader.conn.execute("SELECT COUNT(*) FROM state WHERE kind = 'alert'").fetchone()[0] == 1
     writer.append_state("source", "src_brecorder", {"paused": False, "reason": "cleared by you"})
-    assert robots.check(BR_FEED, "src_brecorder").allowed                 # only a person clears a pause
+    assert robots.check(BR_FEED, "src_brecorder") == "allowed"          # only a person clears a pause
 
 
 @pytest.mark.parametrize("route,allowed,paused", [
@@ -46,7 +45,7 @@ def test_disallowed_path_pauses_the_source_and_alerts_once(robots, reader, write
 ])
 def test_robots_outcomes(robots, fake_transport, route, allowed, paused):
     fake_transport.add(APP_ROBOTS, **route)
-    assert robots.check(APP_FEED, "src_app").allowed is allowed and robots.is_paused("src_app") is paused
+    assert (robots.check(APP_FEED, "src_app") == "allowed") is allowed and robots.is_paused("src_app") is paused
 
 
 def test_unreadable_robots_fails_closed_retries_and_alerts_after_three(robots, fake_transport, reader):
@@ -55,12 +54,12 @@ def test_unreadable_robots_fails_closed_retries_and_alerts_after_three(robots, f
         robots._cache.clear()                                           # a new collector process
         v = robots.check(APP_FEED, "src_app")
         st = reader.state("robots", "www.app.com.pk")                   # counted, never used as a verdict
-        assert v.reason == "robots_unreachable" and st["fails"] == n and not robots.is_paused("src_app")
+        assert v == "robots_unreachable" and st["fails"] == n and not robots.is_paused("src_app")
         assert bool((reader.state("alert", "robots_unreachable:www.app.com.pk") or {}).get("open")) is (n == 3)
     assert len(robots_fetches(fake_transport)) == 3 and reader.fetch_logs(feed_id="robots")[-1].outcome == "http_error"
     fake_transport.routes.pop(0)
     robots._cache.clear()
-    assert robots.check(APP_FEED, "src_app").allowed
+    assert robots.check(APP_FEED, "src_app") == "allowed"
     assert reader.state("alert", "robots_unreachable:www.app.com.pk")["open"] is False
 
 
@@ -71,15 +70,15 @@ def test_robots_redirects_are_followed_across_hosts_at_most_five(robots, fake_tr
                        headers={"Location": "https://cdn.example.net/app/robots.txt"}, body=b"")
     fake_transport.add("https://cdn.example.net/app/robots.txt", file="robots/disallow-all.txt",
                        headers={"Content-Type": "text/plain"})
-    assert robots.check(APP_FEED, "src_app").reason == "disallowed"       # the CDN's file governs www.app.com.pk
+    assert robots.check(APP_FEED, "src_app") == "disallowed"            # the CDN's file governs www.app.com.pk
     fake_transport.add("https://www.federalreserve.gov/robots.txt", status=301,
                        headers={"Location": "https://www.federalreserve.gov/robots.txt"}, body=b"")
-    assert robots.check("https://www.federalreserve.gov/feeds/x.xml", "src_fed").reason == "robots_unreachable"
+    assert robots.check("https://www.federalreserve.gov/feeds/x.xml", "src_fed") == "robots_unreachable"
     assert len(robots_fetches(fake_transport, "https://www.federalreserve.gov/robots.txt")) == 6
 
 
 def test_inactive_source_and_blocks(robots, fake_transport):
-    assert robots.check("https://arynews.tv/feed/", "src_ary").reason == "source_inactive"   # retired
+    assert robots.check("https://arynews.tv/feed/", "src_ary") == "source_inactive"  # retired
     assert fake_transport.requests == []
     robots.report_block("src_gdelt", "https://api.gdeltproject.org/x", 429)
     robots.report_block("src_gdelt", "https://api.gdeltproject.org/x", 503)
@@ -91,8 +90,8 @@ def test_inactive_source_and_blocks(robots, fake_transport):
 def test_every_user_agent_must_be_allowed(robots, fake_transport):
     fake_transport.add("https://sarafa.pk/robots.txt", headers={"Content-Type": "text/plain"},
                        body=b"User-agent: GoldPriceReader\nDisallow: /\n\nUser-agent: *\nAllow: /\n")
-    assert robots.check("https://sarafa.pk/en/", "src_sarafa_pk").allowed                       # ours alone
-    assert not robots.check("https://sarafa.pk/en/", "src_sarafa_pk", user_agents=("GoldPriceReader/1.0",)).allowed
+    assert robots.check("https://sarafa.pk/en/", "src_sarafa_pk") == "allowed"  # ours alone
+    assert robots.check("https://sarafa.pk/en/", "src_sarafa_pk", user_agents=("GoldPriceReader/1.0",)) == "disallowed"
 
 
 def test_rfc_9309_rules(fixtures_dir):

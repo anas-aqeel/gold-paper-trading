@@ -4,7 +4,6 @@ robots.txt allows nothing (alert after 3 in a row); a disallowed or blocked sour
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Sequence
 from urllib.parse import unquote, urljoin, urlsplit
@@ -23,13 +22,6 @@ ROBOTS_MAX_BYTES = 512 * 1024
 ROBOTS_MAX_REDIRECTS = 5
 ROBOTS_UNREACHABLE_ALERT = 3
 Rules = dict[str, list[tuple[bool, str]]]
-
-
-@dataclass(frozen=True, slots=True)
-class RobotsVerdict:
-    url: str
-    allowed: bool
-    reason: str   # allowed, disallowed, robots_unreachable, source_paused, source_inactive
 
 
 def parse_robots(text: str) -> Rules:
@@ -155,25 +147,26 @@ class RobotsGuard:
         self._cache[host] = state
         return state
 
-    def check(self, url: str, source_id: str, *, user_agents: Sequence[str] = ()) -> RobotsVerdict:
-        """The URL must be allowed for our user agent and every one in `user_agents` (your tools' own)."""
+    def check(self, url: str, source_id: str, *, user_agents: Sequence[str] = ()) -> str:
+        """'allowed' when our user agent and every one in `user_agents` (your tools' own) may fetch the URL, else why
+        not: disallowed, robots_unreachable, source_paused or source_inactive."""
         if not self.registries.source_active(source_id):
-            return RobotsVerdict(url, False, "source_inactive")
+            return "source_inactive"
         if self.is_paused(source_id):
-            return RobotsVerdict(url, False, "source_paused")
+            return "source_paused"
         parts = urlsplit(url)
         if parts.scheme != "https" or not parts.hostname:
-            return RobotsVerdict(url, False, "disallowed")
+            return "disallowed"
         host = parts.hostname.lower()
         state = self._robots(host, source_id)
         if state["status"] == "unreachable":
-            return RobotsVerdict(url, False, "robots_unreachable")
+            return "robots_unreachable"
         if state["status"] == "blocked":
             self.pause(source_id, f"{host} refuses us (robots.txt answered HTTP {state['http_status']}).", url)
-            return RobotsVerdict(url, False, "disallowed")
+            return "disallowed"
         rules = parse_robots(state.get("text") or "")
         for ua in (self.settings.user_agent, *user_agents):
             if not is_allowed(rules, url, ua):
                 self.pause(source_id, f"robots.txt of {host} disallows {url} for {ua!r}.", url)
-                return RobotsVerdict(url, False, "disallowed")
-        return RobotsVerdict(url, True, "allowed")
+                return "disallowed"
+        return "allowed"

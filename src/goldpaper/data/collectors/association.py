@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 
 from goldpaper.contracts import dec, problem
-from goldpaper.data.checks import ASSOCIATION_SERIES, association_chain_ok, association_formula_ok
+from goldpaper.data.checks import ASSOCIATION_SERIES, association_formula_ok
 from goldpaper.data.collectors.base import CollectContext
 from goldpaper.data.db import read_article
 from goldpaper.data.dedupe import normalise_text
@@ -146,8 +146,7 @@ class AssociationReader:
         rows: list[Observation] = []
         for item, r in readings:
             formula_ok = association_formula_ok(r.rate_tola, r.quoted_usd_oz, rules)
-            chain_ok = None if yesterday is None or r.change is None else \
-                association_chain_ok(yesterday, r.change, r.rate_tola)
+            chain_ok = None if yesterday is None or r.change is None else yesterday + r.change == r.rate_tola
             rebased = not formula_ok and any(s != r.source_id and v == r.rate_tola and not ok for s, v, ok in said)
             flags = ["formula_break"] * (not formula_ok) + ["offset_rebased"] * rebased
             key = f"association_offset_rebased:{day.isoformat()}"

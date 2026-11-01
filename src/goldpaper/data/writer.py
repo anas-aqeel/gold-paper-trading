@@ -18,6 +18,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import takewhile
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence, get_args
 
@@ -116,14 +117,9 @@ class LocalWriter:
 
     @contextmanager
     def _tx(self) -> Iterator[UtcStr]:
-        with self._lock:
+        with self._lock, self.conn:
             self.conn.execute("BEGIN IMMEDIATE")
-            try:
-                yield to_utc_str(self.clock.now())
-            except BaseException:
-                self.conn.execute("ROLLBACK")
-                raise
-            self.conn.execute("COMMIT")
+            yield to_utc_str(self.clock.now())
 
     def _mode_problem(self, mode: str) -> str | None:
         if mode not in get_args(RunMode):
@@ -166,12 +162,6 @@ class LocalWriter:
         acks = self._append_rows([rows[i] for i in order], "observation", self._check_observation)
         return [acks[order.index(i)] for i in range(len(rows))]
 
-    def _check_observation(self, obs: Observation, stored_at: UtcStr) -> WriteAck | tuple[Observation, str]:
-        if bad := self._observation_problem(obs):
-            return self._reject(obs, *bad)
-        final = self._checked(obs, stored_at)
-        return final, final.status
-
     def _observation_problem(self, obs: Observation) -> tuple[str, str, str] | None:
         metric = self.registries.metric(obs.name) or {}
         if not is_id(obs.observation_id, "obs"):
@@ -202,12 +192,8 @@ class LocalWriter:
         rows = self.reader.select(Observation, "observation", [
             ("name = ?", obs.name), ("side = ?", obs.side), ("source_id = ?", obs.source_id), ("mode = ?", obs.mode),
             ("observed_at <= ?", obs.observed_at)], "observed_at DESC, stored_at DESC", HELD_LOOKBACK_ROWS)
-        earliest = None
-        for r in rows:
-            if dec(r.value) != dec(obs.value):
-                break
-            earliest = r
-        return earliest
+        same = list(takewhile(lambda r: dec(r.value) == dec(obs.value), rows))
+        return same[-1] if same else None
 
     def _context(self, obs: Observation) -> dict[str, Observation | None]:
         """The series' last usable value, world spot and the dollar now and then, and another source's reading."""
@@ -226,8 +212,10 @@ class LocalWriter:
                 "prev_world": usable(*checks.WORLD_SERIES, observed_by=at) if at else None,
                 "prev_fx": usable(*checks.FX_SERIES, observed_by=at) if at else None, "second_source": second}
 
-    def _checked(self, obs: Observation, stored_at: UtcStr) -> Observation:
-        """The row as stored: the checks, market-closed flags, freshness at the write time, stored_at."""
+    def _check_observation(self, obs: Observation, stored_at: UtcStr) -> WriteAck | tuple[Observation, str]:
+        """The row as stored and its status: the checks, market-closed flags, freshness at the write time, stored_at."""
+        if bad := self._observation_problem(obs):
+            return self._reject(obs, *bad)
         now = parse_utc(stored_at)
         verdict = checks.check_observation(obs, **self._context(obs), held_since=self._held_since(obs), now=now,
                                            clock_skew_seconds=clock_offset(self.reader.state("clock", "offset"), now),
@@ -245,7 +233,7 @@ class LocalWriter:
                      f"(value time {obs.observed_at})."
         extra = {**obs.extra, "checks": dict(verdict.details)} if verdict.details else dict(obs.extra)
         return dataclasses.replace(obs, stored_at=stored_at, status=status, flags=tuple(dict.fromkeys(flags)),
-                                   reason=reason, extra=extra)
+                                   reason=reason, extra=extra), status
 
     def append_news(self, items: Sequence[NewsItem]) -> list[WriteAck]:
         """Known fixed_id and fingerprint → skipped; known fixed_id, new fingerprint → version n+1."""

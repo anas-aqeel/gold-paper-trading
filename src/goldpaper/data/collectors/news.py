@@ -20,7 +20,7 @@ from goldpaper.data.dedupe import clean_url, fingerprint, fixed_id, normalise_te
 from goldpaper.data.writer import article_text_ref, stage_article_text
 from goldpaper.ids import new_id
 from goldpaper.timeutil import age_seconds, parse_source_time, parse_utc, to_utc_str
-from goldpaper.types import CollectResult, FetchLog, NewsItem, Problem, RecordId, RunMode, UtcStr
+from goldpaper.types import CollectResult, NewsItem, Problem, RecordId, RunMode, UtcStr
 
 CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}encoded"
 PUBDATE_IS_MODIFIED = frozenset({"src_brecorder"})
@@ -72,8 +72,7 @@ def parse_rss(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list
         return [], _failed(feed, f"The feed is not valid XML: {e}.")
     if root.tag != "rss" or root.find("channel") is None:
         return [], _failed(feed, "The body is not an RSS 2.0 feed.")
-    items: list[RawItem] = []
-    problems: list[Problem] = []
+    items, problems = [], []
     edited = feed["source_id"] in PUBDATE_IS_MODIFIED
     for el in root.find("channel").findall("item"):
         link = (el.findtext("link") or "").strip() or None
@@ -100,8 +99,7 @@ def parse_wp_rest(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], 
         return [], _failed(feed, f"The answer is not valid JSON: {str(e)[:120]}.")
     if not isinstance(posts, list):
         return [], _failed(feed, "The answer is not a list of posts.")
-    items: list[RawItem] = []
-    problems: list[Problem] = []
+    items, problems = [], []
     for post in (p for p in posts if isinstance(p, Mapping)):
         guid = post.get("guid")
         (published, p1), (modified, p2) = _wp_time(post, "date", feed), _wp_time(post, "modified", feed)
@@ -120,8 +118,7 @@ def parse_gdelt(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], li
         return [], _failed(feed, f"GDELT did not answer with JSON: {str(e)[:120]}.")
     if not isinstance(doc, Mapping):
         return [], _failed(feed, "GDELT's answer is not a JSON object.")
-    items: list[RawItem] = []
-    problems: list[Problem] = []
+    items, problems = [], []
     for art in (a for a in doc.get("articles") or [] if isinstance(a, Mapping)):
         url = str(art.get("url") or "").strip()
         url = url if url.startswith(("https://", "http://")) else ""
@@ -169,10 +166,6 @@ class _Read:
     @property
     def usable(self) -> bool:
         return self.f.resp.body is not None and self.fatal is None
-
-    @property
-    def count(self) -> int:
-        return len(self.raws) + sum(p.field == "item" for p in self.problems)
 
 
 class FeedCollector:
@@ -244,7 +237,7 @@ class FeedCollector:
             if not r.usable:
                 uncovered += [a] + [w[0] for w in queue]
                 break
-            if r.count < limit:
+            if len(r.raws) + sum(p.field == "item" for p in r.problems) < limit:   # a skipped item counts too
                 continue
             if b - a > MIN_SPLIT_WINDOW and len(reads) + 2 <= MAX_REQUESTS_PER_COLLECT:
                 mid = (a + (b - a) / 2).replace(microsecond=0)
@@ -275,9 +268,7 @@ class FeedCollector:
 
     def _result(self, ctx: CollectContext, feed: Mapping[str, Any], reads: list[_Read], late: bool,
                 gap_problem: Problem | None, conditional: http.Conditional | None) -> CollectResult:
-        news: list[NewsItem] = []
-        logs: list[FetchLog] = []
-        head: list[Problem] = []
+        news, logs, head = [], [], []
         problems = [gap_problem] if gap_problem else []
         for n, r in enumerate(reads):
             resp = r.f.resp

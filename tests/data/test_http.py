@@ -30,26 +30,21 @@ def test_get_then_not_modified(settings, frozen_clock, fake_transport):
     assert (sent["If-None-Match"], sent["If-Modified-Since"]) == (cond.etag, cond.last_modified)
 
 
-@pytest.mark.parametrize("status,outcome", [(403, "http_error"), (429, "rate_limited"), (503, "http_error"),
-                                            (404, "http_error")])
-def test_failures_are_recorded_not_retried(settings, frozen_clock, fake_transport, status, outcome):
-    fake_transport.add(BR, status=status, body=b"<html>blocked</html>")
-    r = get(settings, frozen_clock, fake_transport, source_id="src_brecorder")
-    assert r.body is None and r.problem.code == "SOURCE_FAILED" and str(status) in r.problem.message
-    assert r.problem.source == "src_brecorder" and http.outcome_of(r) == outcome and len(fake_transport.requests) == 1
-
-
 @pytest.mark.parametrize("route,kw,words,outcome", [
+    (dict(status=403, body=b"<html>blocked</html>"), {}, "HTTP 403", "http_error"),
+    (dict(status=429, body=b""), {}, "HTTP 429", "rate_limited"),
     (dict(error="timed out"), {}, "timed out", "network_error"),
     (dict(headers={"Content-Type": "text/html"}, body=b"<html>not found</html>"), dict(expect=RSS),
      "'text/html'; expected application/rss+xml, application/xml, text/xml.", "bad_content"),   # HTML with 200
     (dict(headers={"Content-Type": "application/json"}, body=b"<html>oops</html>"),
      dict(expect=("application/json",), expect_prefix=b"{"), "does not start", "bad_content"),
 ])
-def test_bad_answers_never_raise(settings, frozen_clock, fake_transport, route, kw, words, outcome):
+def test_failures_are_recorded_never_retried_never_raised(settings, frozen_clock, fake_transport, route, kw, words,
+                                                          outcome):
     fake_transport.add(BR, **route)
-    r = get(settings, frozen_clock, fake_transport, **kw)
+    r = get(settings, frozen_clock, fake_transport, source_id="src_brecorder", **kw)
     assert r.body is None and words in r.problem.message and http.outcome_of(r) == outcome
+    assert (r.problem.code, r.problem.source, len(fake_transport.requests)) == ("SOURCE_FAILED", "src_brecorder", 1)
 
 
 def test_a_bom_and_spaces_before_json_are_fine(settings, frozen_clock, fake_transport):

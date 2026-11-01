@@ -155,10 +155,6 @@ def association_formula_ok(rate_tola: Decimal, quoted_usd_oz: Decimal, rules: Ru
     return dec(rate_tola) == 100 * dec(quoted_usd_oz) + rules.association_offset_pkr
 
 
-def association_chain_ok(yesterday: Decimal, stated_change: Decimal, today: Decimal) -> bool:
-    return dec(yesterday) + dec(stated_change) == dec(today)
-
-
 def clock_offset_seconds(http_date_header: str, local_received_at: datetime) -> float:
     """Our clock minus internet time from an HTTPS Date header; ValueError when it is not an HTTP date."""
     try:

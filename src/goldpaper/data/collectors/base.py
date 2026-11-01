@@ -80,7 +80,7 @@ def interval_seconds(feed: Mapping[str, Any], at: datetime) -> int:
 
 def refused_log(ctx: CollectContext, feed: Mapping[str, Any], collector: str, url: str | None, reason: str,
                 message: str | None = None, source_id: str | None = None) -> FetchLog:
-    """The FetchLog of a request not made (reason: a RobotsVerdict reason, or 'rate_limited')."""
+    """The FetchLog of a request not made (reason: a RobotsGuard.check reason, or 'rate_limited')."""
     outcome, text = _REFUSED.get(reason, (reason, message))
     now, sid = to_utc_str(ctx.clock.now()), source_id or feed["source_id"]
     return FetchLog(fetch_id=new_id("fch", ctx.clock.now()), feed_id=feed["feed_id"], source_id=sid,
@@ -101,9 +101,8 @@ def refused(ctx: CollectContext, feed: Mapping[str, Any] | None, collector: str,
             f"Not fetched: the site asked us to slow down (HTTP 429), so the next request waits until "
             f"{backoff['until']}.")),))
     for url, source_id in pages:
-        verdict = ctx.robots.check(url, source_id, user_agents=user_agents)
-        if not verdict.allowed:
-            log = refused_log(ctx, feed, collector, url, verdict.reason, source_id=source_id)
+        if (reason := ctx.robots.check(url, source_id, user_agents=user_agents)) != "allowed":
+            log = refused_log(ctx, feed, collector, url, reason, source_id=source_id)
             return CollectResult(fetch_logs=(log,), problems=(log.problem,))
     return None
 

@@ -90,14 +90,10 @@ def migrate(conn: sqlite3.Connection) -> int:
         if conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
                         ).fetchone()[0]:
             raise RuntimeError("database has tables but no schema version: refusing to touch it")
-        conn.execute("BEGIN IMMEDIATE")
-        try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
             for s in ddl() + [f"PRAGMA user_version = {SCHEMA_VERSION}"]:
                 conn.execute(s)
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-        conn.execute("COMMIT")
     elif v != SCHEMA_VERSION:
         raise RuntimeError(f"database schema version {v} is not this code's ({SCHEMA_VERSION}): refusing")
     return SCHEMA_VERSION
@@ -110,7 +106,7 @@ def connect_rw(path: Path) -> sqlite3.Connection:
     if str(conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]).lower() != "wal":
         conn.close()
         raise RuntimeError(f"could not switch {path} to WAL")
-    for pragma in ("synchronous = FULL", "foreign_keys = ON", "recursive_triggers = ON"):
+    for pragma in ("synchronous = FULL", "recursive_triggers = ON"):
         conn.execute(f"PRAGMA {pragma}")
     migrate(conn)
     return conn
@@ -253,8 +249,8 @@ class SqliteStoreReader:
                                                    ("root_run_id = ?", root_run_id)], "seq")
         return [r for r in out if all(k in r.body and r.body[k] == v for k, v in (where or {}).items())]
 
-    def chain(self, after_seq: int = 0) -> list[StoredRecord]:
-        return self.select(StoredRecord, "record", [("seq > ?", after_seq)], "seq")
+    def chain(self) -> list[StoredRecord]:
+        return self.select(StoredRecord, "record", [], "seq")
 
     def chain_head(self) -> StoredRecord | None:
         return self._one(StoredRecord, "record", [], "seq DESC")
@@ -262,9 +258,9 @@ class SqliteStoreReader:
     def run(self, run_id: RecordId) -> Run | None:
         return self._one(Run, "run", [("run_id = ?", run_id)], "row_id DESC")
 
-    def runs(self, *, kind: str | None = None, since: UtcStr | None = None) -> list[Run]:
+    def runs(self, *, since: UtcStr | None = None) -> list[Run]:
         """The latest row of every run in scheduled_for order."""
-        return self.select(Run, "run r", [(_LATEST_RUN, ()), ("r.kind = ?", kind), ("r.scheduled_for >= ?", since)],
+        return self.select(Run, "run r", [(_LATEST_RUN, ()), ("r.scheduled_for >= ?", since)],
                            "r.scheduled_for, r.row_id")
 
     def run_events(self, run_id: RecordId) -> list[RunEvent]:
