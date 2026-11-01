@@ -179,12 +179,13 @@ class Gateway:
         return answer
 
     def log_web(self, tool: str, tool_input: Mapping[str, Any], response: Any = None, error: str | None = None) -> None:
-        """One web search or fetch: when, what was asked, a hash of what came back, the URLs it named."""
+        """One web search or fetch: when, what was asked, a hash of what came back, the URLs it named (none when it
+        failed: a page never read is not evidence)."""
         asked = tool_input.get("url" if tool == "WebFetch" else "query")
-        entry = {"at": to_utc_str(self.clock.now()), "tool": tool, "input": str(asked or "")[:2000],
-                 "result_hash": None if error is not None else bytes_hash(json.dumps(
-                     response, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")),
-                 "urls": web_urls(tool, tool_input, response)} | ({"error": error[:300]} if error is not None else {})
+        entry = {"at": to_utc_str(self.clock.now()), "tool": tool, "input": str(asked or "")[:2000]} | (
+            {"result_hash": None, "urls": [], "error": error[:300]} if error is not None else
+            {"result_hash": bytes_hash(json.dumps(response, sort_keys=True, ensure_ascii=False, default=str).encode(
+                "utf-8")), "urls": web_urls(tool, tool_input, response)})
         self.state.web.append(entry)
         self._log("web", actor="predictor", data=entry)
 

@@ -39,7 +39,7 @@
     },
     "read_ids": {
       "type": "array",
-      "maxItems": 2000,
+      "maxItems": 10000,
       "items": { "$ref": "#/definitions/id_record" },
       "description": "Every record id the model read in this decision's run, in order, as logged. Each one passed the time gate."
     },

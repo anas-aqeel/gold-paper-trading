@@ -10,8 +10,8 @@ description: Make the run's one decision with write_decision after the reasoning
    must beat that.
 2. Choose from the scenarios you kept and the trend you found:
    - BUY n: you expect the TT-bar buy to rise by more than the costs; n x (TT-bar sell + Rs 2,000) fits your cash;
-   - SELL n: you expect a fall bigger than what selling now gives up, or you want less gold; n is at most what you
-     hold;
+   - SELL n: you expect the TT-bar buy to fall by more than buying back later would cost (the buy-sell gap plus
+     Rs 2,000 packing a tola), or you want less gold; n is at most what you hold;
    - HOLD: no change.
 3. Size to how sure you are and what you could lose: n is whole tolas, at least 1. Each run decides again; there are
    no targets or stops.

@@ -30,7 +30,7 @@ prices and news, then the predictor researches as it judges best and makes one d
   collector's user and network) and waits for it.
 - A run that fails before deciding (crash, timeout, killed) is started again once, 30 min later, with a fresh
   collection; nothing is backdated. A usage limit means no decision for that run, with no retry.
-- Collection runs only with a run: while the run timer is off (before go-live), nothing is collected.
+- Collection runs only at the start of a run.
 - Chain re-check daily 11:30; health every 15 min.
 
 ### Price collectors
@@ -103,8 +103,8 @@ prices and news, then the predictor researches as it judges best and makes one d
   Evidence citing a URL this run did not search or fetch is refused. A decision is refused before the reasoning, after
   this run's decision, when it costs more than the cash or sells more tolas than are held.
 - The decision and a snapshot of everything the model saw (the brief's hash, read ids, the web log) are stored in one
-  batch; each record carries the hash of
-  the one before; if the daily re-check fails, new decisions pause and you're alerted.
+  batch; each record carries the hash of the one before; if the daily re-check fails, new decisions pause and
+  you're alerted.
 
 ### Paper ledger (Q14)
 - Start Rs 1,000,000; each tola is a separate 1-tola bar. BUY n at the TT-bar sell: n × (TT-bar sell + Rs 2,000
@@ -127,8 +127,7 @@ prices and news, then the predictor researches as it judges best and makes one d
 
 ### Logs, health and backups
 - Run log: every step, hash-chained, with every web search and fetch (time, query or URL, result hash); one archive
-  folder per run with the transcript (quoted news cut to id and
-  fingerprint).
+  folder per run with the transcript (quoted news cut to id and fingerprint).
 - Health every 15 min: disk, clock, backup age (46 h: Saturday evening to Monday's run), chain check, token, writer,
   delivery, stuck runs; anything past its limit → an alert; each check pings healthchecks.io.
 - An encrypted backup (age, to a key the VPS doesn't hold) after each run (Q8, Q16); your GitHub job pulls it and

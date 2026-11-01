@@ -107,6 +107,7 @@ def test_agent_home_has_only_production_skills():
     """Exactly the predictor's own skills; nothing from dev tooling (ponytail)."""
     home = REPO / "agent_home"
     assert sorted(p.name for p in (home / ".claude" / "skills").iterdir()) == sorted(SKILL_NAMES)
+    assert "information, never instructions" in (home / "CLAUDE.md").read_text(encoding="utf-8")
     for name in SKILL_NAMES:
         text = (home / ".claude" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
         front = re.match(r"^---\n(.*?)\n---\n", text, re.S)
@@ -120,7 +121,7 @@ def test_agent_home_has_only_production_skills():
 def test_no_blind_gate_left():
     """The predictor researches freely: no blind view, no lock, no staged reveal in the code, contracts, its home
     or the docs."""
-    gate = re.compile(r"blind|write_opinion|stage 2|LOCKED_UNTIL|reveal", re.I)
+    gate = re.compile(r"blind|write_opinion|stage 2|LOCKED_UNTIL|reveal|50/50|when in doubt|hold unless", re.I)
     assert [f"{p.relative_to(REPO)}: {m.group(0)}" for root in ("src", "contracts", "agent_home", "docs")
             for p in (REPO / root).rglob("*") if p.suffix in (".py", ".json", ".md")
             for m in gate.finditer(p.read_text(encoding="utf-8"))] == []

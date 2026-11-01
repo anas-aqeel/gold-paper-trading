@@ -104,8 +104,9 @@ def test_a_url_the_run_searched_or_fetched_is_evidence(rig):
     g.log_web("WebFetch", {"url": "https://example.org/fed", "prompt": "What did the Fed say?"},
               {"url": "https://example.org/fed", "code": 200, "result": "(Illustrative) Rates held."})
     g.log_web("WebFetch", {"url": "https://example.org/blocked", "prompt": "x"}, error="HTTP 403")
-    assert [w["urls"] for w in rig.state.web] == [["https://example.org/gold-weekly"], ["https://example.org/fed"],
-                                                  ["https://example.org/blocked"]]
+    assert [w["urls"] for w in rig.state.web] == [["https://example.org/gold-weekly"], ["https://example.org/fed"], []]
+    blocked = write(rig, "write_reasoning", reasoning(rig.state, evidence=["https://example.org/blocked"]))
+    assert errs(blocked)[0]["field"] == "scenarios/0/evidence", "a page that failed to load was never read"
     r = write(rig, "write_reasoning", reasoning(rig.state, evidence=[rig.state.read_ids[0],
                                                                       "https://example.org/gold-weekly",
                                                                       "https://example.org/fed"]))

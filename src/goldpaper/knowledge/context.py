@@ -104,7 +104,9 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
         "not available (no TT-bar buy and sell at the cutoff)."
     recent = ledger.decisions(store, c)[::-1][: rules.recent_decisions_shown]
     text = (f"Brief for run {c.run_id}.\nCutoff: {c.as_of} ({fmt_pkt(c.as_of)}). Nothing stored after it exists for "
-            f"you.\n\n{RULES_TEXT}\n\nGoal:\n{goal_text.strip()}\n\nPrices at the cutoff:\n" + "\n".join(prices)
+            f"you.\n\n{RULES_TEXT}\n- At most {rules.max_turns} turns and {rules.session_timeout_seconds // 60} "
+            f"minutes in all: keep the last few turns for write_reasoning and write_decision.\n\n{goal_text.strip()}\n\n"
+            "Prices at the cutoff:\n" + "\n".join(prices)
             + f"\n\nCosts: {cost}\n\nYour paper portfolio at the cutoff (facts from the record):\n"
             + "\n".join(f"- {line}" for line in ledger.lines(state, store, rules))
             + "\n\nYour last decisions, newest first:\n"

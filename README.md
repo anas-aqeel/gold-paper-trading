@@ -1,6 +1,6 @@
 # gold-paper-trading
 
-Paper-trading research for physical 24K gold in Karachi (PKR per tola, 1–2 week swings).
+Paper-trading research for physical 24K gold in Karachi (PKR per tola).
 Paper only: nothing in it can place a real order. Research, not advice.
 
 ## How it works

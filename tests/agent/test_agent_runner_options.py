@@ -103,7 +103,7 @@ def test_the_effort_levels_are_the_sdks():
 def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, agent):
     parent = {"CLAUDE_CODE_OAUTH_TOKEN": agent.FAKE_TOKEN, SECRET_ENV["gmail_app_password"]: "gmail-secret",
               "GOLDPAPER_HEALTHCHECKS_URL": "hc-secret", "GOLDPAPER_MODEL": EXAMPLE_MODEL_ID,
-              "CREDENTIALS_DIRECTORY": "/run/credentials/goldpaper-run.service", "HTTPS_PROXY": "http://127.0.0.1:3128",
+              "CREDENTIALS_DIRECTORY": "/run/credentials/goldpaper-run.service",
               "AWS_SECRET_ACCESS_KEY": "aws-secret", "HOME": "/root", "CLAUDE_CODE_USE_FOUNDRY": "1",
               "ANTHROPIC_FOUNDRY_API_KEY": "k", "ANTHROPIC_BASE_URL": "https://example.invalid",
               "CLAUDE_CODE_API_BASE_URL": "https://example.invalid"}
@@ -114,7 +114,7 @@ def test_agent_env_is_minimal_and_blanks_other_secrets(settings, tmp_path, agent
               "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER",
               "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING"):
         assert env[k] == "1", k
-    assert env["PATH"] == rn.CHILD_PATH and env["HTTPS_PROXY"] == "http://127.0.0.1:3128"
+    assert env["PATH"] == rn.CHILD_PATH
     assert env[SECRET_ENV["gmail_app_password"]] == env["GOLDPAPER_HEALTHCHECKS_URL"] == "" == \
         env["CREDENTIALS_DIRECTORY"]
     assert "AWS_SECRET_ACCESS_KEY" not in env and "CLAUDE_CODE_SIMPLE" not in env, "never bare mode"

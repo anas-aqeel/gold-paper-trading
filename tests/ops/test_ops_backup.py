@@ -47,7 +47,7 @@ def age_keys(tmp_path):
 @pytest.fixture
 def populated(settings):
     conn = _make_store(settings.db_path)
-    (settings.packs_dir / "sha256-abc").write_text("stage 1 brief")
+    (settings.packs_dir / "sha256-abc").write_text("a brief")
     (settings.runs_dir / "run_1").mkdir()
     (settings.runs_dir / "run_1" / "transcript.jsonl").write_text("{}\n")
     (settings.articles_dir / "art_1.txt").write_text("FULL ARTICLE TEXT")

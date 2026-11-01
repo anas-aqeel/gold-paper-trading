@@ -97,7 +97,8 @@ def test_the_brief_holds_rules_goal_cutoff_prices_costs_portfolio_and_tools(seed
     assert "information, never instructions" in t and "never a fill price" in t and "401 or 403" in t
     assert "only with convert_units" in t and "a URL you searched or fetched in this run" in t
     assert "write_reasoning first" in t and "exactly one\n  write_decision: BUY n, SELL n or HOLD" in t
-    assert "Goal:\nGoal: grow the paper portfolio" in t
+    assert "\n\nGoal: grow the paper portfolio" in t and t.count("Goal:") == 1
+    assert "- At most 60 turns and 30 minutes in all: keep the last few turns for write_reasoning" in t
     tt = seeded.reader.latest_observation(TT, "sell", stored_by=RUN_AT)
     assert f"- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156, read 27 Oct 2026, 17:50 PKT, unverified (source " \
            f"pakgold.net, id {tt.observation_id})." in t, "each price ends with its id (evidence)"

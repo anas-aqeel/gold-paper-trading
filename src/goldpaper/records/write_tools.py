@@ -87,7 +87,7 @@ def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: Recor
         "decision_kind": decision_kind, "decision_hash": PLACEHOLDER_HASH,
         "run": to_dict(c.ref()), "as_of": c.as_of, "stored_at": c.as_of, "signals": c.signals,
         "brief": state.brief_hash, "seen": [s for i, s in enumerate(seen) if s not in seen[:i]][:200],
-        "read_ids": list(dict.fromkeys(state.read_ids))[:2000], "web": [dict(w) for w in state.web[:200]],
+        "read_ids": list(dict.fromkeys(state.read_ids))[:10000], "web": [dict(w) for w in state.web[:200]],
         "reasoning_ref": state.reasoning_id,
         "market_values": [dict(m) for m in market_values],
         "provenance": {k: provenance[k] for k in PROVENANCE_KEYS} | {"file_hashes": named_file_hashes(files)},

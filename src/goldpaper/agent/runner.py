@@ -66,8 +66,6 @@ FLAG_SETTINGS = {   # passed as --settings, the highest user-controlled layer (k
 }
 EXTRA_ARGS: dict[str, str | None] = {"no-session-persistence": None}   # nothing kept for a --resume
 CHILD_PATH = "/usr/local/bin:/usr/bin:/bin"
-PASS_THROUGH_ENV = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy",
-                    "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
 BARE_MODE_ENV = "CLAUDE_CODE_SIMPLE"
 TOOL_SEARCH_ENV, TOOL_SEARCH_OFF = "ENABLE_TOOL_SEARCH", "false"   # else MCP tools hide behind ToolSearch
 
@@ -184,7 +182,6 @@ def agent_env(environ: Mapping[str, str], *, config_dir: Path) -> dict[str, str]
                           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
                           "CLAUDE_CODE_DISABLE_CRON", "DISABLE_AUTOUPDATER", "DISABLE_TELEMETRY",
                           "DISABLE_ERROR_REPORTING"), "1")
-    env |= {k: environ[k] for k in PASS_THROUGH_ENV if environ.get(k)}
     env |= {k: "" for k in environ if (k in SECRET_ENV.values() and k != AGENT_TOKEN_ENV) or k.startswith("GOLDPAPER_")
             or k == "CREDENTIALS_DIRECTORY" or is_forbidden_agent_env(k)}
     return env

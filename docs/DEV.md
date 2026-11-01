@@ -96,8 +96,8 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 8. **Money is never a float.** Decimal strings in records; `contracts.dec()` refuses floats.
 9. **Write-once.** Rows and records are appended, never edited; corrections are new records. Every record goes through
    the single writer and the one hash chain (`contracts.chain_hash`).
-10. **Same rules as the reference.** Where `tests/contract/reference.py` defines a rule (hashing, the gate, the lock,
-    the digest, the latest observation), production code gives the same answer and is tested against it.
+10. **Same rules as the reference.** Where `tests/contract/reference.py` defines a rule (hashing, the gate, the digest,
+    the order of a run's writes, the latest observation), production code gives the same answer and is tested against it.
 11. **Plain English** in every message, refusal and problem text.
 12. **Blocks are never worked around.** A 401/403 pauses the source until you resume it. Collectors fetch only
     `feeds.json` endpoints of active `sources.json` sources. robots.txt is not checked during private paper testing;
