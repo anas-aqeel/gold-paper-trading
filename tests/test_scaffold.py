@@ -8,7 +8,7 @@ import pytest
 from goldpaper import config, contracts, ids, timeutil, types
 from goldpaper.knowledge.gate import record_gate
 from goldpaper.timeutil import FrozenClock
-from goldpaper.units import GRAMS, convert_units, fx_mid, parity
+from goldpaper.units import GRAMS, convert_currency, convert_units, fx_mid, parity
 
 
 def test_utc_strings():
@@ -106,7 +106,7 @@ def test_rules_hash_is_stable():
     r = config.RULES
     assert (r.start_cash_pkr, r.packing_per_tola_pkr) == (Decimal(1000000), Decimal(2000))
     assert (r.view_horizon_days, r.max_turns, r.sessions_per_day) == (14, 30, 4)
-    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.5"
+    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.6"
 
 
 def test_ids():
@@ -172,6 +172,12 @@ def test_exact_values_and_parity():
     assert convert_units("422156", "tola", "10g", "price_per_unit") == Decimal("422156") * 10 / T
     assert fx_mid("277.50", "280.00") == Decimal("278.75")
     assert parity("4061.16", "278.75") == Decimal("4061.16") * Decimal("0.375") * Decimal("278.75")
+    assert convert_currency("100", "USD", "PKR", "278.75") == Decimal("27875.00")
+    assert convert_currency("27875", "PKR", "USD", "278.75") == Decimal("100")
+    assert convert_currency("1", "PKR", "USD", "278.75").quantize(Decimal("1e-10")) == Decimal("0.0035874439")
+    for bad in (("1", "USD", "USD"), ("1", "PKR", "EUR"), (1.5, "USD", "PKR")):
+        with pytest.raises((TypeError, ValueError)):
+            convert_currency(*bad, "278.75")
 
 
 @pytest.mark.parametrize("args", [(4061.16, "tola", "gram", "amount"), ("1", "ounce", "gram", "amount"),

@@ -37,7 +37,7 @@ from goldpaper.records.write_tools import WriteTools, decisions_on
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, slot_at, to_utc_str
 from goldpaper.types import Brief, Cutoff, DataGate, Problem, Run, RunState, SessionResult, to_dict
 
-SKILL_NAMES = ("read-prices", "sort-news", "form-view", "write-call", "self-check")
+SKILL_NAMES = ("read-prices", "sort-news", "form-view", "decide-trade", "self-check")
 DISALLOWED_TOOLS = (   # every built-in of the pinned CLI; the hook denies anything else
     # Shell, files, notebooks, web (PHASE1 Guardrails, Q17)
     "Bash", "BashOutput", "KillShell", "KillBash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead",

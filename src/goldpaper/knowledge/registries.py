@@ -6,8 +6,10 @@ from dataclasses import dataclass
 from typing import Any, Literal, Mapping
 
 from goldpaper.contracts import Registries, load_schema
+from goldpaper.units import GRAMS, KINDS
 
-PREDICTOR_TOOLS = ("ask", "get_report", "get_finding", "write_opinion", "write_decision")
+PREDICTOR_TOOLS = ("ask", "get_report", "get_finding", "convert_units", "convert_currency", "write_opinion",
+                   "write_decision")
 ASKABLE = ("prices", "news")
 REPORT_SECTIONS = ("summary", "view", "findings", "metrics", "evidence", "children")
 _ID = "[0-9A-HJKMNP-TV-Z]{26}$"
@@ -63,6 +65,11 @@ def decision_input_schema() -> dict:
                                       "description": "One or two sentences."}}}
 
 
+def decimal(description: str) -> dict:
+    """A number the model types, as a decimal string: never a float."""
+    return {"type": "string", "pattern": r"^-?[0-9]+(\.[0-9]+)?$", "maxLength": 30, "description": description}
+
+
 def _ask_spec(reg: Registries) -> ToolSpec:
     cards = askable_cards(reg)
     props = {"producer": {"type": "string", "enum": [c["name"] for c in cards]}}
@@ -78,8 +85,9 @@ def _ask_spec(reg: Registries) -> ToolSpec:
 def predictor_tools(reg: Registries) -> list[ToolSpec]:
     d = {n: _tool(reg, n)["description"] for n in PREDICTOR_TOOLS[1:]}
 
-    def obj(required: str, **props: Any) -> dict:
-        return {"type": "object", "additionalProperties": False, "required": [required], "properties": props}
+    def obj(*required: str, **props: Any) -> dict:
+        return {"type": "object", "additionalProperties": False, "required": list(required), "properties": props}
+    unit, ccy = {"type": "string", "enum": list(GRAMS)}, {"type": "string", "enum": ["USD", "PKR"]}
     return [
         _ask_spec(reg),
         ToolSpec("get_report", "read", d["get_report"] + " Returns {report} or {report_id, section, <section>}. "
@@ -88,6 +96,14 @@ def predictor_tools(reg: Registries) -> list[ToolSpec]:
                      section={"type": ["string", "null"], "enum": [*REPORT_SECTIONS, None]})),
         ToolSpec("get_finding", "read", d["get_finding"] + " Returns {report_id, finding, evidence, metrics}.",
                  obj("finding_id", finding_id={"type": "string", "pattern": "^fnd_" + _ID})),
+        ToolSpec("convert_units", "read", d["convert_units"] + " Returns {result, unit, kind}.",
+                 obj("value", "from_unit", "to_unit", "kind", value=decimal("The number to convert."),
+                     from_unit=unit, to_unit=unit,
+                     kind={"type": "string", "enum": list(KINDS), "description": "amount: a quantity of gold; "
+                           "price_per_unit: a price for one unit, such as rupees a tola."})),
+        ToolSpec("convert_currency", "read", d["convert_currency"] + " Returns {result, currency, mid_rate, buy, "
+                 "sell, source}.", obj("amount", "from", "to", amount=decimal("The amount to convert."),
+                                       **{"from": ccy, "to": ccy})),
         ToolSpec("write_opinion", "write", d["write_opinion"] + " Write it first, before you see your portfolio.",
                  opinion_input_schema()),
         ToolSpec("write_decision", "write", d["write_decision"] + " Exactly one per run, after your portfolio is "

@@ -105,3 +105,39 @@ def test_a_predictor_report_from_a_later_run_is_not_available_even_before_the_bl
     out = rig.readers.get_report(nxt.state.blind_report_id)
     assert out["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF", "the gate comes before the lock"
     assert_answers_match_reference(rig, reference)
+
+
+def test_convert_units_is_exact_and_rounded_only_in_its_answer(rig):
+    c = rig.readers.convert_units
+    assert c({"value": "4061.16", "from_unit": "troy_ounce", "to_unit": "tola", "kind": "price_per_unit"}) == \
+        {"result": "1522.935", "unit": "tola", "kind": "price_per_unit"}
+    assert c({"value": "1", "from_unit": "tola", "to_unit": "gram", "kind": "amount"})["result"] == "11.6638038"
+    assert c({"value": "422156", "from_unit": "tola", "to_unit": "10g", "kind": "price_per_unit"})["result"] == \
+        "361936.815158019"                                       # 4,221,560 / 11.6638038, half-even to 10 places
+    assert rig.state.read_ids == [], "a calculator reads nothing"
+
+
+def test_convert_currency_uses_the_dollar_stored_by_the_cutoff_at_its_mid(rig):
+    rig.store.obs("fx.usdpkr.open_market", "buy", "300.00", "2026-10-27T13:00:01Z")    # after the cutoff: unseen
+    out = rig.readers.convert_currency({"amount": "100", "from": "USD", "to": "PKR"})
+    assert out == {"result": "27875", "currency": "PKR", "mid_rate": "278.75",
+                   "buy": {"rate": "277.50", "read_at": "27 Oct 2026, 17:50 PKT", "status": "unverified"},
+                   "sell": {"rate": "280.00", "read_at": "27 Oct 2026, 17:50 PKT", "status": "unverified"},
+                   "source": "pakgold.net"}
+    fx = [rig.store.reader.latest_observation("fx.usdpkr.open_market", s, stored_by=RUN_AT).observation_id
+          for s in ("buy", "sell")]
+    assert rig.state.read_ids == fx
+    assert rig.readers.convert_currency({"amount": "1000000", "from": "PKR", "to": "USD"})["result"] == \
+        "3587.4439461883"
+    (same,) = rig.readers.convert_currency({"amount": "1", "from": "USD", "to": "USD"})["problems"]
+    assert same["code"] == "LLM_OUTPUT_INVALID" and same["message"] == \
+        "Convert USD to PKR or PKR to USD, not USD to USD."
+
+
+def test_convert_currency_without_a_stored_dollar_is_a_plain_refusal(kstore, settings):
+    kstore.prices(skip=[("fx.usdpkr.open_market", "sell")])
+    rig = make_rig(kstore, settings)
+    (p,) = rig.readers.convert_currency({"amount": "100", "from": "USD", "to": "PKR"})["problems"]
+    assert p["code"] == "NOT_AVAILABLE_AT_CUTOFF" and p["message"] == (
+        "No open-market dollar buy and sell were stored by the cutoff, so nothing can be converted.")
+    assert rig.state.read_ids == []

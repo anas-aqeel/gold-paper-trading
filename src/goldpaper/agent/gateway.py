@@ -129,6 +129,8 @@ class Gateway:
             "ask": lambda: r.ask(d["producer"], {k: v for k, v in d.items() if k != "producer"}),
             "get_report": lambda: r.get_report(d["report_id"], d.get("section")),
             "get_finding": lambda: r.get_finding(d["finding_id"]),
+            "convert_units": lambda: r.convert_units(d),
+            "convert_currency": lambda: r.convert_currency(d),
             "write_opinion": lambda: w.write_opinion(d),
             "write_decision": lambda: w.write_decision(d),
         }[name]()

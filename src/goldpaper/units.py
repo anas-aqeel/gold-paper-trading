@@ -27,6 +27,13 @@ def fx_mid(buy: Decimal | str, sell: Decimal | str) -> Decimal:
     return (dec(buy) + dec(sell)) / 2
 
 
+def convert_currency(amount: Decimal | str, from_ccy: str, to_ccy: str, usd_pkr: Decimal | str) -> Decimal:
+    """USD to PKR or PKR to USD at usd_pkr rupees a dollar."""
+    if {from_ccy, to_ccy} != {"USD", "PKR"}:
+        raise ValueError(f"Convert USD to PKR or PKR to USD, not {from_ccy} to {to_ccy}.")
+    return dec(amount) * dec(usd_pkr) if from_ccy == "USD" else dec(amount) / dec(usd_pkr)
+
+
 def parity(world_usd_oz: Decimal | str, usd_pkr: Decimal | str) -> Decimal:
     """The world-implied price in rupees a tola: world $/oz in $/tola (× 0.375 exactly) × the dollar."""
-    return convert_units(world_usd_oz, "troy_ounce", "tola", "price_per_unit") * dec(usd_pkr)
+    return convert_currency(convert_units(world_usd_oz, "troy_ounce", "tola", "price_per_unit"), "USD", "PKR", usd_pkr)

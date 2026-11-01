@@ -236,13 +236,17 @@ def session(decision: dict, *, checks: Sequence[FakeStep] = (),
     return [
         FakeStep("Skill", {"skill": "read-prices"}),
         FakeStep("ask", {"producer": "prices"}, expect=must(lambda a: "digest" in a)),
+        FakeStep("convert_units", {"value": "1", "from_unit": "troy_ounce", "to_unit": "tola", "kind": "amount"},
+                 expect=must(lambda a: a["result"] == "2.6666666667")),
+        FakeStep("convert_currency", {"amount": "1000", "from": "USD", "to": "PKR"},
+                 expect=must(lambda a: a["source"] == "pakgold.net" and a["buy"]["status"] == "unverified")),
         FakeStep("Skill", {"skill": "sort-news"}),
         FakeStep("ask", {"producer": "news"}, expect=must(lambda a: "digest" in a)),
         *checks,
         FakeStep("Skill", {"skill": "form-view"}),
         FakeStep("write_opinion", view(), expect=must(lambda a: a.get("receipt", {}).get("status") == "accepted"
                                                       and isinstance(a.get("stage2"), str) and stage2(a["stage2"]))),
-        FakeStep("Skill", {"skill": "write-call"}),
+        FakeStep("Skill", {"skill": "decide-trade"}),
         FakeStep("write_decision", decision, expect=must(lambda a: a.get("status") == "accepted")),
         FakeStep("Skill", {"skill": "self-check"}),
     ]

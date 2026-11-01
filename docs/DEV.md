@@ -42,7 +42,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/types.py` | Shared dataclasses | scaffolder | — |
 | `src/goldpaper/config.py` | Rules (the numbers), Settings, secrets | scaffolder | all |
 | `src/goldpaper/timeutil.py` | UTC/PKT, clocks, run slots, run days, holidays, counter and world market hours | scaffolder | Scheduler, Data checks |
-| `src/goldpaper/units.py` | Gold units, the dollar mid, parity (the price check and the conversion tools) | scaffolder | Data checks |
+| `src/goldpaper/units.py` | Gold units, USD↔PKR, the dollar mid, parity (the price check and the conversion tools) | scaffolder | Data checks |
 | `src/goldpaper/contracts.py` | Registries, schema validation, canonical bytes, hashes, decimals | scaffolder | Registries, Store |
 | `src/goldpaper/ids.py` | Record ids | scaffolder | Write tools and record chain |
 | `src/goldpaper/data/http.py` | HTTP helper | data | Price collectors, News collector, Guardrails |
@@ -53,7 +53,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | The predictor's tool specs from `producers.json` | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, blind lock, digest (twins of `reference.py`) | knowledge | Readers |
-| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news Reports; `ask`, `get_report`, `get_finding` | knowledge | Readers |
+| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news Reports; `ask`, `get_report`, `get_finding`, `convert_units`, `convert_currency` | knowledge | Readers |
 | `src/goldpaper/knowledge/context.py` | Stage-1 brief, stage-2 reveal (the portfolio), cost line, data gate | knowledge | Context builder |
 | `src/goldpaper/records/*` | Write tools (`write_opinion`, `write_decision`), receipts, chain verify, snapshot, run log | knowledge | Write tools and record chain |
 | `contracts/producers.json`, `metrics.json` | Producer cards and tools, metrics | knowledge | Registries |

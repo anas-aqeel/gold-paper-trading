@@ -1,3 +1,3 @@
-Goal: make one well-reasoned paper call a day on one 2-tola 24K gold bar, judged over 12 trading days on the
-TT-bar price (buy at the TT-bar sell, sell at the TT-bar buy, Rs 2,000 packing per bar), and a calibrated view of
-where the TT-bar sell will be 14 days after the cutoff.
+Goal: grow the paper portfolio's net worth (cash plus tolas held at the TT-bar buy) above buy-and-hold (the starting
+Rs 1,000,000 put into tolas at the first decision and kept), with one well-reasoned decision a run. BUY n pays
+n x (TT-bar sell + Rs 2,000 packing); SELL n is paid n x TT-bar buy.

@@ -1,11 +1,14 @@
 """The predictor's read tools. Every read passes gate.gateway(); a record that does not exist answers like one past the
-gate. Ids returned go into state.read_ids, Digests into state.seen."""
+gate. Ids returned go into state.read_ids, Digests into state.seen. The conversion tools use units.py, as the price
+check does, and round only their answer."""
 
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Mapping
 
+from goldpaper import units
 from goldpaper.config import RULES, Rules
 from goldpaper.contracts import Registries, problem
 from goldpaper.data.db import SqliteStoreReader
@@ -14,10 +17,11 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 from goldpaper.knowledge.gate import LOCKED, NOT_AVAILABLE, gateway, record_gate
-from goldpaper.timeutil import PKT, Clock, to_utc_str
-from goldpaper.types import RunState, StoredRecord
+from goldpaper.timeutil import PKT, Clock, fmt_pkt, to_utc_str
+from goldpaper.types import Observation, RunState, StoredRecord
 
 NEVER = "9999-12-31T23:59:59Z"
+ANSWER_PLACES = Decimal("1e-10")
 PROBLEM_TEXT = {
     NOT_AVAILABLE: "Not available at the cutoff: this record does not exist for this run (it is from another run and "
                    "was stored after the cutoff, or it was never stored).",
@@ -35,6 +39,11 @@ def model_time(value: str | None) -> str | None:
     if len(value) == 16 or (len(value) > 16 and value[16] in "+-Z"):
         value = value[:16] + ":00" + value[16:]
     return to_utc_str(datetime.fromisoformat(value.replace("Z", "+00:00")))
+
+
+def answer_number(x: Decimal) -> str:
+    """A conversion's answer: half-even to 10 decimal places, trailing zeros dropped."""
+    return format(x.quantize(ANSWER_PLACES, ROUND_HALF_EVEN).normalize(), "f")
 
 
 class Readers:
@@ -118,3 +127,28 @@ class Readers:
         ev = [e for e in stored.body["evidence"] if e["evidence_id"] in finding["evidence_ids"]]
         mets = [m for m in stored.body["metrics"] if m["metric_id"] in finding["metric_ids"]]
         return {"report_id": stored.record_id, "finding": dict(finding), "evidence": ev, "metrics": mets}
+
+    # --- convert_units and convert_currency
+    def convert_units(self, d: Mapping[str, Any]) -> dict:
+        out = units.convert_units(d["value"], d["from_unit"], d["to_unit"], d["kind"])
+        return {"result": answer_number(out), "unit": d["to_unit"], "kind": d["kind"]}
+
+    def convert_currency(self, d: Mapping[str, Any]) -> dict:
+        """At the mid of the open-market dollar's buy and sell stored by the cutoff."""
+        st = self.state
+        buy, sell = (rp.readable_latest(self.store, st, rp.FX_SERIES, side) for side in ("buy", "sell"))
+        if buy is None or sell is None:
+            return self._refuse(NOT_AVAILABLE, "No open-market dollar buy and sell were stored by the cutoff, so "
+                                "nothing can be converted.")
+        mid = units.fx_mid(buy.value, sell.value)
+        try:
+            out = units.convert_currency(d["amount"], d["from"], d["to"], mid)
+        except ValueError as e:
+            return self._refuse("LLM_OUTPUT_INVALID", str(e), field="to")
+        st.read_ids.extend([buy.observation_id, sell.observation_id])
+
+        def rate(o: Observation) -> dict:
+            return {"rate": o.value, "read_at": fmt_pkt(o.observed_at),
+                    "status": rp.price_quote(o, st.cutoff.slot).status}
+        return {"result": answer_number(out), "currency": d["to"], "mid_rate": answer_number(mid), "buy": rate(buy),
+                "sell": rate(sell), "source": rp.source_name(self.registries, buy.source_id)}

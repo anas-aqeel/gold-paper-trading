@@ -13,7 +13,7 @@ from goldpaper.knowledge import registries as kr
 def test_tools_are_exactly_the_phase_one_list_with_closed_schemas(registries):
     specs = kr.predictor_tools(registries)
     assert tuple(s.name for s in specs) == kr.PREDICTOR_TOOLS
-    assert [s.kind for s in specs] == ["ask", "read", "read", "write", "write"]
+    assert [s.kind for s in specs] == ["ask", "read", "read", "read", "read", "write", "write"]
     for s in specs:
         Draft7Validator.check_schema(s.input_schema)
         assert s.input_schema["additionalProperties"] is False and s.description, s.name
@@ -34,6 +34,19 @@ def test_the_write_tools_take_judgement_only():
     for bad in ({"tolas": 0}, {"tolas": 1.5}, {"tolas": "2"}, {"action": "AVOID"}, {"price": "422156"},
                 {"decision_id": "dcn_x"}):
         assert list(decision.iter_errors({"action": "BUY", "tolas": 1, "reason": "One."} | bad)), bad
+
+
+def test_the_conversion_tools_take_decimal_strings_and_known_units_only(registries):
+    specs = {s.name: Draft7Validator(s.input_schema) for s in kr.predictor_tools(registries)}
+    units, money = specs["convert_units"], specs["convert_currency"]
+    ok = {"value": "422156.25", "from_unit": "tola", "to_unit": "10g", "kind": "price_per_unit"}
+    assert not list(units.iter_errors(ok)) and not list(money.iter_errors({"amount": "-100", "from": "USD",
+                                                                          "to": "PKR"}))
+    for bad in ({"value": 422156.25}, {"value": 422156}, {"value": "4.2e5"}, {"value": "422,156"},
+                {"from_unit": "ounce"}, {"kind": "price"}, {"rate": "1"}):
+        assert list(units.iter_errors(ok | bad)), bad
+    for bad in ({"amount": 100.5}, {"from": "EUR"}, {"rate": "300"}):
+        assert list(money.iter_errors({"amount": "100", "from": "USD", "to": "PKR"} | bad)), bad
 
 
 @pytest.mark.parametrize("mutate, name", [

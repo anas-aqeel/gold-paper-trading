@@ -157,9 +157,9 @@ def test_preflight_refuses_an_incomplete_or_writable_agent_home(settings, tmp_pa
     live = replace(settings, agent_home=home, mode="live")
     other_uid = os.stat(home).st_uid + 4242
     assert rn.preflight(live, OK_ENV, euid=other_uid) == []                      # admin-owned, read-only: fine
-    (home / ".claude" / "skills" / "write-call" / "SKILL.md").chmod(0o666)
+    (home / ".claude" / "skills" / "decide-trade" / "SKILL.md").chmod(0o666)
     assert codes(rn.preflight(live, OK_ENV, euid=other_uid)) == [rn.P_HOME_WRITABLE]
-    (home / ".claude" / "skills" / "write-call" / "SKILL.md").chmod(0o644)
+    (home / ".claude" / "skills" / "decide-trade" / "SKILL.md").chmod(0o644)
     (home / "link").symlink_to(home / "GOAL.md")             # a symlink can point anywhere: refused
     assert codes(rn.preflight(live, OK_ENV, euid=other_uid)) == [rn.P_HOME_WRITABLE]
     (home / "link").unlink()

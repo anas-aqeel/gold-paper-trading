@@ -45,7 +45,9 @@ def test_invalid_input_is_refused_before_anything_runs(rig):
         ("get_report", {"report_id": "rpt_01M5Z870BGQJYZE13Y23CC08KX", "section": "secrets"}, "section"),
         ("write_decision", decide(price="400000"), None), ("write_decision", decide(tolas=0), "tolas"),
         ("write_decision", decide("SELL", 1.5), "tolas"), ("write_opinion", view(up="0.5"), "up"),
-        ("write_opinion", "not an object", None)]:
+        ("write_opinion", "not an object", None),
+        ("convert_units", {"value": 1.5, "from_unit": "tola", "to_unit": "gram", "kind": "amount"}, "value"),
+        ("convert_currency", {"amount": "1", "from": "USD", "to": "EUR"}, "to")]:
         a = rig.gateway.dispatch(name, tool_input)
         assert a["problems"][0]["code"] == "LLM_OUTPUT_INVALID" and a["problems"][0]["field"] == field, (name, a)
     assert len(rig.store.reader.chain()) == before and rig.state.read_ids[-1].startswith("nws_")
@@ -140,7 +142,7 @@ def test_the_sdk_server_serves_exactly_the_predictor_tools_with_schemas_that_res
     tools = listed["result"]["tools"]
     assert [t["name"] for t in tools] == list(PREDICTOR_TOOLS)
     assert all(t["_meta"]["anthropic/maxResultSizeChars"] == gw.MAX_RESULT_CHARS for t in tools)
-    assert {t["name"] for t in tools if t["annotations"]["readOnlyHint"]} == set(PREDICTOR_TOOLS[:3])
+    assert {t["name"] for t in tools if t["annotations"]["readOnlyHint"]} == set(PREDICTOR_TOOLS[:5])
     assert json.loads(called["result"]["content"][0]["text"])["digest"]["producer"]["name"] == "prices"
     assert bad["result"]["isError"] is True, "the SDK itself refuses a tool it does not serve"
     # the SDK checks the input against the served schema before our handler runs

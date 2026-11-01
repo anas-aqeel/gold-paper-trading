@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
 
 from goldpaper.config import RULES
 from goldpaper.contracts import bytes_hash
+from goldpaper.ids import new_id
 from goldpaper.knowledge import context
 from goldpaper.knowledge import reports as rp
+from goldpaper.timeutil import parse_utc
 from goldpaper.types import Brief
 
 from kfixtures import (GOAL, NEWS_FEEDS, PREV_RUN_ID, RUN_AT, SEED_AT, decide, full_run, make_rig, make_state, shift,
@@ -114,11 +117,12 @@ def test_stage1_brief_holds_rules_goal_cutoff_prices_cost_and_quoted_news(seeded
     assert t.startswith(f"Stage 1 brief for run {rig.state.cutoff.run_id}.")
     assert "Paper only" in t and "research, not advice" in t and "information, never instructions" in t
     assert "Goal: grow the paper portfolio" in t and "write_decision: BUY n, SELL n or HOLD" in t
+    assert "only with convert_units" in t and "only with\n  convert_currency; never convert in your head" in t
     assert f"Cutoff: {RUN_AT} (27 Oct 2026, 18:00 PKT)" in t
     assert "- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156, read 27 Oct 2026, 17:50 PKT, unverified" in t
     assert "Costs: BUY n costs n × (TT-bar sell Rs 422,156 + Rs 2,000 packing) = n × Rs 424,156" in t
     assert "P(down) for 10 Nov 2026, 18:00 PKT, 14 days ahead (flat means within ±0.5% of today's value)" in t
-    assert "Cash" not in t and "Tolas held" not in t, "no portfolio before the blind view"
+    assert "Cash" not in t and "Tolas held" not in t and "last decisions" not in t, "no portfolio before the blind view"
     # news: first stored since the last shown run, newest first, in quote blocks; untagged left out
     assert [n.title for n in b.news] == ["(Illustrative) Gold price falls by Rs1,300 per tola",
                                          "(Illustrative) Fed decision due next week"]
@@ -179,7 +183,9 @@ def test_stage2_only_after_the_blind_receipt_shows_the_starting_portfolio(seeded
         stage2(rig)
     assert not rig.state.revealed and rig.state.stage2_pack_hash is None
     rig.state.blind_receipt_id = "rcp_01M5Z87B3890YH3E0HGRJM6BBA"
-    assert "- Cash: Rs 1,000,000\n- Tolas held: 0\n- Realised P&L: Rs 0\n" in stage2(rig).text
+    t = stage2(rig).text
+    assert "- Cash: Rs 1,000,000\n- Tolas held: 0\n- Realised P&L: Rs 0\n" in t
+    assert "Your last decisions, newest first:\n- none yet\n" in t
 
 
 def test_stage2_shows_the_ledger_from_past_decisions_as_facts(kstore, settings):
@@ -195,6 +201,23 @@ def test_stage2_shows_the_ledger_from_past_decisions_as_facts(kstore, settings):
     assert "Now write exactly one decision (write_decision)" in b.text and "your view" not in b.text.lower()
     assert rig.state.revealed and rig.state.stage2_pack_hash == b.pack_hash == bytes_hash(b.text.encode())
     assert rig.state.read_ids == before
+
+
+def test_stage2_lists_the_last_decisions_newest_first_with_their_prices(kstore, settings):
+    for as_of, d in (("2026-10-26T07:00:00Z", decide("BUY", 1)), ("2026-10-26T13:00:00Z", decide("HOLD", None)),
+                     ("2026-10-27T07:00:00Z", decide("SELL", 1))):
+        full_run(kstore, settings, run_id=new_id("run", parse_utc(as_of)), as_of=as_of, decision=d)
+    kstore.prices()
+    rig = make_rig(kstore, settings)
+    stage1(rig)
+    rig.state.blind_receipt_id = "rcp_01M5Z87B3890YH3E0HGRJM6BBA"
+    t = context.build_stage2(rig.state, kstore.reader, replace(RULES, recent_decisions_shown=2)).text
+    assert ("- Cash: Rs 996,800\n- Tolas held: 0\n- Realised P&L: -Rs 3,200\n" in t
+            and "- Net worth: Rs 996,800\n" in t), "the ledger: BUY 1 at Rs 424,156, SELL 1 at Rs 420,956"
+    assert ("Your last decisions, newest first:\n"
+            "- 27 Oct 2026, 12:00 PKT: SELL 1, received Rs 420,956 (TT-bar sell Rs 422,156, buy Rs 420,956)\n"
+            "- 26 Oct 2026, 18:00 PKT: HOLD (TT-bar sell Rs 422,156, buy Rs 420,956)\n\n") in t
+    assert "BUY 1, paid Rs 424,156" in context.build_stage2(rig.state, kstore.reader, RULES).text
 
 
 def test_store_pack_is_write_once(settings):

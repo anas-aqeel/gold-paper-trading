@@ -27,7 +27,7 @@ SECRET_ENV = {   # secret name (systemd credential file) → the one environment
     "gmail_app_password": "GOLDPAPER_GMAIL_APP_PASSWORD",   # the sender only
     "backup_age_recipient": "GOLDPAPER_BACKUP_RECIPIENT",   # an age PUBLIC key; the VPS never holds the private one
 }
-RULES_VERSION = "p1.5"
+RULES_VERSION = "p1.6"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +53,7 @@ class Rules:
     # Brief and readers
     brief_max_news: int = 20
     brief_max_tokens: int = 12000
+    recent_decisions_shown: int = 5                         # in stage 2
     reader_news_default: int = 20
     # Write tools
     write_resends: int = 2
