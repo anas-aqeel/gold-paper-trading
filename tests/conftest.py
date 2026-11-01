@@ -13,14 +13,11 @@ from goldpaper.config import EXAMPLE_MODEL_ID, Settings, is_forbidden_agent_env,
 from goldpaper.contracts import Registries
 from goldpaper.timeutil import FrozenClock, MarketCalendar
 
-from kfixtures import kstore  # noqa: F401
+from kfixtures import RUN_AT, kstore, rig  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 CONTRACT_TESTS = REPO_ROOT / "tests" / "contract"
-
-RUN_AT = "2026-10-27T13:00:00Z"
-"""18:00 PKT on Tuesday 27 Oct 2026, the day of the sample outputs: the default frozen time (the daily run time)."""
 
 
 @pytest.fixture(autouse=True)
@@ -80,6 +77,16 @@ def settings(tmp_data_dir: Path, db_path: Path) -> Settings:
               s.db_path.parent, s.writer_socket.parent):
         d.mkdir(parents=True, exist_ok=True)
     return s
+
+
+@pytest.fixture
+def cli_env(settings: Settings, monkeypatch: pytest.MonkeyPatch, frozen_clock: FrozenClock) -> Settings:
+    """cli.main() loads Settings from the environment: point it at the test folders and the frozen clock."""
+    from goldpaper import cli
+    monkeypatch.setenv("GOLDPAPER_DATA_DIR", str(settings.data_dir))
+    monkeypatch.setenv("GOLDPAPER_CONFIG", str(settings.data_dir / "no-admin-config.toml"))
+    monkeypatch.setattr(cli, "_clock", lambda: frozen_clock)
+    return settings
 
 
 @pytest.fixture

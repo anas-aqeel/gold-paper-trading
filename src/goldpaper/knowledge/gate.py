@@ -73,4 +73,7 @@ def record_gate(stored: StoredRecord) -> dict:
     """gate_view of the body when it carries the gate fields, else the row's own."""
     if stored.record_type == "report" or "stored_at" in stored.body:
         return gate_view(stored.record_type, stored.body)
-    return stored.gate_view()
+    r = stored.run
+    return {"root_run_id": r.root_run_id if r else None, "mode": r.mode if r else "live",
+            "as_of": stored.as_of or stored.stored_at, "stored_at": stored.stored_at,
+            "available_at": stored.available_at}

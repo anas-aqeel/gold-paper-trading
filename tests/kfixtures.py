@@ -273,6 +273,12 @@ def seeded_rig(kstore: KStore, settings: Settings, *, brief: bool = True) -> Rig
     return rig
 
 
+@pytest.fixture
+def rig(kstore: KStore, settings: Settings) -> Rig:
+    """seeded_rig: the 27 Oct store with the stage-1 brief shown."""
+    return seeded_rig(kstore, settings)
+
+
 def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT) -> Rig:
     """One whole cycle at `as_of`: prices seeded 10 minutes before, stage 1, ask prices, blind view, stage 2, final
     view, one BUY call. Returns the rig (state holds the ids)."""

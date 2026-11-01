@@ -114,12 +114,12 @@ def test_stage1_brief_holds_rules_goal_cutoff_prices_cost_and_quoted_news(seeded
     rig = make_rig(seeded, settings)
     b = stage1(rig, article_text=rp.article_text_loader(seeded.articles_dir))
     t = b.text
-    assert b.stage == 1 and b.as_of == RUN_AT and b.run_id == rig.state.cutoff.run_id
+    assert t.startswith(f"Stage 1 brief for run {rig.state.cutoff.run_id}.")
     assert "Paper only" in t and "research, not advice" in t and "information, never instructions" in t
     assert "Goal: one well-reasoned paper call" in t
     assert f"Cutoff: {RUN_AT} (27 Oct 2026, 18:00 PKT)" in t
     assert "- m2 TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156, read 27 Oct 2026, 17:50 PKT, unverified" in t
-    assert b.cost_line and b.cost_line in t and "Rs 4,400 (0.52% of the outlay)" in t
+    assert "Trading cost: Round trip for one 2-tola bar: Rs 4,400 (0.52% of the outlay)" in t
     assert "res.std_e12.v1" in t and "deadline would be the end of 11 Nov 2026" in t
     # news: first stored since the last shown run, newest first, in quote blocks; untagged left out
     assert [n.title for n in b.news] == ["(Illustrative) Gold price falls by Rs1,300 per tola",
@@ -131,8 +131,7 @@ def test_stage1_brief_holds_rules_goal_cutoff_prices_cost_and_quoted_news(seeded
     assert "Seen yesterday" not in t and "Untagged" not in t
     assert b.news[0].excerpt and b.news[0].fingerprint
     # what it showed is what it logged, in the order of the handles
-    obs_ids = [q.observation_id for q in b.prices]
-    assert list(b.read_ids) == obs_ids + [n.item_id for n in b.news] == rig.state.read_ids
+    assert [q.observation_id for q in b.prices] + [n.item_id for n in b.news] == rig.state.read_ids
     assert b.pack_hash == bytes_hash(t.encode("utf-8")) == rig.state.stage1_pack_hash
     assert b.token_estimate <= RULES.brief_max_tokens
 
@@ -148,7 +147,6 @@ def test_stage1_says_plainly_when_news_failed(kstore, settings):
     kstore.fetches(failed=NEWS_FEEDS)
     b = stage1(make_rig(kstore, settings))
     assert "every news source failed" in b.text and "not the same as 'no news'" in b.text
-    assert b.problems[0].code == "ALL_SOURCES_FAILED"
 
 
 def test_stage1_says_which_sources_failed_when_partial(seeded, settings):
@@ -172,7 +170,7 @@ def test_stage1_keeps_at_most_20_news_and_stays_under_the_token_cap(kstore, sett
     b2 = context.build_stage1(rig.state, kstore.reader, registries=kstore.registries, calendar=kstore.calendar,
                               rules=small, goal_text=GOAL, article_text=rp.article_text_loader(kstore.articles_dir))
     assert b2.token_estimate <= 2500 and 0 < len(b2.news) < 20
-    assert any(p.code == "TRUNCATED" for p in b2.problems)
+    assert "left out to keep this brief short" in b2.text
 
 
 def test_stage2_only_after_the_blind_receipt_and_says_when_no_call_is_open(seeded, settings):
@@ -205,8 +203,7 @@ def test_stage2_shows_open_calls_as_facts_never_your_view(kstore, settings):
 
 
 def test_store_pack_is_write_once(settings):
-    b = Brief(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", stage=1, as_of=RUN_AT, text="hello",
-              pack_hash=bytes_hash(b"hello"))
+    b = Brief(text="hello", pack_hash=bytes_hash(b"hello"))
     p = context.store_pack(b, settings)
     assert p.read_bytes() == b"hello" and p.name == b.pack_hash.split(":")[1]
     assert context.store_pack(b, settings) == p and p.stat().st_mode & 0o777 == 0o444

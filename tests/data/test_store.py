@@ -117,7 +117,7 @@ def test_records_runs_events_and_state(writer, reader):
     assert [r.record_id for r in reader.records("prediction", where={"call": "AVOID"})] == [stored[1].record_id]
     assert reader.records("prediction", root_run_id=RUN2) == [] and reader.chain_head() == stored[1]
     assert [r.seq for r in reader.chain()] == [1, 2]
-    assert reader.record(stored[0].record_id) == stored[0] and stored[0].gate_view()["root_run_id"] == RUN
+    assert reader.record(stored[0].record_id) == stored[0] and stored[0].run.root_run_id == RUN
 
     def run(run_id: str, day: str, status: str) -> None:
         at = f"2026-10-{day}T13:00:00Z"

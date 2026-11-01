@@ -13,7 +13,6 @@ DecStr = str
 RecordId = str
 
 RunMode = Literal["live", "replay", "backfill", "test"]
-Stage = Literal["blind", "final"]
 CallKind = Literal["BUY", "AVOID"]
 ObsStatus = Literal["verified", "unverified", "stale", "suspect"]
 OBS_FLAGS = (
@@ -201,7 +200,6 @@ class FetchLog:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class HttpResponse:
-    url: str
     status: int | None
     headers: Mapping[str, str]
     body: bytes | None
@@ -254,20 +252,6 @@ class StoredRecord:
     as_of: UtcStr | None
     available_at: UtcStr | None = None
 
-    def gate_view(self) -> dict:
-        """The dict reference.readable() takes."""
-        r = self.run
-        return {"root_run_id": r.root_run_id if r else None, "mode": r.mode if r else "live",
-                "as_of": self.as_of or self.stored_at, "stored_at": self.stored_at, "available_at": self.available_at}
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class MarketValue:
-    name: str
-    side: str | None
-    value: DecStr
-    observed_at: UtcStr | None
-
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PriceQuote:
@@ -278,7 +262,6 @@ class PriceQuote:
     unit: str
     source_id: str
     observed_at: UtcStr
-    stored_at: UtcStr
     status: ObsStatus
     flags: tuple[str, ...] = ()
 
@@ -341,31 +324,23 @@ class RunState:
 class BriefNewsLine:
     item_id: RecordId
     fingerprint: str
-    source_id: str
     title: str
     excerpt: str | None
     published_at: UtcStr | None
     first_stored_at: UtcStr
     categories: tuple[str, ...]
     is_old: bool = False
-    also_reported_by: int = 0
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Brief:
     """A stored prompt pack: text is exactly what the model gets."""
-    run_id: RecordId
-    stage: Literal[1, 2]
-    as_of: UtcStr
     text: str
     pack_hash: str
     prices: tuple[PriceQuote, ...] = ()
-    cost_line: str | None = None
     news: tuple[BriefNewsLine, ...] = ()
     open_calls: tuple[RecordId, ...] = ()   # stage 2: the open calls shown, by prediction id
-    read_ids: tuple[RecordId, ...] = ()
     token_estimate: int = 0
-    problems: tuple[Problem, ...] = ()
     quote_nonce: str | None = None   # this run's quote-fence code (knowledge.context.fence_nonce)
 
 

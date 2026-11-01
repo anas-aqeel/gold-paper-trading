@@ -29,8 +29,8 @@ from goldpaper.data import checks, dedupe
 from goldpaper.data.db import SqliteStoreReader, insert, read_article
 from goldpaper.ids import is_id
 from goldpaper.timeutil import Clock, MarketCalendar, is_utc_str, parse_utc, to_utc_str, world_market_open
-from goldpaper.types import (OBS_FLAGS, FetchLog, FetchOutcome, NewsItem, Observation, PendingRecord, PriceQuote, Run,
-                             RunEvent, RunMode, StoredRecord, UtcStr, WriteAck, from_plain, to_dict)
+from goldpaper.types import (OBS_FLAGS, FetchLog, FetchOutcome, NewsItem, Observation, PendingRecord, Run, RunEvent,
+                             RunMode, StoredRecord, UtcStr, WriteAck, from_plain, to_dict)
 
 STATE_KIND = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 CLOCK_OFFSET_MAX_AGE = timedelta(hours=1)   # an older clock measurement no longer flags new rows
@@ -224,10 +224,7 @@ class LocalWriter:
         if (obs.name in checks.COUNTER_SERIES and not self.calendar.in_counter_hours(obs.observed_at)) or \
                 (obs.name == checks.WORLD_SERIES[0] and not world_market_open(obs.observed_at)):
             flags.append("market_closed")
-        quote = PriceQuote(observation_id=obs.observation_id, name=obs.name, side=obs.side, value=obs.value,
-                           unit=obs.unit, source_id=obs.source_id, observed_at=obs.observed_at, stored_at=stored_at,
-                           status=status, flags=tuple(flags))
-        if status != "suspect" and checks.freshness(quote, at=now, calendar=self.calendar, rules=self.rules) == "stale":
+        if status != "suspect" and checks.freshness(obs, at=now, calendar=self.calendar, rules=self.rules) == "stale":
             status = "stale"
             reason = f"{reason + ' ' if reason else ''}Already older than its freshness limit when stored " \
                      f"(value time {obs.observed_at})."

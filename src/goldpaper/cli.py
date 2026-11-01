@@ -142,7 +142,7 @@ def locked(job: str) -> Callable[[Command], Command]:
 def _collect_context(settings: Settings, clock, store, writer):
     reg, transport = Registries(), _transport()
     return base.CollectContext(
-        settings=settings, registries=reg, calendar=_calendar(), clock=clock, transport=transport, store=store,
+        settings=settings, registries=reg, clock=clock, transport=transport, store=store,
         throttle=HostThrottle(clock, state_dir=settings.locks_dir),
         robots=RobotsGuard(settings=settings, registries=reg, transport=transport, clock=clock, store=store,
                            writer=writer))

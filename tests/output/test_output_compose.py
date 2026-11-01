@@ -47,17 +47,17 @@ def _quotes() -> list[PriceQuote]:
     """The 27 Oct sample values (your live_gold_rate v3 output; gold-api fixture)."""
     return [
         PriceQuote(observation_id="obs_01M5Z7ZZZZ0000000000000001", name="gold.pk.rwp.tt_bar.tola_24k", side="sell",
-                   value="422156.0000", unit="PKR/tola", source_id="src_pakgold", observed_at="2026-10-27T12:50:28Z",
-                   stored_at="2026-10-27T12:50:30Z", status="unverified"),
+                   value="422156.0000", unit="PKR/tola", source_id="src_pakgold",
+                   observed_at="2026-10-27T12:50:28Z", status="unverified"),
         PriceQuote(observation_id="obs_01M5Z7ZZZZ0000000000000002", name="gold.pk.rwp.tt_bar.tola_24k", side="buy",
-                   value="420956.0000", unit="PKR/tola", source_id="src_pakgold", observed_at="2026-10-27T12:50:28Z",
-                   stored_at="2026-10-27T12:50:30Z", status="unverified"),
+                   value="420956.0000", unit="PKR/tola", source_id="src_pakgold",
+                   observed_at="2026-10-27T12:50:28Z", status="unverified"),
         PriceQuote(observation_id="obs_01M5Z7ZZZZ0000000000000003", name="gold.world.spot.usd_oz", side="spot",
-                   value="4061.1600", unit="USD/oz", source_id="src_gold_api", observed_at="2026-10-27T12:59:00Z",
-                   stored_at="2026-10-27T12:59:01Z", status="verified"),
+                   value="4061.1600", unit="USD/oz", source_id="src_gold_api",
+                   observed_at="2026-10-27T12:59:00Z", status="verified"),
         PriceQuote(observation_id="obs_01M5Z7ZZZZ0000000000000004", name="fx.usdpkr.open_market", side="sell",
-                   value="283.4500", unit="PKR/USD", source_id="src_pakgold", observed_at="2026-10-26T16:00:00Z",
-                   stored_at="2026-10-26T16:00:02Z", status="unverified", flags=("market_closed",)),
+                   value="283.4500", unit="PKR/USD", source_id="src_pakgold",
+                   observed_at="2026-10-26T16:00:00Z", status="unverified", flags=("market_closed",)),
     ]
 
 

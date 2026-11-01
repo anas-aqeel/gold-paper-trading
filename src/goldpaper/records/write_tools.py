@@ -19,8 +19,8 @@ from goldpaper.knowledge.readers import Handle, HandleTable, model_time
 from goldpaper.records.baseline import BASELINE_METHOD, avoid_baseline, buy_baseline
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
-from goldpaper.types import (Call, MarketValue, Observation, PendingRecord, Problem, Receipt, RecordId, RunState,
-                             StoredRecord, to_dict)
+from goldpaper.types import (Call, Observation, PendingRecord, Problem, Receipt, RecordId, RunState, StoredRecord,
+                             to_dict)
 
 INVALID = "LLM_OUTPUT_INVALID"
 PREDICTOR_QUESTION = "Daily review: should we buy, and what do we expect over 14 days?"
@@ -123,7 +123,7 @@ def named_file_hashes(files: Sequence[Mapping[str, str]]) -> dict:
 
 
 def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: RecordId,
-                   decision_kind: Literal["BUY", "AVOID"], market_values: Sequence[MarketValue],
+                   decision_kind: Literal["BUY", "AVOID"], market_values: Sequence[Mapping[str, Any]],
                    provenance: Mapping[str, Any], files: Sequence[Mapping[str, str]]) -> PendingRecord:
     """What the model saw, from the run state; decision_hash is linked to the prediction in the batch."""
     c = state.cutoff
@@ -139,7 +139,7 @@ def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: Recor
         "packs": {"stage1": state.stage1_pack_hash, "stage2": state.stage2_pack_hash},
         "seen": [s for i, s in enumerate(seen) if s not in seen[:i]],
         "read_ids": list(dict.fromkeys(state.read_ids))[:500], "lessons_in_force": [],
-        "blind_view_ref": state.blind_report_id, "market_values": [to_dict(m) for m in market_values],
+        "blind_view_ref": state.blind_report_id, "market_values": [dict(m) for m in market_values],
         "provenance": {k: provenance[k] for k in PROVENANCE_KEYS} | {"file_hashes": named_file_hashes(files)},
     }
     assert_valid(body, "snapshot")
@@ -293,33 +293,26 @@ class WriteTools:
         if status == "partial":
             warnings.append(self._warn("MODEL_REPORTED_PARTIAL", "The predictor said its work was partial; its gaps "
                                        "are in coverage.gaps.", "status"))
-        card = self.registries.card("predictor")
         prov = self.provenance
-        report = {
-            "contract": "report", "schema_version": "1.0", "report_id": new_id("rpt", now), "asset": rp.ASSET,
-            "producer": {"name": "predictor", "kind": "composite", "version": card["version"],
-                         "implementation": card["implementation"],
-                         "model": prov["model"], "prompt_ref": st.stage1_pack_hash,
-                         "code_ref": rp.cut(str(prov.get("release_tag") or ""), 100) or None},
-            "request": {"request_id": new_id("req", now), "requested_by": "scheduler", "asset": rp.ASSET,
-                        "question": PREDICTOR_QUESTION, "categories": [], "since": None, "as_of": c.as_of,
-                        "max_findings": None, "params": {}},
-            "run": {"run_id": c.run_id, "parent_run_id": None if c.run_id == c.root_run_id else c.root_run_id,
-                    "root_run_id": c.root_run_id, "mode": c.mode, "session_id": prov.get("session_id"),
-                    "started_at": min(c.as_of, to_utc_str(now)), "finished_at": to_utc_str(now)},
-            "created_at": to_utc_str(now), "as_of": c.as_of, "stored_at": to_utc_str(now), "opinion_stage": stage,
-            "status": status, "status_reason": rp.cut("; ".join(gaps), 500) if status == "partial" and gaps else None,
-            "summary": b.text(out["summary"], 1500, "summary"), "view": view,
-            "findings": findings, "metrics": list(b.metrics.values()), "evidence": list(b.evidence.values()),
-            "children": children,
-            "coverage": {"categories": list(dict.fromkeys(x for f in findings
-                                                          for x in [f["category"], *f["also_categories"]])),
-                         "sources_ok": [ch["producer"] for ch in children if ch["status"] != "failed"],
-                         "sources_failed": [{"source": ch["producer"], "error": "failed"} for ch in children
-                                            if ch["status"] == "failed"],
-                         "gaps": gaps},
-            "warnings": [w.contract() for w in warnings], "errors": [], "extensions": {},
-        }
+        report = rp.report_shell(self.registries.card("predictor"), {
+            "request_id": new_id("req", now), "requested_by": "scheduler", "asset": rp.ASSET,
+            "question": PREDICTOR_QUESTION, "categories": [], "since": None, "as_of": c.as_of, "max_findings": None,
+            "params": {}}, st, self.clock)
+        report["producer"].update(model=prov["model"], prompt_ref=st.stage1_pack_hash,
+                                  code_ref=rp.cut(str(prov.get("release_tag") or ""), 100) or None)
+        report["run"].update(run_id=c.run_id, parent_run_id=None if c.run_id == c.root_run_id else c.root_run_id,
+                             session_id=prov.get("session_id"), started_at=min(c.as_of, to_utc_str(now)))
+        report.update(
+            opinion_stage=stage, status=status, summary=b.text(out["summary"], 1500, "summary"), view=view,
+            status_reason=rp.cut("; ".join(gaps), 500) if status == "partial" and gaps else None,
+            findings=findings, metrics=list(b.metrics.values()), evidence=list(b.evidence.values()), children=children,
+            coverage={"categories": list(dict.fromkeys(x for f in findings
+                                                       for x in [f["category"], *f["also_categories"]])),
+                      "sources_ok": [ch["producer"] for ch in children if ch["status"] != "failed"],
+                      "sources_failed": [{"source": ch["producer"], "error": "failed"} for ch in children
+                                         if ch["status"] == "failed"],
+                      "gaps": gaps},
+            warnings=[w.contract() for w in warnings])
         return report, warnings, []
 
     def write_prediction(self, tool_input: Mapping[str, Any]) -> Receipt:
@@ -385,8 +378,7 @@ class WriteTools:
         deadline_at = self.calendar.session_deadline(c.as_of, self.rules.call_horizon_sessions)
         body = self._prediction_body(call, entry, rows, ids, baseline, deadline_at)
         snap = build_snapshot(st, snapshot_id=ids[1], decision_id=ids[0], decision_kind=call.call,
-                              market_values=[MarketValue(**m) for m in body["market_conditions"]],
-                              provenance=body["provenance"],
+                              market_values=body["market_conditions"], provenance=body["provenance"],
                               files=agent_file_hashes(self.settings.agent_home))
         (pred, _), receipt = self._accept("write_prediction", [PendingRecord(
             record_type="prediction", record_id=ids[0], body=body, run=c.ref(), as_of=c.as_of), snap])

@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from goldpaper import config, contracts, ids, timeutil, types
+from goldpaper.knowledge.gate import record_gate
 from goldpaper.timeutil import FrozenClock, MarketCalendar
 
 
@@ -136,7 +137,7 @@ def test_types_roundtrip_and_contract_shapes(reference):
     assert contracts.validate(rc.contract()) == []
     q = types.PriceQuote(observation_id=ids.new_id("obs", at), name="gold.pk.rwp.tt_bar.tola_24k", side="sell",
                          value="422156.0000", unit="PKR/tola", source_id="src_pakgold",
-                         observed_at="2026-10-27T12:58:00Z", stored_at="2026-10-27T12:58:02Z", status="unverified")
+                         observed_at="2026-10-27T12:58:00Z", status="unverified")
     d = types.to_dict(q)
     assert d["flags"] == [] and types.from_plain(types.PriceQuote, dict(d, unknown=1)) == q
     sr = types.StoredRecord(seq=1, record_type="prediction", record_id="prd_x", body={},
@@ -145,8 +146,8 @@ def test_types_roundtrip_and_contract_shapes(reference):
                             run=types.RunRef(run_id="run_a", root_run_id="run_a", mode="live"),
                             as_of="2026-10-27T13:00:00Z")
     run = {"root_run_id": "run_b", "mode": "live", "as_of": "2026-10-27T13:00:04Z"}
-    assert reference.readable(sr.gate_view(), run) is False                              # stored after T, other root
-    assert reference.readable(sr.gate_view(), dict(run, as_of="2026-10-27T13:00:05Z")) is True
+    assert reference.readable(record_gate(sr), run) is False                             # stored after T, other root
+    assert reference.readable(record_gate(sr), dict(run, as_of="2026-10-27T13:00:05Z")) is True
     st = types.RunState(cutoff=types.Cutoff(run_id="run_a", root_run_id="run_a", mode="live",
                                             as_of="2026-10-27T13:00:00Z"))
     open_call = {"tool": "get_prediction", "record_type": "prediction", "status": "open"}

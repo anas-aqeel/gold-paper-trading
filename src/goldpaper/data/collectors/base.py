@@ -19,7 +19,7 @@ from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.robots import RobotsGuard
 from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
-from goldpaper.timeutil import UTC, Clock, MarketCalendar, parse_utc, to_utc_str
+from goldpaper.timeutil import UTC, Clock, parse_utc, to_utc_str
 from goldpaper.types import CollectResult, FetchLog, HttpResponse
 
 BACKOFF_MAX_SECONDS = 6 * 3600
@@ -37,7 +37,6 @@ _REFUSED = {
 class CollectContext:
     settings: Settings
     registries: Registries
-    calendar: MarketCalendar
     clock: Clock
     transport: http.Transport
     robots: RobotsGuard

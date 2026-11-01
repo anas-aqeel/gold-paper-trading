@@ -12,7 +12,7 @@ from decimal import Decimal
 from goldpaper.config import Rules
 from goldpaper.data.checks import TT_BAR as TT_SERIES
 from goldpaper.data.db import SqliteStoreReader
-from goldpaper.decision.checks_engine import _key
+from goldpaper.decision.checks_engine import _key, net_pkr
 from goldpaper.knowledge.gate import observation_gate, readable
 from goldpaper.timeutil import MarketCalendar, karachi_date
 from goldpaper.types import Cutoff, Observation
@@ -94,7 +94,6 @@ def avoid_baseline(*, store: SqliteStoreReader, cutoff: Cutoff, calendar: Market
         exit_day = calendar.nth_session_after(day, rules.call_horizon_sessions).isoformat()
         if exit_day not in buys:
             continue
-        net = rules.bar_tola * (buys[exit_day] - sell) - rules.packing_per_bar_pkr
         trips += 1
-        losses += net <= 0
+        losses += net_pkr(sell, buys[exit_day], rules) <= 0
     return round(losses / trips, 4) if trips else None

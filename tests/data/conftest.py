@@ -57,8 +57,8 @@ def sleeps() -> list:
 
 
 @pytest.fixture
-def ctx(settings, registries, calendar, frozen_clock, fake_transport, robots, reader, sleeps) -> CollectContext:
-    return CollectContext(settings=settings, registries=registries, calendar=calendar, clock=frozen_clock,
+def ctx(settings, registries, frozen_clock, fake_transport, robots, reader, sleeps) -> CollectContext:
+    return CollectContext(settings=settings, registries=registries, clock=frozen_clock,
                           transport=fake_transport, robots=robots, store=reader,
                           throttle=HostThrottle(frozen_clock, sleep=sleeps.append, state_dir=settings.locks_dir))
 

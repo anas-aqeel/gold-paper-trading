@@ -147,7 +147,7 @@ class Cycle:
         # the host throttle's waits move the frozen clock, as real waits would
         throttle = HostThrottle(self.clock, sleep=lambda s: self.clock.advance(seconds=s),
                                 state_dir=self.settings.locks_dir)
-        self.ctx = CollectContext(settings=self.settings, registries=registries, calendar=calendar, clock=self.clock,
+        self.ctx = CollectContext(settings=self.settings, registries=registries, clock=self.clock,
                                   transport=transport, robots=robots, store=self.store, throttle=throttle)
         self.routes = {r["url"]: r for r in json.loads((fixtures_dir / "http_map.json").read_text())["routes"]}
 

@@ -23,12 +23,9 @@ AGE, AGE_KEYGEN = shutil.which("age"), shutil.which("age-keygen")
 
 
 @pytest.fixture
-def env(settings, monkeypatch, frozen_clock, kstore):
-    """main() loads Settings from the environment: point it at the test folders and the test store."""
-    monkeypatch.setenv("GOLDPAPER_DATA_DIR", str(settings.data_dir))
+def env(cli_env, settings, monkeypatch, frozen_clock, kstore):
+    """cli_env plus the test store."""
     monkeypatch.setenv("GOLDPAPER_DB", str(settings.db_path))
-    monkeypatch.setenv("GOLDPAPER_CONFIG", str(settings.data_dir / "no-admin-config.toml"))
-    monkeypatch.setattr(cli, "_clock", lambda: frozen_clock)
     monkeypatch.setattr(cli, "_store", lambda s: kstore.reader)
     monkeypatch.setattr(cli, "_writer", lambda s: kstore.writer)
     monkeypatch.setattr(health, "_disk_usage", lambda p: SimpleNamespace(total=100, used=50, free=50))

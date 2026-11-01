@@ -12,8 +12,8 @@ from typing import Any, Mapping, Sequence
 from goldpaper.config import Rules
 from goldpaper.contracts import dec, registries
 from goldpaper.ids import new_id
-from goldpaper.knowledge.reports import (SERIES_LABELS, cut, deadline_day, fmt_amount, fmt_pct as _pct, fmt_rs as _rs,
-                                         resolved_calls)
+from goldpaper.knowledge.reports import (cut, deadline_day, fmt_amount, fmt_pct as _pct, fmt_rs as _rs, resolved_calls,
+                                         series_label)
 from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, pkt_at, to_utc_str
 from goldpaper.types import Cutoff, Notification, NotificationKind, PriceQuote, RunState
 
@@ -111,10 +111,6 @@ def _value(value: Any, name: str) -> str:
     return fmt_amount(dec(value), unit) + _UNIT_WORDS.get(unit, "")
 
 
-def _label(name: str, side: str | None) -> str:
-    return f"{SERIES_LABELS.get(name, name)} {side}" if side in ("buy", "sell") else SERIES_LABELS.get(name, name)
-
-
 def _day(value: str | datetime | date, year: bool = True) -> str:
     k = karachi_date(value)
     return f"{k:%a} {k.day} {k:%b}" + (f" {k:%Y}" if year else "")
@@ -127,7 +123,7 @@ def _when(ts: str, today: date) -> str:
 def _price_line(q: PriceQuote, today: date) -> str:
     notes = [_STATUS_WORD[q.status]] + [_FLAG_WORD.get(f, f.replace("_", " ")) for f in q.flags]
     source = (registries().source(q.source_id) or {}).get("name") or q.source_id.removeprefix("src_")
-    return f"- {_label(q.name, q.side)}: {_value(q.value, q.name)} ({source}, {_when(q.observed_at, today)}, " \
+    return f"- {series_label(q.name, q.side)}: {_value(q.value, q.name)} ({source}, {_when(q.observed_at, today)}, " \
            f"{', '.join(notes)})"
 
 
@@ -180,7 +176,7 @@ def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote]
               f"Expected net return after costs: {p['expected_net_return_pct']}%.",
               f"Why: {_one_line(p['rationale'], 600)}", "", "Prices used:"]
     lines += [_price_line(q, today) for q in prices] or _bullets(
-        [f"{_label(m['name'], m['side'])}: {_value(m['value'], m['name'])} ({_when(m['observed_at'], today)})"
+        [f"{series_label(m['name'], m['side'])}: {_value(m['value'], m['name'])} ({_when(m['observed_at'], today)})"
          for m in p["market_conditions"]], "- Not recorded.")
     calls = [f"Call of {_day(o['target_as_of'], year=False)} ({o['call']}): {_RESULT_WORD[o['result']]}"
              + (f", net {_rs(o['net_pkr'], signed=True)} for the bar after costs" if o.get("net_pkr") else "")

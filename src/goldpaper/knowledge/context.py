@@ -17,7 +17,7 @@ from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.knowledge.readers import HandleTable
 from goldpaper.timeutil import MarketCalendar, fmt_day, fmt_pkt, parse_utc, to_utc_str
-from goldpaper.types import Brief, BriefNewsLine, DataGate, Problem, RunState, StoredRecord
+from goldpaper.types import Brief, BriefNewsLine, DataGate, RunState, StoredRecord
 
 GATE_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES, "spot"))
 EXCERPT_CHARS = 400
@@ -65,16 +65,12 @@ def estimate_tokens(text: str) -> int:
     return math.ceil(len(text) / 3.5)
 
 
-def _label(name: str, side: str) -> str:
-    return f"{rp.SERIES_LABELS.get(name, name)} {rp.side_word(side)}".strip()
-
-
 def data_gate(state: RunState, store: SqliteStoreReader, *, calendar: MarketCalendar, rules: Rules,
               registries: Registries) -> DataGate:
     """No session when TT-bar buy/sell or world spot is missing, stale or suspect, or the clock is 2 s off."""
     reasons, quotes = [], []
     for name, side in GATE_SERIES:
-        label, obs = _label(name, side), rp.readable_latest(store, state, name, side)
+        label, obs = rp.series_label(name, side), rp.readable_latest(store, state, name, side)
         if obs is None:
             reasons.append(f"No {label} price was stored by the cutoff.")
             continue
@@ -101,10 +97,10 @@ def _news_blocks(state: RunState, store: SqliteStoreReader, registries: Registri
     out = []
     for lead, _, also in rp.ordered_story_leads(rp.readable_news(store, state, since=since, categories=None), rules):
         text = article_text(lead) if article_text else None
-        line = BriefNewsLine(item_id=lead.item_id, fingerprint=lead.fingerprint, source_id=lead.source_id,
-                             title=lead.title, excerpt=rp.cut(" ".join(text.split()), EXCERPT_CHARS) if text else None,
+        line = BriefNewsLine(item_id=lead.item_id, fingerprint=lead.fingerprint, title=lead.title,
+                             excerpt=rp.cut(" ".join(text.split()), EXCERPT_CHARS) if text else None,
                              published_at=lead.published_at, first_stored_at=lead.first_stored_at,
-                             categories=tuple(lead.categories), is_old=lead.is_old, also_reported_by=also)
+                             categories=tuple(lead.categories), is_old=lead.is_old)
         head = [", ".join(line.categories[:3]), rp._source_name(registries, lead.source_id),
                 f"published {fmt_pkt(line.published_at)}" if line.published_at else "publish time unknown",
                 f"first stored {fmt_pkt(line.first_stored_at)}"]
@@ -120,10 +116,10 @@ def _prices_part(state: RunState, store: SqliteStoreReader, table: HandleTable, 
     c, lines, shown = state.cutoff, [], []
     for name, side, obs, q in rp.readable_quotes(state, store, registries=registries, calendar=calendar, rules=rules):
         if obs is None or q is None:
-            lines.append(f"- {_label(name, side)}: no reading stored by the cutoff.")
+            lines.append(f"- {rp.series_label(name, side)}: no reading stored by the cutoff.")
             continue
         shown.append(q)
-        lines.append(f"- {table.add_id(obs.observation_id, store)} {_label(name, side)}: {rp.quote_words(q)} "
+        lines.append(f"- {table.add_id(obs.observation_id, store)} {rp.series_label(name, side)}: {rp.quote_words(q)} "
                      f"(source {rp._source_name(registries, obs.source_id)}).")
     q_by = {(q.name, q.side): q for q in shown}
     sell, buy = q_by.get((rp.TT_SERIES, "sell")), q_by.get((rp.TT_SERIES, "buy"))
@@ -145,7 +141,7 @@ def _prices_part(state: RunState, store: SqliteStoreReader, table: HandleTable, 
 def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
                  rules: Rules, goal_text: str, article_text: rp.ArticleText | None = None) -> Brief:
     """Rules, goal, cutoff, prices, cost line, view terms, then fenced news within the caps."""
-    c, nonce, problems = state.cutoff, fence_nonce(state.cutoff.run_id), []
+    c, nonce = state.cutoff, fence_nonce(state.cutoff.run_id)
     table = HandleTable.build(state, store)
     price_lines, quotes, cost, view = _prices_part(state, store, table, registries, calendar, rules)
     ok_sources, failed, _ = rp.news_coverage(store, registries, c.as_of)
@@ -153,13 +149,11 @@ def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Regis
     if not ok_sources:
         news_head = ("News: every news source failed at its last fetch, so there may be news we could not read. "
                      "This is not the same as 'no news'.")
-        problems.append(Problem(code="ALL_SOURCES_FAILED", message=news_head, level="error"))
     else:
         news_head = f"News first stored since {fmt_pkt(since)} (newest first; old items last):"
     if failed and ok_sources:
         names = ", ".join(rp._source_name(registries, f["source"]) for f in failed)
         news_head += f"\nThese news sources failed at their last fetch: {names}. News is partial."
-        problems.append(Problem(code="SOURCE_FAILED", message=f"Failed: {names}.", level="warning"))
     text = (f"Stage 1 brief for run {c.run_id}.\nCutoff: {c.as_of} ({fmt_pkt(c.as_of)}). Nothing stored after it "
             f"exists for you.\n\n{RULES_TEXT.format(nonce=nonce)}\n\nGoal:\n{goal_text.strip()}\n\n"
             "Prices at the cutoff:\n" + "\n".join(price_lines)
@@ -180,15 +174,11 @@ def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Regis
     if left_out > 0:
         text += (f"\n\n{left_out} more {'story was' if left_out == 1 else 'stories were'} left out to keep this brief "
                  "short; ask('news') for them.")
-        problems.append(Problem(code="TRUNCATED", message=f"{left_out} news stories left out of the brief.",
-                                level="warning"))
     text += tail
-    ids = tuple([q.observation_id for q in quotes] + [n.item_id for n in news])
-    state.read_ids.extend(ids)
+    state.read_ids.extend([q.observation_id for q in quotes] + [n.item_id for n in news])
     state.stage1_pack_hash = bytes_hash(text.encode("utf-8"))
-    return Brief(run_id=c.run_id, stage=1, as_of=c.as_of, text=text, pack_hash=state.stage1_pack_hash,
-                 prices=tuple(quotes), cost_line=cost, news=tuple(news), read_ids=ids,
-                 token_estimate=estimate_tokens(text), problems=tuple(problems), quote_nonce=nonce)
+    return Brief(text=text, pack_hash=state.stage1_pack_hash, prices=tuple(quotes), news=tuple(news),
+                 token_estimate=estimate_tokens(text), quote_nonce=nonce)
 
 
 def open_calls(state: RunState, store: SqliteStoreReader) -> list[StoredRecord]:
@@ -225,8 +215,7 @@ def build_stage2(state: RunState, store: SqliteStoreReader) -> Brief:
     state.read_ids.extend(ids)
     state.revealed = True
     state.stage2_pack_hash = bytes_hash(text.encode("utf-8"))
-    return Brief(run_id=c.run_id, stage=2, as_of=c.as_of, text=text, pack_hash=state.stage2_pack_hash,
-                 open_calls=ids, read_ids=ids, token_estimate=estimate_tokens(text))
+    return Brief(text=text, pack_hash=state.stage2_pack_hash, open_calls=ids, token_estimate=estimate_tokens(text))
 
 
 def store_pack(brief: Brief, settings: Settings) -> Path:

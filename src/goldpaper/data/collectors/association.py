@@ -17,7 +17,7 @@ from goldpaper.data.dedupe import normalise_text
 from goldpaper.data.writer import alert_state
 from goldpaper.ids import new_id
 from goldpaper.timeutil import PKT, karachi_date, parse_utc, to_utc_str
-from goldpaper.types import CollectResult, NewsItem, Observation, RecordId
+from goldpaper.types import CollectResult, NewsItem, Observation
 
 TOLA, G10 = ASSOCIATION_SERIES
 SOURCE_TOOL = "association_press"
@@ -43,7 +43,6 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\"'])")
 
 @dataclass(frozen=True, slots=True)
 class AssociationReading:   # a figure the article doesn't state is None
-    item_id: RecordId
     source_id: str
     rate_tola: Decimal
     rate_10g: Decimal | None
@@ -76,7 +75,7 @@ def _change(sentence: str) -> Decimal | None:
     return -amount if down > up else amount
 
 
-def extract_association_rate(title: str, text: str, *, item_id: RecordId, source_id: str) -> AssociationReading | None:
+def extract_association_rate(title: str, text: str, *, source_id: str) -> AssociationReading | None:
     body, head = normalise_text(text), normalise_text(title)
     if "gold" not in f"{head} {body}".lower() or "tola" not in f"{head} {body}".lower():
         return None
@@ -90,7 +89,7 @@ def extract_association_rate(title: str, text: str, *, item_id: RecordId, source
     rate_10g = next((r for s in sentences if _TEN_GRAM.search(s) and not _OTHER_KARAT.search(s)
                      and (r := _price_in(s, G10_RANGE)) is not None), None)
     quoted = next((v for m in _USD_OZ.finditer(f"{body} {head}") if (v := _num(m.group(1), USD_OZ_RANGE))), None)
-    return AssociationReading(item_id=item_id, source_id=source_id, rate_tola=found[0], rate_10g=rate_10g,
+    return AssociationReading(source_id=source_id, rate_tola=found[0], rate_10g=rate_10g,
                               change=_change(found[1]), quoted_usd_oz=quoted)
 
 
@@ -121,7 +120,7 @@ class AssociationReader:
             if item.feed_id not in carriers or item.item_id in done or at.date() != day or at.time() < EARLIEST_PKT:
                 continue
             text = read_article(ctx.settings.articles_dir, item.text_ref) or ""
-            r = extract_association_rate(item.title, text, item_id=item.item_id, source_id=item.source_id)
+            r = extract_association_rate(item.title, text, source_id=item.source_id)
             if r is not None and r.quoted_usd_oz is None:
                 problems.append(problem("UNKNOWN_VALUE", f"{item.source_id} article {item.fixed_id} states Rs "
                                         f"{_whole(r.rate_tola)} but no $/oz, so the formula can't be checked; not "

@@ -13,11 +13,6 @@ from goldpaper.knowledge.registries import PREDICTOR_TOOLS, predictor_tools
 from kfixtures import PREV_RUN_ID, buy_call, full_run, make_rig, opinion, seeded_rig, stage_events
 
 
-@pytest.fixture
-def rig(kstore, settings):
-    return seeded_rig(kstore, settings)
-
-
 def events(rig):
     return rig.store.reader.run_events(rig.state.cutoff.run_id)
 

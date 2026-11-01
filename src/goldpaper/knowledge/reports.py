@@ -72,8 +72,13 @@ def body_hash(stored: StoredRecord) -> str:
     return content_hash(stored.body)
 
 
-def side_word(side: str) -> str:
-    return "" if side in ("spot", "level") else f"{side} "
+def side_word(side: str | None) -> str:
+    return "" if side in ("spot", "level", None) else f"{side} "
+
+
+def series_label(name: str, side: str | None) -> str:
+    """'TT-bar (Rawalpindi/Islamabad) sell'; a spot or level series by its name only."""
+    return f"{SERIES_LABELS.get(name, name)} {side_word(side)}".strip()
 
 
 def quote_words(q: PriceQuote) -> str:
@@ -107,8 +112,7 @@ def price_quote(obs: Observation, *, at: str, calendar: MarketCalendar, rules: R
                 registries: Registries) -> PriceQuote:
     """Stale unless suspect; market closed is a flag; the association rate is flagged previous_day."""
     q = PriceQuote(observation_id=obs.observation_id, name=obs.name, side=obs.side, value=obs.value, unit=obs.unit,
-                   source_id=obs.source_id, observed_at=obs.observed_at, stored_at=obs.stored_at, status=obs.status,
-                   flags=tuple(obs.flags))
+                   source_id=obs.source_id, observed_at=obs.observed_at, status=obs.status, flags=tuple(obs.flags))
     flags, status = list(q.flags), q.status
     if (registries.metric(obs.name) or {}).get("schedule") == "daily_fixing":
         if (obs.session_date or karachi_date(obs.observed_at).isoformat()) < karachi_date(at).isoformat():
@@ -149,7 +153,7 @@ def metric_from_observation(obs: Observation, quote: PriceQuote | None, *, metri
             "raw_ref": f"fetch/{obs.fetch_id}" if obs.fetch_id else None, "extensions": {}}
 
 
-def _shell(card: Mapping[str, Any], request: Mapping[str, Any], state: RunState, clock: Clock) -> dict:
+def report_shell(card: Mapping[str, Any], request: Mapping[str, Any], state: RunState, clock: Clock) -> dict:
     now, c = to_utc_str(clock.now()), state.cutoff
     return {
         "contract": "report", "schema_version": "1.0", "report_id": new_id("rpt", clock.now()), "asset": ASSET,
@@ -197,7 +201,7 @@ def _price_warnings(label: str, side: str, obs: Observation, quote: PriceQuote, 
 def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, calendar: MarketCalendar,
                   clock: Clock, request: Mapping[str, Any], rules: Rules = RULES) -> PendingRecord:
     card = registries.card("prices")
-    r = _shell(card, request, state, clock)
+    r = report_shell(card, request, state, clock)
     evidence: dict[tuple[str, str | None], dict] = {}
     lines: dict[str, list[str]] = {}
     for name, side, obs, quote in readable_quotes(state, store, registries=registries, calendar=calendar, rules=rules):
@@ -322,7 +326,7 @@ def news_report(state: RunState, store: SqliteStoreReader, *, registries: Regist
                 article_text: ArticleText | None = None) -> PendingRecord:
     """Event findings in the source's words, newest first, at most max_findings; failed feeds → partial."""
     card = registries.card("news")
-    r = _shell(card, request, state, clock)
+    r = report_shell(card, request, state, clock)
     query = (request.get("params") or {}).get("query")
     query = query if isinstance(query, str) and query.strip() else None
     since = request.get("since") or (None if query else default_news_since(store, state.cutoff.as_of, rules))
@@ -423,7 +427,7 @@ def memory_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
                   request: Mapping[str, Any], rules: Rules = RULES) -> PendingRecord:
     """Resolved past calls with outcomes, newest first, up to 10."""
     card = registries.card("memory")
-    r = _shell(card, request, state, clock)
+    r = report_shell(card, request, state, clock)
     cap = min(request.get("max_findings") or card.get("default_max_findings") or rules.memory_max_items,
               rules.memory_max_items)
     since = request.get("since")

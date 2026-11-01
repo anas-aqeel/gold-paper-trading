@@ -79,7 +79,7 @@ def get(url: str, *, settings: Settings, clock: Clock, transport: Transport, con
         req["If-Modified-Since"] = conditional.last_modified
 
     def answer(status, headers, body, why=None, not_modified=False) -> HttpResponse:
-        return HttpResponse(url=url, status=status, headers=dict(headers), body=body,
+        return HttpResponse(status=status, headers=dict(headers), body=body,
                             fetched_at=to_utc_str(clock.now()), not_modified=not_modified,
                             problem=problem("SOURCE_FAILED", why, source=source_id) if why else None)
 

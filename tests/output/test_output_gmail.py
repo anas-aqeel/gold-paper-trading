@@ -380,14 +380,6 @@ def test_no_real_email_address_in_the_repo():
     assert SET_SECRET_COMMAND == "sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password"
 
 
-@pytest.fixture
-def cli_env(settings, monkeypatch, frozen_clock):
-    monkeypatch.setenv("GOLDPAPER_DATA_DIR", str(settings.data_dir))
-    monkeypatch.setenv("GOLDPAPER_CONFIG", str(settings.data_dir / "no-admin-config.toml"))
-    monkeypatch.setattr(cli, "_clock", lambda: frozen_clock)
-    return settings
-
-
 def _admin(monkeypatch, settings, adapter="gmail_smtp", pin=False) -> None:
     cfg = settings.data_dir / f"admin-{adapter}.toml"
     cfg.write_text(f'[notifier]\nadapter = "{adapter}"\nfrom = "{SENDER}"\nto = "{RECIPIENT}"\n')

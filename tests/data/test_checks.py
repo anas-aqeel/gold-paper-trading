@@ -145,7 +145,7 @@ def test_association_formula():
 
 def quote(name, observed_at, side="sell"):
     return PriceQuote(observation_id="obs_01M5Z80K90E4M2JBPP4EF0ZKYE", name=name, side=side, value="1", unit="x",
-                      source_id="s", observed_at=observed_at, stored_at=observed_at, status="unverified")
+                      source_id="s", observed_at=observed_at, status="unverified")
 
 
 @pytest.mark.parametrize("name,observed,at,expected", [

@@ -46,12 +46,12 @@ def test_extract_from_the_fixtures(fixtures_dir, registries):
     for name, feed in (("brecorder-latest-news.xml", "feed_brecorder_latest"),
                        ("app-gold-prices.xml", "feed_app_gold_prices")):
         raw = news.parse_rss((fixtures_dir / "news" / name).read_bytes(), registries.feed(feed))[0][0]
-        r = association.extract_association_rate(raw.title, raw.text, item_id="nws_x", source_id="s")
+        r = association.extract_association_rate(raw.title, raw.text, source_id="s")
         assert (r.rate_tola, r.rate_10g, r.change, r.quoted_usd_oz) == \
             (Decimal("422136"), Decimal("361913"), Decimal("-1300"), Decimal("3996"))
     raw = news.parse_wp_rest((fixtures_dir / "news/app-wp-tola.json").read_bytes(),
                              registries.feed("feed_app_wp_tola"))[0][0]
-    assert association.extract_association_rate(raw.title, raw.text, item_id="x", source_id="s").rate_tola == 422136
+    assert association.extract_association_rate(raw.title, raw.text, source_id="s").rate_tola == 422136
 
 
 @pytest.mark.parametrize("text,rate,change", [
@@ -66,7 +66,7 @@ def test_extract_from_the_fixtures(fixtures_dir, registries):
     ("The rupee was little changed against the dollar.", None, None),
 ])
 def test_extract_phrasings(text, rate, change):
-    r = association.extract_association_rate("Gold rates per tola", text, item_id="nws_x", source_id="s")
+    r = association.extract_association_rate("Gold rates per tola", text, source_id="s")
     assert (r and str(r.rate_tola), r and (str(r.change) if r.change is not None else None)) == (rate, change)
     assert r is None or r.quoted_usd_oz is not None
 

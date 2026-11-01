@@ -124,7 +124,7 @@ def _last_session(day: date, calendar: MarketCalendar) -> date | None:
     return next((d for d in (day - timedelta(days=n) for n in range(15)) if calendar.is_session(d)), None)
 
 
-def freshness(quote: PriceQuote, *, at: datetime, calendar: MarketCalendar, rules: Rules
+def freshness(quote: Observation | PriceQuote, *, at: datetime, calendar: MarketCalendar, rules: Rules
               ) -> Literal["fresh", "stale", "market_closed"]:
     """World spot ≤ 5 min while open, TT-bar ≤ 35 min in counter hours, else 'market_closed' near the last close;
     the association rate on its own Karachi date; others within two polling intervals."""
