@@ -13,8 +13,7 @@ from goldpaper.config import Rules
 from goldpaper.contracts import dec, registries
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import (SERIES_LABELS, cut, deadline_day, fmt_amount, fmt_pct as _pct, fmt_rs as _rs,
-                                         resolved_calls, stored_baseline)
-from goldpaper.records.write_tools import deadline_of
+                                         resolved_calls)
 from goldpaper.timeutil import PKT, UTC, Clock, fmt_pkt, karachi_date, to_utc_str
 from goldpaper.types import Cutoff, Notification, NotificationKind, PriceQuote, RunState
 
@@ -160,7 +159,7 @@ def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote]
     p, today = prediction, karachi_date(prediction["as_of"])
     exits, bar = p["exit_rules"], f"one {p['size']['tola']}-tola bar"
     sessions = exits["deadline_sessions"]
-    d = deadline_day(deadline_of(p))
+    d = deadline_day(exits["deadline_at"])
     deadline = f"{sessions} trading days (last session {d:%a} {d.day} {d:%b})"
     seen = next(m for m in p["market_conditions"] if (m["name"], m["side"]) == (p["entry"]["series"], "sell"))
     seen_text = f"{_value(seen['value'], seen['name'])} at {_when(seen['observed_at'], today)}"
@@ -176,7 +175,7 @@ def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote]
                   f"nets zero or less after costs.",
                   f"Levels of the paper buy it turned down: target {target}, stop {stop} a tola on the TT-bar buy; "
                   f"deadline {deadline}."]
-    baseline = stored_baseline(p)        # None while 'not yet available' (a fixed fallback is stored)
+    baseline = p["baseline"]
     lines += [f"Confidence: {_pct(p['confidence'])} that it comes true (no-skill baseline: "
               f"{_pct(baseline) if baseline is not None else 'not yet available'}).",
               f"Expected net return after costs: {p['expected_net_return_pct']}%.",

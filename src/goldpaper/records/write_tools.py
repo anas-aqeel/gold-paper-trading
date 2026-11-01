@@ -1,11 +1,8 @@
 """The write tools: write_opinion (blind, then final), write_prediction, remember; their Receipts and the decision
-snapshot. The model writes only judgement; code fills every id, time and price. prediction@1 has no deadline field: it
-is fixed in the call's note (deadline_at=..., read by deadline_of); a baseline not yet available is marked
-'baseline=not_yet_available' (the field then holds the gambler's-ruin share for a BUY, 0.5 for an AVOID)."""
+snapshot. The model writes only judgement; code fills every id, time and price."""
 
 from __future__ import annotations
 
-import math
 import re
 from datetime import timedelta
 from decimal import Decimal
@@ -38,10 +35,6 @@ _DATE_LIKE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{
 
 def _fe(message: str, field: str | None) -> Problem:
     return Problem(code=INVALID, message=message, field=field, level="error")
-
-
-def deadline_of(prediction: Mapping[str, Any]) -> str:
-    return rp.DEADLINE_TAG.search(prediction["note"]).group(1)
 
 
 def calls_on(store: SqliteStoreReader, as_of: str) -> list[StoredRecord]:
@@ -235,12 +228,8 @@ class WriteTools:
             st.blind_receipt_id, st.blind_report_id = receipt.receipt_id, stored.record_id
         else:
             st.final_report_id = stored.record_id
-        # The view's P(E) round trip ends 12 sessions after its cutoff, fixed now with the holiday list in force
-        # (report@1.1 has no field for it; the checks engine reads it from this event).
         self._log("report", {"tool": tool, "stage": stage, "report_id": stored.record_id,
                              "receipt_id": receipt.receipt_id, "hash": stored.hash,
-                             "p_event_deadline_at": self.calendar.session_deadline(c.as_of,
-                                                                                   self.rules.call_horizon_sessions),
                              "calendar_version": self.calendar.version}, [stored.record_id, receipt.receipt_id])
         if stage == "blind":
             self._log("blind_view", {"receipt_id": receipt.receipt_id, "report_id": stored.record_id},
@@ -291,6 +280,7 @@ class WriteTools:
                                            "(a lakh or per-10 g slip?); set to null.", f"view.{k}"))
                 rng[k] = None
         series, side, band, rule = reg.reference_series(rp.ASSET)
+        deadline = self.calendar.session_deadline(c.as_of, self.rules.call_horizon_sessions)
         return {
             "view_id": new_id("viw", self.clock.now()), "direction": v["direction"], "probabilities": probs,
             "reference_series": series, "reference_side": side, "reference_value": dec_str(ref_value, 4),
@@ -299,7 +289,7 @@ class WriteTools:
             "horizon_days": self.rules.view_horizon_days,
             "ends_at": to_utc_str(parse_utc(c.as_of) + timedelta(days=self.rules.view_horizon_days)),
             "resolution_rule": rule, **{k: None if x is None else str(x) for k, x in rng.items()},
-            "events": [dict(e) for e in v["events"]],
+            "events": [dict(e, deadline_at=deadline) for e in v["events"]],
             "confidence": {"level": v["confidence"]["level"],
                            "basis": b.text(v["confidence"]["basis"], 300, "view.confidence.basis")},
             "drivers": b.own_refs(v["driver_refs"], "view.driver_refs"),
@@ -326,22 +316,20 @@ class WriteTools:
         card = self.registries.card("predictor")
         prov = self.provenance
         report = {
-            "contract": "report", "schema_version": "1.1", "report_id": new_id("rpt", now), "asset": rp.ASSET,
+            "contract": "report", "schema_version": "1.0", "report_id": new_id("rpt", now), "asset": rp.ASSET,
             "producer": {"name": "predictor", "kind": "composite", "version": card["version"],
                          "implementation": card["implementation"],
                          "model": prov["model"], "prompt_ref": st.stage1_pack_hash,
                          "code_ref": rp.cut(str(prov.get("release_tag") or ""), 100) or None},
             "request": {"request_id": new_id("req", now), "requested_by": "scheduler", "asset": rp.ASSET,
                         "question": PREDICTOR_QUESTION, "categories": [], "since": None, "as_of": c.as_of,
-                        "depth": "normal", "horizon_days": self.rules.view_horizon_days, "max_findings": None,
-                        "params": {}},
+                        "max_findings": None, "params": {}},
             "run": {"run_id": c.run_id, "parent_run_id": None if c.run_id == c.root_run_id else c.root_run_id,
                     "root_run_id": c.root_run_id, "mode": c.mode, "session_id": prov.get("session_id"),
-                    "trace_id": None, "transcript_ref": None, "started_at": min(c.as_of, to_utc_str(now)),
-                    "finished_at": to_utc_str(now), "usage": None},
+                    "started_at": min(c.as_of, to_utc_str(now)), "finished_at": to_utc_str(now)},
             "created_at": to_utc_str(now), "as_of": c.as_of, "stored_at": to_utc_str(now), "opinion_stage": stage,
             "status": status, "status_reason": rp.cut("; ".join(gaps), 500) if status == "partial" and gaps else None,
-            "summary": b.text(out["summary"], 1500, "summary"), "view": view, "continuity": None,
+            "summary": b.text(out["summary"], 1500, "summary"), "view": view,
             "findings": findings, "metrics": list(b.metrics.values()), "evidence": list(b.evidence.values()),
             "children": children,
             "coverage": {"categories": list(dict.fromkeys(x for f in findings
@@ -376,20 +364,13 @@ class WriteTools:
             return self._refuse(tool, "prediction", errors)
         return self._store_prediction(call, Decimal(sell.value), rows)
 
-    def _baseline(self, call: Call, entry: Decimal) -> tuple[float, bool]:
+    def _baseline(self, call: Call, entry: Decimal) -> float | None:
         kw = {"store": self.store, "cutoff": self.state.cutoff, "calendar": self.calendar, "rules": self.rules}
-        target, stop = Decimal(call.target), Decimal(call.stop)
-        b = buy_baseline(entry, target, stop, **kw) if call.call == "BUY" else avoid_baseline(**kw)
-        if b is not None:
-            return b, True
-        if call.call == "AVOID":
-            return 0.5, False
-        start = Decimal(rp.readable_latest(self.store, self.state, rp.TT_SERIES, "buy").value)
-        return (1.0 if start >= target else 0.0 if start <= stop else
-                round(math.log(float(start / stop)) / math.log(float(target / stop)), 4)), False
+        return buy_baseline(entry, Decimal(call.target), Decimal(call.stop), **kw) if call.call == "BUY" else \
+            avoid_baseline(**kw)
 
     def _prediction_body(self, call: Call, entry: Decimal, rows: Mapping[tuple[str, str], Observation | None],
-                         ids: tuple[str, str], baseline: float, note: str) -> dict:
+                         ids: tuple[str, str], baseline: float | None, deadline_at: str) -> dict:
         st, c, r = self.state, self.state.cutoff, self.rules
         read = dict.fromkeys([st.final_report_id, st.blind_report_id, *(s["report_id"] for s in st.seen)])
         refs = [{"report_id": rec.record_id, "content_hash": rp.body_hash(rec)} for rec in map(self.store.record, read)]
@@ -399,38 +380,31 @@ class WriteTools:
             "contract": "prediction", "schema_version": "1.0", "prediction_id": ids[0], "written_at": now,
             "as_of": c.as_of, "stored_at": now, "run": {"run_id": c.run_id, "root_run_id": c.root_run_id,
                                                         "mode": c.mode}, "asset": rp.ASSET, "call": call.call,
-            "entry": {"series": rp.TT_SERIES, "side": "sell", "kind": "market", "limit": None,
-                      "valid_for": {"value": 1, "unit": "sessions"}},
-            "size": {"cash_pct": "0.00", "pkr": dec_str(entry * r.bar_tola, 4), "tola": bar,
-                     "bars": [f"{bar}-tola bar"], "hypothetical": call.call == "AVOID"},
+            "entry": {"series": rp.TT_SERIES, "side": "sell", "valid_for": {"value": 1, "unit": "sessions"}},
+            "size": {"pkr": dec_str(entry * r.bar_tola, 4), "tola": bar},
             "exit_rules": {"series": rp.TT_SERIES, "side": "buy", "target": dec_str(call.target, 4),
-                           "stop": dec_str(call.stop, 4), "trailing": None,
-                           "deadline_sessions": r.call_horizon_sessions,
-                           "check_times": [self.calendar.open.strftime("%H:%M"), self.calendar.close.strftime("%H:%M")],
-                           "time_exit": "bid_at_deadline"},
+                           "stop": dec_str(call.stop, 4), "deadline_sessions": r.call_horizon_sessions,
+                           "deadline_at": deadline_at},
             "horizon_days": r.view_horizon_days, "expected_net_return_pct": dec_str(call.expected_net_return_pct, 2),
             "confidence": call.confidence, "baseline": baseline, "p_event": call.p_event, "report_refs": refs,
-            "judge_call_refs": [], "observation_ids": [o.observation_id for o in rows.values() if o is not None],
+            "observation_ids": [o.observation_id for o in rows.values() if o is not None],
             "source_ids": [e["evidence_id"] for e in final["evidence"]] + [m["metric_id"] for m in final["metrics"]],
             "strategy_tags": list(call.strategy_tags), "scenario_tags": list(call.scenario_tags),
             "market_conditions": [{"name": n, "side": s, "value": dec_str(o.value, 4), "observed_at": o.observed_at}
                                   for (n, s), o in rows.items() if o is not None],
-            "rationale": call.rationale, "origin": "planned",
-            "predictor_version": self.registries.card("predictor")["version"],
+            "rationale": call.rationale, "predictor_version": self.registries.card("predictor")["version"],
             "provenance": {k: self.provenance[k] for k in PROVENANCE_KEYS},
-            "snapshot_ref": ids[1], "journal": None, "note": note[:500], "prev_hash": None, "hash": PLACEHOLDER_HASH,
+            "snapshot_ref": ids[1], "note": rp.deadline_note(deadline_at, self.calendar.version), "prev_hash": None,
+            "hash": PLACEHOLDER_HASH,
         }
 
     def _store_prediction(self, call: Call, entry: Decimal, rows: Mapping[tuple[str, str], Observation | None]
                           ) -> Receipt:
         st, c, now = self.state, self.state.cutoff, self.clock.now()
         ids = (new_id("prd", now), new_id("snp", now))
-        baseline, available = self._baseline(call, entry)
+        baseline = self._baseline(call, entry)
         deadline_at = self.calendar.session_deadline(c.as_of, self.rules.call_horizon_sessions)
-        note = rp.deadline_note(deadline_at, self.calendar.version) + (
-            "" if available else " Baseline not yet available (fewer than 20 trading days stored): the baseline field "
-                                 f"holds the fixed fallback ({rp.BASELINE_NOT_YET}).")
-        body = self._prediction_body(call, entry, rows, ids, baseline, note)
+        body = self._prediction_body(call, entry, rows, ids, baseline, deadline_at)
         snap = build_snapshot(st, snapshot_id=ids[1], decision_id=ids[0], decision_kind=call.call,
                               market_values=[MarketValue(**m) for m in body["market_conditions"]],
                               provenance=body["provenance"],
@@ -441,8 +415,8 @@ class WriteTools:
         st.prediction_id = ids[0]
         self._log("decision", {"tool": "write_prediction", "prediction_id": ids[0], "snapshot_id": ids[1],
                                "receipt_id": receipt.receipt_id, "hash": pred.hash, "deadline_at": deadline_at,
-                               "calendar_version": self.calendar.version, "baseline": baseline if available else None,
-                               "baseline_method": BASELINE_METHOD, "baseline_available": available},
+                               "calendar_version": self.calendar.version, "baseline": baseline,
+                               "baseline_method": BASELINE_METHOD},
                   [ids[0], ids[1], receipt.receipt_id])
         return receipt
 
@@ -605,15 +579,14 @@ class _OpinionBuilder:
                                                                                          f"{at}.statement"),
             "occurred_at": occurred, "published_at": None, "available_at": self.t.state.cutoff.as_of,
             "valid_until": model_time(f["valid_until"]),
-            "entities": [{"name": self.text(e["name"], 120, f"{at}.entities"), "kind": e["kind"], "ref": None}
+            "entities": [{"name": self.text(e["name"], 120, f"{at}.entities"), "kind": e["kind"]}
                          for e in f["entities"]],
             "impact": None if imp is None else dict(imp) | {"rationale": self.text(imp["rationale"], 400,
                                                                                    f"{at}.impact.rationale")},
             "confidence": None if conf is None else {"level": conf["level"],
                                                       "basis": self.text(conf["basis"], 300, f"{at}.confidence.basis")},
-            "importance": f["importance"], "novelty": None, "assigned_by": "model", "evidence_ids": ev,
-            "metric_ids": mets, "derived_from": derived, "supersedes": None, "supersede_reason": None,
-            "forecast": None, "scenario_tags": list(f["scenario_tags"]), "extensions": ext,
+            "importance": f["importance"], "assigned_by": "model", "evidence_ids": ev, "metric_ids": mets,
+            "derived_from": derived, "scenario_tags": list(f["scenario_tags"]), "extensions": ext,
         }
 
     def findings(self, items: Sequence[Mapping[str, Any]]) -> list[dict]:

@@ -24,7 +24,7 @@
 | Observation | One price reading with source, times, status and flags | `observation` table |
 | NewsItem | One version of a news item: fixed id, fingerprint, times, categories | `news_item` table |
 | FetchLog | One request: outcome, HTTP status, ETag, Last-Modified, counts | `fetch_log` table |
-| Report 1.1 | A tool's or the predictor's output: status, view, findings, metrics, `stored_at`, `opinion_stage` | `report` |
+| Report | A tool's or the predictor's output: status, view, findings, metrics, `stored_at`, `opinion_stage` | `report` |
 | Prediction | The call: BUY or AVOID, entry, target, stop, horizon, baseline, snapshot ref | `prediction` |
 | Snapshot | What the model saw at the call: pack hashes, seen reports, read ids | `snapshot` |
 | Receipt | What every write returns: id, status, hash, field errors | `receipt` |

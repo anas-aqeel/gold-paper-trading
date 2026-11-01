@@ -3,10 +3,9 @@
   "assets": [
     {"value": "gold.pk.24k", "view_reference": {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell"}, "flat_band_pct": "0.5", "view_resolution_rule": "res.view.dir3.v1"}
   ],
-  "finding_types": ["event", "scheduled", "forecast", "analysis", "sentiment", "record"],
+  "finding_types": ["event", "scheduled", "analysis", "sentiment", "record"],
   "impact_channels": ["safe_haven", "usd_strength", "real_rates", "inflation_hedge", "central_bank_demand", "etf_flows", "physical_demand", "risk_sentiment", "crypto_substitution", "pkr_fx", "local_premium", "local_demand", "local_supply", "local_liquidity", "domestic_rates", "other"],
   "evidence_kinds": ["article", "video", "post", "data_feed", "official", "report", "transcript", "tool_output", "memory_record", "other"],
-  "forecaster_kinds": ["youtuber", "trader", "signal_group", "bank", "analyst", "institution", "survey", "prediction_market", "media", "model", "other"],
   "units": ["PKR/tola", "PKR/10g", "USD/oz", "PKR/USD", "pct", "index"],
   "scenario_tags": ["scenario.calm_trend", "scenario.high_volatility", "scenario.conflict_escalation", "scenario.fed_week", "scenario.us_data_week", "scenario.sbp_week", "scenario.pkr_stress", "scenario.local_premium_wide", "scenario.festival_demand", "scenario.record_highs", "scenario.rate_stale", "scenario.local_market_closed", "scenario.rate_suspended"],
   "resolution_rules": [

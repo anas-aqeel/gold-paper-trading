@@ -3,7 +3,6 @@ view; 'failed' is never 'nothing found'; every row passes the gate at the cutoff
 
 from __future__ import annotations
 
-import re
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -38,8 +37,6 @@ SERIES_LABELS = {
 DISPLAY_ORDER = (TT_SERIES, WORLD_SERIES, FX_SERIES, RAWA, *ASSOCIATION_METRICS, SARAFA)
 RESULT_WORDS = {"came_true": "came true", "false": "did not come true", "not_filled": "not filled",
                 "unresolved": "unresolved", "void": "void"}
-DEADLINE_TAG = re.compile(r"deadline_at=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)")
-BASELINE_NOT_YET = "baseline=not_yet_available"
 
 ArticleText = Callable[[NewsItem], "str | None"]
 
@@ -137,9 +134,8 @@ def evidence_from_observation(obs: Observation, *, evidence_id: str, registries:
     s = registries.source(obs.source_id) or {}
     return {"evidence_id": evidence_id, "kind": "data_feed", "source_id": obs.source_id,
             "source_name": s.get("name", obs.source_id), "url": s.get("url"), "title": None, "author": None,
-            "author_ref": None, "language": None, "published_at": None, "fetched_at": obs.fetched_at,
-            "available_at": obs.fetched_at, "excerpt": None, "content_hash": obs.raw_sha256,
-            "document_ref": None, "captured_by": "tool", "reliability": s.get("reliability"), "credibility": None}
+            "language": None, "published_at": None, "fetched_at": obs.fetched_at, "available_at": obs.fetched_at,
+            "excerpt": None, "content_hash": obs.raw_sha256, "document_ref": None, "reliability": s.get("reliability")}
 
 
 def metric_from_observation(obs: Observation, quote: PriceQuote | None, *, metric_id: str, evidence_id: str,
@@ -155,19 +151,17 @@ def metric_from_observation(obs: Observation, quote: PriceQuote | None, *, metri
 
 def _shell(card: Mapping[str, Any], request: Mapping[str, Any], state: RunState, clock: Clock) -> dict:
     now, c = to_utc_str(clock.now()), state.cutoff
-    keys = ("request_id", "requested_by", "asset", "question", "categories", "since", "as_of", "depth",
-            "horizon_days", "max_findings", "params")
+    keys = ("request_id", "requested_by", "asset", "question", "categories", "since", "as_of", "max_findings", "params")
     return {
-        "contract": "report", "schema_version": "1.1", "report_id": new_id("rpt", clock.now()), "asset": ASSET,
+        "contract": "report", "schema_version": "1.0", "report_id": new_id("rpt", clock.now()), "asset": ASSET,
         "producer": {"name": card["name"], "kind": card["kind"], "version": card["version"],
                      "implementation": card["implementation"], "model": None,
                      "prompt_ref": None, "code_ref": None},
         "request": {k: request.get(k, [] if k == "categories" else {} if k == "params" else None) for k in keys},
         "run": {"run_id": new_id("run", clock.now()), "parent_run_id": c.run_id, "root_run_id": c.root_run_id,
-                "mode": c.mode, "session_id": None, "trace_id": None, "transcript_ref": None, "started_at": now,
-                "finished_at": now, "usage": None},
+                "mode": c.mode, "session_id": None, "started_at": now, "finished_at": now},
         "created_at": now, "as_of": c.as_of, "stored_at": now, "opinion_stage": "final", "status": "empty",
-        "status_reason": None, "summary": "", "view": None, "continuity": None, "findings": [], "metrics": [],
+        "status_reason": None, "summary": "", "view": None, "findings": [], "metrics": [],
         "evidence": [], "children": [], "coverage": {"categories": [], "sources_ok": [], "sources_failed": [],
                                                      "gaps": []},
         "warnings": [], "errors": [], "extensions": {},
@@ -285,10 +279,10 @@ def evidence_from_news(item: NewsItem, *, evidence_id: str, registries: Registri
     host = (item.url or "").split("//", 1)[-1].split("/", 1)[0] or "unknown publisher"
     return {"evidence_id": evidence_id, "kind": "article", "source_id": None if gdelt else item.source_id,
             "source_name": host if gdelt else _source_name(registries, item.source_id), "url": item.url,
-            "title": cut(item.title, 300), "author": None, "author_ref": None, "language": item.language,
+            "title": cut(item.title, 300), "author": None, "language": item.language,
             "published_at": item.published_at, "fetched_at": item.fetched_at, "available_at": item.fetched_at,
             "excerpt": cut(text, 600), "content_hash": item.fingerprint, "document_ref": item.item_id,
-            "captured_by": "tool", "reliability": None, "credibility": None}
+            "reliability": None}
 
 
 def _news_finding(lead: NewsItem, others: Sequence[NewsItem], registries: Registries, clock: Clock,
@@ -303,9 +297,9 @@ def _news_finding(lead: NewsItem, others: Sequence[NewsItem], registries: Regist
         "also_categories": cats[1:6], "title": cut(lead.title, 160),
         "statement": cut(texts[lead.item_id] or lead.title, 700), "occurred_at": None,
         "published_at": lead.published_at, "available_at": lead.fetched_at, "valid_until": None, "entities": [],
-        "impact": None, "confidence": None, "importance": None, "novelty": None, "assigned_by": "rules",
-        "evidence_ids": [e["evidence_id"] for e in evs], "metric_ids": [], "derived_from": [], "supersedes": None,
-        "supersede_reason": None, "forecast": None, "scenario_tags": [], "extensions": {}}
+        "impact": None, "confidence": None, "importance": None, "assigned_by": "rules",
+        "evidence_ids": [e["evidence_id"] for e in evs], "metric_ids": [], "derived_from": [], "scenario_tags": [],
+        "extensions": {}}
     return finding, evs
 
 
@@ -396,20 +390,16 @@ def deadline_day(deadline_at: str):
 
 def deadline_note(deadline_at: str, calendar_version: str) -> str:
     d = deadline_day(deadline_at)
-    return f"Deadline: end of {d.day} {d.strftime('%b %Y')} (deadline_at={deadline_at}, calendar {calendar_version})."
-
-
-def stored_baseline(body: Mapping[str, Any]) -> float | None:
-    return None if BASELINE_NOT_YET in (body.get("note") or "") else body.get("baseline")
+    return f"Deadline: end of {d.day} {d.strftime('%b %Y')} (calendar {calendar_version})."
 
 
 def evidence_from_record(stored: StoredRecord, *, evidence_id: str) -> dict:
     names = {"prediction": "prediction registry", "outcome": "outcomes", "snapshot": "decision snapshots"}
     return {"evidence_id": evidence_id, "kind": "memory_record", "source_id": None,
             "source_name": names.get(stored.record_type, stored.record_type), "url": None, "title": None,
-            "author": None, "author_ref": None, "language": None, "published_at": None, "fetched_at": None,
+            "author": None, "language": None, "published_at": None, "fetched_at": None,
             "available_at": stored.stored_at, "excerpt": None, "content_hash": body_hash(stored),
-            "document_ref": stored.record_id, "captured_by": "tool", "reliability": None, "credibility": None}
+            "document_ref": stored.record_id, "reliability": None}
 
 
 def _memory_finding(p: StoredRecord, o: StoredRecord, clock: Clock) -> tuple[dict, list[dict]]:
@@ -426,10 +416,9 @@ def _memory_finding(p: StoredRecord, o: StoredRecord, clock: Clock) -> tuple[dic
             "also_categories": [], "title": cut(f"{call_label(b)}: {b['call']}, {result}", 160),
             "statement": cut(statement, 700), "occurred_at": None, "published_at": None,
             "available_at": o.stored_at, "valid_until": None, "entities": [], "impact": None, "confidence": None,
-            "importance": None, "novelty": None, "assigned_by": "rules",
-            "evidence_ids": [e["evidence_id"] for e in evs],
-            "metric_ids": [], "derived_from": [], "supersedes": None, "supersede_reason": None, "forecast": None,
-            "scenario_tags": list(b.get("scenario_tags", [])), "extensions": {}}, evs
+            "importance": None, "assigned_by": "rules", "evidence_ids": [e["evidence_id"] for e in evs],
+            "metric_ids": [], "derived_from": [], "scenario_tags": list(b.get("scenario_tags", [])),
+            "extensions": {}}, evs
 
 
 def memory_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,

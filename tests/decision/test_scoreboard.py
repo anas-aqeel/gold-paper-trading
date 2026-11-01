@@ -59,7 +59,7 @@ def book(desk):
     baseline not yet available) and one still open."""
     days = [shift(as_of_in_block(0), days=d) for d in (0, 1, 2, 3, 6, 7, 8, 9)]
     b = [call(desk, "BUY", days[i], baseline=bl) for i, bl in enumerate((0.35, 0.40, 0.45, 0.30, 0.30))]
-    a = [call(desk, "AVOID", days[5], baseline=0.59), call(desk, "AVOID", days[6], fallback_baseline=True)]
+    a = [call(desk, "AVOID", days[5], baseline=0.59), call(desk, "AVOID", days[6], baseline=None)]
     call(desk, "BUY", days[7])
     for p, result in zip(b + a, ("came_true", "came_true", "false", "not_filled", "unresolved", "came_true", "false")):
         desk.settle(p, result)
@@ -101,8 +101,7 @@ def test_own_root_reads_its_call_before_it_is_stored(desk):
 
 
 def test_baseline_not_yet_available(desk):
-    desk.settle(call(desk, "BUY", as_of_in_block(0), baseline=0.42, fallback_baseline=True), "came_true",
-                baseline=0.42)               # even an outcome that copied the fallback
+    desk.settle(call(desk, "BUY", as_of_in_block(0), baseline=None), "came_true")
     board = compute(desk.store, cutoff("2027-01-01T00:00:00Z"), RULES)
     assert board.buy.baseline is None and board.buy.rate == "1.0000"
     assert "BUY came true 1 of 1 (100%; baseline not yet available) – too few to judge" in board.lines

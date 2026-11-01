@@ -218,9 +218,8 @@ def opinion(*, direction: str = "up", probs: tuple[float, float, float] = (0.45,
         "statement": "World spot rose while the TT-bar sell lagged.", "occurred_at": None, "valid_until": None,
         "entities": [], "impact": {"direction": "up", "strength": "medium", "horizon": "weeks_1_2", "acts_on": "local",
                                    "channels": [], "probability": None, "rationale": "Lagged pass-through."},
-        "confidence": {"level": "moderate", "basis": "Fresh prices."}, "importance": 4, "novelty": None,
-        "evidence_refs": [], "metric_refs": ["m1"], "derived_from": [], "supersedes": None,
-        "supersede_reason": None, "forecast": None, "scenario_tags": []}]
+        "confidence": {"level": "moderate", "basis": "Fresh prices."}, "importance": 4,
+        "evidence_refs": [], "metric_refs": ["m1"], "derived_from": [], "scenario_tags": []}]
     return {"status": status, "summary": "(Illustrative) World gold rose; the TT-bar lagged.",
             "view": {"direction": direction, "probabilities": {"up": probs[0], "flat": probs[1], "down": probs[2]},
                      "expected_low": low, "expected_high": high,
@@ -229,7 +228,7 @@ def opinion(*, direction: str = "up", probs: tuple[float, float, float] = (0.45,
                      "driver_refs": drivers if drivers is not None else ["f1"], "counter_refs": [],
                      "change_indicators": ["world gold gives back today's rise"], "scenario_tags": [],
                      "rationale": "A catch-up is more likely than not."},
-            "findings": fs, "new_evidence": [], "gaps": gaps or []}
+            "findings": fs, "gaps": gaps or []}
 
 
 def buy_call(target: str = "430000", stop: str = "415000", **kw: Any) -> dict:

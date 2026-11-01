@@ -161,11 +161,9 @@ class Registries:
             return codes
         if binding == "finding_types":
             return [t for t in self.vocab[binding] if t != "record" or card["name"] == "memory"]
-        if binding == "metrics":
-            return self.active(self.metrics, "name")
         if binding == "resolution_rules.event":
             return [r["code"] for r in self.rules if r["status"] == "active" and r["kind"] == "event"]
-        if binding in ("impact_channels", "evidence_kinds", "forecaster_kinds", "scenario_tags", "units"):
+        if binding in ("impact_channels", "scenario_tags"):
             return list(self.vocab[binding])
         raise KeyError(binding)
 

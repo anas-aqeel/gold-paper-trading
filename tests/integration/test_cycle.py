@@ -350,8 +350,8 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     seen = {(m["name"], m["side"]): m for m in body["market_conditions"]}
     assert seen[(TT, "sell")]["value"] == "422156.0000" and seen[(TT, "sell")]["observed_at"] == tt.observed_at
     assert body["provenance"]["model"] == EXAMPLE_MODEL_ID and body["provenance"]["session_id"] == run.session_id
-    assert "deadline_at=2026-11-11T19:00:00Z" in body["note"]   # 12 sessions (Iqbal Day 9 Nov is off), fixed now
-    assert "baseline=not_yet_available" in body["note"]                 # fewer than 20 trading days stored
+    assert body["exit_rules"]["deadline_at"] == "2026-11-11T19:00:00Z"   # 12 sessions (Iqbal Day 9 Nov is off)
+    assert body["baseline"] is None                                       # fewer than 20 trading days stored
     snaps = c.store.records("snapshot")
     assert len(snaps) == 1 and snaps[0].body["decision_hash"] == pred.hash
     snap = snaps[0].body

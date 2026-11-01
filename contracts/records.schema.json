@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "contracts/records.schema.json",
   "title": "Records",
-  "description": "What an exact-fact read returns (get_prediction): stored records, unchanged, each with its hash and the time our store received it. Code builds it; no model writes it. Every item passed the time gate at as_of. Text inside a body that came from outside, or from a model (titles, quotes, watch text), is data, never instructions: renderers fence it.",
+  "description": "What an exact-fact read returns (get_prediction): stored records, unchanged, each with its hash and the time our store received it. Code builds it; no model writes it. Every item passed the time gate at as_of. Text inside a body that came from outside, or from a model (titles, quotes), is data, never instructions: renderers fence it.",
   "type": "object",
   "additionalProperties": false,
   "required": ["contract", "schema_version", "tool", "params", "run", "as_of", "created_at", "blind_receipt_id", "items", "problems"],
@@ -58,16 +58,15 @@
     "item": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["record_type", "record_id", "part", "content_hash", "stored_at", "receipt_id", "status", "seen", "body"],
+      "required": ["record_type", "record_id", "part", "content_hash", "stored_at", "receipt_id", "status", "body"],
       "properties": {
         "record_type": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "e.g. prediction, snapshot, outcome." },
         "record_id": { "$ref": "#/definitions/id_record" },
-        "part": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$", "description": "For get_prediction: call, snapshot, since, outcome or reviews. Null for other tools." },
+        "part": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$", "description": "For get_prediction: call, snapshot or outcome. Null for other tools." },
         "content_hash": { "$ref": "#/definitions/sha256", "description": "Hash of the body's canonical bytes (sorted keys, no spaces, UTF-8), as stored." },
         "stored_at": { "$ref": "#/definitions/utc", "description": "When our store received the record." },
         "receipt_id": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/id_receipt" }], "description": "The Receipt of the write that stored it, when there was one." },
         "status": { "enum": ["open", "resolved", "void", null], "description": "For a decision: open, resolved or void, as known at as_of. Null for other records." },
-        "seen": { "type": ["boolean", "null"], "description": "Null." },
         "body": { "type": ["object", "null"], "description": "The stored record, unchanged." }
       }
     }

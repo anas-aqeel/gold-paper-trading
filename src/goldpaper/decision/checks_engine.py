@@ -9,7 +9,7 @@
 - Views (blind and final): res.view.dir3.v1 and its 80% range at ends_at on the last usable sell stored by then;
   res.std_e12.v1 (P(E)) is a 12-session round trip, came true ⇔ net > 0.
 - No usable reading in the last unresolved_window_sessions sessions before a deadline → unresolved, never guessed.
-- Deadlines are the ones fixed when written (write_tools.deadline_of; the view's P(E) one in its 'report' run event).
+- Deadlines are the ones fixed when written (exit_rules.deadline_at, view.events[].deadline_at).
   Every outcome reads the store as it stood at min(now, deadline), so it never changes; outcomes are write-once records.
 """
 
@@ -24,8 +24,7 @@ from typing import Any, Literal, Mapping, Sequence
 from goldpaper.config import RULES, Rules
 from goldpaper.contracts import dec, q4
 from goldpaper.ids import new_id
-from goldpaper.knowledge.reports import deadline_day, fmt_pct as _pct, fmt_rs as _rs, stored_baseline
-from goldpaper.records.write_tools import deadline_of
+from goldpaper.knowledge.reports import deadline_day, fmt_pct as _pct, fmt_rs as _rs
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Observation, Outcome, PendingRecord, RunRef, StoredRecord, to_dict
 
@@ -132,9 +131,9 @@ class ChecksEngine:
 
     # --- calls
     def resolve_call(self, p: Mapping[str, Any], at: datetime) -> Outcome | None:
-        deadline = deadline_of(p)
+        deadline = p["exit_rules"]["deadline_at"]
         out = dict(target_id=p["prediction_id"], target_as_of=p["as_of"], component="call", rule=CALL_RULES[p["call"]],
-                   resolves_at=deadline, at=at, run=p["run"], baseline=stored_baseline(p),
+                   resolves_at=deadline, at=at, run=p["run"], baseline=p["baseline"],
                    tags=tuple(p["scenario_tags"]))
         entry = p["entry"]
         seen = next((m for m in p["market_conditions"] if (m["name"], m["side"]) == (entry["series"], entry["side"])),
@@ -217,10 +216,9 @@ class ChecksEngine:
         todo = {"view_dir3"} | ({"view_range"} if v.get("expected_low") and v.get("expected_high") else set())
         if at >= parse_utc(v["ends_at"]) and todo - skip:
             out += self._view_outcomes(body, v, sorted(todo - skip), base)
-        event = next((e["probability"] for e in v.get("events") or () if e["rule"] == EVENT_RULE), None)
-        deadline = self._event_deadline(body)
-        if event is not None and "p_event" not in skip and deadline and at >= parse_utc(deadline):
-            out.append(self._event_outcome(body, event, deadline, base))
+        event = next((e for e in v["events"] if e["rule"] == EVENT_RULE), None)
+        if event is not None and "p_event" not in skip and at >= parse_utc(event["deadline_at"]):
+            out.append(self._event_outcome(body, event["probability"], event["deadline_at"], base))
         return out
 
     def _view_outcomes(self, body: Mapping[str, Any], v: Mapping[str, Any], todo: list[str], base: dict
@@ -253,11 +251,6 @@ class ChecksEngine:
                                      notes=f"{said}; {'inside' if inside else 'outside'} the "
                                            f"{self.rules.view_range_pct}% range {_rs(lo)} to {_rs(hi)}."))
         return out
-
-    def _event_deadline(self, body: Mapping[str, Any]) -> str | None:
-        """The P(E) deadline write_opinion fixed in the view's 'report' run event (report@1.1 has no field for it)."""
-        return next((e.data["p_event_deadline_at"] for e in self.store.run_events(body["run"]["run_id"])
-                     if e.type == "report" and e.data.get("report_id") == body["report_id"]), None)
 
     def _event_outcome(self, body: Mapping[str, Any], p_event: float, deadline: str, base: dict) -> Outcome:
         """res.std_e12.v1: buy at the first fillable sell after as_of, sell at the last fillable buy by the deadline."""

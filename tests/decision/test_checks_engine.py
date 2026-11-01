@@ -181,8 +181,8 @@ def test_entry_is_the_first_sell_after_the_call_was_written(desk):
     assert out.result == "came_true" and out.net_pkr == "9800.0000"            # entry 422,300, not 427,000
 
 
-def test_a_fallback_baseline_is_never_carried_into_the_outcome(desk):
-    desk.call("BUY", baseline=0.42, fallback_baseline=True)
+def test_a_baseline_not_yet_available_stays_null_in_the_outcome(desk):
+    desk.call("BUY", baseline=None)
     entered(desk)
     desk.tt("2026-11-11T15:45:00Z", sell="425200.0000", buy="424000.0000")
     assert only(desk.resolve(D)).baseline is None

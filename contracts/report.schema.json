@@ -7,12 +7,12 @@
   "additionalProperties": false,
   "required": [
     "contract", "schema_version", "report_id", "asset", "producer", "request", "run",
-    "created_at", "as_of", "stored_at", "opinion_stage", "status", "status_reason", "summary", "view", "continuity",
+    "created_at", "as_of", "stored_at", "opinion_stage", "status", "status_reason", "summary", "view",
     "findings", "metrics", "evidence", "children", "coverage", "warnings", "errors", "extensions"
   ],
   "properties": {
     "contract": { "const": "report" },
-    "schema_version": { "const": "1.1", "description": "Exactly the version of this file. Readers accept any 1.x." },
+    "schema_version": { "const": "1.0", "description": "Exactly the version of this file. Readers accept any 1.x." },
     "report_id": { "$ref": "#/definitions/id_report" },
     "asset": { "$ref": "#/definitions/code", "description": "What the report is about, from the asset list, e.g. gold.pk.24k. Equals request.asset." },
     "producer": { "$ref": "#/definitions/producer" },
@@ -45,7 +45,6 @@
       "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/view" }],
       "description": "The producer's own scored call on the asset. Tools leave it null."
     },
-    "continuity": { "type": "null" },
     "findings": {
       "type": "array",
       "maxItems": 200,
@@ -103,11 +102,9 @@
     "id_evidence": { "type": "string", "pattern": "^evd_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_metric":   { "type": "string", "pattern": "^met_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_view":     { "type": "string", "pattern": "^viw_[0-9A-HJKMNP-TV-Z]{26}$" },
-    "id_forecast": { "type": "string", "pattern": "^fct_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_request":  { "type": "string", "pattern": "^req_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_run":      { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_source":   { "type": "string", "pattern": "^src_[a-z0-9_]{2,60}$" },
-    "id_forecaster": { "type": "string", "pattern": "^fcr_[a-z0-9_]{2,60}$" },
 
     "producer": {
       "type": "object",
@@ -137,8 +134,8 @@
     "request_echo": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The request this report answers, copied in so the report stands alone. See request.schema.json.",
-      "required": ["request_id", "requested_by", "asset", "question", "categories", "since", "as_of", "depth", "horizon_days", "max_findings", "params"],
+      "description": "The request this report answers, copied in so the report stands alone.",
+      "required": ["request_id", "requested_by", "asset", "question", "categories", "since", "as_of", "max_findings", "params"],
       "properties": {
         "request_id": { "$ref": "#/definitions/id_request" },
         "requested_by": { "type": "string", "maxLength": 120 },
@@ -147,8 +144,6 @@
         "categories": { "type": "array", "items": { "$ref": "#/definitions/code" } },
         "since": { "$ref": "#/definitions/utc_or_null" },
         "as_of": { "$ref": "#/definitions/utc_or_null" },
-        "depth": { "enum": ["quick", "normal", "deep"] },
-        "horizon_days": { "type": ["integer", "null"], "minimum": 0, "maximum": 400 },
         "max_findings": { "type": ["integer", "null"], "minimum": 1, "maximum": 200 },
         "params": { "type": "object" }
       }
@@ -157,7 +152,7 @@
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["run_id", "parent_run_id", "root_run_id", "mode", "session_id", "trace_id", "transcript_ref", "started_at", "finished_at", "usage"],
+      "required": ["run_id", "parent_run_id", "root_run_id", "mode", "session_id", "started_at", "finished_at"],
       "properties": {
         "run_id": { "$ref": "#/definitions/id_run" },
         "parent_run_id": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/id_run" }] },
@@ -167,25 +162,8 @@
           "description": "live: a real cycle. replay: a past cycle re-run by the harness. backfill: built later from stored data. test. Only live results count as track record, unless the model's knowledge cutoff is before as_of."
         },
         "session_id": { "type": ["string", "null"], "maxLength": 100 },
-        "trace_id": { "type": ["string", "null"], "maxLength": 100 },
-        "transcript_ref": { "type": ["string", "null"], "maxLength": 200, "description": "Our archived copy of the agent session (Claude Code deletes its own after 30 days by default)." },
         "started_at": { "$ref": "#/definitions/utc" },
-        "finished_at": { "$ref": "#/definitions/utc" },
-        "usage": {
-          "oneOf": [
-            { "type": "null" },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["input_tokens", "output_tokens", "cost_usd_estimate"],
-              "properties": {
-                "input_tokens": { "type": "integer", "minimum": 0 },
-                "output_tokens": { "type": "integer", "minimum": 0 },
-                "cost_usd_estimate": { "$ref": "#/definitions/decimal_or_null" }
-              }
-            }
-          ]
-        }
+        "finished_at": { "$ref": "#/definitions/utc" }
       }
     },
 
@@ -245,10 +223,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["rule", "probability"],
+            "required": ["rule", "probability", "deadline_at"],
             "properties": {
               "rule": { "$ref": "#/definitions/code" },
-              "probability": { "$ref": "#/definitions/probability" }
+              "probability": { "$ref": "#/definitions/probability" },
+              "deadline_at": { "$ref": "#/definitions/utc", "description": "When the event resolves, fixed when written with the holiday list in force." }
             }
           }
         },
@@ -280,63 +259,13 @@
       }
     },
 
-    "forecast": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Someone else's prediction (YouTuber, trader, bank, survey, prediction market), kept so it can be scored and the forecaster gets a track record.",
-      "required": [
-        "forecast_id", "first_seen_at", "forecaster", "target_series", "target_side", "target_unit", "stated_unit",
-        "direction", "point", "low", "high", "period_start", "by", "deadline_kind", "stated_probability",
-        "conditions", "stated_at", "reference_value", "reference_at", "wording", "resolution_rule", "resolution_note"
-      ],
-      "properties": {
-        "forecast_id": { "$ref": "#/definitions/id_forecast", "description": "Assigned by the store on first sighting, keyed on code-known facts (forecaster, source item, target, position in the source). Every later sighting reuses it, so a forecast is counted once." },
-        "first_seen_at": { "$ref": "#/definitions/utc", "description": "When we first captured it. Only forecasts first seen before their deadline count toward a track record." },
-        "forecaster": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["forecaster_id", "name", "kind", "platform", "profile_url"],
-          "properties": {
-            "forecaster_id": {
-              "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/id_forecaster" }],
-              "description": "Resolved by code from the platform's own id for the author (evidence.author_ref) via the forecaster registry; never from a display name. Null until mapped; unmapped forecasts are stored but not scored."
-            },
-            "name": { "type": "string", "maxLength": 120, "description": "As shown, verbatim." },
-            "kind": { "$ref": "#/definitions/word", "description": "From the forecaster_kinds vocabulary." },
-            "platform": { "type": ["string", "null"], "maxLength": 60 },
-            "profile_url": { "type": ["string", "null"], "maxLength": 500 }
-          }
-        },
-        "target_series": { "$ref": "#/definitions/code", "description": "Metric the forecast is about. A PKR-per-tola call that names no market means the asset's view series." },
-        "target_side": { "$ref": "#/definitions/word_or_null" },
-        "target_unit": { "type": "string", "maxLength": 20, "description": "The registry unit of target_series. point/low/high are converted to it by code." },
-        "stated_unit": { "type": ["string", "null"], "maxLength": 20, "description": "The unit the forecaster used (e.g. PKR/10g), before conversion." },
-        "direction": { "enum": ["up", "down", "flat", null] },
-        "point": { "$ref": "#/definitions/decimal_or_null" },
-        "low": { "$ref": "#/definitions/decimal_or_null" },
-        "high": { "$ref": "#/definitions/decimal_or_null" },
-        "period_start": { "$ref": "#/definitions/utc_or_null" },
-        "by": { "$ref": "#/definitions/utc_or_null" },
-        "deadline_kind": { "enum": ["stated", "inferred", "none"], "description": "none exactly when by is null; inferred when 'by Eid' or 'next week' was turned into a date." },
-        "stated_probability": { "$ref": "#/definitions/probability_or_null" },
-        "conditions": { "type": ["string", "null"], "maxLength": 300 },
-        "stated_at": { "$ref": "#/definitions/utc_or_null" },
-        "reference_value": { "$ref": "#/definitions/decimal_or_null", "description": "Value of target_series when the forecast was made, stamped by code from the store. Needed to score direction-only calls." },
-        "reference_at": { "$ref": "#/definitions/utc_or_null" },
-        "wording": { "type": "string", "maxLength": 400, "description": "Short verbatim quote, in the original language and script." },
-        "resolution_rule": { "$ref": "#/definitions/code", "description": "From the resolution-rules registry." },
-        "resolution_note": { "type": ["string", "null"], "maxLength": 300 }
-      }
-    },
-
     "entity": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "kind", "ref"],
+      "required": ["name", "kind"],
       "properties": {
         "name": { "type": "string", "maxLength": 120 },
-        "kind": { "enum": ["country", "organisation", "person", "asset", "currency", "index", "place", "event", "other"] },
-        "ref": { "type": ["string", "null"], "maxLength": 120 }
+        "kind": { "enum": ["country", "organisation", "person", "asset", "currency", "index", "place", "event", "other"] }
       }
     },
 
@@ -346,12 +275,12 @@
       "required": [
         "finding_id", "type", "category", "also_categories", "title", "statement",
         "occurred_at", "published_at", "available_at", "valid_until", "entities",
-        "impact", "confidence", "importance", "novelty", "assigned_by",
-        "evidence_ids", "metric_ids", "derived_from", "supersedes", "supersede_reason", "forecast", "scenario_tags", "extensions"
+        "impact", "confidence", "importance", "assigned_by",
+        "evidence_ids", "metric_ids", "derived_from", "scenario_tags", "extensions"
       ],
       "properties": {
         "finding_id": { "$ref": "#/definitions/id_finding", "description": "Unique across the store; a finding belongs to exactly one report." },
-        "type": { "$ref": "#/definitions/word", "description": "From the finding_types vocabulary: event, scheduled, forecast, analysis, sentiment, record (memory only)." },
+        "type": { "$ref": "#/definitions/word", "description": "From the finding_types vocabulary: event, scheduled, analysis, sentiment, record (memory only)." },
         "category": { "$ref": "#/definitions/code", "description": "Main category from the category registry." },
         "also_categories": { "type": "array", "items": { "$ref": "#/definitions/code" }, "maxItems": 5 },
         "title": { "type": "string", "maxLength": 160 },
@@ -364,7 +293,6 @@
         "impact": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/impact" }] },
         "confidence": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/confidence" }], "description": "Null for tools." },
         "importance": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1, "maximum": 5 }], "description": "1–5, how much it matters for the asset over the horizon. Null for tools." },
-        "novelty": { "enum": ["new", "update", "repeat", null], "description": "Only when the producer can see its own earlier findings; otherwise null." },
         "assigned_by": { "enum": ["rules", "model", "human"], "description": "Who set the category and judgements in this report." },
         "evidence_ids": { "type": "array", "items": { "$ref": "#/definitions/id_evidence" } },
         "metric_ids": { "type": "array", "items": { "$ref": "#/definitions/id_metric" } },
@@ -373,9 +301,6 @@
           "items": { "$ref": "#/definitions/id_finding" },
           "description": "Findings this one was built from: in this report, or in any report listed (directly or further down) in children. A composite carries forward their evidence, metrics and extensions."
         },
-        "supersedes": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/id_finding" }] },
-        "supersede_reason": { "enum": ["correction", "update", null], "description": "correction: the earlier finding was wrong (it leaves track records); allowed only if this finding cites evidence stored before the original Report's as_of. update: the world or the forecaster changed (both stand). Set exactly when supersedes is set." },
-        "forecast": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/forecast" }], "description": "Present exactly when type is forecast." },
         "scenario_tags": { "type": "array", "items": { "$ref": "#/definitions/code" } },
         "extensions": { "$ref": "#/definitions/extensions" }
       }
@@ -426,9 +351,8 @@
       "additionalProperties": false,
       "description": "A source behind findings and metrics.",
       "required": [
-        "evidence_id", "kind", "source_id", "source_name", "url", "title", "author", "author_ref", "language",
-        "published_at", "fetched_at", "available_at", "excerpt", "content_hash", "document_ref",
-        "captured_by", "reliability", "credibility"
+        "evidence_id", "kind", "source_id", "source_name", "url", "title", "author", "language",
+        "published_at", "fetched_at", "available_at", "excerpt", "content_hash", "document_ref", "reliability"
       ],
       "properties": {
         "evidence_id": { "$ref": "#/definitions/id_evidence" },
@@ -438,17 +362,14 @@
         "url": { "type": ["string", "null"], "maxLength": 1000 },
         "title": { "type": ["string", "null"], "maxLength": 300, "description": "Verbatim." },
         "author": { "type": ["string", "null"], "maxLength": 160, "description": "Author or channel, verbatim." },
-        "author_ref": { "type": ["string", "null"], "maxLength": 200, "description": "The platform's stable id for the author, e.g. a YouTube channel id. Used to resolve forecaster ids." },
         "language": { "type": ["string", "null"], "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$", "description": "BCP 47: en, ur (Urdu script), ur-Latn (Roman Urdu)." },
         "published_at": { "$ref": "#/definitions/utc_or_null", "description": "Null if the source gives no reliable time. Never the run time." },
         "fetched_at": { "$ref": "#/definitions/utc_or_null" },
-        "available_at": { "$ref": "#/definitions/utc", "description": "When it first entered our store (= fetched_at for tool evidence; the agent run's end for agent-found evidence)." },
+        "available_at": { "$ref": "#/definitions/utc", "description": "When it first entered our store." },
         "excerpt": { "type": ["string", "null"], "maxLength": 600, "description": "Short verbatim quote." },
         "content_hash": { "$ref": "#/definitions/sha256_or_null" },
         "document_ref": { "type": ["string", "null"], "maxLength": 200, "description": "Our stored copy. Required for tool-captured documents (anything but a data feed), so a replay sees the same text." },
-        "captured_by": { "enum": ["tool", "agent"], "description": "tool: fetched by our code, so URL and times are facts. agent: reported by a model, unverified until code re-fetches it." },
-        "reliability": { "enum": ["A", "B", "C", "D", "E", "F", null], "description": "Source reliability (Admiralty), from the source registry. F = can't judge. Null = not rated." },
-        "credibility": { "enum": ["1", "2", "3", "4", "5", "6", null], "description": "This item's credibility (Admiralty), set when it is captured and never changed: null for tool captures, 6 for agent-found items until verified (then a new record). A producer's own judgement goes in finding.confidence." }
+        "reliability": { "enum": ["A", "B", "C", "D", "E", "F", null], "description": "Source reliability (Admiralty), from the source registry. F = can't judge. Null = not rated." }
       }
     },
 

@@ -113,7 +113,7 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    writes counted, two resends) → `Readers` (gate and lock first) or `WriteTools`. An accepted blind `write_opinion` sets
    `RunState.blind_receipt_id`; dispatch then returns stage 2 (`context.build_stage2`) in the same answer.
 5. `write_prediction` (one call per Karachi day, `write_tools.calls_on`) writes the prediction and its decision
-   snapshot in one writer batch (`PendingRecord.links`); the deadline is fixed in its note (`write_tools.deadline_of`).
+   snapshot in one writer batch (`PendingRecord.links`); its deadline is fixed when written (`exit_rules.deadline_at`).
 6. After the session: archive the run; message via `output.compose` and `output.notifier`. The runner queues its
    alerts directly; the alert rows of other parts and the health checks go out through `ops.health.relay`.
 7. After each TT-bar reading: `cli resolve` → `ChecksEngine.resolve` → outcome records (the scoreboard is computed

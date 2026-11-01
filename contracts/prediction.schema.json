@@ -8,8 +8,8 @@
   "required": [
     "contract", "schema_version", "prediction_id", "written_at", "as_of", "stored_at", "run", "asset", "call",
     "entry", "size", "exit_rules", "horizon_days", "expected_net_return_pct", "confidence", "baseline", "p_event",
-    "report_refs", "judge_call_refs", "observation_ids", "source_ids", "strategy_tags", "scenario_tags", "market_conditions",
-    "rationale", "origin", "predictor_version", "provenance", "snapshot_ref", "journal", "note", "prev_hash", "hash"
+    "report_refs", "observation_ids", "source_ids", "strategy_tags", "scenario_tags", "market_conditions",
+    "rationale", "predictor_version", "provenance", "snapshot_ref", "note", "prev_hash", "hash"
   ],
   "properties": {
     "contract": { "const": "prediction" },
@@ -30,13 +30,11 @@
     "call": { "enum": ["BUY", "AVOID"] },
     "entry": {
       "type": "object", "additionalProperties": false,
-      "required": ["series", "side", "kind", "limit", "valid_for"],
+      "required": ["series", "side", "valid_for"],
       "description": "Entries are on the dealer's sell side (what you pay).",
       "properties": {
         "series": { "$ref": "#/definitions/code" },
         "side": { "$ref": "#/definitions/word" },
-        "kind": { "enum": ["limit", "market"] },
-        "limit": { "$ref": "#/definitions/decimal_or_null", "description": "Null for market." },
         "valid_for": {
           "type": "object", "additionalProperties": false, "required": ["value", "unit"],
           "properties": { "value": { "type": "integer", "minimum": 1 }, "unit": { "enum": ["hours", "sessions"] } }
@@ -45,43 +43,30 @@
     },
     "size": {
       "type": "object", "additionalProperties": false,
-      "required": ["cash_pct", "pkr", "tola", "bars", "hypothetical"],
-      "description": "Money committed. For AVOID: the size a BUY would have had (hypothetical true).",
+      "required": ["pkr", "tola"],
+      "description": "Money committed. For AVOID: the size a BUY would have had.",
       "properties": {
-        "cash_pct": { "$ref": "#/definitions/decimal" },
         "pkr": { "$ref": "#/definitions/decimal" },
-        "tola": { "$ref": "#/definitions/decimal" },
-        "bars": { "type": "array", "items": { "type": "string", "maxLength": 60 }, "description": "Which bars (D4)." },
-        "hypothetical": { "type": "boolean" }
+        "tola": { "$ref": "#/definitions/decimal" }
       }
     },
     "exit_rules": {
       "type": "object", "additionalProperties": false,
-      "required": ["series", "side", "target", "stop", "trailing", "deadline_sessions", "check_times", "time_exit"],
+      "required": ["series", "side", "target", "stop", "deadline_sessions", "deadline_at"],
       "description": "Machine-readable exits. Exits are on the dealer's buy side (what they pay you).",
       "properties": {
         "series": { "$ref": "#/definitions/code" },
         "side": { "$ref": "#/definitions/word" },
         "target": { "$ref": "#/definitions/decimal" },
         "stop": { "$ref": "#/definitions/decimal" },
-        "trailing": {
-          "oneOf": [
-            { "type": "null" },
-            {
-              "type": "object", "additionalProperties": false, "required": ["distance", "activates_at"],
-              "properties": { "distance": { "$ref": "#/definitions/decimal" }, "activates_at": { "$ref": "#/definitions/decimal" } }
-            }
-          ]
-        },
         "deadline_sessions": { "type": "integer", "minimum": 1, "maximum": 60 },
-        "check_times": { "type": "array", "maxItems": 6, "items": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$" }, "description": "Karachi time, HH:MM." },
-        "time_exit": { "enum": ["bid_at_deadline"], "description": "At the deadline, exit at the bid in force." }
+        "deadline_at": { "$ref": "#/definitions/utc", "description": "End of the deadline session (midnight Karachi), fixed when written with the holiday list in force; at the deadline the exit is the bid in force." }
       }
     },
     "horizon_days": { "type": "integer", "minimum": 1, "maximum": 400, "description": "Calendar days the call is judged over (for AVOID, the shadow's horizon)." },
     "expected_net_return_pct": { "$ref": "#/definitions/decimal", "description": "Expected net return after costs, in percent." },
     "confidence": { "$ref": "#/definitions/probability", "description": "The probability that this call comes true. Calibrated and shown beside its baseline." },
-    "baseline": { "$ref": "#/definitions/probability", "description": "Code, at write time: for BUY, a volatility model's chance of the target before the stop; for AVOID, the as-of climatology of the shadow netting ≤ 0." },
+    "baseline": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/probability" }], "description": "Code, at write time: for BUY, a volatility model's chance of the target before the stop; for AVOID, the as-of climatology of the shadow netting ≤ 0. Null while not yet available (fewer than 20 trading days stored)." },
     "p_event": { "$ref": "#/definitions/probability", "description": "P(E), the standard event (res.std_e12.v1)." },
     "report_refs": {
       "type": "array",
@@ -91,7 +76,6 @@
       },
       "description": "The Reports it used, pinned by hash."
     },
-    "judge_call_refs": { "type": "array", "items": { "$ref": "#/definitions/id_record" }, "description": "Empty." },
     "observation_ids": { "type": "array", "items": { "type": "string", "pattern": "^obs_[0-9A-HJKMNP-TV-Z]{26}$" }, "description": "The stored observations it relied on." },
     "source_ids": { "type": "array", "items": { "$ref": "#/definitions/id_record" }, "description": "Evidence, metrics and observations behind the rationale." },
     "strategy_tags": { "type": "array", "items": { "$ref": "#/definitions/code" } },
@@ -102,7 +86,6 @@
       "description": "Frozen market values at as_of. Equal to its snapshot's market_values."
     },
     "rationale": { "type": "string", "maxLength": 400, "description": "Two sentences." },
-    "origin": { "enum": ["planned", "improvised"] },
     "predictor_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
     "provenance": {
       "type": "object", "additionalProperties": false,
@@ -117,7 +100,6 @@
       }
     },
     "snapshot_ref": { "type": "string", "pattern": "^snp_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Its decision snapshot: exactly what it saw. That snapshot's decision_id points back here." },
-    "journal": { "type": "null" },
     "note": { "type": ["string", "null"], "maxLength": 500 },
     "prev_hash": { "$ref": "#/definitions/sha256_or_null", "description": "Hash of the record before it in the chain." },
     "hash": { "$ref": "#/definitions/sha256", "description": "SHA-256(prev_hash ‖ canonical bytes of this record without hash) (reference.chain_hash). Equals its Receipt's hash." }
@@ -126,7 +108,6 @@
     "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
     "utc_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/utc" }] },
     "decimal": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
-    "decimal_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/decimal" }] },
     "probability": { "type": "number", "minimum": 0, "maximum": 1 },
     "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "sha256_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/sha256" }] },

@@ -14,7 +14,7 @@ from pathlib import Path
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 STATEMENT_DIGEST_CHARS = 300
-BUILD_DIGEST_VERSION = "1.2.0"   # bump whenever build_digest's output changes
+BUILD_DIGEST_VERSION = "1.0.0"   # bump whenever build_digest's output changes
 
 
 def load(path):
@@ -76,7 +76,6 @@ class Registries:
     def __init__(self, root=CONTRACTS):
         self.categories = load(root / "categories.json")["items"]
         self.vocab = load(root / "vocabularies.json")
-        self.metrics = load(root / "metrics.json")["items"]
         self.producers = load(root / "producers.json")
         self.rules = self.vocab["resolution_rules"]
 
@@ -95,11 +94,9 @@ class Registries:
             return codes
         if binding == "finding_types":
             return [t for t in self.vocab[binding] if t != "record" or card["name"] == "memory"]
-        if binding == "metrics":
-            return self.active(self.metrics, "name")
         if binding == "resolution_rules.event":
             return [r["code"] for r in self.rules if r["status"] == "active" and r["kind"] == "event"]
-        if binding in ("impact_channels", "evidence_kinds", "forecaster_kinds", "scenario_tags", "units"):
+        if binding in ("impact_channels", "scenario_tags"):
             return list(self.vocab[binding])
         raise KeyError(binding)
 
@@ -139,10 +136,8 @@ def render_llm_schema(template, reg, card, max_findings=None):
 # ------------------------------------------------------------------ digest
 
 def build_digest(report, signals="shown", top_n=12):
-    """What a model consumer reads instead of the full Report. With signals hidden: no view, impact, forecast or
-    forecast finding."""
+    """What a model consumer reads instead of the full Report. With signals hidden: no view or impact."""
     show = signals == "shown"
-    evidence = {e["evidence_id"]: e for e in report["evidence"]}
     v = report["view"]
     view = None
     if show and v:
@@ -153,35 +148,28 @@ def build_digest(report, signals="shown", top_n=12):
             "expected_low": v["expected_low"], "expected_high": v["expected_high"], "ends_at": v["ends_at"],
             "confidence_level": v["confidence"]["level"], "drivers": v["drivers"], "counterpoints": v["counterpoints"],
         }
-    readable_findings = [f for f in report["findings"] if show or f["type"] != "forecast"]
     top = []
-    for f in readable_findings[:top_n]:
+    for f in report["findings"][:top_n]:
         st = f["statement"]
         if len(st) > STATEMENT_DIGEST_CHARS:
             st = st[:STATEMENT_DIGEST_CHARS].rsplit(" ", 1)[0] + "…"
         imp = f["impact"]
-        fc = f["forecast"]
         top.append({
             "finding_id": f["finding_id"], "type": f["type"], "category": f["category"],
             "importance": f["importance"], "title": f["title"], "statement": st,
             "published_at": f["published_at"], "assigned_by": f["assigned_by"],
             "quoted": f["assigned_by"] == "rules",
             "n_sources": len(f["evidence_ids"]),
-            "agent_sourced": any(evidence[e]["captured_by"] == "agent" for e in f["evidence_ids"] if e in evidence),
             "impact": ({k: imp[k] for k in ("direction", "strength", "horizon", "acts_on")} if show and imp else None),
-            "forecast": ({"forecaster": fc["forecaster"]["forecaster_id"] or fc["forecaster"]["name"],
-                          "target_series": fc["target_series"], "direction": fc["direction"],
-                          "point": fc["point"], "low": fc["low"], "high": fc["high"], "by": fc["by"]}
-                         if show and fc else None),
         })
     problems = ([{"level": "error", "code": p["code"], "message": p["message"][:200]} for p in report["errors"]]
                 + [{"level": "warning", "code": p["code"], "message": p["message"][:200]} for p in report["warnings"]])
     return {
-        "contract": "digest", "schema_version": "1.1", "builder_version": BUILD_DIGEST_VERSION,
+        "contract": "digest", "schema_version": "1.0", "builder_version": BUILD_DIGEST_VERSION,
         "report_id": report["report_id"], "asset": report["asset"],
         "producer": {k: report["producer"][k] for k in ("name", "kind", "version")},
         "status": report["status"], "status_reason": report["status_reason"], "as_of": report["as_of"],
-        "signals": signals, "summary": report["summary"], "view": view, "continuity": None,
+        "signals": signals, "summary": report["summary"], "view": view,
         "metrics": [{k: m[k] for k in ("metric_id", "name", "side", "value", "unit", "session_date", "observed_at", "status")}
                     for m in report["metrics"]],
         "top": top,

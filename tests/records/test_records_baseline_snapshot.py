@@ -146,7 +146,7 @@ def test_build_snapshot_needs_the_blind_view_and_both_packs():
     st.stage2_pack_hash = "sha256:" + "4" * 64
     st.read_ids = ["rpt_01MEM0WHR80F8ASSSYSK9K4Y6Z"] * 3 + ["obs_01MEM0WHR80F8ASSSYSK9K4Y6Z"]
     st.seen = [{"report_id": "rpt_01MEM0WHR80F8ASSSYSK9K4Y6Z", "content_hash": "sha256:" + "5" * 64,
-                "signals": "shown", "digest_builder_version": "1.2.0"}] * 2
+                "signals": "shown", "digest_builder_version": "1.0.0"}] * 2
     pr = sn.build_snapshot(st, **kw)
     assert pr.links == {"decision_hash": (0, "hash")} and pr.record_type == "snapshot"
     assert pr.body["read_ids"] == ["rpt_01MEM0WHR80F8ASSSYSK9K4Y6Z", "obs_01MEM0WHR80F8ASSSYSK9K4Y6Z"]

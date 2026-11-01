@@ -1,10 +1,10 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ReportBody (model output), 1.1",
-  "description": "What a model-based producer writes, via `claude -p --json-schema` (also the input of write_opinion). The model gives judgements only. It cites things by the short handles in its prompt pack: e1.. evidence, m1.. metrics, c1.. child findings, p1.. its own or memory's earlier findings, f1.. its own findings here, n1.. sources it found itself. Wrapper code turns handles into ids, stamps every id, time, URL, number, reference and run field, and builds the full Report. Before a run, every node carrying a `$comment` of the form 'enum-from-registry:<list>' is replaced by {type: string, enum: [active values]} (plus null where the field is nullable). Do not put handles in prose.",
+  "title": "ReportBody (model output)",
+  "description": "What a model-based producer writes (the input of write_opinion). The model gives judgements only. It cites things by the short handles in its prompt pack: e1.. evidence, m1.. metrics, c1.. child findings, f1.. its own findings here. Wrapper code turns handles into ids, stamps every id, time, URL, number, reference and run field, and builds the full Report. Before a run, every node carrying a `$comment` of the form 'enum-from-registry:<list>' is replaced by {type: string, enum: [active values]} (plus null where the field is nullable). Do not put handles in prose.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["status", "summary", "view", "findings", "new_evidence", "gaps"],
+  "required": ["status", "summary", "view", "findings", "gaps"],
   "properties": {
     "status": { "enum": ["complete", "partial", "empty"], "description": "partial: say what is missing in gaps. empty: nothing relevant found." },
     "summary": { "type": "string", "maxLength": 3000, "description": "Up to about 1,500 characters: what you found. No direction or probability for the asset here; put those in view and impact." },
@@ -59,15 +59,7 @@
         "additionalProperties": false,
         "required": [
           "ref", "type", "category", "also_categories", "title", "statement", "occurred_at", "valid_until",
-          "entities", "impact", "confidence", "importance", "novelty",
-          "evidence_refs", "metric_refs", "derived_from", "supersedes", "supersede_reason", "forecast", "scenario_tags"
-        ],
-        "allOf": [
-          {
-            "if": { "type": "object", "properties": { "type": { "const": "forecast" } }, "required": ["type"] },
-            "then": { "type": "object", "properties": { "forecast": { "type": "object" } } },
-            "else": { "type": "object", "properties": { "forecast": { "type": "null" } } }
-          }
+          "entities", "impact", "confidence", "importance", "evidence_refs", "metric_refs", "derived_from", "scenario_tags"
         ],
         "properties": {
           "ref": { "type": "string", "pattern": "^f[0-9]{1,3}$" },
@@ -108,57 +100,10 @@
           "confidence": { "type": ["object", "null"], "additionalProperties": false, "required": ["level", "basis"],
             "properties": { "level": { "enum": ["low", "moderate", "high"] }, "basis": { "type": "string", "maxLength": 600 } } },
           "importance": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
-          "novelty": { "enum": ["new", "update", "repeat", null], "description": "Compared with the earlier findings (p1..) in your prompt pack; null if none were given." },
-          "evidence_refs": { "type": "array", "items": { "type": "string", "pattern": "^(e|n)[0-9]{1,3}$" }, "description": "Sources: e1.. from your prompt pack, n1.. from new_evidence." },
+          "evidence_refs": { "type": "array", "items": { "type": "string", "pattern": "^e[0-9]{1,3}$" }, "description": "Sources: e1.. from your prompt pack." },
           "metric_refs": { "type": "array", "items": { "type": "string", "pattern": "^m[0-9]{1,3}$" } },
-          "derived_from": { "type": "array", "items": { "type": "string", "pattern": "^(f|c|p)[0-9]{1,3}$" }, "description": "Findings this rests on: your own (f1..), children's (c1..), earlier or memory (p1..)." },
-          "supersedes": { "type": ["string", "null"], "pattern": "^p[0-9]{1,3}$" },
-          "supersede_reason": { "enum": ["correction", "update", null] },
-          "forecast": {
-            "type": ["object", "null"],
-            "additionalProperties": false,
-            "required": ["forecaster_name", "forecaster_kind", "platform", "target_series", "target_side", "stated_unit", "direction", "point", "low", "high", "by", "deadline_kind", "stated_probability", "conditions", "stated_at", "wording"],
-            "description": "Someone else's prediction. Numbers in the unit they used, digits only: 5 lakh = 500000, 4 lakh 22 hazar = 422000, 1 crore = 10000000; no commas, no Urdu digits.",
-            "properties": {
-              "forecaster_name": { "type": "string", "maxLength": 240 },
-              "forecaster_kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "$comment": "enum-from-registry:forecaster_kinds" },
-              "platform": { "type": ["string", "null"], "maxLength": 60 },
-              "target_series": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$", "$comment": "enum-from-registry:metrics" },
-              "target_side": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$" },
-              "stated_unit": { "type": "string", "pattern": "^[A-Za-z]+(/[A-Za-z0-9]+)?$", "$comment": "enum-from-registry:units" },
-              "direction": { "enum": ["up", "down", "flat", null] },
-              "point": { "type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]+)?$" },
-              "low": { "type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]+)?$" },
-              "high": { "type": ["string", "null"], "pattern": "^[0-9]+(\\.[0-9]+)?$" },
-              "by": { "$ref": "#/definitions/date_or_time" },
-              "deadline_kind": { "enum": ["stated", "inferred", "none"], "description": "inferred: you turned 'by Eid' or 'next week' into a date. none: no deadline (by is null)." },
-              "stated_probability": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-              "conditions": { "type": ["string", "null"], "maxLength": 600 },
-              "stated_at": { "$ref": "#/definitions/date_or_time" },
-              "wording": { "type": "string", "maxLength": 800, "description": "Short verbatim quote in the original language." }
-            }
-          },
+          "derived_from": { "type": "array", "items": { "type": "string", "pattern": "^(f|c)[0-9]{1,3}$" }, "description": "Findings this rests on: your own (f1..) or children's (c1..)." },
           "scenario_tags": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$", "$comment": "enum-from-registry:scenario_tags" } }
-        }
-      }
-    },
-    "new_evidence": {
-      "type": "array",
-      "maxItems": 10,
-      "description": "Sources you found yourself that your prompt pack didn't list. Stored as unverified until our code re-fetches them.",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["ref", "kind", "source_name", "url", "title", "author", "published_at", "excerpt"],
-        "properties": {
-          "ref": { "type": "string", "pattern": "^n[0-9]{1,3}$" },
-          "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "$comment": "enum-from-registry:evidence_kinds" },
-          "source_name": { "type": "string", "maxLength": 240 },
-          "url": { "type": ["string", "null"], "maxLength": 1000 },
-          "title": { "type": ["string", "null"], "maxLength": 600 },
-          "author": { "type": ["string", "null"], "maxLength": 320 },
-          "published_at": { "$ref": "#/definitions/date_or_time" },
-          "excerpt": { "type": ["string", "null"], "maxLength": 1200 }
         }
       }
     },

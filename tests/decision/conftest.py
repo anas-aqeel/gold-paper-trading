@@ -7,7 +7,7 @@ import pytest
 from goldpaper.config import RULES
 from goldpaper.decision.checks_engine import ChecksEngine
 from goldpaper.ids import new_id
-from goldpaper.knowledge.reports import BASELINE_NOT_YET, TT_SERIES, deadline_note
+from goldpaper.knowledge.reports import TT_SERIES, deadline_note
 from goldpaper.timeutil import FrozenClock, parse_utc
 from goldpaper.types import Outcome, PendingRecord, RunRef, to_dict
 
@@ -21,7 +21,7 @@ SEEN_SELL, SEEN_BUY = "422156.0000", "420956.0000"
 
 
 def prediction_body(kind: str, *, target: str, stop: str, as_of: str, written_at: str, baseline: float | None,
-                    note: str, valid_for: int) -> dict:
+                    deadline_at: str, note: str, valid_for: int) -> dict:
     """A prediction@1 body as write_prediction stores it (market entry on the TT-bar sell, one 2-tola bar)."""
     t = parse_utc(written_at)
     run_id = new_id("run", parse_utc(as_of))
@@ -29,23 +29,20 @@ def prediction_body(kind: str, *, target: str, stop: str, as_of: str, written_at
         "contract": "prediction", "schema_version": "1.0", "prediction_id": new_id("prd", t), "written_at": written_at,
         "as_of": as_of, "stored_at": None, "run": {"run_id": run_id, "root_run_id": run_id, "mode": "live"},
         "asset": "gold.pk.24k", "call": kind,
-        "entry": {"series": TT_SERIES, "side": "sell", "kind": "market", "limit": None,
-                  "valid_for": {"value": valid_for, "unit": "sessions"}},
-        "size": {"cash_pct": "100", "pkr": "844312.0000", "tola": "2", "bars": ["2-tola bar"],
-                 "hypothetical": kind == "AVOID"},
-        "exit_rules": {"series": TT_SERIES, "side": "buy", "target": target, "stop": stop, "trailing": None,
-                       "deadline_sessions": 12, "check_times": [], "time_exit": "bid_at_deadline"},
+        "entry": {"series": TT_SERIES, "side": "sell", "valid_for": {"value": valid_for, "unit": "sessions"}},
+        "size": {"pkr": "844312.0000", "tola": "2"},
+        "exit_rules": {"series": TT_SERIES, "side": "buy", "target": target, "stop": stop, "deadline_sessions": 12,
+                       "deadline_at": deadline_at},
         "horizon_days": 14, "expected_net_return_pct": "0.80", "confidence": 0.4, "baseline": baseline,
-        "p_event": 0.45, "report_refs": [], "judge_call_refs": [], "observation_ids": [new_id("obs", t)],
+        "p_event": 0.45, "report_refs": [], "observation_ids": [new_id("obs", t)],
         "source_ids": [], "strategy_tags": [], "scenario_tags": ["scenario.fed_week"],
         "market_conditions": [{"name": TT_SERIES, "side": s, "value": v, "observed_at": "2026-10-27T12:50:00Z"}
                               for s, v in (("sell", SEEN_SELL), ("buy", SEEN_BUY))],
-        "rationale": "(Illustrative) World gold is firm. The local rate lags it.", "origin": "planned",
-        "predictor_version": "1.0.0",
+        "rationale": "(Illustrative) World gold is firm. The local rate lags it.", "predictor_version": "1.0.0",
         "provenance": {"session_id": "session-example-0001", "model": "example-model-id",
                        "claude_code_version": "0.0.0-example", "policy_hash": "sha256:" + "0" * 64,
                        "release_tag": "example-release"},
-        "snapshot_ref": new_id("snp", t), "journal": None, "note": note, "prev_hash": None, "hash": None,
+        "snapshot_ref": new_id("snp", t), "note": note, "prev_hash": None, "hash": None,
     }
 
 
@@ -66,12 +63,11 @@ class Desk:
 
     def call(self, kind: str = "BUY", *, target: str = "428000.0000", stop: str = "416000.0000",
              as_of: str = CALL_AS_OF, written_at: str = CALL_WRITTEN, baseline: float | None = 0.35,
-             fallback_baseline: bool = False, valid_for: int = 1, store: bool = True) -> dict:
+             valid_for: int = 1, store: bool = True) -> dict:
         deadline = self.k.calendar.session_deadline(as_of, 12)
-        note = deadline_note(deadline, self.k.calendar.version) + \
-            (f" ({BASELINE_NOT_YET})" if fallback_baseline else "")
         body = prediction_body(kind, target=target, stop=stop, as_of=as_of, written_at=written_at, baseline=baseline,
-                               note=note, valid_for=valid_for)
+                               deadline_at=deadline, note=deadline_note(deadline, self.k.calendar.version),
+                               valid_for=valid_for)
         if not store:
             return body
         rec = self.k.at(written_at).writer.append_records([PendingRecord(

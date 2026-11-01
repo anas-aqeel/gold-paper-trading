@@ -28,7 +28,7 @@ def test_every_stored_report_digests_exactly_like_the_reference(reports, referen
         ours = digest.build_digest(r, signals=signals)
         assert canonical_bytes(ours) == canonical_bytes(reference.build_digest(r, signals=signals)), name
         if signals == "hidden":
-            assert ours["view"] is None and all(t["impact"] is None and t["forecast"] is None for t in ours["top"])
+            assert ours["view"] is None and all(t["impact"] is None for t in ours["top"])
 
 
 def test_top_n_cuts_and_long_statements_end_at_a_word(reports, reference):

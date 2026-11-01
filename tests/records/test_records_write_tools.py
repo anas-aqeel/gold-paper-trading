@@ -6,7 +6,6 @@ import pytest
 
 from goldpaper.config import RULES
 from goldpaper.contracts import chain_hash, content_hash, validate
-from goldpaper.knowledge import reports as rp
 from goldpaper.records import write_tools as wt
 
 from kfixtures import PREV_RUN_ID, RUN_AT, add_outcome, buy_call, full_run, make_rig, make_state, opinion, shift, \
@@ -83,8 +82,7 @@ def test_blind_view_is_stored_and_unlocks_stage_two(rig):
     assert (m["name"], m["side"], m["value"]) == ("gold.pk.rwp.tt_bar.tola_24k", "buy", "420956.0000")
     assert rig.store.reader.records("receipt", where={"receipt_id": r["receipt_id"]})[0].body["receipt"] == r
     assert [e.type for e in rig.runlog.events][-4:] == ["report", "blind_view", "tool_call", "reveal"]
-    ev = next(e for e in rig.runlog.events if e.type == "report")
-    assert ev.data["p_event_deadline_at"] == "2026-11-11T19:00:00Z", "fixed when written (report@1.1 has no field)"
+    assert v["events"] == [{"rule": "res.std_e12.v1", "probability": 0.48, "deadline_at": "2026-11-11T19:00:00Z"}]
 
 
 def test_the_order_is_blind_reveal_final_once_each(rig):
@@ -131,7 +129,7 @@ def test_rescaled_probabilities_unknown_handles_and_implausible_ranges_are_warni
     assert abs(sum(v["probabilities"].values()) - 1) < 1e-3
     assert v["expected_low"] is None and v["expected_high"] == "432000"
     news = next(e for e in body["evidence"] if e["kind"] == "article")
-    assert news["document_ref"].startswith("nws_") and news["captured_by"] == "tool"
+    assert news["document_ref"].startswith("nws_")
 
 
 def test_a_child_finding_carries_its_evidence_forward_and_the_child_is_pinned(rig):
@@ -200,31 +198,32 @@ def test_code_fills_ids_times_prices_and_writes_the_snapshot_in_the_same_batch(r
     assert r.status == "accepted" and validate(p, "prediction") == []
     assert p["hash"] == rec.hash == r.hash and p["prev_hash"] == rec.prev_hash == r.prev_hash
     assert p["as_of"] == RUN_AT and p["written_at"] == shift(RUN_AT, minutes=4)
-    assert p["entry"] == {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell", "kind": "market", "limit": None,
+    assert p["entry"] == {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell",
                           "valid_for": {"value": 1, "unit": "sessions"}}
-    assert p["size"] == {"cash_pct": "0.00", "pkr": "844312.0000", "tola": "2", "bars": ["2-tola bar"],
-                         "hypothetical": False}
+    assert p["size"] == {"pkr": "844312.0000", "tola": "2"}
     assert p["exit_rules"]["side"] == "buy" and p["exit_rules"]["target"] == "430000.0000"
     assert p["exit_rules"]["deadline_sessions"] == 12 and p["horizon_days"] == 14
     mc = {(m["name"], m["side"]): m["value"] for m in p["market_conditions"]}
     assert mc[("gold.pk.rwp.tt_bar.tola_24k", "sell")] == "422156.0000"
     assert mc[("gold.world.spot.usd_oz", "spot")] == "4061.1600"
     assert len(p["observation_ids"]) == len(p["market_conditions"])
-    assert wt.deadline_of(p) == "2026-11-11T19:00:00Z" and "baseline=not_yet_available" in p["note"]
-    assert 0 < p["baseline"] < 1 and rp.stored_baseline(p) is None, "not yet available: the scoreboard reads None"
+    assert p["exit_rules"]["deadline_at"] == "2026-11-11T19:00:00Z"            # 12 sessions, fixed when written
+    assert p["note"] == "Deadline: end of 11 Nov 2026 (calendar 1.0)."
+    assert p["baseline"] is None, "fewer than 20 trading days stored: not yet available"
     assert {x["report_id"] for x in p["report_refs"]} >= {rig.state.final_report_id, rig.state.blind_report_id}
     snap = rig.store.reader.record(p["snapshot_ref"])
     assert snap.seq == rec.seq + 1 and snap.body["decision_hash"] == rec.hash
     assert snap.body["decision_id"] == r.record_id and snap.body["market_values"] == p["market_conditions"]
     assert rig.state.prediction_id == r.record_id
-    assert rig.runlog.events[-1].type == "decision" and rig.runlog.events[-1].data["deadline_at"] == wt.deadline_of(p)
+    assert rig.runlog.events[-1].type == "decision"
+    assert rig.runlog.events[-1].data["deadline_at"] == p["exit_rules"]["deadline_at"]
 
 
-def test_avoid_is_a_hypothetical_buy(rig):
+def test_avoid_is_sized_like_a_buy(rig):
     ready(rig)
     r = rig.tools.write_prediction(buy_call(call="AVOID", target="425000", confidence=0.6))
     p = rig.store.reader.record(r.record_id).body
-    assert p["call"] == "AVOID" and p["size"]["hypothetical"] is True and p["baseline"] == 0.5
+    assert p["call"] == "AVOID" and p["size"] == {"pkr": "844312.0000", "tola": "2"} and p["baseline"] is None
 
 
 def test_remember_stores_a_proposal_never_shown_back(rig):

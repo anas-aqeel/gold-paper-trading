@@ -14,8 +14,7 @@ TT = "gold.pk.rwp.tt_bar.tola_24k"
 
 def request(producer: str = "prices", **kw) -> dict:
     base = {"request_id": "req_01M5Z80K90P0FPXNVHYNVX48P9", "requested_by": "predictor", "asset": "gold.pk.24k",
-            "question": None, "categories": [], "since": None, "as_of": RUN_AT, "depth": "normal",
-            "horizon_days": None, "max_findings": None, "params": {}}
+            "question": None, "categories": [], "since": None, "as_of": RUN_AT, "max_findings": None, "params": {}}
     return base | kw
 
 
@@ -238,16 +237,7 @@ def test_tool_reports_are_tools_without_view_or_judgement(kstore, producer):
     kstore.fetches()
     body = {"prices": prices, "news": news, "memory": memory}[producer](kstore)
     assert body["producer"]["kind"] == "tool" and body["producer"]["model"] is None
-    assert body["view"] is None and body["opinion_stage"] == "final" and body["continuity"] is None
-
-
-def test_the_deadline_is_read_back_from_the_note_and_the_baseline_marker_as_none():
-    from goldpaper.records.write_tools import deadline_of
-    note = rp.deadline_note("2026-11-11T19:00:00Z", "1.0")
-    assert note == "Deadline: end of 11 Nov 2026 (deadline_at=2026-11-11T19:00:00Z, calendar 1.0)."
-    assert deadline_of({"note": note}) == "2026-11-11T19:00:00Z"
-    assert rp.stored_baseline({"baseline": 0.41, "note": None}) == 0.41
-    assert rp.stored_baseline({"baseline": 0.5, "note": "x baseline=not_yet_available"}) is None
+    assert body["view"] is None and body["opinion_stage"] == "final"
 
 
 def test_news_text_is_quoted_data_in_the_digest(kstore, reference):

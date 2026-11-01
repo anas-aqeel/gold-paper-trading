@@ -24,13 +24,11 @@ def _prediction(call: str = "BUY", **extra) -> dict:
     body = {
         "contract": "prediction", "schema_version": "1.0", "prediction_id": "prd_01M5Z80K90ZZZZZZZZZZZZZZZZ",
         "as_of": "2026-10-27T13:00:00Z", "call": call,
-        "entry": {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell", "kind": "market", "limit": None,
+        "entry": {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell",
                   "valid_for": {"value": 1, "unit": "sessions"}},
-        "size": {"cash_pct": "0", "pkr": "844312.0000", "tola": "2", "bars": ["2-tola bar"],
-                 "hypothetical": call == "AVOID"},
+        "size": {"pkr": "844312.0000", "tola": "2"},
         "exit_rules": {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "buy", "target": "431000.0000",
-                       "stop": "415000.0000", "trailing": None, "deadline_sessions": 12, "check_times": [],
-                       "time_exit": "bid_at_deadline"},
+                       "stop": "415000.0000", "deadline_sessions": 12, "deadline_at": "2026-11-12T19:00:00Z"},
         "horizon_days": 14, "expected_net_return_pct": "0.90", "confidence": 0.42, "baseline": 0.35, "p_event": 0.5,
         "market_conditions": [
             {"name": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell", "value": "422156.0000",
@@ -39,7 +37,7 @@ def _prediction(call: str = "BUY", **extra) -> dict:
              "observed_at": "2026-10-27T12:50:28Z"}],
         "rationale": "(Illustrative) World gold firmed while the open-market dollar held steady. "
                      "The payroll report on Friday is the main risk.",
-        "note": "Deadline: end of 12 Nov 2026 (deadline_at=2026-11-12T19:00:00Z, calendar 1.0).",
+        "note": "Deadline: end of 12 Nov 2026 (calendar 1.0).",
     }
     body.update(extra)
     return body
@@ -126,16 +124,11 @@ def test_daily_avoid_day(msg_clock):
     _common_checks(t)
 
 
-def test_daily_reads_the_note_for_the_fixed_deadline_and_a_fallback_baseline(msg_clock):
-    """write_prediction keeps the deadline and 'baseline not yet available' in the note (prediction@1 has no fields
-    for them yet); the message shows the deadline day and never the fallback number."""
-    note = ("Deadline: end of 12 Nov 2026 (deadline_at=2026-11-12T19:00:00Z, calendar 1.0). Baseline not yet "
-            "available (fewer than 20 trading days stored): the baseline field holds the fixed fallback "
-            "(baseline=not_yet_available).")
-    t = compose.daily_message(prediction=_prediction("BUY", baseline=0.5, note=note), prices=[], resolved=[],
+def test_daily_shows_the_fixed_deadline_and_a_missing_baseline(msg_clock):
+    t = compose.daily_message(prediction=_prediction("BUY", baseline=None), prices=[], resolved=[],
                               scoreboard_lines=[], clock=msg_clock).text
-    assert "no-skill baseline: not yet available" in t and "50%" not in t
-    assert "last session" in t and "12 Nov" in t
+    assert "no-skill baseline: not yet available" in t
+    assert "Deadline: 12 trading days (last session Thu 12 Nov)" in t
 
 
 def test_daily_reason_with_hidden_instructions_is_cut(msg_clock):

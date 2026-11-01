@@ -16,7 +16,6 @@ from goldpaper.data.writer import clock_offset
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.knowledge.readers import HandleTable
-from goldpaper.records.write_tools import deadline_of
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, parse_utc, to_utc_str
 from goldpaper.types import Brief, BriefNewsLine, DataGate, Problem, RunState, StoredRecord
 
@@ -214,7 +213,7 @@ def build_stage2(state: RunState, store: SqliteStoreReader, *, calendar: MarketC
     calls, texts = open_calls(state, store), []
     for p in calls:
         b, er = p.body, p.body["exit_rules"]
-        d, called = rp.deadline_day(deadline_of(b)), rp.called_price(b)
+        d, called = rp.deadline_day(er["deadline_at"]), rp.called_price(b)
         texts.append(f"- {table.add_id(p.record_id, store)} Call of {fmt_pkt(b['as_of'])} ({rp.call_label(b)}): "
                      f"{b['call']} one 2-tola bar; TT-bar sell when called "
                      f"{rp.fmt_amount(called, 'PKR/tola') if called else 'unknown'}; target "

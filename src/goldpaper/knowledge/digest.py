@@ -6,7 +6,7 @@ from typing import Any, Literal, Mapping
 
 from goldpaper.contracts import ContractError, validate
 
-BUILD_DIGEST_VERSION = "1.2.0"
+BUILD_DIGEST_VERSION = "1.0.0"
 STATEMENT_DIGEST_CHARS = 300
 
 
@@ -19,7 +19,6 @@ def _cut_statement(st: str) -> str:
 def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] = "shown", top_n: int = 12) -> dict:
     """reference.build_digest; validated against digest.schema.json."""
     show = signals == "shown"
-    evidence = {e["evidence_id"]: e for e in report["evidence"]}
     v = report["view"]
     view = None
     if show and v:
@@ -30,11 +29,9 @@ def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] 
             "expected_low": v["expected_low"], "expected_high": v["expected_high"], "ends_at": v["ends_at"],
             "confidence_level": v["confidence"]["level"], "drivers": v["drivers"], "counterpoints": v["counterpoints"],
         }
-    readable_findings = [f for f in report["findings"] if show or f["type"] != "forecast"]
     top = []
-    for f in readable_findings[:top_n]:
+    for f in report["findings"][:top_n]:
         imp = f["impact"]
-        fc = f["forecast"]
         top.append({
             "finding_id": f["finding_id"], "type": f["type"], "category": f["category"],
             "importance": f["importance"], "title": f["title"], "statement": _cut_statement(f["statement"]),
@@ -42,21 +39,16 @@ def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] 
             # tool findings are other people's words: renderers fence them
             "quoted": f["assigned_by"] == "rules",
             "n_sources": len(f["evidence_ids"]),
-            "agent_sourced": any(evidence[e]["captured_by"] == "agent" for e in f["evidence_ids"] if e in evidence),
             "impact": ({k: imp[k] for k in ("direction", "strength", "horizon", "acts_on")} if show and imp else None),
-            "forecast": ({"forecaster": fc["forecaster"]["forecaster_id"] or fc["forecaster"]["name"],
-                          "target_series": fc["target_series"], "direction": fc["direction"],
-                          "point": fc["point"], "low": fc["low"], "high": fc["high"], "by": fc["by"]}
-                         if show and fc else None),
         })
     problems = ([{"level": "error", "code": p["code"], "message": p["message"][:200]} for p in report["errors"]]
                 + [{"level": "warning", "code": p["code"], "message": p["message"][:200]} for p in report["warnings"]])
     digest = {
-        "contract": "digest", "schema_version": "1.1", "builder_version": BUILD_DIGEST_VERSION,
+        "contract": "digest", "schema_version": "1.0", "builder_version": BUILD_DIGEST_VERSION,
         "report_id": report["report_id"], "asset": report["asset"],
         "producer": {k: report["producer"][k] for k in ("name", "kind", "version")},
         "status": report["status"], "status_reason": report["status_reason"], "as_of": report["as_of"],
-        "signals": signals, "summary": report["summary"], "view": view, "continuity": None,
+        "signals": signals, "summary": report["summary"], "view": view,
         "metrics": [{k: m[k] for k in ("metric_id", "name", "side", "value", "unit", "session_date", "observed_at",
                                        "status")} for m in report["metrics"]],
         "top": top,

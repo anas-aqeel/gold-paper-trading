@@ -149,7 +149,6 @@ class Readers:
         request = {"request_id": new_id("req", self.clock.now()), "requested_by": "predictor", "asset": rp.ASSET,
                    "question": tool_input.get("question"), "categories": [x for x in asked if x in active],
                    "since": min(since, c.as_of) if since else None, "as_of": c.as_of,
-                   "depth": tool_input.get("depth") or "normal", "horizon_days": tool_input.get("horizon_days"),
                    "max_findings": tool_input.get("max_findings"), "params": dict(tool_input.get("params") or {})}
         common = {"registries": self.registries, "clock": self.clock, "request": request, "rules": self.rules}
         pending = (rp.prices_report(self.state, self.store, calendar=self.calendar, **common) if producer == "prices"
@@ -217,7 +216,7 @@ class Readers:
                    "outcome": [(o, None, None) for o in outcomes]}
         items = [{"record_type": r.record_type, "record_id": r.record_id, "part": part,
                   "content_hash": rp.body_hash(r), "stored_at": r.stored_at, "receipt_id": rid, "status": st,
-                  "seen": None, "body": dict(r.body)}
+                  "body": dict(r.body)}
                  for part in dict.fromkeys(parts) for r, st, rid in by_part[part]
                  if part == "call" or not self._check({"tool": "get_prediction", "record_type": r.record_type,
                                                         "status": status, "gate": record_gate(r)})]

@@ -13,7 +13,7 @@ ASKABLE = ("prices", "news", "memory")
 REPORT_SECTIONS = ("summary", "view", "findings", "metrics", "evidence", "children")
 PREDICTION_PARTS = ("call", "snapshot", "outcome")
 DECIMAL_PATTERN = r"^[0-9]+(\.[0-9]+)?$"
-HANDLE_PATTERN = r"^(c|e|m|n|p|f)[0-9]{1,3}$"
+HANDLE_PATTERN = r"^(c|e|m)[0-9]{1,3}$"
 REMEMBER_MAX_CHARS = 500
 _ID = "[0-9A-HJKMNP-TV-Z]{26}$"
 
