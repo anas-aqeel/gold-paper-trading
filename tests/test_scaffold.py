@@ -106,7 +106,7 @@ def test_rules_hash_is_stable():
     r = config.RULES
     assert (r.start_cash_pkr, r.packing_per_tola_pkr) == (Decimal(1000000), Decimal(2000))
     assert (r.view_horizon_days, r.max_turns, r.sessions_per_day) == (14, 30, 4)
-    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.6"
+    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.7"
 
 
 def test_ids():

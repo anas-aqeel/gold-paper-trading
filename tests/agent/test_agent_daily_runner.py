@@ -50,7 +50,7 @@ def test_a_decided_day(make_runner, agent, reference, settings):
     assert t.index("session_start") < t.index("blind_view") < t.index("reveal") < t.index("session_end")
     g = runner.last_gateway
     assert reference.stage_problems(stage_events(g.runlog), g.state.gate_run()) == []
-    assert ns.governor.sessions_today() == 1 and ns.notifier.kinds() == ["daily"]
+    assert ns.governor.sessions_today() == 1 and ns.notifier.kinds() == ["run"]
     d = ns.store.record(g.state.decision_id).body   # provenance as the runtime reported it at write time
     assert d["provenance"]["session_id"] == run.session_id and d["provenance"]["model"] == "example-model-id"
     assert d["provenance"]["policy_hash"].startswith("sha256:")
@@ -102,7 +102,7 @@ def test_two_runs_a_day_one_per_slot_and_holidays_skipped(make_runner, agent, da
         assert runs[-1].status == "decided" and runs[-1].scheduled_for == slot and runner.run() == runs[-1]
     day.clock.set("2026-10-28T18:59:00Z")                                # a stray start at 23:59 PKT: the same slot
     assert runner.run() == runs[-1] and fake.used == 2 and ns.governor.sessions_today() == 2
-    assert [m.dedupe_key for m in ns.notifier.sent] == [f"daily:{r.scheduled_for}" for r in runs]
+    assert [m.dedupe_key for m in ns.notifier.sent] == [f"run:{r.scheduled_for}" for r in runs]
     day.clock.set("2026-10-29T06:00:00Z")                                # 11:00 PKT: still Wednesday's 18:00 slot
     assert runner.run() == runs[-1]
 
@@ -148,7 +148,7 @@ def test_the_budget_weekly_use_and_a_usage_limit_skip_the_run_without_waiting(ma
         day.clock.set(slot)
         run = runner.run()
     assert statuses(ns) == ["no_decision_budget", "no_decision_budget", "decided"]
-    assert ns.sleeps == [] and fake.sessions == 1 and ns.notifier.kinds() == ["no_decision", "no_decision", "daily"]
+    assert ns.sleeps == [] and fake.sessions == 1 and ns.notifier.kinds() == ["no_decision", "no_decision", "run"]
 
 
 class BrokenReads(FakeModel):
@@ -177,7 +177,7 @@ def test_a_failed_first_attempt_is_retried_once_when_started_again(make_runner, 
     run = retry_later(runner, day)
     assert run.status == "decided" and (run.attempt, run.kind, run.scheduled_for) == (2, "daily", RUN_AT)
     assert run.root_run_id != failed.root_run_id, "a retry never shares a root"
-    assert ns.governor.sessions_today() == 2 and ns.notifier.kinds() == ["daily"]
+    assert ns.governor.sessions_today() == 2 and ns.notifier.kinds() == ["run"]
     assert retry_later(runner, day) == run and backend.used == 2
 
 
@@ -277,7 +277,7 @@ def test_a_failure_after_the_decision_is_stored_still_decides_the_run(make_runne
     real, ns.governor.record_result = ns.governor.record_result, lambda result: {}["writer socket hiccup"]
     run = runner.run()
     assert run.status == "decided" and "wrap-up" in run.reason and backend.used == 1
-    assert ns.notifier.kinds() == ["alert", "daily"]
+    assert ns.notifier.kinds() == ["alert", "run"]
     assert (Path(ns.settings.runs_dir) / run.run_id / "transcript.jsonl").is_file(), "archived before the wrap-up"
     ns.governor.record_result = real
     assert runner.run() == run and backend.used == 1
@@ -308,7 +308,7 @@ def test_a_run_left_started_without_a_decision_is_closed_and_the_retry_rule_appl
     for r in (noon, stuck):
         closed = ns.store.run(r.run_id)
         assert closed.status == "failed" and "stopped without finishing" in closed.reason
-    assert [m.dedupe_key for m in ns.notifier.sent] == ["agent-crashed", "agent-crashed", f"daily:{RUN_AT}"]
+    assert [m.dedupe_key for m in ns.notifier.sent] == ["agent-crashed", "agent-crashed", f"run:{RUN_AT}"]
 
 
 class SubSecondClock(FrozenClock):

@@ -3,6 +3,8 @@ Description=goldpaper: predictor run (%i): collect first (its own user and netwo
 Wants=goldpaper-writer.service network-online.target goldpaper-collect.service
 After=goldpaper-writer.service network-online.target goldpaper-collect.service
 OnFailure=goldpaper-alert@%n.service
+# an encrypted backup after each run that ends well (a decision, no decision or a skip)
+OnSuccess=goldpaper-backup.service
 # Runs as goldpaper-agent, never root; auth only CLAUDE_CODE_OAUTH_TOKEN, loaded here and nowhere else. Until
 # deploy/agent-egress.conf is installed as goldpaper-run@.service.d/egress.conf, the installer leaves its timers off.
 

@@ -80,7 +80,12 @@ def test_the_ledger_is_folded_from_the_stored_decisions_at_the_cutoff(kstore, se
     assert lg.lines(rig.state, kstore.reader, RULES) == [
         "Cash: Rs 581,688", "Tolas held: 1 (average cost Rs 424,156 a tola)", "Realised P&L: +Rs 5,844",
         "Unrealised P&L: +Rs 5,844 (at the TT-bar buy Rs 430,000)", "Net worth: Rs 1,011,688",
-        "Buy-and-hold: Rs 1,011,688 (2 tolas bought at the TT-bar sell Rs 422,156 plus packing); net worth vs "
-        "buy-and-hold Rs 0 (0.00%)"]
+        "Buy-and-hold: Rs 1,011,688 (2 tolas bought at the TT-bar sell Rs 422,156 plus packing)",
+        "Net worth vs buy-and-hold: Rs 0 (0.00%)"]
     other = make_state(run_id=NEXT_RUN_ID, as_of="2026-10-27T12:59:59Z").cutoff
     assert [r.body["action"] for r in lg.decisions(kstore.reader, other)] == ["BUY"], "stored after its cutoff: unseen"
+    kstore.prices("2026-10-28T06:55:00Z", overrides={(TT, "buy"): "480000", (TT, "sell"): "481200"})  # > 10% off
+    assert kstore.reader.latest_observation(TT, "buy").status == "suspect"
+    suspect = make_state(run_id=NEXT_RUN_ID, as_of="2026-10-28T07:05:00Z")
+    assert lg.lines(suspect, kstore.reader, RULES)[3:] == [
+        "Unrealised P&L and net worth: not available (the TT-bar buy at the cutoff is missing, failed or suspect)."]

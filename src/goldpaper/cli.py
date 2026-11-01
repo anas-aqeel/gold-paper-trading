@@ -471,7 +471,7 @@ def cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
         say("Runs are not stopped; nothing to clear.")
     else:
         gov.clear_stop_all(note=f"cleared by you: {args.note}" if args.note else "cleared by you")
-        say(f"Cleared the stop ({stop.get('reason') or 'no reason recorded'}). The next daily run starts as "
+        say(f"Cleared the stop ({stop.get('reason') or 'no reason recorded'}). The next run starts as "
             "scheduled; a startup-check mismatch stops it again if the cause is still there.")
     return OK
 

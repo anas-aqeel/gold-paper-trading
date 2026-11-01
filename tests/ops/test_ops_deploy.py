@@ -81,7 +81,7 @@ def test_systemd_analyze_verifies_the_units_with_their_drop_in(tmp_path):
 
 
 def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
-    assert len(SERVICES) == 8 and len(TIMERS) == 5
+    assert len(SERVICES) == 8 and len(TIMERS) == 4
     for name, u in SERVICES.items():
         assert one(u, "User") in USERS and one(u, "Group") == "goldpaper", f"{name}: never root"
         for key, want in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("PrivateTmp", "yes"),
@@ -127,7 +127,7 @@ def test_each_job_calls_a_real_cli_command():
     assert "OnSuccess" not in collect["Unit"], "no settlement after a collection"
 
 
-def test_each_run_collects_first_then_retries_once_30_minutes_after_a_failure():
+def test_each_run_collects_first_retries_once_30_minutes_after_a_failure_then_backs_up():
     """The run's unit pulls in the collection and starts after it ends (the collector's user and network, so the
     run's egress and writer role stay as they are); exit 75, a timeout or a kill restarts it, a refusal never."""
     run = SERVICES["goldpaper-run@.service"]
@@ -138,6 +138,10 @@ def test_each_run_collects_first_then_retries_once_30_minutes_after_a_failure():
     assert sorted(prevented + success) == [str(c) for c in (cli.FAILED, cli.NOT_BUILT, cli.SKIPPED)]
     assert str(cli.RETRY) not in prevented + success
     assert "goldpaper-collect.service" not in {one(t, "Unit", "Timer") for t in TIMERS.values()}
+    # an encrypted backup follows each run that ends well; no timer of its own
+    assert one(run, "OnSuccess", "Unit") == "goldpaper-backup.service"
+    assert "goldpaper-backup.service" not in {one(t, "Unit", "Timer") or n.replace(".timer", ".service")
+                                              for n, t in TIMERS.items()}
 
 
 def test_each_service_loads_only_its_own_secret_and_only_the_sender_delivers():
@@ -179,7 +183,7 @@ def test_every_timer_has_its_service_and_belongs_to_the_target():
         assert one(t, "WantedBy", "Install") == "goldpaper.target" and one(t, "PartOf", "Unit") == "goldpaper.target"
     assert parse_unit(UNITS / "goldpaper-notify.path")["Path"]["PathChanged"] == [f"{DATA}/outbox/queue"]
     persistent = {n for n, t in TIMERS.items() if one(t, "Persistent", "Timer") == "true"}
-    assert persistent == {"goldpaper-backup.timer", "goldpaper-verify-chain.timer"}
+    assert persistent == {"goldpaper-verify-chain.timer"}
 
 
 @pytest.mark.skipif(not ANALYZE, reason="systemd-analyze not installed")
@@ -191,7 +195,6 @@ def test_schedules_match_phase1():
     assert _next(cal["goldpaper-verify-chain.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-10-27 06:30:00"]
     assert _next(cal["goldpaper-health.timer"][0], "2026-10-27 13:00:00 UTC", 2) == ["2026-10-27 13:02:00",
                                                                                       "2026-10-27 13:17:00"]
-    assert _next(cal["goldpaper-backup.timer"][0], "2026-10-27 13:00:00 UTC", 1) == ["2026-10-27 13:07:00"]
 
 
 def test_installer_creates_every_folder_a_unit_writes():

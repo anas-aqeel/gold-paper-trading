@@ -180,15 +180,17 @@ def test_sends_one_plain_text_email_over_verified_implicit_tls(gmail_settings, f
 
 
 @pytest.mark.parametrize("make, subject", [
-    (lambda c: compose.no_decision_message(reason="data", failed_data=[], ledger_lines=[], slot="x", clock=c),
-     "goldpaper: no decision, Tue 27 Oct 2026"),
+    (lambda c: compose.no_decision_message(reason="No decision (data): x", failed_data=[], ledger_lines=[],
+                                           slot="2026-10-27T07:00:00Z", clock=c),
+     "goldpaper: Tue 27 Oct 2026, 12:00 run: no decision (data)."),
     (lambda c: _alert(c, text="Disk space is low (9% free)."), "goldpaper ALERT: Disk space is low (9% free)."),
     (lambda c: compose.alert_message(key="k", text="Disk space is fine again.", cleared=True, clock=c),
      "goldpaper alert cleared: Disk space is fine again."),
     (lambda c: Notification(msg_id="msg_01JBTEST000000000000000000", kind="test", created_at="2026-10-27T13:00:00Z",
                             text="x"), "goldpaper test"),
-    (lambda c: Notification(msg_id="msg_01JBTEST000000000000000000", kind="daily", created_at="2026-10-27T13:00:00Z",
-                            text="x\nDecision: SELL 2 tolas."), "goldpaper decision, Tue 27 Oct 2026: SELL"),
+    (lambda c: Notification(msg_id="msg_01JBTEST000000000000000000", kind="run", created_at="2026-10-27T13:20:00Z",
+                            text="Tue 27 Oct 2026, 18:00 run: SELL 2 tolas (paper only).\nWhy: x"),
+     "goldpaper: Tue 27 Oct 2026, 18:00 run: SELL 2 tolas (paper only)."),
 ])
 def test_a_clear_subject_per_kind(frozen_clock, make, subject):
     assert email_subject(make(frozen_clock)) == subject

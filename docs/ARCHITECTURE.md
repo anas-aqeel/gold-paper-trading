@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 0 Platform | Timers, locks, health, heartbeat, backups, installer | `ops/`, `cli.py`, `deploy/` |
 | 1 Data | Collectors, data checks, news dedupe, single writer, store | `data/` |
-| 2 Tools | Readers, time gate, blind lock, digest, context builder | `knowledge/` |
+| 2 Tools | Readers, unit and currency conversion, time gate, blind lock, digest, context builder | `knowledge/`, `units.py` |
 | 3 Agents | Tool gateway, session runner, budget governor, predictor v1 | `agent/`, `agent_home/` |
 | 4 Decisions and records | Write tools, receipts, hash chain, snapshot, run log, paper ledger | `records/`, `decision/` |
 | 6 Interfaces | Messages, outbox, Gmail sender | `output/` |
@@ -35,6 +35,6 @@ collect at run start ──▶ writer (checks, dedupe) ──▶ store (append-o
 context builder ──▶ stage-1 brief ──▶ [ predictor session ] ◀──▶ gateway: readers (gate, blind lock), write tools
                                                │  blind view → stage 2 (portfolio) → one decision
                                                ▼
-                 decision + snapshot (hash chain) ──▶ paper ledger ──▶ email
+                 decision + snapshot (hash chain) ──▶ paper ledger ──▶ email ──▶ encrypted backup
 every step ──▶ run log
 ```

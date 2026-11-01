@@ -78,7 +78,8 @@ def data_gate(state: RunState, store: SqliteStoreReader, *, rules: Rules, regist
         if q.status == "failed":
             reasons.append(f"{label} was not read by this run's collection: last read {fmt_pkt(q.observed_at)}.")
         elif q.status == "suspect":
-            reasons.append(f"{label} is suspect: {obs.reason or ', '.join(obs.flags) or 'it failed a data check'}.")
+            why = (obs.reason or ", ".join(obs.flags) or "it failed a data check").rstrip(".")
+            reasons.append(f"{label} is suspect: {why}.")
     offset = clock_offset(store.state_as_of("clock", "offset", state.cutoff.as_of), parse_utc(state.cutoff.as_of))
     if offset is not None and abs(offset) >= rules.clock_skew_alert_seconds:
         reasons.append(f"Our clock is {abs(offset):.1f} s off internet time (the limit is "

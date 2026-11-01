@@ -29,7 +29,7 @@ RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent
                     "skipped_holiday", "aborted", "failed"]
 RunEventType = Literal["trigger", "context", "tool_call", "message", "report", "decision", "error", "blind_view",
                        "reveal", "precheck", "refusal", "session_start", "session_end", "archive"]
-NotificationKind = Literal["daily", "alert", "alert_cleared", "no_decision", "test"]
+NotificationKind = Literal["run", "no_decision", "alert", "alert_cleared", "test"]
 
 T = TypeVar("T")
 

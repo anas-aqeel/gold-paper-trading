@@ -67,13 +67,14 @@ def test_missing_states_fail(kstore, settings, frozen_clock, writer_socket):
     assert "has not been entered" in checks["token_expiry_days"].message
 
 
-def test_backup_age(settings, healthy, frozen_clock):
-    assert _run(settings, healthy, frozen_clock, "2026-10-27T13:37:00Z")["backup_age"].ok      # 90 min
-    c = _run(settings, healthy, frozen_clock, "2026-10-27T13:38:00Z")["backup_age"]
-    assert not c.ok and c.limit == "90 minutes"
+def test_backup_age_covers_saturday_evening_to_monday_after_its_retry(settings, healthy, frozen_clock):
+    """The backup of the Tue 17:07 PKT run; a backup follows each run, so the limit spans Sun and a Mon retry."""
+    assert _run(settings, healthy, frozen_clock, "2026-10-29T10:07:00Z")["backup_age"].ok      # 46 h
+    c = _run(settings, healthy, frozen_clock, "2026-10-29T10:08:00Z")["backup_age"]
+    assert not c.ok and c.limit == "46 hours" and "Newest backup is 46 hours old (limit 46 hours)" in c.message
     (settings.backups_dir / "latest.tar.gz.age").write_bytes(b"x")       # not a stamped name: ignored
     assert not _run(settings, healthy, frozen_clock)["backup_age"].ok
-    (settings.backups_dir / "20261027T133000Z.tar.gz.age").write_bytes(b"x")
+    (settings.backups_dir / "20261029T100000Z.tar.gz.age").write_bytes(b"x")
     assert _run(settings, healthy, frozen_clock)["backup_age"].ok
     for p in settings.backups_dir.iterdir():
         p.unlink()
@@ -159,7 +160,13 @@ def _relay(settings, k, clock, writer=None, notifier=None):
                         notifier=notifier or OutboxNotifier(settings.outbox_dir, clock))
 
 
+def _backup_limit_90_min(settings):
+    """The relay tests use a stale backup as their alert: with a 90-minute limit, 17:07 PKT's is stale at 19:00 PKT."""
+    return dataclasses.replace(settings, rules=dataclasses.replace(settings.rules, backup_max_age_minutes=90))
+
+
 def test_a_check_alerts_once_clears_and_reopens(settings, healthy, frozen_clock):
+    settings = _backup_limit_90_min(settings)
     assert _relay(settings, healthy, frozen_clock) == 0
     frozen_clock.set("2026-10-27T14:00:00Z")                  # the backup of 17:07 PKT is 113 min old
     assert _relay(settings, healthy, frozen_clock) == 1
@@ -191,6 +198,7 @@ def test_a_new_token_band_alerts_again(settings, healthy, frozen_clock):
 
 
 def test_a_failed_send_is_tried_again_and_a_dead_writer_never_repeats_all_clears(settings, healthy, frozen_clock):
+    settings = _backup_limit_90_min(settings)
     class Down:
         name = "down"
 

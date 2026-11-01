@@ -63,15 +63,17 @@ def _clock_offset(settings: Settings, store: Any, now: datetime) -> HealthCheck:
 
 
 def _backup_age(settings: Settings, now: datetime) -> HealthCheck:
-    limit_m = settings.rules.backup_max_age_minutes
+    """A backup follows each run (the run unit's OnSuccess=)."""
+    limit_s = settings.rules.backup_max_age_minutes * 60
+    limit = _minutes(limit_s)
     stamps = [p.name.split(".")[0] for p in settings.backups_dir.glob("*.tar.gz.age") if STAMPED.match(p.name)]
     if not stamps:
-        return _check("backup_age", False, "none", f"{limit_m} minutes", "No backup has been made yet.", now)
+        return _check("backup_age", False, "none", limit, "No backup has been made yet.", now)
     made = datetime.strptime(max(stamps), "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
     age = (now - made).total_seconds()
-    return _check("backup_age", age <= limit_m * 60, _minutes(age), f"{limit_m} minutes",
-                  f"Newest backup is {_minutes(age)} old." if age <= limit_m * 60 else
-                  f"Newest backup is {_minutes(age)} old (limit {limit_m} minutes); made {fmt_pkt(made)}.", now)
+    return _check("backup_age", age <= limit_s, _minutes(age), limit,
+                  f"Newest backup is {_minutes(age)} old." if age <= limit_s else
+                  f"Newest backup is {_minutes(age)} old (limit {limit}); made {fmt_pkt(made)}.", now)
 
 
 def _chain_verified(store: Any, now: datetime) -> HealthCheck:

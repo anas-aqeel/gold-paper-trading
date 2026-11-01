@@ -18,8 +18,8 @@ Runs goldpaper on an Ubuntu 24.04 VPS with systemd. Nothing here holds a secret,
 Every service shares `goldpaper-.service.d/hardening.conf` (sandbox, group, admin config) and adds its own user,
 writable folders and network. `goldpaper-run@daily` (the predictor) first starts `goldpaper-collect` (prices and news
 as the collector user, then prunes article text older than 90 days) and waits for it. Schedule (PKT): runs Mon–Sat
-12:00 and 18:00, a failed run retried once 30 min later (`Restart=`); chain check 11:30; health every 15 min; backup
-hourly.
+12:00 and 18:00, a failed run retried once 30 min later (`Restart=`), an encrypted backup after each run
+(`OnSuccess=`); chain check 11:30; health every 15 min.
 
 ## Messages
 Producers queue in `/var/lib/goldpaper/outbox/queue`; only `goldpaper-notify` sends: plain-text email from the AI's
@@ -40,8 +40,9 @@ and health alerts you; fix it, then `sudo goldpaper notify-test`. One refused me
 ## Commands
 `sudo goldpaper notify list | notify-test | verify-chain | budget show | budget clear-stop --note "..." |
 source resume SOURCE_ID`. Backups are restored daily by your private backup repo with `restore-test.sh`. It pulls
-`backups/latest.tar.gz.age` as its own SSH user (here `backup-pull`), never root or a member of group goldpaper (that
-group reads the admin config and can block runs); give it the backups only (package `acl`):
+`backups/latest.tar.gz.age` after the runs (about 14:30 and 20:30 PKT Mon–Sat) as its own SSH user (here
+`backup-pull`), never root or a member of group goldpaper (that group reads the admin config and can block runs); give
+it the backups only (package `acl`):
 ```sh
 sudo setfacl -m u:backup-pull:x /var/lib/goldpaper
 sudo setfacl -m u:backup-pull:rx -d -m u:backup-pull:r /var/lib/goldpaper/backups

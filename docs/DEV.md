@@ -27,9 +27,10 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 .venv/bin/python -m pytest -q
 ```
 - `tests/integration/test_cycle.py` runs Phase 1 end to end on the real parts, from recorded fixtures to the outbox;
-  only the network, the page readers (their sample outputs) and the model (`FakeModel`) are replaced. It covers a
-  decided day, a no-decision (data) day, a day with every news feed down, and partial news with the last view locked
-  until the blind view.
+  only the network, the page readers (their sample outputs) and the model (`FakeModel`) are replaced. It runs three
+  days of 12:00 and 18:00 runs (BUY 2, HOLD, a crash and its retry with a BUY refused for cash, a suspect TT-bar,
+  SELL 1, SELL the rest) and checks every email and the final books; then a run with pakgold down, and news feeds down
+  then partial with the last view locked until the blind view.
 - The page readers' samples were read on 27 Oct 2026; `retime` shifts every timestamp in a copy of a sample by the same
   amount.
 - Never run a file in `src/goldpaper/` as a script: `types.py` would shadow the standard library. Use `python -m goldpaper.<module>`.
@@ -116,9 +117,10 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 5. `write_decision` (one per run slot, `write_tools.decisions_on`; checked against `decision.ledger`) writes the
    decision, filled at the TT-bar prices stored by the cutoff, and its snapshot in one writer batch
    (`PendingRecord.links`).
-6. After the session: archive the run; message via `output.compose` and `output.notifier`. The runner queues its
-   alerts directly; the alert rows of other parts and the health checks go out through `ops.health.relay`.
-7. Ops: `health` (also pings the heartbeat), `backup`, `verify-chain` (no new decision while not ok), `notify retry`.
+6. After the session: archive the run; one message per run slot (`compose.run_message` or `no_decision_message`)
+   via `output.notifier`. The runner queues its alerts directly; the alert rows of other parts and the health checks
+   go out through `ops.health.relay`. A run that ends well starts `backup` (`OnSuccess=`).
+7. Ops: `health` (also pings the heartbeat), `verify-chain` (no new decision while not ok), `notify retry`.
 
 **CLI wiring.** `collect all|live-gold-rate|gold-api|sarafa|SOURCE_ID` (a source: its active feeds in turn)
 → the collector plus `run_collector`, with `HostThrottle(state_dir=settings.locks_dir)`; `writer serve` →

@@ -5,13 +5,13 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from datetime import date, datetime
+from datetime import date
 from typing import Any, Mapping, Sequence
 
 from goldpaper.contracts import dec, registries
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import cut, fmt_amount, fmt_rs as _rs, series_label
-from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, to_utc_str
+from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, to_pkt, to_utc_str
 from goldpaper.types import Notification, NotificationKind, PriceQuote
 
 DISCLAIMER = "Paper test, not advice."
@@ -104,9 +104,9 @@ def _value(value: Any, name: str) -> str:
     return fmt_amount(dec(value), unit) + _UNIT_WORDS.get(unit, "")
 
 
-def _day(value: str | datetime | date) -> str:
-    k = karachi_date(value)
-    return f"{k:%a} {k.day} {k:%b %Y}"
+def _run(slot: str) -> str:
+    k = to_pkt(slot)
+    return f"{k:%a} {k.day} {k:%b %Y}, {k:%H:%M} run"
 
 
 def _when(ts: str, today: date) -> str:
@@ -138,38 +138,40 @@ def _notification(kind: NotificationKind, lines: Sequence[str], clock: Clock, *,
                         dedupe_key=dedupe_key, priority=priority)  # type: ignore[arg-type]
 
 
-def daily_message(*, decision: Mapping[str, Any], prices: Sequence[PriceQuote], ledger_lines: Sequence[str],
-                  slot: str, clock: Clock) -> Notification:
-    d, today = decision, karachi_date(decision["as_of"])
-    lines = [f"Gold paper decision, {_day(d['as_of'])} (cutoff {_when(d['as_of'], today)})", ""]
-    f, n = d["fill"], d["tolas"]
-    lines.append(f"Decision: {d['action']}" + (f" {n} tola{'s' * (n != 1)}" if n else "") + " (paper only).")
+def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
+    return ["", "Balance sheet:"] + _bullets([_clean(x) for x in ledger_lines], "- Not available.")
+
+
+def run_message(*, decision: Mapping[str, Any], prices: Sequence[PriceQuote], ledger_lines: Sequence[str],
+                slot: str, clock: Clock) -> Notification:
+    d, f, n = decision, decision["fill"], decision["tolas"]
+    today, tolas = karachi_date(d["as_of"]), f"{n} tola{'s' * (n != 1)}"
+    lines = [f"{_run(slot)}: {d['action']}" + (f" {tolas}" if n else "") + " (paper only).",
+             f"Why: {_one_line(d['reason'], 600)}"]
     if f and d["action"] == "BUY":
-        lines.append(f"Fill: {n} × ({_rs(f['price'])} TT-bar sell + {_rs(f['packing_per_tola'])} packing) = "
-                     f"{_rs(f['amount'])}.")
+        lines.append(f"Trade: {tolas} × ({_rs(f['price'])} TT-bar sell + {_rs(f['packing_per_tola'])} packing) = "
+                     f"{_rs(f['amount'])} paid.")
     elif f:
-        lines.append(f"Fill: {n} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])}.")
-    lines += [f"Why: {_one_line(d['reason'], 600)}", "", "Prices used:"]
+        lines.append(f"Trade: {tolas} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])} received.")
+    lines += _balance_sheet(ledger_lines) + ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"]
     lines += [_price_line(q, today) for q in prices] or _bullets(
         [f"{series_label(m['name'], m['side'])}: {_value(m['value'], m['name'])} ({_when(m['observed_at'], today)})"
          for m in d["market_conditions"]], "- Not recorded.")
-    lines += ["", "Portfolio:"] + _bullets([_clean(x) for x in ledger_lines], "- Not available.") + ["", DISCLAIMER]
-    return _notification("daily", lines, clock, dedupe_key=f"daily:{slot}")
+    return _notification("run", lines + ["", DISCLAIMER], clock, dedupe_key=f"run:{slot}")
 
 
-_SAID = re.compile(r"^\s*no decision today(?:\s*\(([^)]{1,40})\))?\s*[:.]?\s*(.*)$", re.I | re.S)
+_SAID = re.compile(r"^\s*no decision(?:\s*\(([^)]{1,40})\))?\s*[:.]?\s*(.*)$", re.I | re.S)
 
 
 def no_decision_message(*, reason: str, failed_data: Sequence[str], ledger_lines: Sequence[str], slot: str,
                         clock: Clock) -> Notification:
-    today = karachi_date(clock.now())
     said = _SAID.match(reason or "")
     label = _one_line(said.group(1) or "other", 40) if said else "other"
     why = _one_line(said.group(2) if said else reason, 400) or "No reason was recorded."
-    lines = [f"No decision today, {_day(today)} ({label}).", f"Why: {why}"]
+    lines = [f"{_run(slot)}: no decision ({label}).", f"Why: {why}"]
     if failed_data:
         lines += ["", "Data that failed:"] + _bullets([_one_line(f, 200) for f in failed_data], "")
-    lines += ["", "Portfolio:"] + _bullets([_clean(x) for x in ledger_lines], "- Not available.") + ["", DISCLAIMER]
+    lines += _balance_sheet(ledger_lines) + ["", DISCLAIMER]
     return _notification("no_decision", lines, clock, dedupe_key=f"no_decision:{slot}")
 
 

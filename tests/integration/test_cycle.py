@@ -23,6 +23,7 @@ from goldpaper.data.collectors.base import CollectContext, run_collector
 from goldpaper.data.db import connect_rw
 from goldpaper.data.http import HostThrottle
 from goldpaper.data.writer import LocalWriter
+from goldpaper.decision import ledger
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
@@ -34,13 +35,17 @@ SARAFA_READ_AT = "2026-10-27T16:37:30Z"  # when the sarafa.pk sample was read
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 WORLD = "gold.world.spot.usd_oz"
 
-# The timeline (UTC; PKT = UTC+5). Tue 27 Oct 2026 is the day of the samples. Each run first collects (cli collect
-# all: the live gold rate reader, gold-api.com, the sarafa.pk card, then the news feeds), then decides.
-D1_SLOT = "2026-10-27T13:00:00Z"         # Tue 18:00 PKT
-D1_PRICES = shift(D1_SLOT, seconds=28)   # the live gold rate reader
-D1_CUTOFF = "2026-10-27T13:05:00Z"       # 18:05 PKT: the collection is done; the run's cutoff
-D2_SLOT = "2026-10-28T07:00:00Z"         # Wed 12:00 PKT
-D2_CUTOFF = "2026-10-28T07:05:00Z"
+# The timeline (UTC; PKT = UTC+5): Tue 27 to Thu 29 Oct 2026 (the samples were read on the 27th), runs at 12:00 and
+# 18:00 PKT. Each run first collects (cli collect all: the live gold rate reader, gold-api.com, the sarafa.pk card,
+# then the news feeds), then decides at its cutoff, 5 minutes after its slot.
+D1_NOON, D1_EVE = "2026-10-27T07:00:00Z", "2026-10-27T13:00:00Z"
+D2_NOON, D2_EVE = "2026-10-28T07:00:00Z", "2026-10-28T13:00:00Z"
+D3_NOON, D3_EVE = "2026-10-29T07:00:00Z", "2026-10-29T13:00:00Z"
+
+
+def cutoff(slot: str) -> str:
+    return shift(slot, minutes=5)
+
 
 BR_RATE_TITLE = "Gold price per tola falls Rs1,300 in Pakistan"      # Business Recorder, 18:41 PKT (after the run)
 APP_RATE_TITLE = "Gold price decreases by Rs1,300 per tola"            # APP, 16:09 PKT (before it)
@@ -125,7 +130,7 @@ class Cycle:
         self.registries, self.calendar, self.transport = registries, calendar, transport
         self.fixtures_dir = fixtures_dir
         self.live_sample, self.sarafa_sample = live_sample, sarafa_sample
-        self.clock = FrozenClock(D1_SLOT)
+        self.clock = FrozenClock(D1_NOON)
         self.conn = connect_rw(self.settings.db_path)
         self.writer = LocalWriter(self.conn, clock=self.clock, registries=registries, rules=self.settings.rules,
                                   calendar=calendar, articles_dir=self.settings.articles_dir, live_store=True)
@@ -197,10 +202,10 @@ class Cycle:
         return self.news(shift(slot, minutes=1), down=down, down_hosts=down_hosts)
 
     # --- the run (PHASE1 flow 6–12)
-    def run_day(self, at: str, steps: Sequence[FakeStep]):
+    def run(self, at: str, steps: Sequence[FakeStep], *, error_class: str | None = None):
         s, c, st, w = self.settings, self.clock, self.store, self.writer
         c.set(at)
-        fake = FakeModel(list(steps))
+        fake = FakeModel(list(steps), error_class=error_class)
         runner = DailyRunner(settings=s, clock=c, backend=fake, environ={"CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN},
                              store=st, writer=w, registries=self.registries, calendar=self.calendar,
                              notifier=OutboxNotifier(s.outbox_dir, c),
@@ -229,10 +234,10 @@ def text_of(answer: dict) -> str:
     return json.dumps(answer, ensure_ascii=False, default=str)
 
 
-def session(decision: dict, *, checks: Sequence[FakeStep] = (),
+def session(decision: dict, *, checks: Sequence[FakeStep] = (), refused: Sequence[FakeStep] = (),
             stage2: Callable[[str], bool] = lambda s: True) -> list[FakeStep]:
     """One run's session as the skills describe it: read prices, sort news, blind view, see the portfolio (stage 2),
-    exactly one decision."""
+    exactly one decision (after any `refused` writes)."""
     return [
         FakeStep("Skill", {"skill": "read-prices"}),
         FakeStep("ask", {"producer": "prices"}, expect=must(lambda a: "digest" in a)),
@@ -247,47 +252,77 @@ def session(decision: dict, *, checks: Sequence[FakeStep] = (),
         FakeStep("write_opinion", view(), expect=must(lambda a: a.get("receipt", {}).get("status") == "accepted"
                                                       and isinstance(a.get("stage2"), str) and stage2(a["stage2"]))),
         FakeStep("Skill", {"skill": "decide-trade"}),
+        *refused,
         FakeStep("write_decision", decision, expect=must(lambda a: a.get("status") == "accepted")),
         FakeStep("Skill", {"skill": "self-check"}),
     ]
 
 
-def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
+def email(text: str) -> tuple[str, str | None, list[str]]:
+    """A run's email: its first line, its trade line, its balance sheet."""
+    lines = text.splitlines()
+    sheet = lines[lines.index("Balance sheet:") + 1:]
+    return lines[0], next((x for x in lines if x.startswith("Trade: ")), None), [x[2:] for x in sheet[:sheet.index("")]]
+
+
+def sheet(cash: str, held: str, realised: str, rest: Sequence[str]) -> list[str]:
+    return [f"Cash: Rs {cash}", f"Tolas held: {held}", f"Realised P&L: {realised}", *rest]
+
+
+AVG2, AVG1 = "2 (average cost Rs 424,156 a tola)", "1 (average cost Rs 424,156 a tola)"
+
+
+def bh(value: str, vs: str = "Rs 0 (0.00%)") -> list[str]:
+    return [f"Buy-and-hold: Rs {value} (2 tolas bought at the TT-bar sell Rs 422,156 plus packing)",
+            f"Net worth vs buy-and-hold: {vs}"]
+
+
+EMAILS = [   # every run's email over the three days, in order
+    ("Tue 27 Oct 2026, 12:00 run: BUY 2 tolas (paper only).",
+     "Trade: 2 tolas × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 848,312 paid.",
+     sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L: -Rs 6,400 (at the TT-bar buy Rs 420,956)",
+                                     "Net worth: Rs 993,600", *bh("993,600")])),
+    ("Tue 27 Oct 2026, 18:00 run: HOLD (paper only).", None,
+     sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L: -Rs 6,400 (at the TT-bar buy Rs 420,956)",
+                                     "Net worth: Rs 993,600", *bh("993,600")])),
+    ("Wed 28 Oct 2026, 12:00 run: HOLD (paper only).", None,        # the retry, after BUY 1 was refused for cash
+     sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L: -Rs 112 (at the TT-bar buy Rs 424,100)",
+                                     "Net worth: Rs 999,888", *bh("999,888")])),
+    ("Wed 28 Oct 2026, 18:00 run: no decision (data).", None,
+     sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L and net worth: not available (the TT-bar buy at the cutoff is "
+                                     "missing, failed or suspect)."])),
+    ("Thu 29 Oct 2026, 12:00 run: SELL 1 tola (paper only).",
+     "Trade: 1 tola × Rs 430,000 TT-bar buy = Rs 430,000 received.",
+     sheet("581,688", AVG1, "+Rs 5,844", ["Unrealised P&L: +Rs 5,844 (at the TT-bar buy Rs 430,000)",
+                                          "Net worth: Rs 1,011,688", *bh("1,011,688")])),
+    ("Thu 29 Oct 2026, 18:00 run: SELL 1 tola (paper only).",
+     "Trade: 1 tola × Rs 432,500 TT-bar buy = Rs 432,500 received.",
+     sheet("1,014,188", "0", "+Rs 14,188", ["Unrealised P&L: Rs 0 (at the TT-bar buy Rs 432,500)",
+                                            "Net worth: Rs 1,014,188", *bh("1,016,688", "-Rs 2,500 (-0.25%)")])),
+]
+
+
+def test_three_days_of_two_runs_from_fixtures_to_the_outbox(cycle, reference):
     c = cycle
-    # ---- Tue 27 Oct, 18:00 PKT: the run's collection → writer (checks, dedupe)
-    news_results = c.collect(D1_SLOT)
-    logs = [lg for r in news_results for lg in r.fetch_logs]
-    assert logs and {lg.outcome for lg in logs} == {"ok"}                    # one fetch-log row per request
-    assert c.count("SELECT COUNT(*) FROM news_item WHERE title = ?", BR_RATE_TITLE) == 0   # not published yet
-    assert c.count("SELECT COUNT(*) FROM news_item WHERE title = ?", APP_RATE_TITLE) >= 1
-    # one story at several outlets: GDELT's six searches return the same links; each is stored once
-    gdelt_rows = c.count("SELECT COUNT(*) FROM news_item WHERE source_id = 'src_gdelt'")
-    assert gdelt_rows == 3
-    card = c.store.latest_observation("gold.pk.khi.sarafa_card.tola_24k", "level")
-    assert Decimal(card.value) == Decimal("418800") and card.source_ts is None and "no_timezone" in card.flags
+    # ---- Tue 12:00 PKT: the run's collection → writer (checks), then BUY 2 at the sample's TT-bar sell
+    c.collect(D1_NOON)
     tt = c.store.latest_observation(TT, "sell")
-    assert (tt.value, tt.status, tt.observed_at) == ("422156.0000", "unverified", "2026-10-27T13:00:27Z")
-    assert tt.stored_at == D1_PRICES and "market_closed" not in tt.flags
+    assert (tt.value, tt.status, tt.observed_at) == ("422156.0000", "unverified", "2026-10-27T07:00:27Z")
+    assert tt.stored_at == shift(D1_NOON, seconds=28) and "market_closed" not in tt.flags
     assert tt.extra["checks"]["parity_gap_pct"] == "-0.5564"     # within 10% of $4,061.16 × 0.375 × the dollar mid
     world = c.store.latest_observation(WORLD, "spot")
     assert world.source_id == "src_gold_api" and world.status == "verified"          # two sources within 0.5%
+    card = c.store.latest_observation("gold.pk.khi.sarafa_card.tola_24k", "level")
+    assert Decimal(card.value) == Decimal("418800") and card.source_ts is None and "no_timezone" in card.flags
     assert c.store.state("clock", "offset")["offset_seconds"] == 0.0
-
-    # ---- then the run on the real runner, gateway, readers and write tools
-    brief_checks = [FakeStep("ask", {"producer": "news"}, expect=must(
-        lambda a: APP_RATE_TITLE in text_of(a) and BR_RATE_TITLE not in text_of(a)))]
-    run, runner, fake = c.run_day(D1_CUTOFF, session(decide("BUY", 2), checks=brief_checks,
-                                                     stage2=lambda s: "- Cash: Rs 1,000,000\n- Tolas held: 0" in s))
-    assert fake.expect_failures == [] and fake.sessions == 1
-    assert run.status == "decided", run.reason
-    assert run.mode == "live" and run.as_of == D1_CUTOFF and run.scheduled_for == D1_SLOT
+    run, runner, fake = c.run(cutoff(D1_NOON), session(decide("BUY", 2), stage2=lambda s: "- Cash: Rs 1,000,000\n"
+                                                                                         "- Tolas held: 0" in s))
+    assert fake.expect_failures == [] and run.status == "decided", run.reason
+    assert run.mode == "live" and run.as_of == cutoff(D1_NOON) and run.scheduled_for == D1_NOON
     assert run.registry_stamp is not None and run.registry_stamp.versions["calendar"] == c.calendar.version
-    brief = runner.last_spec.prompt
-    assert "BUY n costs n × (TT-bar sell Rs 422,156 + Rs 2,000 packing) = n × Rs 424,156" in brief   # 27 Oct costs
-    assert "QUOTED NEWS" in brief and INJECTED_TITLE in brief and BR_RATE_TITLE not in brief
+    assert "BUY n costs n × (TT-bar sell Rs 422,156 + Rs 2,000 packing) = n × Rs 424,156" in runner.last_spec.prompt
     g = runner.last_gateway
     assert reference.stage_problems(stage_events(g.runlog), g.state.gate_run()) == []
-
     # the decision: every id, time and price filled in by code from the store; the snapshot pinned to it
     pred = c.store.record(g.state.decision_id)
     body = pred.body
@@ -296,21 +331,36 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     seen = {(m["name"], m["side"]): m for m in body["market_conditions"]}
     assert seen[(TT, "sell")]["value"] == "422156.0000" and seen[(TT, "sell")]["observed_at"] == tt.observed_at
     assert body["provenance"]["model"] == EXAMPLE_MODEL_ID and body["provenance"]["session_id"] == run.session_id
-    snaps = c.store.records("snapshot")
-    assert len(snaps) == 1 and snaps[0].body["decision_hash"] == pred.hash
-    snap = snaps[0].body
+    (snap,) = [s.body for s in c.store.records("snapshot")]
+    assert snap["decision_hash"] == pred.hash and snap["decision_id"] == pred.record_id
     packs = json.dumps(snap["packs"])
-    assert g.state.stage1_pack_hash in packs and g.state.stage2_pack_hash in packs   # both stages of the pack
-    assert snap["blind_view_ref"] == g.state.blind_report_id and snap["decision_id"] == pred.record_id
-    injected = next(n for n in c.store.news_search(None, stored_by=D1_CUTOFF) if n.title == INJECTED_TITLE)
-    assert injected.item_id in snap["read_ids"]                          # what it saw, by id (and fingerprint)
-    reports = c.store.records("report", root_run_id=run.root_run_id)
-    stages = sorted(r.body.get("opinion_stage") for r in reports if r.body.get("producer", {}).get("name") ==
-                    "predictor")
-    assert stages == ["blind"] and verify_chain(c.store).ok
+    assert g.state.stage1_pack_hash in packs and g.state.stage2_pack_hash in packs      # both stages of the pack
+    assert snap["blind_view_ref"] == g.state.blind_report_id
+    stages = [r.body.get("opinion_stage") for r in c.store.records("report", root_run_id=run.root_run_id)
+              if r.body.get("producer", {}).get("name") == "predictor"]
+    assert stages == ["blind"]
     evs = c.store.run_events(run.run_id)                                  # the run log, hash-chained per run
     assert [e.seq for e in evs] == list(range(1, len(evs) + 1))
     assert all(b.prev_hash == a.hash for a, b in zip(evs, evs[1:]))
+
+    # ---- Tue 18:00 PKT: the afternoon's news (APP's rate story, the item hiding instructions; not Business
+    # Recorder's, published at 18:41); HOLD
+    news_results = c.collect(D1_EVE)
+    logs = [lg for r in news_results for lg in r.fetch_logs]
+    assert {lg.outcome for lg in logs} == {"ok", "not_modified"}    # a fetch-log row per request; some unchanged
+    assert c.count("SELECT COUNT(*) FROM news_item WHERE title = ?", BR_RATE_TITLE) == 0
+    assert c.count("SELECT COUNT(*) FROM news_item WHERE title = ?", APP_RATE_TITLE) >= 1
+    # one story at several outlets: GDELT's six searches return the same links; each is stored once
+    assert c.count("SELECT COUNT(*) FROM news_item WHERE source_id = 'src_gdelt'") == 3
+    brief_checks = [FakeStep("ask", {"producer": "news"}, expect=must(
+        lambda a: APP_RATE_TITLE in text_of(a) and BR_RATE_TITLE not in text_of(a)))]
+    run, runner, fake = c.run(cutoff(D1_EVE), session(decide("HOLD"), checks=brief_checks,
+                                                      stage2=lambda s: f"Tolas held: {AVG2}" in s))
+    assert fake.expect_failures == [] and run.status == "decided", run.reason
+    assert "QUOTED NEWS" in runner.last_spec.prompt and INJECTED_TITLE in runner.last_spec.prompt
+    g = runner.last_gateway
+    injected = next(n for n in c.store.news_search(None, stored_by=cutoff(D1_EVE)) if n.title == INJECTED_TITLE)
+    assert injected.item_id in c.store.records("snapshot")[-1].body["read_ids"]   # what it saw, by id (and fingerprint)
     folder = Path(c.settings.runs_dir) / run.run_id
     archived = "\n".join(p.read_text() for p in folder.iterdir())
     assert INJECTED_TITLE not in archived and FAKE_TOKEN not in archived    # quoted news cut to id + fingerprint
@@ -318,55 +368,76 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     nonce = fence_nonce(run.run_id)                                       # this run's fence code
     assert f"<<<END QUOTED NEWS {nonce}>>>" in runner.last_spec.prompt
     assert f"QUOTED NEWS {nonce}" not in (folder / "pack-stage1.txt").read_text()   # fenced blocks became markers
-    day1 = c.outbox()
-    assert len(day1) == 1 and "Decision: BUY 2 tolas (paper only)." in day1[0] and "Paper test, not advice." in day1[0]
-    assert "Fill: 2 × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 848,312." in day1[0]
-    assert "- Cash: Rs 151,688\n- Tolas held: 2 (average cost Rs 424,156 a tola)" in day1[0]
-    assert "http" not in day1[0]
 
-    # ---- Wed 12:00 PKT: the next run collects Tuesday evening's story (published after Tuesday's run) and sees
-    # Tuesday's purchase in its portfolio, after its blind view
-    c.collect(D2_SLOT, tt_sell="425200", tt_buy="424100")
-    late = [n for n in c.store.news_first_stored_between(D1_CUTOFF, D2_CUTOFF) if n.title == BR_RATE_TITLE]
-    assert late and late[0].first_stored_at > D1_CUTOFF
+    # ---- Wed 12:00 PKT: the session crashes; the unit starts the run again 30 min later (collect, then decide). The
+    # retry sees Tuesday evening's story; BUY 1 is refused for cash (Rs 427,200 > Rs 151,688), then HOLD
+    c.collect(D2_NOON, tt_sell="425200", tt_buy="424100")
+    crashed, _, fake = c.run(cutoff(D2_NOON), session(decide("HOLD"))[:2], error_class="crash")
+    assert (crashed.status, crashed.attempt, fake.sessions, len(c.outbox())) == ("failed", 1, 1, 2)   # no email yet
+    retry_at = shift(D2_NOON, minutes=30)
+    c.collect(retry_at, tt_sell="425200", tt_buy="424100")
+    late = [n for n in c.store.news_first_stored_between(cutoff(D1_EVE), retry_at) if n.title == BR_RATE_TITLE]
+    assert late and late[0].first_stored_at > cutoff(D1_EVE)
+    cash_refusal = FakeStep("write_decision", decide("BUY", 1), expect=must(
+        lambda a: a["status"] == "rejected" and "BUY 1 costs Rs 427,200" in text_of(a)
+        and "more than the cash of Rs 151,688. The most you can buy is 0." in text_of(a)))
     d2_checks = [FakeStep("ask", {"producer": "news"}, expect=must(lambda a: BR_RATE_TITLE in text_of(a)))]
-    run2, runner2, fake2 = c.run_day(D2_CUTOFF, session(decide("SELL", 1), checks=d2_checks,
-                                                        stage2=lambda s: "Tolas held: 2" in s))
-    assert fake2.expect_failures == [] and run2.status == "decided", run2.reason
-    assert run2.scheduled_for == D2_SLOT
-    assert BR_RATE_TITLE in runner2.last_spec.prompt and APP_RATE_TITLE not in runner2.last_spec.prompt
-    assert len(c.store.records("decision")) == 2 and verify_chain(c.store).ok
+    run, runner, fake = c.run(cutoff(retry_at), session(decide("HOLD"), checks=d2_checks, refused=[cash_refusal]))
+    assert fake.expect_failures == [] and run.status == "decided", run.reason
+    assert (run.attempt, run.scheduled_for, run.as_of) == (2, D2_NOON, cutoff(retry_at))   # never backdated
+    assert BR_RATE_TITLE in runner.last_spec.prompt and APP_RATE_TITLE not in runner.last_spec.prompt
     # Tuesday's run cannot read anything stored after its cutoff, such as Wednesday's blind view
-    later = g.dispatch("get_report", {"report_id": runner2.last_gateway.state.blind_report_id})
+    later = g.dispatch("get_report", {"report_id": runner.last_gateway.state.blind_report_id})
     assert later["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF"
 
-    # ---- the notifier: one message per run (file outbox)
+    # ---- Wed 18:00 PKT: the TT-bar reads more than 10% above parity → suspect → no session, no decision (data)
+    c.collect(D2_EVE, tt_sell="470000", tt_buy="468800")
+    run, _, fake = c.run(cutoff(D2_EVE), [FakeStep("ask", {"producer": "prices"})])
+    assert (run.status, fake.sessions) == ("no_decision_data", 0) and "is suspect" in run.reason
+
+    # ---- Thu 12:00 and 18:00 PKT: SELL 1, then SELL the last tola
+    c.collect(D3_NOON, tt_sell="431200", tt_buy="430000")
+    run, _, fake = c.run(cutoff(D3_NOON), session(decide("SELL", 1), stage2=lambda s: f"Tolas held: {AVG2}" in s))
+    assert fake.expect_failures == [] and run.status == "decided", run.reason
+    c.collect(D3_EVE, tt_sell="433700", tt_buy="432500")
+    run, runner, fake = c.run(cutoff(D3_EVE), session(decide("SELL", 1), stage2=lambda s: f"Tolas held: {AVG1}" in s))
+    assert fake.expect_failures == [] and run.status == "decided", run.reason
+
+    # ---- the record chain and the final books; one email per run
+    assert [r.body["action"] for r in c.store.records("decision")] == ["BUY", "HOLD", "HOLD", "SELL", "SELL"]
+    assert len(c.store.records("snapshot")) == 5 and verify_chain(c.store).ok
+    final = ledger.book_of(ledger.decisions(c.store, runner.last_gateway.state.cutoff), c.settings.rules)
+    assert final == ledger.Book(Decimal("1014188.00"), 0, Decimal("0.00"), Decimal("14188.00"))
     msgs = c.outbox()
-    assert len(msgs) == 2
-    wed = next(m for m in msgs if "Decision: SELL 1 tola" in m)
-    assert "Fill: 1 × Rs 424,100 TT-bar buy = Rs 424,100." in wed and "Realised P&L: -Rs 56" in wed
-    assert "Paper test, not advice." in wed
+    assert [email(m) for m in msgs] == EMAILS
+    assert all(m.endswith("Paper test, not advice.\n") and "http" not in m for m in msgs)
+    assert msgs[3].splitlines()[1:6] == [
+        "Why: the data below failed its checks, so no session was started.", "", "Data that failed:",
+        "- TT-bar (Rawalpindi/Islamabad) sell is suspect: 10.71% from parity (Rs 424,518): more than 10%, maybe a "
+        "wrong unit such as a per-10 g price read as per tola.",
+        "- TT-bar (Rawalpindi/Islamabad) buy is suspect: 10.43% from parity (Rs 424,518): more than 10%, maybe a "
+        "wrong unit such as a per-10 g price read as per tola."]
 
 
 def test_no_decision_data_day(cycle):
     c = cycle
     c.collect("2026-10-26T13:00:00Z")                                       # Mon 26 Oct 18:00 PKT: a good collection
     # Tue 27 Oct 18:00 PKT: pakgold's page fails inside the reader (503); world spot still arrives from both sources.
-    c.collect(D1_SLOT, pakgold_down=True)
-    pak = [lg for lg in c.store.fetch_logs(feed_id="feed_live_gold_rate", since=D1_SLOT)
+    c.collect(D1_EVE, pakgold_down=True)
+    pak = [lg for lg in c.store.fetch_logs(feed_id="feed_live_gold_rate", since=D1_EVE)
            if lg.source_id == "src_pakgold"]
     assert [(lg.outcome, lg.http_status) for lg in pak] == [("http_error", 503)]          # logged, never guessed
-    assert c.store.latest_observation(TT, "sell").observed_at < D1_SLOT                     # Monday's is the latest
+    assert c.store.latest_observation(TT, "sell").observed_at < D1_EVE                      # Monday's is the latest
     assert c.store.state("source", "src_pakgold") is None                 # a 503 is a failure, not a block
 
-    run, runner, fake = c.run_day(D1_CUTOFF, [FakeStep("ask", {"producer": "prices"})])
+    run, runner, fake = c.run(cutoff(D1_EVE), [FakeStep("ask", {"producer": "prices"})])
     assert run.status == "no_decision_data" and fake.sessions == 0       # no session at all
     assert "TT-bar" in run.reason and "not read by this run's collection" in run.reason
     assert c.store.records("decision") == [] and c.store.records("report") == []
     events = [e.type for e in c.store.run_events(run.run_id)]
     assert "session_start" not in events and events.count("precheck") >= 2
     msgs = c.outbox()
-    assert len(msgs) == 1 and msgs[0].startswith("No decision today, Tue 27 Oct 2026 (data).")
+    assert len(msgs) == 1 and msgs[0].startswith("Tue 27 Oct 2026, 18:00 run: no decision (data).")
     assert "- TT-bar (Rawalpindi/Islamabad) sell was not read by this run's collection: last read 26 Oct 2026, " \
            "18:00 PKT." in msgs[0]
     assert ".;" not in msgs[0]
@@ -377,7 +448,7 @@ def test_no_decision_data_day(cycle):
 
 def test_all_news_feeds_down_day_then_partial_news(cycle):
     c = cycle
-    results = c.collect(D1_SLOT, down=True)
+    results = c.collect(D1_EVE, down=True)
     outcomes = sorted({lg.outcome for r in results for lg in r.fetch_logs})
     assert set(outcomes) <= {"http_error", "network_error"} and "http_error" in outcomes
     assert c.count("SELECT COUNT(*) FROM news_item") == 0
@@ -385,24 +456,24 @@ def test_all_news_feeds_down_day_then_partial_news(cycle):
 
     news_failed = [FakeStep("ask", {"producer": "news"},
                             expect=must(lambda a: a["digest"]["status"] == "failed"))]
-    run, runner, fake = c.run_day(D1_CUTOFF, session(decide("BUY", 2), checks=news_failed))
+    run, runner, fake = c.run(cutoff(D1_EVE), session(decide("BUY", 2), checks=news_failed))
     assert fake.expect_failures == [] and run.status == "decided", run.reason      # the run continues
     brief = runner.last_spec.prompt
     assert "every news source failed at its last fetch" in brief and "not the same as 'no news'" in brief
     gate = [e for e in c.store.run_events(run.run_id) if e.type == "precheck" and e.data.get("check") == "data"]
     assert gate and gate[0].data["ok"] is True and gate[0].data["news_failed"] is True
-    assert len(c.outbox()) == 1 and "Decision: BUY 2 tolas" in c.outbox()[0]
+    assert len(c.outbox()) == 1 and "18:00 run: BUY 2 tolas" in c.outbox()[0]
     tuesday_view = runner.last_gateway.state.blind_report_id
 
     # Wednesday: only Business Recorder is back. News is partial, never 'no news'; Tuesday's view is locked until the
     # blind view, then the portfolio is shown in stage 2 as facts, never as "your view".
-    c.collect(D2_SLOT, down_hosts=("app.com.pk", "federalreserve.gov", "gdeltproject.org"), tt_sell="423000",
+    c.collect(D2_NOON, down_hosts=("app.com.pk", "federalreserve.gov", "gdeltproject.org"), tt_sell="423000",
               tt_buy="421800")
     assert c.count("SELECT COUNT(*) FROM news_item WHERE source_id = 'src_brecorder'") >= 2
     locked = [FakeStep("get_report", {"report_id": tuesday_view}, expect=must(
                   lambda a: a.get("problems", [{}])[0].get("code") == "RECORD_LOCKED_UNTIL_BLIND")),
               FakeStep("ask", {"producer": "news"}, expect=must(lambda a: a["digest"]["status"] == "partial"))]
-    run2, runner2, fake2 = c.run_day(D2_CUTOFF, session(
+    run2, runner2, fake2 = c.run(cutoff(D2_NOON), session(
         decide("HOLD"), checks=locked,
         stage2=lambda s: "Tolas held: 2 (average cost Rs 424,156 a tola)" in s and "your view" not in s.lower()))
     assert fake2.expect_failures == [] and run2.status == "decided", run2.reason
@@ -411,5 +482,5 @@ def test_all_news_feeds_down_day_then_partial_news(cycle):
     g2 = runner2.last_gateway
     after_blind = g2.dispatch("get_report", {"report_id": tuesday_view})    # unlocked once the blind is in
     assert "problems" not in after_blind and tuesday_view in text_of(after_blind)
-    assert [m.splitlines()[2] for m in c.outbox()] == ["Decision: BUY 2 tolas (paper only).",
-                                                        "Decision: HOLD (paper only)."]
+    assert [m.splitlines()[0] for m in c.outbox()] == ["Tue 27 Oct 2026, 18:00 run: BUY 2 tolas (paper only).",
+                                                        "Wed 28 Oct 2026, 12:00 run: HOLD (paper only)."]

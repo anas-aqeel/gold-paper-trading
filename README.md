@@ -8,7 +8,7 @@ Paper only: nothing in it can place a real order. Research, not advice.
 2. Then one Claude session (Agent SDK, your Max plan) reads them through a gated tool server; nothing stored after the cutoff is visible.
 3. It writes a blind view, sees its paper portfolio, then makes one decision: BUY n, SELL n or HOLD (whole tolas).
 4. Code fills it at the stored TT-bar prices and stores it write-once with a snapshot of what it saw; the paper ledger (Rs 1,000,000 to start) is recomputed from these records.
-5. You get an email with the balance sheet and net worth against buy-and-hold.
+5. After each run you get an email: the decision, the trade, the balance sheet and net worth against buy-and-hold.
 
 ## Layout
 | Path | Contents |

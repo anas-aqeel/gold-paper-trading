@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
 from goldpaper.config import Settings, load_settings, read_secret
-from goldpaper.timeutil import Clock, karachi_date, parse_utc, to_pkt, to_utc_str
+from goldpaper.timeutil import Clock, parse_utc, to_pkt, to_utc_str
 from goldpaper.types import Notification, SendResult, from_plain, to_dict
 
 log = logging.getLogger("goldpaper.output.notifier")
@@ -253,9 +253,7 @@ GMAIL_HOST, GMAIL_PORT = "smtp.gmail.com", 465
 SMTP_TIMEOUT_SECONDS = 30.0
 APP_PASSWORD_SECRET = "gmail_app_password"
 APP_PASSWORD = re.compile(r"[A-Za-z]{16}")
-SUBJECTS = {"daily": "goldpaper decision", "alert": "goldpaper ALERT",
-            "alert_cleared": "goldpaper alert cleared", "no_decision": "goldpaper: no decision",
-            "test": "goldpaper test"}
+SUBJECTS = {"alert": "goldpaper ALERT", "alert_cleared": "goldpaper alert cleared", "test": "goldpaper test"}
 SUBJECT_MAX_CHARS, EMAIL_MAX_CHARS = 120, 254
 EMAIL_ADDRESS = re.compile(
     r"[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
@@ -305,16 +303,12 @@ def _one_line(text: str, limit: int) -> str:
 
 
 def email_subject(message: Notification) -> str:
-    base = SUBJECTS.get(message.kind, "goldpaper message")
+    """The message's first line (a run's: its day, time and decision) after the kind's prefix."""
+    base = SUBJECTS.get(message.kind, "goldpaper")
     if message.kind == "test":
         return base
-    if message.kind in ("alert", "alert_cleared"):
-        what = re.sub(r"^(?:Alert|Cleared):\s*", "", _one_line((message.text or "").split("\n", 1)[0], 400))
-        return _one_line(f"{base}: {what}" if what else base, SUBJECT_MAX_CHARS)
-    d = karachi_date(message.created_at)
-    subject = f"{base}, {d:%a} {d.day} {d:%b %Y}"
-    action = re.search(r"^Decision: (BUY|SELL|HOLD)\b", message.text or "", re.M) if message.kind == "daily" else None
-    return _one_line(subject + (f": {action.group(1)}" if action else ""), SUBJECT_MAX_CHARS)
+    what = re.sub(r"^(?:Alert|Cleared):\s*", "", _one_line((message.text or "").split("\n", 1)[0], 400))
+    return _one_line(f"{base}: {what}" if what else base, SUBJECT_MAX_CHARS)
 
 
 def email_message_id(msg_id: str, sender: str) -> str:

@@ -63,7 +63,7 @@ def check_observation(obs: Observation, *, world: Observation | None, fx_buy: Ob
         if abs(gap) > rules.parity_wide_pct:
             flags.append("wide_bound")
             suspect = True
-            reasons.append(f"{dec_str(gap, 2)}% from parity (Rs {dec_str(par, 0)}): more than "
+            reasons.append(f"{dec_str(gap, 2)}% from parity (Rs {par:,.0f}): more than "
                            f"{rules.parity_wide_pct}%, maybe a wrong unit such as a per-10 g price read as per tola.")
     flags = list(dict.fromkeys(flags))
     if suspect:

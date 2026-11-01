@@ -83,16 +83,19 @@ def anchor(records: Sequence[StoredRecord]) -> Decimal | None:
 
 
 def lines(state: RunState, store: Any, rules: Rules) -> list[str]:
-    """The ledger at the run's cutoff, valued at its TT-bar buy, against buy-and-hold."""
+    """The ledger at the run's cutoff, valued at its TT-bar buy (never a suspect one, or one this run did not read),
+    against buy-and-hold."""
     records = decisions(store, state.cutoff)
     book = book_of(records, rules)
-    sell, buy = (rp.readable_latest(store, state, rp.TT_SERIES, s) for s in ("sell", "buy"))
+    sell, buy = (o if o and rp.price_quote(o, state.cutoff.slot).status not in ("suspect", "failed") else None
+                 for o in (rp.readable_latest(store, state, rp.TT_SERIES, s) for s in ("sell", "buy")))
     avg = book.average_cost()
     out = [f"Cash: {rp.fmt_rs(book.cash)}",
            f"Tolas held: {book.tolas}" + (f" (average cost {rp.fmt_rs(avg)} a tola)" if avg is not None else ""),
            f"Realised P&L: {rp.fmt_rs(book.realised, signed=True)}"]
     if buy is None:
-        return out + ["Unrealised P&L and net worth: not available (no TT-bar buy at the cutoff)."]
+        return out + ["Unrealised P&L and net worth: not available (the TT-bar buy at the cutoff is missing, failed "
+                      "or suspect)."]
     tt_buy, first = Decimal(buy.value), anchor(records) or (Decimal(sell.value) if sell else None)
     worth = book.net_worth(tt_buy)
     out += [f"Unrealised P&L: {rp.fmt_rs(book.unrealised(tt_buy), signed=True)} (at the TT-bar buy "
@@ -102,5 +105,6 @@ def lines(state: RunState, store: Any, rules: Rules) -> list[str]:
     n, value = benchmark(first, tt_buy, rules)
     pct = ((worth - value) / value * 100).quantize(PAISA, ROUND_HALF_EVEN)
     return out + [f"Buy-and-hold: {rp.fmt_rs(value)} ({n} tola{'s' * (n != 1)} bought at the TT-bar sell "
-                  f"{rp.fmt_rs(first)} plus packing); net worth vs buy-and-hold "
-                  f"{rp.fmt_rs(worth - value, signed=True)} ({'+' if pct > 0 else ''}{pct}%)"]
+                  f"{rp.fmt_rs(first)} plus packing)",
+                  f"Net worth vs buy-and-hold: {rp.fmt_rs(worth - value, signed=True)} "
+                  f"({'+' if pct > 0 else ''}{pct}%)"]

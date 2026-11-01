@@ -45,7 +45,8 @@ def _names(folder: Path, pattern="*.json") -> list[str]:
 
 def test_outbox_writes_json_and_text(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
-    n = compose.no_decision_message(reason="data", failed_data=[], ledger_lines=[], slot="x", clock=frozen_clock)
+    n = compose.no_decision_message(reason="data", failed_data=[], ledger_lines=[], slot="2026-10-27T13:00:00Z",
+                                    clock=frozen_clock)
     r = ob.send(n)
     assert r == SendResult(msg_id=n.msg_id, ok=True, adapter="outbox", queued=True, detail="queued in the outbox")
     q = settings.outbox_dir / "queue"

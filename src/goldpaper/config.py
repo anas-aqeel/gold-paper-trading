@@ -27,7 +27,7 @@ SECRET_ENV = {   # secret name (systemd credential file) → the one environment
     "gmail_app_password": "GOLDPAPER_GMAIL_APP_PASSWORD",   # the sender only
     "backup_age_recipient": "GOLDPAPER_BACKUP_RECIPIENT",   # an age PUBLIC key; the VPS never holds the private one
 }
-RULES_VERSION = "p1.6"
+RULES_VERSION = "p1.7"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +67,7 @@ class Rules:
     token_expiry_alert_days: tuple[int, ...] = (30, 14, 7, 1)
     # Operations
     disk_free_min_pct: int = 15
-    backup_max_age_minutes: int = 90
+    backup_max_age_minutes: int = 46 * 60                   # one after each run: Sat 18:00 to Mon 12:00 + retry
 
 
 RULES = Rules()
