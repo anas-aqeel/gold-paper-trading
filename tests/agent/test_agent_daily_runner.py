@@ -195,6 +195,32 @@ def test_a_usage_limit_hit_in_session_waits_then_retries(make_runner, agent, day
     assert statuses(ns) == ["no_decision_budget", "decided"]
 
 
+def test_an_overload_waits_15_minutes_then_retries(make_runner, agent, day):
+    """A far reset on an overloaded result (a weekly warning's) is not a usage limit."""
+    fresh(day, "2026-10-27T13:15:30Z")
+    backend = agent.Sequence(FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="overloaded",
+                                       resets_at="2026-10-30T00:00:00Z"), FakeModel(agent.steps()))
+    runner, ns = make_runner(backend)
+    run = runner.run()
+    assert run.status == "decided" and run.attempt == 2 and ns.sleeps == [15 * 60 + 30]
+    assert statuses(ns) == ["failed", "decided"]
+
+
+class BrokenReads(FakeModel):
+    """A session whose every ask fails inside the system (a store hiccup)."""
+
+    async def run_session(self, spec, gateway):
+        gateway.readers.ask = lambda *a, **k: {}["store hiccup"]
+        return await super().run_session(spec, gateway)
+
+
+def test_an_internal_tool_failure_without_a_call_gets_a_retry(make_runner, agent):
+    backend = agent.Sequence(BrokenReads([FakeStep("ask", {"producer": "prices"})]), FakeModel(agent.steps()))
+    runner, ns = make_runner(backend)
+    run = runner.run()
+    assert run.status == "decided" and run.attempt == 2 and statuses(ns) == ["failed", "decided"]
+
+
 def test_a_usage_limit_resetting_after_2100_ends_the_day_without_waiting(make_runner):
     fake = FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="rate_limit",
                      resets_at="2026-10-27T16:30:00Z")      # 21:30 PKT
@@ -275,6 +301,7 @@ def test_a_failure_after_the_call_is_stored_still_decides_the_day(make_runner, a
     run = runner.run()
     assert run.status == "decided" and "wrap-up" in run.reason and backend.used == 1
     assert ns.notifier.kinds() == ["alert", "daily"]
+    assert (Path(ns.settings.runs_dir) / run.run_id / "transcript.jsonl").is_file(), "archived before the wrap-up"
     ns.governor.record_result = real
     assert runner.run(kind="retry").run_id == run.run_id and backend.used == 1
     assert len(ns.store.records("prediction")) == 1

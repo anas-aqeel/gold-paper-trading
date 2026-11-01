@@ -16,6 +16,8 @@ from goldpaper.config import EXAMPLE_MODEL_ID
 
 from kfixtures import make_rig, opinion, stage1
 
+WARN = RateLimitEvent(rate_limit_info=RateLimitInfo(status="allowed_warning", rate_limit_type="seven_day",
+                                                    utilization=0.82, resets_at=1793500000), uuid="u1", session_id="s")
 MCP_INIT = {"jsonrpc": "2.0", "id": 0, "method": "initialize",
             "params": {"protocolVersion": "2025-06-18", "capabilities": {},
                        "clientInfo": {"name": "cli", "version": "0"}}}
@@ -196,12 +198,9 @@ def test_a_mixed_run_counts_each_blocked_attempt_once(setup):
 def test_rate_limit_events_feed_the_governor_and_a_rejection_stops(setup):
     g, spec, _ = setup
     got = []
-    warn = RateLimitEvent(rate_limit_info=RateLimitInfo(status="allowed_warning", rate_limit_type="seven_day",
-                                                        utilization=0.82, resets_at=1793500000),
-                          uuid="u1", session_id="sess-1")
     reject = RateLimitEvent(rate_limit_info=RateLimitInfo(status="rejected", rate_limit_type="five_hour",
                                                           resets_at=1793451000), uuid="u2", session_id="sess-1")
-    cli = FakeCli([("init",), ("msg", warn), ("msg", reject), ("tool", "mcp__gold__ask", {"producer": "prices"})],
+    cli = FakeCli([("init",), ("msg", WARN), ("msg", reject), ("tool", "mcp__gold__ask", {"producer": "prices"})],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), replace(spec, on_rate_limit=got.append), g)
     assert [i.status for i in got] == ["allowed_warning", "rejected"]
@@ -209,6 +208,16 @@ def test_rate_limit_events_feed_the_governor_and_a_rejection_stops(setup):
     from goldpaper.timeutil import to_utc_str
     assert res.resets_at == to_utc_str(datetime.fromtimestamp(1793451000, tz=timezone.utc))
     assert res.error_class == "rate_limit" and cli.closed and g.calls == []
+
+
+@pytest.mark.parametrize("status,cls", [(529, "overloaded"), (429, "rate_limit")])
+def test_a_warnings_reset_time_is_not_a_limits(setup, status, cls):
+    """A weekly warning carries a reset days away: an overload or a 429 after it keeps no reset time."""
+    g, spec, _ = setup
+    cli = FakeCli([("init",), ("msg", WARN), ("msg", result(is_error=True, api_error_status=status))],
+                  init=default_init(spec, "sess-1"))
+    res = run(SdkBackend(query_fn=cli), spec, g)
+    assert (res.error_class, res.resets_at) == (cls, None)
 
 
 def test_paid_extra_usage_stops_the_session(setup):
@@ -225,6 +234,11 @@ def test_paid_extra_usage_stops_the_session(setup):
     (AssistantMessage(content=[], model="m", error="billing_error"), "billing"),
     (AssistantMessage(content=[], model="m", error="server_error"), "overloaded"),
     (AssistantMessage(content=[], model="m", error="rate_limit"), "rate_limit"),
+    (AssistantMessage(content=[], model="m", error="oauth_org_not_allowed"), "auth"),
+    (AssistantMessage(content=[], model="m", error="account_on_hold"), "billing"),
+    (AssistantMessage(content=[], model="m", error="overloaded"), "overloaded"),
+    (AssistantMessage(content=[], model="m", error="model_not_found"), "model_not_found"),
+    (AssistantMessage(content=[], model="m", error="max_output_tokens"), "max_turns"),   # reply or context too long
     (AssistantMessage(content=[], model="m", error="invalid_request"), "unknown"),
     (result(subtype="error_max_turns", is_error=True), "max_turns"),
     (result(is_error=True, api_error_status=529), "overloaded"),

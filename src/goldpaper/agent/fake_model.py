@@ -109,7 +109,7 @@ class FakeModel:
                              usage={"input_tokens": 0, "output_tokens": 0}, model=str(init["model"]),
                              claude_code_version=str(init["claude_code_version"]), tools_seen=tuple(init["tools"]),
                              blocked_tool_attempts=gateway.state.blocked_tools, transcript_path=str(transcript.path),
-                             resets_at=self.resets_at if error == "rate_limit" else None)
+                             resets_at=self.resets_at)
 
     @staticmethod
     def _skill(spec: SessionSpec, tool_input: Mapping[str, Any]) -> dict:

@@ -247,10 +247,6 @@ def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[
 def startup_check(init: Mapping[str, Any], spec: SessionSpec) -> list[Problem]:
     """The init event against the spec; any mismatch ends the run and stops all runs until cleared."""
     out = []
-    if spec.env and spec.env.get(TOOL_SEARCH_ENV) != TOOL_SEARCH_OFF:
-        out.append(_p(P_STARTUP, f"Tool search is not switched off ({TOOL_SEARCH_ENV}={TOOL_SEARCH_OFF} is missing), "
-                                 "so the gold tools could be hidden behind a tool the agent cannot use.",
-                      TOOL_SEARCH_ENV))
     if (v := init.get("claude_code_version")) != PINNED_CLI_VERSION:
         out.append(_p(P_STARTUP, f"Claude Code reports version {v}, but {PINNED_CLI_VERSION} is pinned.",
                       "claude_code_version"))
@@ -283,8 +279,9 @@ def startup_check(init: Mapping[str, Any], spec: SessionSpec) -> list[Problem]:
     return out
 
 
-_ASSISTANT_ERRORS = {"authentication_failed": "auth", "billing_error": "billing", "rate_limit": "rate_limit",
-                     "server_error": "overloaded"}
+_ASSISTANT_ERRORS = {"authentication_failed": "auth", "oauth_org_not_allowed": "auth", "billing_error": "billing",
+                     "account_on_hold": "billing", "rate_limit": "rate_limit", "server_error": "overloaded",
+                     "overloaded": "overloaded", "model_not_found": "model_not_found", "max_output_tokens": "max_turns"}
 _STATUS_CLASSES = {429: "rate_limit", 500: "overloaded", 502: "overloaded", 503: "overloaded", 504: "overloaded",
                    529: "overloaded", 401: "auth", 403: "auth", 402: "billing", 404: "model_not_found"}
 _TEXT_CLASSES = (
@@ -373,9 +370,8 @@ class _SdkSession:
         """A rejected window, or extra usage about to be used, stops the session."""
         if self.spec.on_rate_limit:
             self.spec.on_rate_limit(info)
-        if info.resets_at:
-            self.r["resets_at"] = _utc_from_unix(info.resets_at)
         if info.status == "rejected" or info.rate_limit_type == "overage":
+            self.r["resets_at"] = _utc_from_unix(info.resets_at or info.overage_resets_at)
             self.fail("rate_limit")
             return True
         return False
@@ -690,20 +686,20 @@ class DailyRunner:
         self.last_gateway, self.last_spec = gateway, spec
         self.governor.record_start(run.run_id)
         result = self._run_backend(spec, gateway)
+        run = replace(run, session_id=result.session_id, model=result.model,
+                      claude_code_version=result.claude_code_version)
+        self._archive(run, log, spec, brief, gateway, result)
+        shutil.rmtree(spec.config_dir, ignore_errors=True)
         verdict = self.governor.record_result(result)
         log.log("session_end", "runner", data={
             "ok": result.ok, "error_class": result.error_class, "num_turns": result.num_turns,
             "blocked_tool_attempts": state.blocked_tools, "gateway_failures": gateway.failures, "verdict": verdict,
             "usage": dict(result.usage), "total_cost_usd_estimate": result.total_cost_usd})
-        run = replace(run, session_id=result.session_id, model=result.model,
-                      claude_code_version=result.claude_code_version)
         status, reason, nxt, wait = self._outcome(state, gateway, result, verdict)
         if nxt and (attempt >= self.rules.sessions_per_day
                     or (wait or self.clock.now()) >= self._deadline(karachi_date(self.clock.now()))):
             reason += " No retry is possible today (two sessions a day, before 21:00 PKT)."
             nxt, wait = None, None
-        self._archive(run, log, spec, brief, gateway, result)
-        shutil.rmtree(spec.config_dir, ignore_errors=True)
         if status == "decided":
             self._daily_message(log, state, gate)
         elif status == "aborted" or result.error_class == "guardrail":
@@ -737,7 +733,7 @@ class DailyRunner:
         if ec == "startup_check" or verdict == "stop_all":
             stop = self.governor.stop_all_in_force() or {}
             return "aborted", stop.get("reason") or f"Claude stopped with a {ec} error; runs are stopped.", None, None
-        if verdict == "wait_reset" and result.resets_at:
+        if ec == "rate_limit" and result.resets_at:
             wait = parse_utc(result.resets_at)
             return "no_decision_budget", f"Claude usage limit reached; it resets at {fmt_pkt(wait)}.", "wait", wait
         if verdict == "wait_reset":

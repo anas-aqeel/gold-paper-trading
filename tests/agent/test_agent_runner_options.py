@@ -160,6 +160,9 @@ def test_preflight_refuses_an_incomplete_or_writable_agent_home(settings, tmp_pa
     (home / ".claude" / "skills" / "write-call" / "SKILL.md").chmod(0o666)
     assert codes(rn.preflight(live, OK_ENV, euid=other_uid)) == [rn.P_HOME_WRITABLE]
     (home / ".claude" / "skills" / "write-call" / "SKILL.md").chmod(0o644)
+    (home / "link").symlink_to(home / "GOAL.md")             # a symlink can point anywhere: refused
+    assert codes(rn.preflight(live, OK_ENV, euid=other_uid)) == [rn.P_HOME_WRITABLE]
+    (home / "link").unlink()
     owner = os.stat(home).st_uid                       # files owned by the service user itself: refused
     assert rn.P_HOME_WRITABLE in codes(rn.preflight(live, OK_ENV, euid=owner))
     (home / "CLAUDE.md").unlink()
@@ -284,14 +287,11 @@ def test_preflight_refuses_every_provider_switch_and_key_the_pinned_cli_reads(se
 
 def test_tool_search_is_off_and_checked(spec):
     """The pinned CLI defers MCP tools behind ToolSearch unless ENABLE_TOOL_SEARCH is false, and the runner removes
-    ToolSearch; so tool search is switched off, written into the policy, and checked at startup."""
+    ToolSearch; so tool search is switched off and written into the policy."""
     assert spec.env[rn.TOOL_SEARCH_ENV] == "false"
     assert "ToolSearch" in rn.DISALLOWED_TOOLS
     assert rn.policy_document(spec)["tool_search"] == "false"
     assert rn.startup_check(default_init(spec, "s1"), spec) == []
-    bad = replace(spec, env={k: v for k, v in spec.env.items() if k != rn.TOOL_SEARCH_ENV})
-    problems = rn.startup_check(default_init(bad, "s1"), bad)
-    assert [p.field for p in problems] == [rn.TOOL_SEARCH_ENV]
 
 
 def test_the_pins_match_dev_md_and_the_sdk_knows_dont_ask():

@@ -52,7 +52,7 @@ def test_survives_a_restart(gov, kstore, frozen_clock, settings):
     assert kstore.reader.state("budget", "sessions")["run_ids"] == ["run_A", "run_B"]
 
 
-@pytest.mark.parametrize("util,allowed", [(0.85, False), (0.81, False), (0.80, True), (0.5, True)])
+@pytest.mark.parametrize("util,allowed", [(1.05, False), (0.85, False), (0.81, False), (0.80, True), (0.5, True)])
 def test_weekly_use_above_80_percent_skips_the_run(gov, util, allowed):
     gov.record_rate_limit(info("allowed_warning", "seven_day", utilization=util))
     d = gov.allow()
@@ -65,6 +65,14 @@ def test_per_model_weekly_windows_count_too_and_a_past_week_is_ignored(gov, froz
     gov.record_rate_limit(info("allowed_warning", "seven_day_opus", utilization=0.9))
     assert not gov.allow().allowed
     frozen_clock.set("2026-10-30T06:00:00Z")       # that window has reset: its number says nothing now
+    assert gov.allow().allowed and gov.weekly_utilization_pct() is None
+
+
+def test_a_weekly_number_without_a_reset_time_lasts_a_week(gov, frozen_clock):
+    gov.record_rate_limit(info("allowed_warning", "seven_day", resets=None, utilization=0.85))
+    frozen_clock.advance(days=6, hours=23)
+    assert not gov.allow().allowed
+    frozen_clock.advance(hours=1)
     assert gov.allow().allowed and gov.weekly_utilization_pct() is None
 
 

@@ -4,7 +4,7 @@ clear it."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from goldpaper.config import Rules
@@ -56,10 +56,10 @@ class BudgetGovernor:
         for wtype, w in (self._state("usage").get("windows") or {}).items():
             if not str(wtype).startswith("seven_day") or w.get("utilization") is None:
                 continue
-            if w.get("resets_at") and parse_utc(w["resets_at"]) <= now:
-                continue  # that week is over; its number says nothing about this one
-            u = float(w["utilization"])
-            pcts.append(u * 100 if u <= 1.0 else u)
+            end = parse_utc(w["resets_at"]) if w.get("resets_at") else parse_utc(w["seen_at"]) + timedelta(days=7)
+            if end <= now:
+                continue  # that week is over (no reset given: a week after it was seen); its number says nothing now
+            pcts.append(float(w["utilization"]) * 100)
         return max(pcts, default=None)
 
     def usage_limit_until(self) -> str | None:
