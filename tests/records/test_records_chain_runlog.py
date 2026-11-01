@@ -34,7 +34,7 @@ def _forge(r, **edits):
 
 
 @pytest.mark.parametrize("tamper, why", [
-    (lambda r: dataclasses.replace(r, body=dict(r.body) | {"rationale": "edited"}), "no longer give its hash"),
+    (lambda r: dataclasses.replace(r, body=dict(r.body) | {"reason": "edited"}), "no longer give its hash"),
     (lambda r: dataclasses.replace(r, prev_hash="sha256:" + "1" * 64), "prev_hash is not the hash"),
     (lambda r: dataclasses.replace(r, seq=r.seq + 1), "missing or out of order"),
     (lambda r: dataclasses.replace(r, content_hash="sha256:" + "2" * 64), "content_hash does not match"),
@@ -44,7 +44,7 @@ def _forge(r, **edits):
 def test_verify_chain_finds_the_first_break(kstore, settings, tamper, why):
     full_run(kstore, settings)
     recs = list(kstore.reader.chain())
-    i = next(n for n, r in enumerate(recs) if r.record_type == "prediction")
+    i = next(n for n, r in enumerate(recs) if r.record_type == "decision")
     recs[i] = tamper(recs[i])
     v = verify_chain(SimpleNamespace(chain=lambda: recs))      # an edited copy: the real store's triggers forbid edits
     assert not v.ok and v.first_bad_seq == recs[i].seq and why in v.message and v.checked == i
@@ -52,13 +52,13 @@ def test_verify_chain_finds_the_first_break(kstore, settings, tamper, why):
 
 @pytest.mark.parametrize("record_type, tamper, why", [
     # the row columns the gate reads are outside the hash; each is checked against the body
-    ("prediction", lambda r: dataclasses.replace(r, stored_at="2026-10-26T13:00:00Z"), "stored time differs"),
-    ("prediction", lambda r: dataclasses.replace(r, as_of="2026-10-26T13:00:00Z"), "cutoff differs"),
+    ("decision", lambda r: dataclasses.replace(r, stored_at="2026-10-26T13:00:00Z"), "stored time differs"),
+    ("decision", lambda r: dataclasses.replace(r, as_of="2026-10-26T13:00:00Z"), "cutoff differs"),
     ("report", lambda r: dataclasses.replace(r, run=dataclasses.replace(r.run, mode="replay")), "run mode differs"),
-    ("prediction", lambda r: dataclasses.replace(r, run=dataclasses.replace(r.run, root_run_id="run_01M5WKAE00E4M2"
-                                                                                               "JBPP4EF0ZKYE")),
+    ("decision", lambda r: dataclasses.replace(r, run=dataclasses.replace(r.run, root_run_id="run_01M5WKAE00E4M2"
+                                                                                             "JBPP4EF0ZKYE")),
      "root_run_id differs"),
-    ("report", lambda r: dataclasses.replace(r, record_type="prediction"), "record type or id was changed"),
+    ("report", lambda r: dataclasses.replace(r, record_type="decision"), "record type or id was changed"),
     ("snapshot", lambda r: dataclasses.replace(r, record_id="snp_01M5Z80K90E4M2JBPP4EF0ZKYZ"),
      "record type or id was changed"),
 ])
@@ -73,10 +73,10 @@ def test_verify_chain_checks_the_row_columns_against_the_body(kstore, settings, 
 
 
 def test_a_rejected_receipt_is_valid_and_names_no_record(frozen_clock):
-    bad = Problem(code="LLM_OUTPUT_INVALID", message="target is missing.", field="target", level="error")
-    c = rc.receipt("write_prediction", "prediction", run_id=RUN_ID, clock=frozen_clock, errors=[bad]).contract()
+    bad = Problem(code="LLM_OUTPUT_INVALID", message="tolas is missing.", field="tolas", level="error")
+    c = rc.receipt("write_decision", "decision", run_id=RUN_ID, clock=frozen_clock, errors=[bad]).contract()
     assert validate(c, "receipt") == [] and c["status"] == "rejected"
-    assert c["record_id"] is None and c["hash"] is None and c["errors"][0]["field"] == "target"
+    assert c["record_id"] is None and c["hash"] is None and c["errors"][0]["field"] == "tolas"
 
 
 def test_run_log_is_consecutive_hash_chained_and_logs_stage_markers_once(kstore):

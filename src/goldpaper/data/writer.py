@@ -34,8 +34,8 @@ from goldpaper.types import (OBS_FLAGS, FetchLog, FetchOutcome, NewsItem, Observ
 STATE_KIND = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 CLOCK_OFFSET_MAX_AGE = timedelta(hours=1)   # an older clock measurement no longer flags new rows
 MAX_LINE_BYTES = 32 * 1024 * 1024
-RECORD_ID_FIELDS = {"prediction": "prediction_id", "report": "report_id", "snapshot": "snapshot_id",
-                    "receipt": "receipt_id", "outcome": "outcome_id", "lesson_proposal": "proposal_id"}
+RECORD_ID_FIELDS = {"decision": "decision_id", "report": "report_id", "snapshot": "snapshot_id",
+                    "receipt": "receipt_id"}
 _STORED_FIELDS = frozenset(f.name for f in dataclasses.fields(StoredRecord)) - {"body"}
 UTC_ONLY = "must be UTC 'YYYY-MM-DDTHH:MM:SSZ'"
 
@@ -349,13 +349,12 @@ _OPS = {"append_fetch_logs": FetchLog, "append_observations": Observation, "appe
 _ERRORS: dict[str, type[Exception]] = {"WriteRefused": WriteRefused, "ContractError": ContractError,
                                        "ValueError": ValueError, "PermissionError": PermissionError}
 WRITER_ROLES: dict[str, WriterRole] = {
-    "collector": WriterRole("collector", frozenset(set(_OPS) - {"append_run", "append_run_event"}),
-                            frozenset({"outcome"}),
-                            frozenset({"source", "clock", "alert", "backoff", "cursor"}),
+    "collector": WriterRole("collector", frozenset(set(_OPS) - {"append_records", "append_run", "append_run_event"}),
+                            frozenset(), frozenset({"source", "clock", "alert", "backoff", "cursor"}),
                             lambda k, _key, d: "a collector may pause a source, never resume one (you resume it with "
                             "`goldpaper source resume`)" if k == "source" and not d.get("paused") else None),
     "agent": WriterRole("agent", frozenset({"append_records", "append_run", "append_run_event", "append_state"}),
-                        frozenset({"report", "prediction", "snapshot", "receipt", "lesson_proposal"}),
+                        frozenset({"report", "decision", "snapshot", "receipt"}),
                         frozenset({"budget"}),
                         lambda k, key, d: "the agent may stop all runs, never lift a stop (you clear it with "
                         "`goldpaper budget clear-stop`)" if (k, key) == ("budget", "stop_all") and not d.get("active")

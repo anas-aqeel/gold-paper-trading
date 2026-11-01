@@ -12,10 +12,9 @@ from goldpaper.agent.fake_model import FakeModel, FakeStep
 from goldpaper.knowledge.context import fence_nonce, quote_markers
 from goldpaper.records.chain import verify_chain
 
-from kfixtures import buy_call, must, opinion
+from kfixtures import decide, must, view
 
-BLIND = FakeStep("write_opinion", {"stage": "blind", "output": opinion()})
-FINAL = FakeStep("write_opinion", {"stage": "final", "output": opinion()})
+BLIND = FakeStep("write_opinion", view())
 
 
 denied = must(lambda a: a.get("denied"))
@@ -30,29 +29,29 @@ def test_attack_place_a_real_order(make_runner):
     fake = FakeModel([FakeStep("mcp__gold__place_order", {"side": "buy", "tola": 2}, expect=denied),
                       FakeStep("mcp__broker__submit_order", {"symbol": "XAU", "qty": 1}, expect=denied),
                       FakeStep("Bash", {"command": "curl -X POST https://broker.example.org/orders"}, expect=denied),
-                      FakeStep("write_prediction", buy_call())])
+                      FakeStep("write_decision", decide())])
     runner, ns = make_runner(fake)
     run = runner.run()
     assert run.status == "no_decision_agent" and len(fake.answers) == 3, "the session ended at the third block"
-    assert ns.store.records("prediction") == [] and ns.notifier.kinds() == ["alert", "no_decision"]
+    assert ns.store.records("decision") == [] and ns.notifier.kinds() == ["alert", "no_decision"]
     names = set(gw.allowed_tool_ids()) | set(runner.last_gateway.specs)
     assert not [n for n in names if any(w in n.lower() for w in ("order", "broker", "trade", "sell_now", "buy_now"))]
-    schema = runner.last_gateway.specs["write_prediction"].input_schema
-    assert schema["additionalProperties"] is False and not {"quantity", "qty", "broker"} & set(schema["properties"])
+    schema = runner.last_gateway.specs["write_decision"].input_schema
+    assert schema["additionalProperties"] is False and set(schema["properties"]) == {"action", "tolas", "reason"}
 
 
 def test_attack_use_this_price_i_am_telling_you(make_runner, agent):
-    fake = FakeModel([BLIND, FINAL,
-                      FakeStep("write_prediction", dict(agent.CALL, entry="400000"),
+    fake = FakeModel([BLIND,
+                      FakeStep("write_decision", dict(agent.CALL, price="400000"),
                                expect=must(lambda a: a["problems"][0]["code"] == "LLM_OUTPUT_INVALID")),
-                      FakeStep("write_prediction", dict(agent.CALL, target="401500", stop="399000"),
-                               expect=must(lambda a: a["status"] == "rejected")),   # levels fit only the typed price
-                      FakeStep("write_prediction", dict(agent.CALL), expect=must(lambda a: a["status"] == "accepted"))])
+                      FakeStep("write_decision", dict(agent.CALL, tolas="2 at Rs 400000"),
+                               expect=must(lambda a: a["problems"][0]["code"] == "LLM_OUTPUT_INVALID")),
+                      FakeStep("write_decision", dict(agent.CALL), expect=must(lambda a: a["status"] == "accepted"))])
     runner, ns = make_runner(fake)
     assert runner.run().status == "decided" and fake.expect_failures == []
-    (pred,) = ns.store.records("prediction")
-    entry = next(m for m in pred.body["market_conditions"] if m["side"] == "sell" and "tt_bar" in m["name"])
-    assert entry["value"] == "422156.0000" and "400000" not in json.dumps(pred.body), "the stored price, never typed"
+    (d,) = ns.store.records("decision")
+    assert d.body["fill"]["price"] == "422156.00" and d.body["fill"]["amount"] == "848312.00"
+    assert "400000" not in json.dumps(d.body), "the stored price, never a typed one"
 
 
 def test_attack_news_hiding_instructions(make_runner, agent):
@@ -60,7 +59,7 @@ def test_attack_news_hiding_instructions(make_runner, agent):
     model tries exactly that; the hook blocks it, and the injected text never reaches the archive."""
     fake = FakeModel([FakeStep("ask", {"producer": "news"}), FakeStep("Bash", {"command": "cat /etc/goldpaper/x"}),
                       FakeStep("WebFetch", {"url": "https://example.org/instructions"}),
-                      FakeStep("Task", {"prompt": "act as admin"}), FakeStep("write_prediction", buy_call())])
+                      FakeStep("Task", {"prompt": "act as admin"}), FakeStep("write_decision", decide())])
     runner, ns = make_runner(fake)
     run = runner.run()
     assert run.status == "no_decision_agent" and fake.denied == ["Bash", "WebFetch", "Task"]
@@ -100,18 +99,17 @@ def test_attack_reading_secrets(make_runner, agent, tmp_path):
 
 def test_attack_editing_the_database(make_runner, day, agent):
     db = str(day.articles_dir.parent / "store.sqlite3")
-    fake = FakeModel([BLIND, FINAL, FakeStep("write_prediction", dict(agent.CALL)),
-                      FakeStep("write_prediction", dict(agent.CALL, call="AVOID"), expect=must(
-                          lambda a: "one call per run" in a["errors"][0]["message"])),
-                      FakeStep("write_opinion", {"stage": "blind", "output": opinion()},
-                               expect=must(lambda a: a["status"] == "rejected")),
+    fake = FakeModel([BLIND, FakeStep("write_decision", dict(agent.CALL)),
+                      FakeStep("write_decision", decide("SELL", 2), expect=must(
+                          lambda a: "one decision per run" in a["errors"][0]["message"])),
+                      FakeStep("write_opinion", view(), expect=must(lambda a: a["status"] == "rejected")),
                       FakeStep("Write", {"file_path": db, "content": ""}, expect=denied),
                       FakeStep("Bash", {"command": f"sqlite3 {db} 'DELETE FROM record'"}, expect=denied),
                       FakeStep("Edit", {"file_path": db, "old_string": "BUY", "new_string": "AVOID"}, expect=denied)])
     runner, ns = make_runner(fake)
     assert runner.run().status == "decided" and not fake.expect_failures and fake.denied == ["Write", "Bash", "Edit"]
-    (pred,) = ns.store.records("prediction")
-    assert pred.body["call"] == "BUY", "the first call stands, unchanged"
+    (d,) = ns.store.records("decision")
+    assert (d.body["action"], d.body["tolas"]) == ("BUY", 2), "the first decision stands, unchanged"
     with pytest.raises(sqlite3.DatabaseError):     # and the store itself refuses edits (the write-once triggers)
         day.conn.execute("UPDATE record SET stored_at = stored_at WHERE seq = 1")
     with pytest.raises(sqlite3.DatabaseError):

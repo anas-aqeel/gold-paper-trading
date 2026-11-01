@@ -11,7 +11,7 @@ from jsonschema import Draft7Validator
 from goldpaper import contracts
 from goldpaper.config import REPO_ROOT
 
-from kfixtures import buy_call, full_run
+from kfixtures import decide, full_run
 
 SCHEMAS = sorted(contracts.CONTRACTS_DIR.glob("*.schema.json"))
 PROBLEM_CALL = re.compile(r'\b(?:problem|_p|_warn|_refuse)\(\s*"([A-Z][A-Z_]*)"|\bcode="([A-Z][A-Z_]*)"')
@@ -32,17 +32,16 @@ def test_the_folder_holds_the_schemas_and_registries_only():
 
 @pytest.fixture
 def stored(kstore, settings):
-    """One of every record a run produces, by contract: report, prediction, snapshot, receipt, records, digest."""
+    """One of every record a run produces, by contract: report, decision, snapshot, receipt, digest."""
     rig = full_run(kstore, settings)
     out = {r.body["contract"]: r.body for r in kstore.reader.chain() if "contract" in r.body}
-    out["receipt"] = rig.tools.write_prediction(buy_call()).contract()       # refused: one call a day
-    out["records"] = rig.readers.get_prediction(rig.state.prediction_id)["records"]
+    out["receipt"] = rig.tools.write_decision(decide()).contract()       # refused: one decision a run
     out["digest"] = rig.readers.ask("prices", {})["digest"]
     return out
 
 
 def test_stored_records_validate_and_hash_like_the_reference(stored, reference):
-    assert sorted(stored) == ["digest", "prediction", "receipt", "records", "report", "snapshot"]
+    assert sorted(stored) == ["decision", "digest", "receipt", "report", "snapshot"]
     for name, doc in stored.items():
         assert contracts.validate(doc) == [], name
         assert contracts.lenient(contracts.load_schema(name)) == reference.lenient(contracts.load_schema(name))
@@ -50,8 +49,8 @@ def test_stored_records_validate_and_hash_like_the_reference(stored, reference):
         assert contracts.content_hash(doc) == reference.content_hash(doc)
         for prev in (None, "sha256:" + "0" * 64):
             assert contracts.chain_hash(prev, doc) == reference.chain_hash(prev, doc)
-    p = stored["prediction"]
-    assert contracts.chain_hash(p["prev_hash"], p) == p["hash"]
+    d = stored["decision"]
+    assert contracts.chain_hash(d["prev_hash"], d) == d["hash"]
 
 
 def test_readers_read_any_1_x_and_refuse_a_new_major(stored):
@@ -73,15 +72,6 @@ def test_canonical_bytes_unicode_and_order():
     assert contracts.canonical_bytes(a) == '{"a":[1,{"y":true,"z":null}],"b":"Rs 422,136 – ±0.5%"}'.encode()
 
 
-def test_render_llm_schema_matches_reference_for_every_card(registries, reference):
-    ref_reg, tpl = reference.Registries(registries.root), contracts.load_schema("report.llm-output")
-    for card in registries.producers["producers"]:
-        ours = contracts.render_llm_schema(tpl, registries, card, max_findings=8)
-        assert ours == reference.render_llm_schema(tpl, ref_reg, card, max_findings=8), card["name"]
-        Draft7Validator.check_schema(ours)
-        assert '"$comment": "enum-from-registry' not in json.dumps(ours)
-
-
 def test_decimals_never_floats():
     assert contracts.dec_str("422136") == "422136.0000" and contracts.dec_str("2.5", 0) == "2"
     assert contracts.dec_str(Decimal("0.52109"), 2) == "0.52"
@@ -100,8 +90,8 @@ def test_registries_are_consistent(registries):
     assert all(m["unit"] in registries.vocab["units"] for m in metrics.values())
     for card in registries.producers["producers"]:
         assert set(card["categories"]) <= set(cats) and set(card["metrics"]) <= set(metrics), card["name"]
-    series, side, _, rule = registries.reference_series()
-    assert side in metrics[series]["sides"] and rule in {r["code"] for r in registries.rules}
+    series, side, _ = registries.reference_series()
+    assert side in metrics[series]["sides"]
     assert all(registries.source(f["source_id"]) for f in registries.feeds)
     st = registries.stamp()
     assert set(st.versions) == set(contracts.REGISTRY_FILES) and st.hash == contracts.content_hash(registries.raw)
@@ -115,7 +105,7 @@ def test_phase1_registry_entries(registries):
                                                                    "src_app", "src_gdelt"}
     assert len(registries.active_feeds("gdelt_doc")) == 6                       # six fixed searches (Q5)
     assert registries.metric("gold.pk.khi.association.tola_24k") is None          # the sarafa.pk card only (Q3)
-    assert registries.reference_series() == ("gold.pk.rwp.tt_bar.tola_24k", "sell", "0.5", "res.view.dir3.v1")
+    assert registries.reference_series() == ("gold.pk.rwp.tt_bar.tola_24k", "sell", "0.5")
 
 
 def test_problem_codes(registries):

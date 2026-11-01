@@ -111,11 +111,11 @@ def test_fetch_logs_and_last_good_fetch(writer, reader):
 
 def test_records_runs_events_and_state(writer, reader):
     ref = RunRef(run_id=RUN, root_run_id=RUN, mode="live")
-    stored = writer.append_records([PendingRecord(record_type="prediction", body={"call": call}, run=ref, as_of=AT,
-                                                  record_id=f"prd_01M5Z80K90E4M2JBPP4EF0ZKY{c}")
-                                    for c, call in (("E", "BUY"), ("F", "AVOID"))])
-    assert [r.record_id for r in reader.records("prediction", where={"call": "AVOID"})] == [stored[1].record_id]
-    assert reader.records("prediction", root_run_id=RUN2) == [] and reader.chain_head() == stored[1]
+    stored = writer.append_records([PendingRecord(record_type="decision", body={"action": a}, run=ref, as_of=AT,
+                                                  record_id=f"dcn_01M5Z80K90E4M2JBPP4EF0ZKY{c}")
+                                    for c, a in (("E", "BUY"), ("F", "HOLD"))])
+    assert [r.record_id for r in reader.records("decision", where={"action": "HOLD"})] == [stored[1].record_id]
+    assert reader.records("decision", root_run_id=RUN2) == [] and reader.chain_head() == stored[1]
     assert [r.seq for r in reader.chain()] == [1, 2]
     assert reader.record(stored[0].record_id) == stored[0] and stored[0].run.root_run_id == RUN
 

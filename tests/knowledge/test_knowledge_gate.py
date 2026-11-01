@@ -6,7 +6,7 @@ import pytest
 
 from goldpaper.knowledge import gate
 
-from kfixtures import add_outcome, full_run
+from kfixtures import full_run
 
 T = "2027-03-10T05:30:00Z"
 LIVE = {"root_run_id": "run_live", "mode": "live", "as_of": T}
@@ -35,23 +35,22 @@ def test_the_gate():
 
 
 R5 = {"root_run_id": "run_cycle", "mode": "live", "as_of": T}
-LOCKED_READS = [{"tool": "get_prediction", "record_type": "prediction", "status": "open"},
-                {"tool": "get_prediction", "record_type": "snapshot", "status": "open"},
+LOCKED_READS = [{"tool": "get_report", "record_type": "decision"}, {"tool": "get_report", "record_type": "snapshot"},
                 {"tool": "get_report", "record_type": "report", "producer": "predictor", "root_run_id": "run_other"},
                 {"tool": "ask", "record_type": "digest", "producer": "predictor", "root_run_id": "run_other"}]
 OPEN_READS = [{"tool": "ask", "record_type": "digest", "producer": "news", "root_run_id": "run_cycle"},
-              {"tool": "prices"}, {"tool": "get_prediction", "record_type": "prediction", "status": "resolved"},
+              {"tool": "prices"}, {"tool": "get_report", "record_type": "report", "producer": "news"},
               {"tool": "get_report", "record_type": "report", "producer": "predictor", "root_run_id": "run_cycle"}]
 
 
 @pytest.mark.parametrize("read", LOCKED_READS)
-def test_open_calls_and_other_runs_predictor_reports_are_locked_until_the_blind_view(read):
+def test_past_decisions_and_other_runs_predictor_reports_are_locked_until_the_blind_view(read):
     assert gate.gateway(read, R5 | {"blind_receipt_id": None}) == gate.LOCKED
     assert gate.gateway(read, R5 | {"blind_receipt_id": "rcp_x"}) is None
 
 
 @pytest.mark.parametrize("read", OPEN_READS)
-def test_stage_one_reads_prices_news_resolved_calls_and_its_own_reports(read):
+def test_stage_one_reads_prices_news_and_its_own_reports(read):
     assert gate.gateway(read, R5 | {"blind_receipt_id": None}) is None
 
 
@@ -65,19 +64,18 @@ def test_twins_equal_the_reference_on_generated_inputs(reference):
                    rnd.choice([None] + times))
         run = {"root_run_id": rnd.choice(roots[:2]), "mode": rnd.choice(modes), "as_of": rnd.choice(times),
                "blind_receipt_id": rnd.choice([None, "rcp_x"])}
-        read = {"tool": rnd.choice(["ask", "get_report", "get_prediction", "prices"]),
-                "record_type": rnd.choice([None, "report", "digest", "prediction", "snapshot", "outcome"]),
-                "producer": rnd.choice([None, "predictor", "news"]), "status": rnd.choice([None, "open", "resolved"]),
+        read = {"tool": rnd.choice(["ask", "get_report", "get_finding", "prices"]),
+                "record_type": rnd.choice([None, "report", "digest", "decision", "snapshot", "receipt"]),
+                "producer": rnd.choice([None, "predictor", "news"]),
                 "root_run_id": rnd.choice(roots)} | ({"gate": record} if rnd.random() < 0.6 else {})
         assert gate.readable(record, run) == reference.readable(record, run), (record, run)
         assert gate.gateway(read, run) == reference.gateway(read, run), (read, run)
 
 
 def test_gate_view_equals_the_reference_on_every_stored_record(kstore, settings, reference):
-    rig = full_run(kstore, settings)
-    add_outcome(kstore, rig.state.prediction_id, stored_at="2026-11-12T13:00:00Z")
+    full_run(kstore, settings)
     stored = [r for r in kstore.reader.chain() if r.record_type == "report" or "stored_at" in r.body]
-    assert {r.record_type for r in stored} >= {"report", "prediction", "snapshot", "outcome"}
+    assert {r.record_type for r in stored} >= {"report", "decision", "snapshot"}
     for r in stored:
         assert gate.record_gate(r) == reference.gate_view(r.record_type, r.body), r.record_type
 
@@ -94,6 +92,14 @@ def test_answers_logged_as_the_gateway_gives_them_pass_the_stage_check(reference
             events.append({"seq": seq, "type": "tool_call", "read": read,
                            "answer": gate.gateway(read, R5 | {"blind_receipt_id": blind}) or "ok"})
         assert reference.stage_problems(events, R5) == []
+
+
+def test_the_decision_comes_after_the_reveal(reference):
+    events = [{"seq": 1, "type": "blind_view", "receipt_id": "rcp_b"}, {"seq": 2, "type": "reveal"},
+              {"seq": 3, "type": "tool_call", "write": {"tool": "write_decision"}}]
+    assert reference.stage_problems(events, R5) == []
+    early = [events[0], dict(events[2], seq=2), dict(events[1], seq=3)]
+    assert reference.stage_problems(early, R5) == ["seq 2: decision before the reveal"]
 
 
 def test_gate_views_of_stored_rows(kstore):

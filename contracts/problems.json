@@ -10,12 +10,9 @@
     {"code": "TEXT_TRUNCATED", "level": "warning", "meaning": "A text field was shortened to its limit at a word boundary."},
     {"code": "UNKNOWN_VALUE", "level": "warning", "meaning": "A reader met a value it doesn't know and read it as null."},
     {"code": "LLM_OUTPUT_INVALID", "level": "error", "meaning": "The model's output could not be made valid; nothing was kept."},
-    {"code": "LLM_REF_UNKNOWN", "level": "warning", "meaning": "The model cited a handle it wasn't given; the reference was dropped."},
-    {"code": "MODEL_REPORTED_PARTIAL", "level": "warning", "meaning": "The model said its work was partial; its gaps are in coverage.gaps."},
     {"code": "PROBABILITIES_RENORMALISED", "level": "warning", "meaning": "View probabilities summed to within 0.02 of 1 and were rescaled."},
-    {"code": "RANGE_IMPLAUSIBLE", "level": "warning", "meaning": "expected_low/high was inverted or far from the reference value; set to null."},
     {"code": "UNIT_SUSPECT", "level": "warning", "meaning": "A number looks like the wrong unit or scale (lakh, per 10 g)."},
     {"code": "NOT_AVAILABLE_AT_CUTOFF", "level": "error", "meaning": "The record failed the time gate: it is from another run and was stored after the run's cutoff, or it is not a live record. Nothing is returned."},
-    {"code": "RECORD_LOCKED_UNTIL_BLIND", "level": "error", "meaning": "The record can't be read before the run's blind view is stored: an open call or its snapshot, or another run's predictor Report or Digest."}
+    {"code": "RECORD_LOCKED_UNTIL_BLIND", "level": "error", "meaning": "The record can't be read before the run's blind view is stored: a past decision or its snapshot, or another run's predictor Report or Digest."}
   ]
 }

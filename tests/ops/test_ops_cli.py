@@ -17,7 +17,6 @@ from goldpaper.output.notifier import NotConfigured, Outbox, OutboxNotifier
 from goldpaper.records.chain import ChainVerdict
 from goldpaper.types import CollectResult, FetchLog, Run
 
-from kfixtures import full_run
 
 AGE, AGE_KEYGEN = shutil.which("age"), shutil.which("age-keygen")
 
@@ -38,14 +37,17 @@ def _queued(settings) -> list[str]:
 
 
 def test_exit_codes_and_a_busy_job(env, monkeypatch, capsys):
-    monkeypatch.setitem(cli.COMMANDS, "resolve", lambda a, s: (_ for _ in ()).throw(NotConfigured("y")))
-    assert cli.main(["resolve"]) == 2 and "Not configured: y" in capsys.readouterr().err
-    monkeypatch.setitem(cli.COMMANDS, "resolve", lambda a, s: 1 / 0)
-    assert cli.main(["resolve"]) == 1 and "Failed: ZeroDivisionError" in capsys.readouterr().err
-    monkeypatch.setitem(cli.COMMANDS, "resolve", cli.cmd_resolve)
-    with job_lock("resolve", env.settings.locks_dir):
-        assert cli.main(["resolve"]) == 3
+    monkeypatch.setitem(cli.COMMANDS, "verify-chain", lambda a, s: (_ for _ in ()).throw(NotConfigured("y")))
+    assert cli.main(["verify-chain"]) == 2 and "Not configured: y" in capsys.readouterr().err
+    monkeypatch.setitem(cli.COMMANDS, "verify-chain", lambda a, s: 1 / 0)
+    assert cli.main(["verify-chain"]) == 1 and "Failed: ZeroDivisionError" in capsys.readouterr().err
+    monkeypatch.setitem(cli.COMMANDS, "verify-chain", cli.cmd_verify_chain)
+    with job_lock("verify-chain", env.settings.locks_dir):
+        assert cli.main(["verify-chain"]) == 3
     assert "already running, so this start was skipped" in capsys.readouterr().err
+    for gone in ("resolve", "scoreboard", "weekly"):           # no settlement, no weekly summary
+        with pytest.raises(SystemExit):
+            cli.build_parser().parse_args([gone])
 
 
 @pytest.fixture
@@ -116,29 +118,6 @@ def test_run_wiring_and_exit_codes(env, monkeypatch, capsys, status, code):
     kw = FakeRunner.made
     assert isinstance(kw["backend"], runner.SdkBackend) and isinstance(kw["notifier"], OutboxNotifier)
     assert kw["store"] is env.store and kw["writer"] is env.writer and kw["clock"] is env.clock
-
-
-def test_resolve_scoreboard_and_weekly_on_a_stored_call(env, settings, capsys):
-    """A real call (kfixtures.full_run), resolved through the CLI, scored and summed up on Sunday."""
-    full_run(env.k, settings)
-    env.k.obs("gold.pk.rwp.tt_bar.tola_24k", "sell", "422300", "2026-10-27T13:15:00Z")
-    env.k.obs("gold.pk.rwp.tt_bar.tola_24k", "buy", "431200", "2026-10-29T08:00:00Z")   # past the 430,000 target
-    env.clock.set("2026-10-29T09:00:00Z")
-    env.k.at("2026-10-29T09:00:00Z")
-    assert cli.main(["resolve"]) == 0
-    assert json.loads(capsys.readouterr().out)["outcomes"][0]["result"] == "came_true"
-    assert cli.main(["scoreboard"]) == 0 and "BUY came true 1 of 1" in capsys.readouterr().out
-    assert cli.main(["scoreboard", "--json"]) == 0 and json.loads(capsys.readouterr().out)["calls_resolved"] == 1
-    env.k.fetches("2026-10-29T21:00:00Z", failed=("feed_brecorder_latest",))
-    env.k.fetches("2026-10-25T18:59:59Z", failed=("feed_fed_monetary",))    # the week starts Monday 00:00 PKT
-    env.k.fetches("2026-10-25T19:00:00Z", failed=("feed_app_business",))
-    env.clock.set("2026-11-01T14:00:00Z")                              # Sunday 19:00 PKT
-    assert cli.main(["weekly"]) == 0 and cli.main(["weekly"]) == 0     # a second start is not sent twice
-    [text] = _queued(settings)
-    assert text.startswith("Weekly summary, 26 Oct to 31 Oct 2026") and "Calls this week: 1 (1 BUY, 0 AVOID)" in text
-    assert "BUY, target Rs 430,000, stop Rs 415,000; came true" in text and "BUY came true 1 of 1" in text
-    assert "- feed_brecorder_latest: 1 failed fetches (http_error 1)" in text
-    assert "- feed_app_business: 1 failed fetches" in text and "feed_fed_monetary" not in text
 
 
 def test_notify_list_retry_and_unit_failed(env, capsys):
@@ -298,15 +277,15 @@ def test_job_names_are_checked(settings, bad):
 
 def test_lock_file_of_another_user_is_opened_read_only(settings, monkeypatch):
     real_open = os.open
-    (settings.locks_dir / "weekly.lock").write_text("123\n")
+    (settings.locks_dir / "backup.lock").write_text("123\n")
 
     def no_write(path, flags, *mode):
         if flags & os.O_RDWR:
             raise PermissionError(13, "Permission denied")
         return real_open(path, flags, *mode)
     monkeypatch.setattr(cli.os, "open", no_write)
-    with job_lock("weekly", settings.locks_dir):
+    with job_lock("backup", settings.locks_dir):
         with pytest.raises(JobBusy):
-            with job_lock("weekly", settings.locks_dir):
+            with job_lock("backup", settings.locks_dir):
                 pass
-    assert (settings.locks_dir / "weekly.lock").read_text() == "123\n"
+    assert (settings.locks_dir / "backup.lock").read_text() == "123\n"

@@ -3,12 +3,11 @@ gate. Ids returned go into state.read_ids, Digests into state.seen."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Mapping
 
 from goldpaper.config import RULES, Rules
-from goldpaper.contracts import ContractError, Registries, problem, validate
+from goldpaper.contracts import Registries, problem
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
@@ -22,8 +21,8 @@ NEVER = "9999-12-31T23:59:59Z"
 PROBLEM_TEXT = {
     NOT_AVAILABLE: "Not available at the cutoff: this record does not exist for this run (it is from another run and "
                    "was stored after the cutoff, or it was never stored).",
-    LOCKED: "Locked until your blind view is stored: open calls and other runs' predictor reports can't be read "
-            "before write_opinion(stage='blind') is accepted.",
+    LOCKED: "Locked until your blind view is stored: past decisions and other runs' predictor reports can't be "
+            "read before write_opinion is accepted.",
 }
 
 
@@ -36,61 +35,6 @@ def model_time(value: str | None) -> str | None:
     if len(value) == 16 or (len(value) > 16 and value[16] in "+-Z"):
         value = value[:16] + ":00" + value[16:]
     return to_utc_str(datetime.fromisoformat(value.replace("Z", "+00:00")))
-
-
-@dataclass(frozen=True, slots=True)
-class Handle:
-    handle: str
-    kind: Literal["observation", "news", "metric", "evidence", "finding", "record"]
-    ref_id: str
-    report_id: str | None = None
-
-
-class HandleTable:
-    """Handles as a pure function of state.read_ids, so the brief, readers and write tools agree: obs_ → m; nws_, prd_,
-    snp_, out_ → e; another producer's Report → c per finding, m per metric, e per evidence."""
-
-    LETTER = {"observation": "m", "metric": "m", "news": "e", "evidence": "e", "record": "e", "finding": "c"}
-
-    def __init__(self) -> None:
-        self.by_handle: dict[str, Handle] = {}
-        self.by_ref: dict[tuple[str, str], Handle] = {}
-        self.count = {"m": 0, "e": 0, "c": 0}
-
-    @classmethod
-    def build(cls, state: RunState, store: SqliteStoreReader) -> "HandleTable":
-        t = cls()
-        for rid in state.read_ids:
-            t.add_id(rid, store)
-        return t
-
-    def _add(self, kind: str, ref_id: str, report_id: str | None = None) -> Handle:
-        if (kind, ref_id) not in self.by_ref:
-            letter = self.LETTER[kind]
-            self.count[letter] += 1
-            h = Handle(f"{letter}{self.count[letter]}", kind, ref_id, report_id)  # type: ignore[arg-type]
-            self.by_handle[h.handle] = self.by_ref[(kind, ref_id)] = h
-        return self.by_ref[(kind, ref_id)]
-
-    def add_id(self, rid: str, store: SqliteStoreReader) -> str | None:
-        kind = {"obs": "observation", "nws": "news", "prd": "record", "snp": "record", "out": "record"}.get(rid[:3])
-        if kind:
-            return self._add(kind, rid).handle
-        rec = store.record(rid) if rid.startswith("rpt_") else None
-        if rec is not None and rec.body["producer"]["name"] != "predictor":
-            for key, kind in (("findings", "finding"), ("metrics", "metric"), ("evidence", "evidence")):
-                for x in rec.body[key]:
-                    self._add(kind, x[f"{kind}_id"], rid)
-        return None
-
-    def get(self, handle: str) -> Handle | None:
-        return self.by_handle.get(handle)
-
-    def for_report(self, report_id: str) -> dict[str, str]:
-        return {h.handle: h.ref_id for h in self.by_handle.values() if h.report_id == report_id}
-
-    def for_ids(self, ids: Sequence[str]) -> dict[str, str]:
-        return {h.handle: h.ref_id for h in self.by_handle.values() if h.ref_id in set(ids)}
 
 
 class Readers:
@@ -118,12 +62,9 @@ class Readers:
         return {"tool": tool, "record_type": "report", "producer": stored.body["producer"]["name"],
                 "root_run_id": stored.body["run"]["root_run_id"], "gate": record_gate(stored)}
 
-    def _handles(self) -> HandleTable:
-        return HandleTable.build(self.state, self.store)
-
     # --- ask
     def ask(self, producer: str, tool_input: Mapping[str, Any]) -> dict:
-        """Run a producer as of the cutoff, store its Report, return its Digest and handles."""
+        """Run a producer as of the cutoff, store its Report, return its Digest."""
         self.last_reads = []
         c = self.state.cutoff
         if code := self._check({"tool": "ask", "record_type": "digest", "producer": producer,
@@ -145,15 +86,12 @@ class Readers:
         common = {"registries": self.registries, "clock": self.clock, "request": request}
         pending = (rp.prices_report(self.state, self.store, **common) if producer == "prices"
                    else rp.news_report(self.state, self.store, article_text=self.article_text, rules=self.rules,
-                                       **common)
-                   if producer == "news" else rp.memory_report(self.state, self.store, rules=self.rules, **common))
+                                       **common))
         stored = self.writer.append_records([pending])[0]
         self.state.read_ids.append(stored.record_id)
         self.state.seen.append({"report_id": stored.record_id, "content_hash": rp.body_hash(stored),
                                 "signals": c.signals, "digest_builder_version": BUILD_DIGEST_VERSION})
-        out: dict[str, Any] = {"digest": build_digest(stored.body, signals=c.signals),
-                               "handles": self._handles().for_report(stored.record_id)}
-        return out | ({"problems": warnings} if warnings else {})
+        return {"digest": build_digest(stored.body, signals=c.signals)} | ({"problems": warnings} if warnings else {})
 
     # --- get_report and get_finding
     def get_report(self, report_id: str, section: str | None = None) -> dict:
@@ -164,10 +102,9 @@ class Readers:
         if code := self._check(self._report_read(stored, "get_report")):
             return self._refuse(code)
         self.state.read_ids.append(stored.record_id)
-        handles = self._handles().for_report(stored.record_id)
         if section is None:
-            return {"report": dict(stored.body), "handles": handles}
-        return {"report_id": stored.record_id, "section": section, section: stored.body[section], "handles": handles}
+            return {"report": dict(stored.body)}
+        return {"report_id": stored.record_id, "section": section, section: stored.body[section]}
 
     def get_finding(self, finding_id: str) -> dict:
         self.last_reads = []
@@ -180,43 +117,4 @@ class Readers:
             return self._refuse(code)
         ev = [e for e in stored.body["evidence"] if e["evidence_id"] in finding["evidence_ids"]]
         mets = [m for m in stored.body["metrics"] if m["metric_id"] in finding["metric_ids"]]
-        ids = [finding_id] + [e["evidence_id"] for e in ev] + [m["metric_id"] for m in mets]
-        return {"report_id": stored.record_id, "finding": dict(finding), "evidence": ev, "metrics": mets,
-                "handles": self._handles().for_ids(ids)}
-
-    # --- get_prediction
-    def _receipt_id(self, record_id: str) -> str | None:
-        rs = self.store.records("receipt", where={"record_id": record_id, "status": "accepted"})
-        return rs[0].body["receipt_id"] if rs else None
-
-    def get_prediction(self, decision_id: str, parts: Sequence[str] = ("call", "snapshot", "outcome")) -> dict:
-        """records@1 for one past call: the call, its snapshot, its outcome."""
-        self.last_reads = []
-        c = self.state.cutoff
-        stored = self.store.record(decision_id)
-        if stored is None or stored.record_type != "prediction":
-            return self._absent("get_prediction", "prediction")
-        o = next((o for p, o in rp.resolved_calls(self.store, self.state) if p.record_id == decision_id), None)
-        status, outcomes = ("open", []) if o is None else ("void" if o.body["result"] == "void" else "resolved", [o])
-        if code := self._check({"tool": "get_prediction", "record_type": "prediction", "status": status,
-                                "gate": record_gate(stored)}):
-            return self._refuse(code)
-        snap = self.store.record(stored.body["snapshot_ref"])
-        by_part = {"call": [(stored, status, self._receipt_id(decision_id))], "snapshot": [(snap, None, None)],
-                   "outcome": [(o, None, None) for o in outcomes]}
-        items = [{"record_type": r.record_type, "record_id": r.record_id, "part": part,
-                  "content_hash": rp.body_hash(r), "stored_at": r.stored_at, "receipt_id": rid, "status": st,
-                  "body": dict(r.body)}
-                 for part in dict.fromkeys(parts) for r, st, rid in by_part[part]
-                 if part == "call" or not self._check({"tool": "get_prediction", "record_type": r.record_type,
-                                                        "status": status, "gate": record_gate(r)})]
-        records = {"contract": "records", "schema_version": "1.0", "tool": "get_prediction",
-                   "params": {"decision_id": decision_id, "parts": list(parts)},
-                   "run": {"run_id": c.run_id, "root_run_id": c.root_run_id, "mode": c.mode, "as_of": c.as_of},
-                   "as_of": c.as_of, "created_at": to_utc_str(self.clock.now()),
-                   "blind_receipt_id": self.state.blind_receipt_id, "items": items, "problems": []}
-        if errors := validate(records, "records"):
-            raise ContractError(f"get_prediction built an invalid records@1: {errors[:3]}")
-        ids = [i["record_id"] for i in items]
-        self.state.read_ids.extend(ids)
-        return {"records": records, "handles": self._handles().for_ids(ids)}
+        return {"report_id": stored.record_id, "finding": dict(finding), "evidence": ev, "metrics": mets}

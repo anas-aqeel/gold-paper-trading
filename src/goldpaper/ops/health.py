@@ -58,8 +58,8 @@ def _clock_offset(settings: Settings, store: Any, now: datetime) -> HealthCheck:
     ok = abs(off) < limit
     return _check("clock_offset", ok, f"{off:+.1f} s", f"{limit} s",
                   f"Clock was {abs(off):.1f} s from internet time ({at})." if ok else
-                  f"Clock was {abs(off):.1f} s off internet time at {at} (limit {limit} s); no new call is made until "
-                  "it is fixed.", now)
+                  f"Clock was {abs(off):.1f} s off internet time at {at} (limit {limit} s); no new decision is made "
+                  "until it is fixed.", now)
 
 
 def _backup_age(settings: Settings, now: datetime) -> HealthCheck:
@@ -82,7 +82,7 @@ def _chain_verified(store: Any, now: datetime) -> HealthCheck:
     if not st["ok"]:
         return _check("chain_verified", False, "failed", "ok",
                       f"The record chain check failed ({st.get('message') or 'a record does not match its hash'}); "
-                      f"new calls are paused until you look at it.", now)
+                      f"new decisions are paused until you look at it.", now)
     if (now - parse_utc(st["checked_at"])).total_seconds() > CHAIN_CHECK_MAX_HOURS * 3600:
         return _check("chain_verified", False, "old", "ok within 26 h",
                       f"The record chain was last checked {fmt_pkt(st['checked_at'])}; the daily re-check did not "

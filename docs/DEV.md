@@ -28,7 +28,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 ```
 - `tests/integration/test_cycle.py` runs Phase 1 end to end on the real parts, from recorded fixtures to the outbox;
   only the network, the page readers (their sample outputs) and the model (`FakeModel`) are replaced. It covers a
-  decided day, a no-decision (data) day, a day with every news feed down, and partial news with an open call locked
+  decided day, a no-decision (data) day, a day with every news feed down, and partial news with the last view locked
   until the blind view.
 - The page readers' samples were read on 27 Oct 2026; `retime` shifts every timestamp in a copy of a sample by the same
   amount.
@@ -41,7 +41,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | --- | --- | --- | --- |
 | `src/goldpaper/types.py` | Shared dataclasses | scaffolder | — |
 | `src/goldpaper/config.py` | Rules (the numbers), Settings, secrets | scaffolder | all |
-| `src/goldpaper/timeutil.py` | UTC/PKT, clocks, run slots, sessions, holidays, world market hours | scaffolder | Scheduler, Data checks |
+| `src/goldpaper/timeutil.py` | UTC/PKT, clocks, run slots, run days, holidays, counter and world market hours | scaffolder | Scheduler, Data checks |
 | `src/goldpaper/units.py` | Gold units, the dollar mid, parity (the price check and the conversion tools) | scaffolder | Data checks |
 | `src/goldpaper/contracts.py` | Registries, schema validation, canonical bytes, hashes, decimals | scaffolder | Registries, Store |
 | `src/goldpaper/ids.py` | Record ids | scaffolder | Write tools and record chain |
@@ -53,17 +53,16 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | The predictor's tool specs from `producers.json` | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, blind lock, digest (twins of `reference.py`) | knowledge | Readers |
-| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news/memory Reports; `ask`, `get_report`, `get_finding`, `get_prediction` | knowledge | Readers |
-| `src/goldpaper/knowledge/context.py` | Stage-1 brief, stage-2 reveal, cost line, data gate | knowledge | Context builder |
-| `src/goldpaper/records/*` | Write tools, receipts, chain verify, snapshot, baseline, run log | knowledge | Write tools and record chain |
+| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news Reports; `ask`, `get_report`, `get_finding` | knowledge | Readers |
+| `src/goldpaper/knowledge/context.py` | Stage-1 brief, stage-2 reveal (the portfolio), cost line, data gate | knowledge | Context builder |
+| `src/goldpaper/records/*` | Write tools (`write_opinion`, `write_decision`), receipts, chain verify, snapshot, run log | knowledge | Write tools and record chain |
 | `contracts/producers.json`, `metrics.json` | Producer cards and tools, metrics | knowledge | Registries |
 | `src/goldpaper/agent/gateway.py` | SDK MCP server `gold` over readers and write tools | agent | Readers, Guardrails |
 | `src/goldpaper/agent/runner.py`, `fake_model.py` | Session runner, SDK options, guardrail hook, fake model | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor | agent | Session runner and budget governor |
 | `agent_home/` | System prompt, goal, 5 skills | agent | Predictor v1 |
-| `src/goldpaper/decision/checks_engine.py` | Resolves calls and views at their fixed deadlines | decision | Checks engine |
-| `src/goldpaper/decision/scoreboard.py` | Scoreboard v1 (`record`, `rate`: reference twins) | decision | Scoreboard v1 |
-| `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages, `weekly_inputs` | ops | Notifier |
+| `src/goldpaper/decision/ledger.py` | Paper ledger from the decision records: cash, tolas, average cost, P&L, net worth, buy-and-hold | decision | Paper ledger |
+| `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages | ops | Notifier |
 | `src/goldpaper/ops/*` | Health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
 | `src/goldpaper/cli.py`, `deploy/` | Job commands and their locks; units, templates and the shared hardening drop-in; installer, `set-secret.sh` | ops | Scheduler, Install and updates |
 | `contracts/calendar.json` | Holidays and counter hours | you | Q1 |
@@ -94,10 +93,10 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    `datetime.now()`: take a `Clock` (tests: `frozen_clock`, 18:00 PKT on 27 Oct 2026). A source time without a zone
    is null with `NO_TIMEZONE`, never guessed.
 8. **Money is never a float.** Decimal strings in records; `contracts.dec()` refuses floats.
-9. **Write-once.** Rows and records are appended, never edited; outcomes are new records. Every record goes through
+9. **Write-once.** Rows and records are appended, never edited; corrections are new records. Every record goes through
    the single writer and the one hash chain (`contracts.chain_hash`).
 10. **Same rules as the reference.** Where `tests/contract/reference.py` defines a rule (hashing, the gate, the lock,
-    the digest, sessions, n_ind), production code gives the same answer and is tested against it.
+    the digest, the latest observation), production code gives the same answer and is tested against it.
 11. **Plain English** in every message, refusal and problem text.
 12. **Blocks are never worked around.** A 401/403 pauses the source until you resume it. Collectors fetch only
     `feeds.json` endpoints of active `sources.json` sources. robots.txt is not checked during private paper testing;
@@ -114,21 +113,17 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 4. The model calls `mcp__gold__<tool>` → `Gateway.dispatch` (the one input check against the tool's schema; refused
    writes counted, two resends) → `Readers` (gate and lock first) or `WriteTools`. An accepted blind `write_opinion` sets
    `RunState.blind_receipt_id`; dispatch then returns stage 2 (`context.build_stage2`) in the same answer.
-5. `write_prediction` (one call per run slot, `write_tools.calls_on`) writes the prediction and its decision
-   snapshot in one writer batch (`PendingRecord.links`); its deadline is fixed when written (`exit_rules.deadline_at`).
+5. `write_decision` (one per run slot, `write_tools.decisions_on`; checked against `decision.ledger`) writes the
+   decision, filled at the TT-bar prices stored by the cutoff, and its snapshot in one writer batch
+   (`PendingRecord.links`).
 6. After the session: archive the run; message via `output.compose` and `output.notifier`. The runner queues its
    alerts directly; the alert rows of other parts and the health checks go out through `ops.health.relay`.
-7. After each collection: `cli resolve` → `ChecksEngine.resolve` → outcome records (the scoreboard is computed
-   whenever it is shown: daily, weekly, `scoreboard`).
-8. Ops: `health` (also pings the heartbeat), `backup`, `verify-chain` (no new call while not ok), `notify retry`,
-   `weekly`.
+7. Ops: `health` (also pings the heartbeat), `backup`, `verify-chain` (no new decision while not ok), `notify retry`.
 
 **CLI wiring.** `collect all|live-gold-rate|gold-api|sarafa|SOURCE_ID` (a source: its active feeds in turn)
 → the collector plus `run_collector`, with `HostThrottle(state_dir=settings.locks_dir)`; `writer serve` →
 `WriterServer`; `run daily` → `DailyRunner(..., backend=SdkBackend())` (exit 75: the unit retries in 30 min);
-`resolve`, `scoreboard`, `weekly`; `notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender;
-`health`, `backup`,
-`restore-test`, `verify-chain`, `prune-articles` (after each collection); admin: `token`, `source resume`, `budget`.
+`notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender; `health`, `backup`, `restore-test`, `verify-chain`, `prune-articles` (after each collection); admin: `token`, `source resume`, `budget`.
 
 **Read-only store access.** Every job but the writer opens the store with `db.connect_ro` as a user that cannot write
 its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit has `Wants=`/`After=` the writer.

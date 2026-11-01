@@ -12,7 +12,7 @@ from kfixtures import full_run
 
 @pytest.fixture
 def reports(kstore, settings):
-    """{producer name: Report body}: prices, news and the predictor's final view of one whole run."""
+    """{producer name: Report body}: prices, news and the predictor's blind view of one whole run."""
     kstore.news("(Illustrative) Gold price falls by Rs1,300 per tola", categories=("local.pk.gold_market",))
     kstore.fetches()
     full_run(kstore, settings).readers.ask("news", {})

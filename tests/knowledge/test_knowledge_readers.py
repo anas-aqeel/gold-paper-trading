@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from goldpaper.contracts import content_hash, validate
+from goldpaper.contracts import content_hash
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
-from goldpaper.knowledge.readers import HandleTable
 
-from kfixtures import NEXT_RUN_ID, PREV_RUN_ID, RUN_AT, add_outcome, full_run, make_rig, make_state, seeded_rig, stage1
+from kfixtures import NEXT_RUN_ID, PREV_RUN_ID, RUN_AT, full_run, make_rig, make_state, seeded_rig
 
 YESTERDAY = "2026-10-26T13:00:00Z"
 
@@ -21,7 +20,7 @@ def rig(kstore, settings):
     return seeded_rig(kstore, settings, brief=False)
 
 
-def test_ask_returns_the_digest_and_handles_and_records_what_was_seen(rig, reference):
+def test_ask_returns_the_digest_and_records_what_was_seen(rig, reference):
     out = rig.readers.ask("prices", {})
     d = out["digest"]
     stored = rig.store.reader.record(d["report_id"])
@@ -30,8 +29,7 @@ def test_ask_returns_the_digest_and_handles_and_records_what_was_seen(rig, refer
     assert rig.state.read_ids == [d["report_id"]]
     assert rig.state.seen == [{"report_id": d["report_id"], "content_hash": content_hash(stored.body),
                                "signals": "shown", "digest_builder_version": BUILD_DIGEST_VERSION}]
-    assert set(out["handles"].values()) == {m["metric_id"] for m in stored.body["metrics"]} | \
-        {e["evidence_id"] for e in stored.body["evidence"]}
+    assert set(out) == {"digest"}
     assert stored.body["run"]["parent_run_id"] == rig.state.cutoff.run_id
     assert stored.body["request"]["as_of"] == RUN_AT and stored.body["request"]["requested_by"] == "predictor"
     assert_answers_match_reference(rig, reference)
@@ -55,10 +53,9 @@ def test_ask_drops_unknown_categories_and_reads_since_as_karachi_midnight(rig):
 def test_get_report_of_its_own_child_and_one_section(rig, reference):
     rid = rig.readers.ask("news", {})["digest"]["report_id"]
     out = rig.readers.get_report(rid)
-    assert out["report"]["report_id"] == rid and out["handles"]
+    assert out["report"]["report_id"] == rid
     sec = rig.readers.get_report(rid, "summary")
-    assert sec == {"report_id": rid, "section": "summary", "summary": out["report"]["summary"],
-                   "handles": out["handles"]}
+    assert sec == {"report_id": rid, "section": "summary", "summary": out["report"]["summary"]}
     assert_answers_match_reference(rig, reference)
 
 
@@ -79,80 +76,32 @@ def test_other_runs_predictor_reports_are_locked_until_the_blind_view(kstore, se
     prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=YESTERDAY)
     kstore.prices()
     rig = make_rig(kstore, settings)
-    out = rig.readers.get_report(prev.state.final_report_id)
+    out = rig.readers.get_report(prev.state.blind_report_id)
     assert out["problems"][0]["code"] == "RECORD_LOCKED_UNTIL_BLIND"
     assert_answers_match_reference(rig, reference)
     child = next(i for i in prev.state.read_ids if i.startswith("rpt_"))
     assert "report" in rig.readers.get_report(child), "another run's tool Report is not locked"
     rig.state.blind_receipt_id = "rcp_01M5Z87B3890YH3E0HGRJM6BBA"
-    assert rig.readers.get_report(prev.state.final_report_id)["report"]["opinion_stage"] == "final"
+    assert rig.readers.get_report(prev.state.blind_report_id)["report"]["opinion_stage"] == "blind"
     assert_answers_match_reference(rig, reference)
 
 
-def test_get_finding_with_its_evidence_and_handles(rig, reference):
+def test_get_finding_with_its_evidence(rig, reference):
     rid = rig.readers.ask("news", {})["digest"]["report_id"]
     body = rig.store.reader.record(rid).body
     f = body["findings"][0]
     out = rig.readers.get_finding(f["finding_id"])
     assert out["report_id"] == rid and out["finding"] == f
     assert [e["evidence_id"] for e in out["evidence"]] == f["evidence_ids"]
-    assert f["finding_id"] in out["handles"].values()
     assert rig.readers.get_finding("fnd_01M5Z80K90M4Y44N9C69NTYZYP")["problems"][0]["code"] == \
         "NOT_AVAILABLE_AT_CUTOFF"
     assert_answers_match_reference(rig, reference)
 
 
-def test_an_open_call_is_locked_before_the_blind_view_then_readable(kstore, settings, reference):
-    prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=YESTERDAY)
-    pid = prev.state.prediction_id
-    add_outcome(kstore, pid, stored_at="2026-10-27T13:00:01Z")   # stored after the cutoff: the call stays open
-    kstore.prices()
-    rig = make_rig(kstore, settings)
-    assert rig.readers.get_prediction(pid)["problems"][0]["code"] == "RECORD_LOCKED_UNTIL_BLIND"
-    assert_answers_match_reference(rig, reference)
-    rig.state.blind_receipt_id = "rcp_01M5Z87B3890YH3E0HGRJM6BBA"
-    out = rig.readers.get_prediction(pid)
-    rec = out["records"]
-    assert validate(rec, "records") == []
-    assert [(i["part"], i["record_type"], i["status"]) for i in rec["items"]] == \
-        [("call", "prediction", "open"), ("snapshot", "snapshot", None)]
-    call = rec["items"][0]
-    assert call["content_hash"] == content_hash(call["body"]), "records@1 pins the body as stored"
-    assert call["receipt_id"] and call["body"]["hash"] == kstore.reader.record(pid).hash
-    assert rec["blind_receipt_id"] == rig.state.blind_receipt_id and rec["as_of"] == RUN_AT
-    assert rig.state.read_ids[-2:] == [pid, call["body"]["snapshot_ref"]]
-    assert set(out["handles"].values()) == {pid, call["body"]["snapshot_ref"]}
-    assert_answers_match_reference(rig, reference)
-
-
-def test_a_resolved_call_is_readable_in_stage_one_with_its_outcome(kstore, settings, reference):
-    prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=YESTERDAY)
-    pid = prev.state.prediction_id
-    out_rec = add_outcome(kstore, pid, stored_at="2026-10-27T09:00:00Z")
-    kstore.prices()
-    rig = make_rig(kstore, settings)
-    rec = rig.readers.get_prediction(pid, ["call", "outcome"])["records"]
-    assert [(i["part"], i["status"]) for i in rec["items"]] == [("call", "resolved"), ("outcome", None)]
-    assert rec["items"][1]["record_id"] == out_rec.record_id
-    assert_answers_match_reference(rig, reference)
-
-
-def test_a_call_from_a_later_cycle_is_not_available_even_before_the_blind_view(kstore, settings, reference):
+def test_a_predictor_report_from_a_later_run_is_not_available_even_before_the_blind_view(kstore, settings,
+                                                                                         reference):
     nxt = full_run(kstore, settings, run_id=NEXT_RUN_ID, as_of="2026-10-28T13:00:00Z")
     rig = make_rig(kstore, settings)
-    out = rig.readers.get_prediction(nxt.state.prediction_id)
+    out = rig.readers.get_report(nxt.state.blind_report_id)
     assert out["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF", "the gate comes before the lock"
     assert_answers_match_reference(rig, reference)
-
-
-def test_handles_are_stable_and_rebuilt_from_state(rig):
-    stage1(rig)
-    first = HandleTable.build(rig.state, rig.store.reader)
-    assert first.get("m1").kind == "observation" and first.get("e1").kind == "news"
-    rig.readers.ask("news", {})
-    rig.readers.ask("prices", {})
-    second = HandleTable.build(rig.state, rig.store.reader)
-    for h, v in first.by_handle.items():
-        assert second.get(h) == v, "an earlier handle never changes"
-    assert second.get("c1").kind == "finding"
-    assert {h.kind for h in second.by_handle.values()} >= {"observation", "news", "finding", "metric", "evidence"}

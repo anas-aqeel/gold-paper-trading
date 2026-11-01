@@ -1,5 +1,5 @@
 [Unit]
-Description=goldpaper: re-check the record chain (a broken chain pauses new calls)
+Description=goldpaper: re-check the record chain (a broken chain pauses new decisions)
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target
 OnFailure=goldpaper-alert@%n.service

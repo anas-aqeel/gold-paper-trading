@@ -253,7 +253,7 @@ GMAIL_HOST, GMAIL_PORT = "smtp.gmail.com", 465
 SMTP_TIMEOUT_SECONDS = 30.0
 APP_PASSWORD_SECRET = "gmail_app_password"
 APP_PASSWORD = re.compile(r"[A-Za-z]{16}")
-SUBJECTS = {"daily": "goldpaper daily call", "weekly": "goldpaper weekly summary", "alert": "goldpaper ALERT",
+SUBJECTS = {"daily": "goldpaper decision", "alert": "goldpaper ALERT",
             "alert_cleared": "goldpaper alert cleared", "no_decision": "goldpaper: no decision",
             "test": "goldpaper test"}
 SUBJECT_MAX_CHARS, EMAIL_MAX_CHARS = 120, 254
@@ -313,8 +313,8 @@ def email_subject(message: Notification) -> str:
         return _one_line(f"{base}: {what}" if what else base, SUBJECT_MAX_CHARS)
     d = karachi_date(message.created_at)
     subject = f"{base}, {d:%a} {d.day} {d:%b %Y}"
-    call = re.search(r"^Call: (BUY|AVOID)\b", message.text or "", re.M) if message.kind == "daily" else None
-    return _one_line(subject + (f": {call.group(1)}" if call else ""), SUBJECT_MAX_CHARS)
+    action = re.search(r"^Decision: (BUY|SELL|HOLD)\b", message.text or "", re.M) if message.kind == "daily" else None
+    return _one_line(subject + (f": {action.group(1)}" if action else ""), SUBJECT_MAX_CHARS)
 
 
 def email_message_id(msg_id: str, sender: str) -> str:

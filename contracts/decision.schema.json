@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contracts/decision.schema.json",
+  "title": "Decision",
+  "description": "A run's one paper decision: BUY n, SELL n or HOLD, n whole tolas, each a 1-tola bar. write_decision fills it at the TT-bar prices stored by the cutoff, chains it, stores it write-once with its decision snapshot and returns a Receipt. The paper ledger is recomputed from these records. Every time is UTC, whole seconds, ending in Z; every amount is a decimal string in rupees.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract", "schema_version", "decision_id", "written_at", "as_of", "stored_at", "run", "asset", "action", "tolas",
+    "reason", "fill", "market_conditions", "provenance", "snapshot_ref", "prev_hash", "hash"
+  ],
+  "properties": {
+    "contract": { "const": "decision" },
+    "schema_version": { "const": "1.0", "description": "Exactly the version of this file. Readers accept any 1.x." },
+    "decision_id": { "type": "string", "pattern": "^dcn_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "written_at": { "$ref": "#/definitions/utc", "description": "When the decision was written." },
+    "as_of": { "$ref": "#/definitions/utc", "description": "The run's information cutoff; the fill uses the prices stored by then." },
+    "stored_at": { "$ref": "#/definitions/utc", "description": "When our store received it." },
+    "run": {
+      "type": "object", "additionalProperties": false, "required": ["run_id", "root_run_id", "mode"],
+      "properties": {
+        "run_id": { "$ref": "#/definitions/id_run" },
+        "root_run_id": { "$ref": "#/definitions/id_run" },
+        "mode": { "enum": ["live", "replay", "backfill", "test"] }
+      }
+    },
+    "asset": { "$ref": "#/definitions/code", "description": "From the asset list: gold.pk.24k (24K gold per tola, PKR)." },
+    "action": { "enum": ["BUY", "SELL", "HOLD"] },
+    "tolas": { "type": "integer", "minimum": 0, "description": "Whole tolas bought or sold; 0 for HOLD." },
+    "reason": { "type": "string", "maxLength": 400, "description": "One or two sentences." },
+    "fill": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["series", "side", "price", "packing_per_tola", "amount", "observation_id"],
+          "description": "BUY: at the TT-bar sell plus packing, amount = tolas × (price + packing_per_tola). SELL: at the TT-bar buy, amount = tolas × price. Null for HOLD.",
+          "properties": {
+            "series": { "$ref": "#/definitions/code" },
+            "side": { "enum": ["buy", "sell"] },
+            "price": { "$ref": "#/definitions/decimal" },
+            "packing_per_tola": { "$ref": "#/definitions/decimal" },
+            "amount": { "$ref": "#/definitions/decimal" },
+            "observation_id": { "type": "string", "pattern": "^obs_[0-9A-HJKMNP-TV-Z]{26}$" }
+          }
+        }
+      ]
+    },
+    "market_conditions": {
+      "type": "array", "maxItems": 30,
+      "items": { "$ref": "#/definitions/market_value" },
+      "description": "Frozen market values at as_of. Equal to its snapshot's market_values."
+    },
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["session_id", "model", "claude_code_version", "policy_hash", "release_tag"],
+      "description": "What every record carries. The file hashes are in the snapshot.",
+      "properties": {
+        "session_id": { "type": ["string", "null"], "maxLength": 100 },
+        "model": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.:_-]{2,79}$" },
+        "claude_code_version": { "type": "string", "maxLength": 40 },
+        "policy_hash": { "$ref": "#/definitions/sha256" },
+        "release_tag": { "type": "string", "maxLength": 60 }
+      }
+    },
+    "snapshot_ref": { "type": "string", "pattern": "^snp_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Its decision snapshot: exactly what it saw. That snapshot's decision_id points back here." },
+    "prev_hash": { "$ref": "#/definitions/sha256_or_null", "description": "Hash of the record before it in the chain." },
+    "hash": { "$ref": "#/definitions/sha256", "description": "SHA-256(prev_hash ‖ canonical bytes of this record without hash) (reference.chain_hash). Equals its Receipt's hash." }
+  },
+  "definitions": {
+    "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "utc_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/utc" }] },
+    "decimal": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "sha256_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/sha256" }] },
+    "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$", "maxLength": 120 },
+    "id_run": { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "market_value": {
+      "type": "object", "additionalProperties": false, "required": ["name", "side", "value", "observed_at"],
+      "properties": {
+        "name": { "$ref": "#/definitions/code" },
+        "side": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$" },
+        "value": { "$ref": "#/definitions/decimal" },
+        "observed_at": { "$ref": "#/definitions/utc_or_null" }
+      }
+    }
+  }
+}

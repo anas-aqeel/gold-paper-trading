@@ -18,8 +18,8 @@ Runs goldpaper on an Ubuntu 24.04 VPS with systemd. Nothing here holds a secret,
 Every service shares `goldpaper-.service.d/hardening.conf` (sandbox, group, admin config) and adds its own user,
 writable folders and network. `goldpaper-run@daily` (the predictor) first starts `goldpaper-collect` (prices and news
 as the collector user, then prunes article text older than 90 days) and waits for it. Schedule (PKT): runs Mon–Sat
-12:00 and 18:00, a failed run retried once 30 min later (`Restart=`); chain check 11:30; resolve after each collection
-and at 21:20; health every 15 min; backup hourly; weekly summary Sunday 19:00.
+12:00 and 18:00, a failed run retried once 30 min later (`Restart=`); chain check 11:30; health every 15 min; backup
+hourly.
 
 ## Messages
 Producers queue in `/var/lib/goldpaper/outbox/queue`; only `goldpaper-notify` sends: plain-text email from the AI's
@@ -34,11 +34,11 @@ and health alerts you; fix it, then `sudo goldpaper notify-test`. One refused me
   ```sh
   sudo systemctl daemon-reload && sudo systemctl enable --now goldpaper-run-daily.timer
   ```
-- Collectors: the registry's sources; sender: `smtp.gmail.com:465`; health: healthchecks.io; writer, backup, resolve,
-  weekly and alerts: no network.
+- Collectors: the registry's sources; sender: `smtp.gmail.com:465`; health: healthchecks.io; writer, backup and
+  alerts: no network.
 
 ## Commands
-`sudo goldpaper notify list | notify-test | scoreboard | verify-chain | budget show | budget clear-stop --note "..." |
+`sudo goldpaper notify list | notify-test | verify-chain | budget show | budget clear-stop --note "..." |
 source resume SOURCE_ID`. Backups are restored daily by your private backup repo with `restore-test.sh`. It pulls
 `backups/latest.tar.gz.age` as its own SSH user (here `backup-pull`), never root or a member of group goldpaper (that
 group reads the admin config and can block runs); give it the backups only (package `acl`):

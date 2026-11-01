@@ -273,7 +273,7 @@ def observation_from_gold_api(payload: Mapping[str, Any], *, fetch_id: RecordId,
 
 
 class GoldApiCollector:
-    """World spot every 60 s; its HTTPS Date header measures our clock (2 s off → alert, no new call)."""
+    """World spot at each collection; its HTTPS Date header measures our clock (2 s off → alert, no new decision)."""
     name = "gold_api"
 
     def __init__(self) -> None:
@@ -306,8 +306,8 @@ class GoldApiCollector:
         at, limit = f.resp.fetched_at, ctx.settings.rules.clock_skew_alert_seconds
         self.pending_states.append(("clock", "offset", {"offset_seconds": offset, "measured_at": at,
                                                         "source": "https Date header of api.gold-api.com"}))
-        text = f"The VPS clock is {offset:+.0f} s off internet time (limit {limit} s). No new call is made until it " \
-               f"is fixed." if abs(offset) >= limit else \
+        text = f"The VPS clock is {offset:+.0f} s off internet time (limit {limit} s). No new decision is made " \
+               f"until it is fixed." if abs(offset) >= limit else \
                f"The VPS clock is back within {limit} s of internet time ({offset:+.0f} s)."
         if row := alert_state(ctx.store, CLOCK_ALERT_KEY, text, is_open=abs(offset) >= limit, at=at):
             self.pending_states.append(row)

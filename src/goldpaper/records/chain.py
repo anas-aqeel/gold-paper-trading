@@ -1,4 +1,4 @@
-"""The record chain's daily re-check; a failed check pauses new calls."""
+"""The record chain's daily re-check; a failed check pauses new decisions."""
 
 from __future__ import annotations
 

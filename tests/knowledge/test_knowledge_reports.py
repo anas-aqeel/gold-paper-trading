@@ -7,7 +7,7 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.timeutil import FrozenClock, parse_utc
 
-from kfixtures import NEWS_FEEDS, PREV_RUN_ID, RUN_AT, SEED_AT, add_outcome, full_run, make_state, shift
+from kfixtures import NEWS_FEEDS, PREV_RUN_ID, RUN_AT, SEED_AT, make_state, shift
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
@@ -193,58 +193,10 @@ def test_statement_is_the_source_text_when_stored(kstore):
     assert r["evidence"][0]["document_ref"] == item.item_id
 
 
-def memory(kstore, **kw):
-    pr = rp.memory_report(make_state(), kstore.reader, registries=kstore.registries, clock=FrozenClock(RUN_AT),
-                          request=request(**kw))
-    assert validate(pr.body, "report") == []
-    return pr.body
-
-
-def test_memory_is_empty_until_a_call_resolves_by_the_cutoff(kstore, settings):
-    assert memory(kstore)["status"] == "empty"
-    prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z")
-    r = memory(kstore)
-    assert r["status"] == "empty" and "No past call has resolved yet" in r["summary"]
-    add_outcome(kstore, prev.state.prediction_id, stored_at=shift(RUN_AT, seconds=1))
-    assert memory(kstore)["status"] == "empty"
-
-
-def test_memory_lists_resolved_calls_readable_at_the_cutoff(kstore, settings, reference):
-    prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z")
-    pid = prev.state.prediction_id
-    out = add_outcome(kstore, pid, stored_at="2026-10-27T09:00:00Z")
-    r = memory(kstore)
-    assert r["status"] == "complete" and len(r["findings"]) == 1
-    f = r["findings"][0]
-    assert f["type"] == "record" and f["category"] == "memory.past_prediction"
-    assert f["title"].startswith(f"{pid} (cutoff 26 Oct 2026, 18:00 PKT)")
-    assert "your view" not in (f["title"] + f["statement"]).lower()
-    assert "came true" in f["statement"]
-    docs = {e["document_ref"]: e for e in r["evidence"]}
-    assert docs[pid]["content_hash"] == reference.content_hash(kstore.reader.record(pid).body)
-    assert docs[out.record_id]["kind"] == "memory_record"
-
-
-def test_memory_cap_is_ten(kstore, settings):
-    ids = []
-    for day in range(12):
-        as_of = shift("2026-10-05T13:00:00Z", days=day)
-        run_id = new_id("run", parse_utc(as_of))
-        rig = full_run(kstore, settings, run_id=run_id, as_of=as_of)
-        ids.append(rig.state.prediction_id)
-    for i, pid in enumerate(ids):
-        add_outcome(kstore, pid, stored_at=shift("2026-10-26T00:00:00Z", minutes=i),
-                    result="false" if i % 2 else "came_true")
-    for asked in ({}, {"max_findings": 15}):          # the model may ask for up to 50; memory stops at 10
-        r = memory(kstore, **asked)
-        assert len(r["findings"]) == 10 and r["warnings"][0]["code"] == "TRUNCATED", asked
-    assert r["findings"][0]["title"].startswith(ids[-1]), "newest resolved first"
-
-
-@pytest.mark.parametrize("producer", ["prices", "news", "memory"])
+@pytest.mark.parametrize("producer", ["prices", "news"])
 def test_tool_reports_are_tools_without_view_or_judgement(kstore, producer):
     kstore.prices()
     kstore.fetches()
-    body = {"prices": prices, "news": news, "memory": memory}[producer](kstore)
+    body = {"prices": prices, "news": news}[producer](kstore)
     assert body["producer"]["kind"] == "tool" and body["producer"]["model"] is None
     assert body["view"] is None and body["opinion_stage"] == "final"

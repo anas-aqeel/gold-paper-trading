@@ -2,29 +2,29 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "contracts/snapshot.schema.json",
   "title": "Decision snapshot",
-  "description": "Exactly what the model saw when it made a scored decision (BUY, AVOID, HOLD, EXIT or an amend). Written by code with the decision, write-once and hashed. It is rebuilt from the logged ids it read, never by re-running queries. Not the same as DESIGN §3's database snapshot, which is a read-only copy of the database.",
+  "description": "Exactly what the model saw when it made a decision (BUY, SELL or HOLD). Written by code with the decision, write-once and hashed. It is rebuilt from the logged ids it read, never by re-running queries.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "contract", "schema_version", "snapshot_id", "decision_id", "decision_kind", "decision_hash", "run", "as_of", "stored_at",
-    "signals", "packs", "seen", "read_ids", "lessons_in_force", "blind_view_ref", "market_values", "provenance"
+    "signals", "packs", "seen", "read_ids", "blind_view_ref", "market_values", "provenance"
   ],
   "properties": {
     "contract": { "const": "snapshot" },
     "schema_version": { "const": "1.0", "description": "Exactly the version of this file. Readers accept any 1.x." },
     "snapshot_id": { "type": "string", "pattern": "^snp_[0-9A-HJKMNP-TV-Z]{26}$" },
-    "decision_id": { "$ref": "#/definitions/id_record", "description": "The decision it belongs to, e.g. prd_… for a BUY or AVOID. That record's snapshot_ref points back here." },
-    "decision_kind": { "enum": ["BUY", "AVOID", "HOLD", "EXIT", "amend"] },
+    "decision_id": { "$ref": "#/definitions/id_record", "description": "The decision it belongs to (dcn_…). That record's snapshot_ref points back here." },
+    "decision_kind": { "enum": ["BUY", "SELL", "HOLD"] },
     "decision_hash": { "$ref": "#/definitions/sha256", "description": "The decision record's hash, as its Receipt gave it. Decision hashes never change." },
     "run": { "$ref": "#/definitions/run" },
     "as_of": { "$ref": "#/definitions/utc", "description": "The decision's information cutoff." },
     "stored_at": { "$ref": "#/definitions/utc" },
-    "signals": { "enum": ["shown", "hidden"], "description": "The run's signals setting. Every Digest in seen[] and the pack's memory section obey it." },
+    "signals": { "enum": ["shown", "hidden"], "description": "The run's signals setting. Every Digest in seen[] obeys it." },
     "packs": {
       "type": "object",
       "additionalProperties": false,
       "required": ["stage1", "stage2"],
-      "description": "Hashes of the two prompt packs, whose bytes are stored under packs/<hash>. Stage 1: prices, the trigger, the specialists' Digests, up to 3 lessons and the goal file. Stage 2: what the reveal added (open calls labelled prd_… (cutoff …), account, the memory section).",
+      "description": "Hashes of the two prompt packs, whose bytes are stored under packs/<hash>. Stage 1: the rules, the goal, prices and news. Stage 2: what the reveal added (the portfolio).",
       "properties": {
         "stage1": { "$ref": "#/definitions/sha256" },
         "stage2": { "$ref": "#/definitions/sha256" }
@@ -52,11 +52,6 @@
       "items": { "$ref": "#/definitions/id_record" },
       "description": "Every record id the model read in this decision's run, in order, as logged. Each one passed the time gate."
     },
-    "lessons_in_force": {
-      "type": "array",
-      "items": { "type": "string", "pattern": "^lsn_[0-9A-HJKMNP-TV-Z]{26}$" },
-      "description": "Approved lessons readable at as_of, not expired and not invalidated by then."
-    },
     "blind_view_ref": {
       "type": "string", "pattern": "^rpt_[0-9A-HJKMNP-TV-Z]{26}$",
       "description": "The predictor's blind Report in this run (opinion_stage blind), stored before the reveal."
@@ -64,7 +59,7 @@
     "market_values": {
       "type": "array",
       "maxItems": 30,
-      "description": "Frozen market values at as_of. similar_calls finds past decisions by these.",
+      "description": "Frozen market values at as_of.",
       "items": { "$ref": "#/definitions/market_value" }
     },
     "provenance": { "$ref": "#/definitions/provenance" }
@@ -112,12 +107,11 @@
         "file_hashes": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["prompt", "agent_files", "goal", "lessons", "playbooks"],
+          "required": ["prompt", "agent_files", "goal", "playbooks"],
           "properties": {
             "prompt": { "$ref": "#/definitions/sha256" },
             "agent_files": { "$ref": "#/definitions/sha256" },
             "goal": { "$ref": "#/definitions/sha256", "description": "GOAL.md" },
-            "lessons": { "$ref": "#/definitions/sha256", "description": "LESSONS.md, generated from the lesson records" },
             "playbooks": { "$ref": "#/definitions/sha256" }
           }
         }

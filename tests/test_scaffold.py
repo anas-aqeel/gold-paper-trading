@@ -7,7 +7,7 @@ import pytest
 
 from goldpaper import config, contracts, ids, timeutil, types
 from goldpaper.knowledge.gate import record_gate
-from goldpaper.timeutil import FrozenClock, MarketCalendar
+from goldpaper.timeutil import FrozenClock
 from goldpaper.units import GRAMS, convert_units, fx_mid, parity
 
 
@@ -43,31 +43,13 @@ def test_parse_source_time_never_guesses(text, expected, code, registries):
         assert registries.problem_level(prob.code) == "warning"
 
 
-def test_calendar_matches_reference(calendar, reference):
-    hol = sorted(calendar.holidays)
+def test_run_days_and_counter_hours(calendar):
     assert date(2026, 11, 9) in calendar.holidays and calendar.version == "1.0"
     assert date(2027, 3, 10) not in calendar.holidays      # planned estimates are not in force
-    start = datetime(2026, 10, 20, 13, 0, tzinfo=timezone.utc)
-    for i in range(0, 120, 3):
-        a = timeutil.to_utc_str(start + timedelta(days=i))
-        for j in (0, 1, 6, 13, 40):
-            b = timeutil.to_utc_str(start + timedelta(days=i + j, hours=7))
-            assert calendar.sessions_between(a, b) == reference.sessions_between(a, b, hol)
-        for n in (1, 6, 12, 24):
-            assert calendar.session_deadline(a, n) == reference.session_deadline(a, n, hol)
-        assert timeutil.session_index(a) == reference.session_index(a)
-    times = [timeutil.to_utc_str(start + timedelta(days=k)) for k in range(0, 90, 5)]
-    assert timeutil.count_independent(times) == reference.count_independent(times)
-
-
-def test_sessions_and_counter_hours(calendar):
     assert calendar.is_session("2026-10-31") and not calendar.is_session("2026-11-01")    # Sat yes, Sun no
     assert not calendar.is_session("2026-11-09")                                            # Iqbal Day
     assert calendar.in_counter_hours("2026-10-27T13:00:00Z")                                 # 18:00 PKT
     assert not calendar.in_counter_hours("2026-10-27T16:00:00Z")                             # 21:00 PKT closes
-    assert calendar.nth_session_after("2026-11-07", 1) == date(2026, 11, 10)                # skips Sun and Iqbal Day
-    cal2 = MarketCalendar(["2026-11-10"])
-    assert cal2.session_deadline("2026-11-09T13:00:00Z", 1) == "2026-11-11T19:00:00Z"
 
 
 def test_world_market_hours_follow_new_york():
@@ -122,36 +104,37 @@ def test_rules_hash_is_stable():
     assert config.rules_hash() == config.rules_hash(config.Rules())
     assert config.rules_hash(config.Rules(weekly_usage_skip_pct=90)) != config.rules_hash()
     r = config.RULES
-    assert r.packing_per_bar_pkr / r.bar_tola == r.buy_min_target_margin_per_tola        # Rs 2,000 ÷ 2 tola
-    assert (r.call_horizon_sessions, r.view_horizon_days, r.max_turns, r.sessions_per_day) == (12, 14, 30, 4)
-    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.4"
+    assert (r.start_cash_pkr, r.packing_per_tola_pkr) == (Decimal(1000000), Decimal(2000))
+    assert (r.view_horizon_days, r.max_turns, r.sessions_per_day) == (14, 30, 4)
+    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.5"
 
 
 def test_ids():
     at = datetime(2026, 10, 27, 12, 58, 41, tzinfo=timezone.utc)
-    a = ids.new_id("prd", at, randomness=bytes(10))
-    assert ids.is_id(a, "prd") and not ids.is_id(a, "rpt") and a == "prd_01M5YQ20Z80000000000000000"
+    a = ids.new_id("dcn", at, randomness=bytes(10))
+    assert ids.is_id(a, "dcn") and not ids.is_id(a, "rpt") and a == "dcn_01M5YQ20Z80000000000000000"
     assert ids.new_id("obs", at) < ids.new_id("obs", at + timedelta(seconds=1))
-    with pytest.raises(ValueError):
-        ids.new_id("xyz", at)
+    for gone in ("xyz", "prd", "out", "prp"):
+        with pytest.raises(ValueError):
+            ids.new_id(gone, at)
     with pytest.raises(TypeError):
         ids.new_id("rcp")                    # rule 7: the time comes from a Clock, never datetime.now()
 
 
 def test_types_roundtrip_and_contract_shapes(reference):
     at = datetime(2026, 10, 27, 13, 5, tzinfo=timezone.utc)
-    rc = types.Receipt(receipt_id=ids.new_id("rcp", at), action="write_prediction", record_type="prediction",
+    rc = types.Receipt(receipt_id=ids.new_id("rcp", at), action="write_decision", record_type="decision",
                        record_id=None, status="rejected", hash=None, prev_hash=None,
                        created_at="2026-10-27T13:05:00Z", run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE",
-                       errors=(types.Problem(code="LLM_OUTPUT_INVALID", message="target must be above entry",
-                                             field="target", level="error"),))
+                       errors=(types.Problem(code="LLM_OUTPUT_INVALID", message="You hold 0 tolas.",
+                                             field="tolas", level="error"),))
     assert contracts.validate(rc.contract()) == []
     q = types.PriceQuote(observation_id=ids.new_id("obs", at), name="gold.pk.rwp.tt_bar.tola_24k", side="sell",
                          value="422156.0000", unit="PKR/tola", source_id="src_pakgold",
                          observed_at="2026-10-27T12:58:00Z", status="unverified")
     d = types.to_dict(q)
     assert d["flags"] == [] and types.from_plain(types.PriceQuote, dict(d, unknown=1)) == q
-    sr = types.StoredRecord(seq=1, record_type="prediction", record_id="prd_x", body={},
+    sr = types.StoredRecord(seq=1, record_type="decision", record_id="dcn_x", body={},
                             stored_at="2026-10-27T13:00:05Z",
                             content_hash="sha256:" + "0" * 64, prev_hash=None, hash="sha256:" + "1" * 64,
                             run=types.RunRef(run_id="run_a", root_run_id="run_a", mode="live"),
@@ -161,10 +144,10 @@ def test_types_roundtrip_and_contract_shapes(reference):
     assert reference.readable(record_gate(sr), dict(run, as_of="2026-10-27T13:00:05Z")) is True
     st = types.RunState(cutoff=types.Cutoff(run_id="run_a", root_run_id="run_a", mode="live",
                                             as_of="2026-10-27T13:00:00Z", slot="2026-10-27T13:00:00Z"))
-    open_call = {"tool": "get_prediction", "record_type": "prediction", "status": "open"}
-    assert reference.gateway(open_call, st.gate_run()) == "RECORD_LOCKED_UNTIL_BLIND"
+    past = {"tool": "get_report", "record_type": "decision"}
+    assert reference.gateway(past, st.gate_run()) == "RECORD_LOCKED_UNTIL_BLIND"
     st.blind_receipt_id = "rcp_x"
-    assert reference.gateway(open_call, st.gate_run()) is None
+    assert reference.gateway(past, st.gate_run()) is None
 
 
 # --- units: exact Decimal, never rounded inside

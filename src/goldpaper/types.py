@@ -13,7 +13,6 @@ DecStr = str
 RecordId = str
 
 RunMode = Literal["live", "replay", "backfill", "test"]
-CallKind = Literal["BUY", "AVOID"]
 ObsStatus = Literal["verified", "unverified", "suspect", "failed"]   # failed: not read by this run's collection
 OBS_FLAGS = (
     "market_closed",        # its market is shut; the last close counts
@@ -25,13 +24,12 @@ OBS_FLAGS = (
 )
 FetchOutcome = Literal["ok", "not_modified", "http_error", "network_error", "bad_content", "source_inactive",
                        "source_paused", "rate_limited", "skipped_overlap"]
-RunKind = Literal["daily", "weekly", "replay", "test"]
+RunKind = Literal["daily", "replay", "test"]
 RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent", "no_decision_budget",
                     "skipped_holiday", "aborted", "failed"]
 RunEventType = Literal["trigger", "context", "tool_call", "message", "report", "decision", "error", "blind_view",
                        "reveal", "precheck", "refusal", "session_start", "session_end", "archive"]
-OutcomeResult = Literal["came_true", "false", "not_filled", "unresolved", "void"]
-NotificationKind = Literal["daily", "weekly", "alert", "alert_cleared", "no_decision", "test"]
+NotificationKind = Literal["daily", "alert", "alert_cleared", "no_decision", "test"]
 
 T = TypeVar("T")
 
@@ -300,8 +298,7 @@ class RunState:
     cutoff: Cutoff
     blind_receipt_id: RecordId | None = None
     blind_report_id: RecordId | None = None
-    final_report_id: RecordId | None = None
-    prediction_id: RecordId | None = None
+    decision_id: RecordId | None = None
     revealed: bool = False
     stage1_pack_hash: str | None = None
     stage2_pack_hash: str | None = None
@@ -333,7 +330,6 @@ class Brief:
     pack_hash: str
     prices: tuple[PriceQuote, ...] = ()
     news: tuple[BriefNewsLine, ...] = ()
-    open_calls: tuple[RecordId, ...] = ()   # stage 2: the open calls shown, by prediction id
     token_estimate: int = 0
     quote_nonce: str | None = None   # this run's quote-fence code (knowledge.context.fence_nonce)
 
@@ -344,42 +340,6 @@ class DataGate:
     reasons: tuple[str, ...] = ()
     news_failed: bool = False
     quotes: tuple[PriceQuote, ...] = ()
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Call:
-    call: CallKind
-    target: DecStr
-    stop: DecStr
-    confidence: float
-    expected_net_return_pct: DecStr
-    p_event: float
-    rationale: str
-    scenario_tags: tuple[str, ...] = ()
-    strategy_tags: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Outcome:
-    outcome_id: RecordId
-    target_id: RecordId
-    target_as_of: UtcStr
-    component: Literal["call", "view_dir3", "view_range", "p_event"]
-    rule: str
-    resolves_at: UtcStr
-    resolved_at: UtcStr
-    result: OutcomeResult
-    realized_value: DecStr | None
-    baseline: float | None
-    run: RunRef
-    entry_observation_id: RecordId | None = None
-    exit_observation_id: RecordId | None = None
-    net_pkr: DecStr | None = None
-    scenario_tags: tuple[str, ...] = ()
-    notes: str | None = None
-    stored_at: UtcStr | None = None
-    prev_hash: str | None = None
-    hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

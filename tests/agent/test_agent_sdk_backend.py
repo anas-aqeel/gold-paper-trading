@@ -14,7 +14,7 @@ from goldpaper.agent.gateway import allowed_tool_ids
 from goldpaper.agent.runner import PINNED_CLI_VERSION, SdkBackend, SessionSpec, startup_check
 from goldpaper.config import EXAMPLE_MODEL_ID
 
-from kfixtures import make_rig, opinion, stage1
+from kfixtures import make_rig, stage1, view
 
 WARN = RateLimitEvent(rate_limit_info=RateLimitInfo(status="allowed_warning", rate_limit_type="seven_day",
                                                     utilization=0.82, resets_at=1793500000), uuid="u1", session_id="s")
@@ -123,7 +123,7 @@ def test_a_clean_session(setup):
     g, spec, messages = setup
     cli = FakeCli([("init",), ("tool", "Skill", {"skill": "read-prices"}),
                    ("tool", "mcp__gold__ask", {"producer": "prices"}),
-                   ("tool", "mcp__gold__write_opinion", {"stage": "blind", "output": opinion()}),
+                   ("tool", "mcp__gold__write_opinion", view()),
                    ("say", "Done."), ("msg", result())], init=default_init(spec, "sess-1"))
     b = SdkBackend(query_fn=cli)
     res = run(b, spec, g)

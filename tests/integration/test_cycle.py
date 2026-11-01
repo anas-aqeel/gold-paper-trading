@@ -26,7 +26,7 @@ from goldpaper.data.writer import LocalWriter
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
-from kfixtures import must, opinion, shift, stage_events
+from kfixtures import decide, must, shift, stage_events, view
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
 SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when the live_gold_rate sample was read (its retrieved_at)
@@ -229,37 +229,23 @@ def text_of(answer: dict) -> str:
     return json.dumps(answer, ensure_ascii=False, default=str)
 
 
-def session(call: dict, *, low: str, high: str, checks: Sequence[FakeStep] = (),
+def session(decision: dict, *, checks: Sequence[FakeStep] = (),
             stage2: Callable[[str], bool] = lambda s: True) -> list[FakeStep]:
-    """One trading day's session as the skills describe it: read prices, sort news, look at memory, blind view, see
-    the open calls (stage 2), final view, exactly one call, one lesson proposal."""
+    """One run's session as the skills describe it: read prices, sort news, blind view, see the portfolio (stage 2),
+    exactly one decision."""
     return [
         FakeStep("Skill", {"skill": "read-prices"}),
         FakeStep("ask", {"producer": "prices"}, expect=must(lambda a: "digest" in a)),
         FakeStep("Skill", {"skill": "sort-news"}),
         FakeStep("ask", {"producer": "news"}, expect=must(lambda a: "digest" in a)),
-        FakeStep("ask", {"producer": "memory"}, expect=must(lambda a: "digest" in a)),
         *checks,
         FakeStep("Skill", {"skill": "form-view"}),
-        FakeStep("write_opinion", {"stage": "blind", "output": opinion(low=low, high=high)},
-                 expect=must(lambda a: a.get("receipt", {}).get("status") == "accepted"
-                             and isinstance(a.get("stage2"), str) and stage2(a["stage2"]))),
-        FakeStep("write_opinion", {"stage": "final", "output": opinion(low=low, high=high)},
-                 expect=must(lambda a: a.get("status") == "accepted")),
+        FakeStep("write_opinion", view(), expect=must(lambda a: a.get("receipt", {}).get("status") == "accepted"
+                                                      and isinstance(a.get("stage2"), str) and stage2(a["stage2"]))),
         FakeStep("Skill", {"skill": "write-call"}),
-        FakeStep("write_prediction", dict(call), expect=must(lambda a: a.get("status") == "accepted")),
+        FakeStep("write_decision", decision, expect=must(lambda a: a.get("status") == "accepted")),
         FakeStep("Skill", {"skill": "self-check"}),
-        FakeStep("remember", {"text": "(Illustrative) The association rate came out after the cutoff today."},
-                 expect=must(lambda a: a.get("status") == "accepted")),
     ]
-
-
-D1_CALL = {"call": "BUY", "target": "424000", "stop": "416000", "confidence": 0.40, "expected_net_return_pct": "0.30",
-           "p_event": 0.40,
-           "rationale": "World gold is firm and the rupee steady. A sharp dollar rise is the main risk."}
-D2_CALL = {"call": "AVOID", "target": "428000", "stop": "420000", "confidence": 0.55,
-           "expected_net_return_pct": "-0.20", "p_event": 0.35,
-           "rationale": "The TT-bar already rose past yesterday's target. Costs make a fresh buy unlikely to pay."}
 
 
 def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
@@ -286,27 +272,26 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     # ---- then the run on the real runner, gateway, readers and write tools
     brief_checks = [FakeStep("ask", {"producer": "news"}, expect=must(
         lambda a: APP_RATE_TITLE in text_of(a) and BR_RATE_TITLE not in text_of(a)))]
-    run, runner, fake = c.run_day(D1_CUTOFF, session(D1_CALL, low="412000", high="434000", checks=brief_checks,
-                                                     stage2=lambda s: "Call of" not in s))
+    run, runner, fake = c.run_day(D1_CUTOFF, session(decide("BUY", 2), checks=brief_checks,
+                                                     stage2=lambda s: "- Cash: Rs 1,000,000\n- Tolas held: 0" in s))
     assert fake.expect_failures == [] and fake.sessions == 1
     assert run.status == "decided", run.reason
     assert run.mode == "live" and run.as_of == D1_CUTOFF and run.scheduled_for == D1_SLOT
     assert run.registry_stamp is not None and run.registry_stamp.versions["calendar"] == c.calendar.version
     brief = runner.last_spec.prompt
-    assert "Round trip for one 2-tola bar: Rs 4,400 (0.52% of the outlay)" in brief            # the 27 Oct cost line
+    assert "BUY n costs n × (TT-bar sell Rs 422,156 + Rs 2,000 packing) = n × Rs 424,156" in brief   # 27 Oct costs
     assert "QUOTED NEWS" in brief and INJECTED_TITLE in brief and BR_RATE_TITLE not in brief
     g = runner.last_gateway
     assert reference.stage_problems(stage_events(g.runlog), g.state.gate_run()) == []
 
-    # the call: every id, time and price filled in by code from the store; the snapshot pinned to it
-    pred = c.store.record(g.state.prediction_id)
+    # the decision: every id, time and price filled in by code from the store; the snapshot pinned to it
+    pred = c.store.record(g.state.decision_id)
     body = pred.body
-    assert body["call"] == "BUY" and body["exit_rules"]["target"] in ("424000", "424000.0000")
+    assert (body["action"], body["tolas"], body["fill"]["price"], body["fill"]["amount"]) == \
+        ("BUY", 2, "422156.00", "848312.00") and body["fill"]["observation_id"] == tt.observation_id
     seen = {(m["name"], m["side"]): m for m in body["market_conditions"]}
     assert seen[(TT, "sell")]["value"] == "422156.0000" and seen[(TT, "sell")]["observed_at"] == tt.observed_at
     assert body["provenance"]["model"] == EXAMPLE_MODEL_ID and body["provenance"]["session_id"] == run.session_id
-    assert body["exit_rules"]["deadline_at"] == "2026-11-11T19:00:00Z"   # 12 sessions (Iqbal Day 9 Nov is off)
-    assert body["baseline"] is None                                       # fewer than 20 trading days stored
     snaps = c.store.records("snapshot")
     assert len(snaps) == 1 and snaps[0].body["decision_hash"] == pred.hash
     snap = snaps[0].body
@@ -318,8 +303,7 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     reports = c.store.records("report", root_run_id=run.root_run_id)
     stages = sorted(r.body.get("opinion_stage") for r in reports if r.body.get("producer", {}).get("name") ==
                     "predictor")
-    assert stages == ["blind", "final"]
-    assert verify_chain(c.store).ok and len(c.store.records("lesson_proposal")) == 1
+    assert stages == ["blind"] and verify_chain(c.store).ok
     evs = c.store.run_events(run.run_id)                                  # the run log, hash-chained per run
     assert [e.seq for e in evs] == list(range(1, len(evs) + 1))
     assert all(b.prev_hash == a.hash for a, b in zip(evs, evs[1:]))
@@ -331,31 +315,32 @@ def test_full_cycle_from_fixtures_to_the_outbox(cycle, reference):
     assert f"<<<END QUOTED NEWS {nonce}>>>" in runner.last_spec.prompt
     assert f"QUOTED NEWS {nonce}" not in (folder / "pack-stage1.txt").read_text()   # fenced blocks became markers
     day1 = c.outbox()
-    assert len(day1) == 1 and "Call: BUY one 2-tola bar" in day1[0] and "Paper test, not advice." in day1[0]
-    assert "Rs 424,000" in day1[0] and "not yet available" in day1[0] and "11 Nov" in day1[0]
+    assert len(day1) == 1 and "Decision: BUY 2 tolas (paper only)." in day1[0] and "Paper test, not advice." in day1[0]
+    assert "Fill: 2 × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 848,312." in day1[0]
+    assert "- Cash: Rs 151,688\n- Tolas held: 2 (average cost Rs 424,156 a tola)" in day1[0]
     assert "http" not in day1[0]
 
     # ---- Wed 12:00 PKT: the next run collects Tuesday evening's story (published after Tuesday's run) and sees
-    # Tuesday's call as an open call, after its blind view
+    # Tuesday's purchase in its portfolio, after its blind view
     c.collect(D2_SLOT, tt_sell="425200", tt_buy="424100")
     late = [n for n in c.store.news_first_stored_between(D1_CUTOFF, D2_CUTOFF) if n.title == BR_RATE_TITLE]
     assert late and late[0].first_stored_at > D1_CUTOFF
     d2_checks = [FakeStep("ask", {"producer": "news"}, expect=must(lambda a: BR_RATE_TITLE in text_of(a)))]
-    run2, runner2, fake2 = c.run_day(D2_CUTOFF, session(D2_CALL, low="415000", high="436000", checks=d2_checks,
-                                                        stage2=lambda s: "Call of" in s))
+    run2, runner2, fake2 = c.run_day(D2_CUTOFF, session(decide("SELL", 1), checks=d2_checks,
+                                                        stage2=lambda s: "Tolas held: 2" in s))
     assert fake2.expect_failures == [] and run2.status == "decided", run2.reason
     assert run2.scheduled_for == D2_SLOT
     assert BR_RATE_TITLE in runner2.last_spec.prompt and APP_RATE_TITLE not in runner2.last_spec.prompt
-    assert len(c.store.records("prediction")) == 2 and verify_chain(c.store).ok
-    # Tuesday's run cannot read anything stored after its cutoff, such as Wednesday's call
-    later = g.dispatch("get_prediction", {"decision_id": runner2.last_gateway.state.prediction_id})
+    assert len(c.store.records("decision")) == 2 and verify_chain(c.store).ok
+    # Tuesday's run cannot read anything stored after its cutoff, such as Wednesday's blind view
+    later = g.dispatch("get_report", {"report_id": runner2.last_gateway.state.blind_report_id})
     assert later["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF"
 
     # ---- the notifier: one message per run (file outbox)
     msgs = c.outbox()
     assert len(msgs) == 2
-    wed = next(m for m in msgs if "Call: AVOID" in m)
-    assert "(no-skill baseline: not yet available)" in wed and "last session Thu 12 Nov" in wed
+    wed = next(m for m in msgs if "Decision: SELL 1 tola" in m)
+    assert "Fill: 1 × Rs 424,100 TT-bar buy = Rs 424,100." in wed and "Realised P&L: -Rs 56" in wed
     assert "Paper test, not advice." in wed
 
 
@@ -373,7 +358,7 @@ def test_no_decision_data_day(cycle):
     run, runner, fake = c.run_day(D1_CUTOFF, [FakeStep("ask", {"producer": "prices"})])
     assert run.status == "no_decision_data" and fake.sessions == 0       # no session at all
     assert "TT-bar" in run.reason and "not read by this run's collection" in run.reason
-    assert c.store.records("prediction") == [] and c.store.records("report") == []
+    assert c.store.records("decision") == [] and c.store.records("report") == []
     events = [e.type for e in c.store.run_events(run.run_id)]
     assert "session_start" not in events and events.count("precheck") >= 2
     msgs = c.outbox()
@@ -396,37 +381,31 @@ def test_all_news_feeds_down_day_then_partial_news(cycle):
 
     news_failed = [FakeStep("ask", {"producer": "news"},
                             expect=must(lambda a: a["digest"]["status"] == "failed"))]
-    run, runner, fake = c.run_day(D1_CUTOFF, session(D1_CALL, low="412000", high="434000", checks=news_failed))
+    run, runner, fake = c.run_day(D1_CUTOFF, session(decide("BUY", 2), checks=news_failed))
     assert fake.expect_failures == [] and run.status == "decided", run.reason      # the run continues
     brief = runner.last_spec.prompt
     assert "every news source failed at its last fetch" in brief and "not the same as 'no news'" in brief
     gate = [e for e in c.store.run_events(run.run_id) if e.type == "precheck" and e.data.get("check") == "data"]
     assert gate and gate[0].data["ok"] is True and gate[0].data["news_failed"] is True
-    assert len(c.outbox()) == 1 and "Call: BUY" in c.outbox()[0]
-    tuesday_call = runner.last_gateway.state.prediction_id
+    assert len(c.outbox()) == 1 and "Decision: BUY 2 tolas" in c.outbox()[0]
+    tuesday_view = runner.last_gateway.state.blind_report_id
 
-    # Wednesday: only Business Recorder is back. News is partial, never 'no news'; the open call is locked until the
-    # blind view, then shown in stage 2 as a fact ("Call of ..."), never as "your view".
+    # Wednesday: only Business Recorder is back. News is partial, never 'no news'; Tuesday's view is locked until the
+    # blind view, then the portfolio is shown in stage 2 as facts, never as "your view".
     c.collect(D2_SLOT, down_hosts=("app.com.pk", "federalreserve.gov", "gdeltproject.org"), tt_sell="423000",
               tt_buy="421800")
     assert c.count("SELECT COUNT(*) FROM news_item WHERE source_id = 'src_brecorder'") >= 2
-    locked = [FakeStep("get_prediction", {"decision_id": tuesday_call}, expect=must(
+    locked = [FakeStep("get_report", {"report_id": tuesday_view}, expect=must(
                   lambda a: a.get("problems", [{}])[0].get("code") == "RECORD_LOCKED_UNTIL_BLIND")),
               FakeStep("ask", {"producer": "news"}, expect=must(lambda a: a["digest"]["status"] == "partial"))]
-    wed_call = dict(D1_CALL, target="425500", stop="417000")
     run2, runner2, fake2 = c.run_day(D2_CUTOFF, session(
-        wed_call, low="413000", high="435000", checks=locked,
-        stage2=lambda s: "Call of" in s and "Rs 424,000" in s and "your view" not in s.lower()))
+        decide("HOLD"), checks=locked,
+        stage2=lambda s: "Tolas held: 2 (average cost Rs 424,156 a tola)" in s and "your view" not in s.lower()))
     assert fake2.expect_failures == [] and run2.status == "decided", run2.reason
     brief2 = runner2.last_spec.prompt
     assert "News is partial" in brief2 and "every news source failed" not in brief2
     g2 = runner2.last_gateway
-    after_blind = g2.dispatch("get_prediction", {"decision_id": tuesday_call})    # unlocked once the blind is in
-    assert "problems" not in after_blind and tuesday_call in text_of(after_blind)
-    assert len(c.outbox()) == 2 and all("Call: BUY" in m for m in c.outbox())
-
-    # the Sunday summary lists the failed fetches as data gaps
-    from goldpaper.output.compose import weekly_inputs
-    gaps = weekly_inputs(c.store, parse_utc("2026-11-01T14:00:00Z"), c.settings.rules)["data_gaps"]
-    assert any(g.startswith("feed_brecorder_latest:") for g in gaps)
-    assert any(g.startswith("feed_gdelt_gold:") for g in gaps)
+    after_blind = g2.dispatch("get_report", {"report_id": tuesday_view})    # unlocked once the blind is in
+    assert "problems" not in after_blind and tuesday_view in text_of(after_blind)
+    assert [m.splitlines()[2] for m in c.outbox()] == ["Decision: BUY 2 tolas (paper only).",
+                                                        "Decision: HOLD (paper only)."]

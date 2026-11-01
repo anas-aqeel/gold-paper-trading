@@ -212,55 +212,37 @@ def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = Non
             "policy_hash": "sha256:" + "a" * 64, "release_tag": "p1-test"}
     readers = Readers(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries, clock=clk,
                       article_text=article_text)
-    tools = WriteTools(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries,
-                       calendar=kstore.calendar, rules=RULES, settings=settings, clock=clk, provenance=prov,
-                       runlog=runlog)
+    tools = WriteTools(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries, rules=RULES,
+                       settings=settings, clock=clk, provenance=prov, runlog=runlog)
     gateway = Gateway(state=st, readers=readers, write_tools=tools, runlog=runlog,
                       tool_specs=predictor_tools(kstore.registries),
-                      reveal=lambda s: build_stage2(s, kstore.reader))
+                      reveal=lambda s: build_stage2(s, kstore.reader, RULES))
     return Rig(state=st, store=kstore, readers=readers, tools=tools, runlog=runlog, clock=clk, gateway=gateway)
 
 
-def opinion(*, direction: str = "up", probs: tuple[float, float, float] = (0.45, 0.35, 0.2), low: str = "418000",
-            high: str = "432000", status: str = "complete", gaps: list | None = None,
-            drivers: list | None = None) -> dict:
-    """A schema-valid write_opinion output (the llm-output schema)."""
-    fs = [{
-        "ref": "f1", "type": "analysis", "category": "gold.world", "also_categories": [],
-        "title": "(Illustrative) World up; local rates only partly followed",
-        "statement": "World spot rose while the TT-bar sell lagged.", "occurred_at": None, "valid_until": None,
-        "entities": [], "impact": {"direction": "up", "strength": "medium", "horizon": "weeks_1_2", "acts_on": "local",
-                                   "channels": [], "probability": None, "rationale": "Lagged pass-through."},
-        "confidence": {"level": "moderate", "basis": "Fresh prices."}, "importance": 4,
-        "evidence_refs": [], "metric_refs": ["m1"], "derived_from": [], "scenario_tags": []}]
-    return {"status": status, "summary": "(Illustrative) World gold rose; the TT-bar lagged.",
-            "view": {"direction": direction, "probabilities": {"up": probs[0], "flat": probs[1], "down": probs[2]},
-                     "expected_low": low, "expected_high": high,
-                     "events": [{"rule": "res.std_e12.v1", "probability": 0.48}],
-                     "confidence": {"level": "moderate", "basis": "Fresh prices; thin news."},
-                     "driver_refs": drivers if drivers is not None else ["f1"], "counter_refs": [],
-                     "change_indicators": ["world gold gives back today's rise"], "scenario_tags": [],
-                     "rationale": "A catch-up is more likely than not."},
-            "findings": fs, "gaps": gaps or []}
+def view(up: float = 0.45, flat: float = 0.35, down: float = 0.2,
+         reason: str = "(Illustrative) World gold rose and the TT-bar usually follows within days.") -> dict:
+    """A write_opinion input: the blind view."""
+    return {"up": up, "flat": flat, "down": down, "reason": reason}
 
 
-def buy_call(target: str = "430000", stop: str = "415000", **kw: Any) -> dict:
-    return {"call": "BUY", "target": target, "stop": stop, "confidence": 0.42, "expected_net_return_pct": "0.90",
-            "p_event": 0.48, "rationale": "(Illustrative) World strength usually reaches the local rate late. The "
-                                          "stop sits below last week's low."} | kw
+def decide(action: str = "BUY", tolas: int | None = 1, **kw: Any) -> dict:
+    """A write_decision input."""
+    return {"action": action, "reason": "(Illustrative) World strength usually reaches the local rate late."} | \
+        ({"tolas": tolas} if tolas is not None else {}) | kw
 
 
-GOAL = "Goal: one well-reasoned paper call a day (test goal)."
+GOAL = "Goal: grow the paper portfolio with one well-reasoned decision a run (test goal)."
 
 
 def stage1(rig: Rig, *, article_text: Any = None):
     s = rig.store
-    return build_stage1(rig.state, s.reader, registries=s.registries, calendar=s.calendar, rules=RULES, goal_text=GOAL,
+    return build_stage1(rig.state, s.reader, registries=s.registries, rules=RULES, goal_text=GOAL,
                         article_text=article_text)
 
 
 def stage2(rig: Rig):
-    return build_stage2(rig.state, rig.store.reader)
+    return build_stage2(rig.state, rig.store.reader, RULES)
 
 
 def seeded_rig(kstore: KStore, settings: Settings, *, brief: bool = True) -> Rig:
@@ -283,32 +265,17 @@ def rig(kstore: KStore, settings: Settings) -> Rig:
     return seeded_rig(kstore, settings)
 
 
-def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT) -> Rig:
-    """One whole cycle at `as_of`: prices seeded 10 minutes before, stage 1, ask prices, blind view, stage 2, final
-    view, one BUY call. Returns the rig (state holds the ids)."""
-    kstore.prices(shift(as_of, minutes=-10))
+def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT,
+             decision: dict | None = None, overrides: dict | None = None) -> Rig:
+    """One whole run at `as_of`: prices seeded 10 minutes before, stage 1, ask prices, blind view, stage 2, one
+    decision (default BUY 1). Returns the rig (state holds the ids)."""
+    kstore.prices(shift(as_of, minutes=-10), overrides=overrides)
     rig = make_rig(kstore, settings, state=make_state(run_id=run_id, as_of=as_of))
     stage1(rig)
     rig.readers.ask("prices", {})
-    r = rig.tools.write_opinion("blind", opinion())
+    r = rig.tools.write_opinion(view())
     assert r.status == "accepted", r
     stage2(rig)
-    r = rig.tools.write_opinion("final", opinion())
-    assert r.status == "accepted", r
-    r = rig.tools.write_prediction(buy_call())
+    r = rig.tools.write_decision(decision or decide())
     assert r.status == "accepted", r
     return rig
-
-
-def add_outcome(kstore: KStore, prediction_id: str, *, result: str = "came_true", stored_at: str,
-                component: str = "call"):
-    """An outcome record as the checks engine writes it (goldpaper.types.Outcome, write-once, its own record)."""
-    from goldpaper.types import Outcome, PendingRecord, RunRef, to_dict
-    pred = kstore.reader.record(prediction_id)
-    o = Outcome(outcome_id=new_id("out", parse_utc(stored_at)), target_id=prediction_id,
-                target_as_of=pred.body["as_of"], component=component, rule="res.call.p1", resolves_at=stored_at,
-                resolved_at=stored_at, result=result, realized_value=None, baseline=pred.body["baseline"],
-                run=RunRef(run_id=None, root_run_id=None, mode="live"), net_pkr="6000.0000", stored_at=stored_at)
-    kstore.at(stored_at)
-    return kstore.writer.append_records([PendingRecord(record_type="outcome", record_id=o.outcome_id,
-                                                       body=to_dict(o), run=o.run, as_of=None)])[0]

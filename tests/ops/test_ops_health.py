@@ -58,7 +58,7 @@ def test_disk_free(settings, healthy, frozen_clock, monkeypatch, free, ok):
 def test_clock_offset_is_the_last_measurement_however_old(settings, healthy, frozen_clock, offset, ok):
     healthy.writer.append_state("clock", "offset", {"offset_seconds": offset, "measured_at": "2026-10-27T12:55:00Z"})
     c = _run(settings, healthy, frozen_clock, "2026-10-28T06:00:00Z")["clock_offset"]   # 17 h later, before a run
-    assert c.ok is ok and "27 Oct 2026, 17:55 PKT" in c.message and (ok or "no new call" in c.message)
+    assert c.ok is ok and "27 Oct 2026, 17:55 PKT" in c.message and (ok or "no new decision" in c.message)
 
 
 def test_missing_states_fail(kstore, settings, frozen_clock, writer_socket):
@@ -84,7 +84,7 @@ def test_chain_verify_states(settings, healthy, frozen_clock):
     healthy.writer.append_state("chain", "verify", {"ok": False, "checked": 7, "checked_at": "2026-10-27T12:30:00Z",
                                                     "message": "break at seq 8"})
     c = _run(settings, healthy, frozen_clock)["chain_verified"]
-    assert not c.ok and "new calls are paused" in c.message and "break at seq 8" in c.message
+    assert not c.ok and "new decisions are paused" in c.message and "break at seq 8" in c.message
     healthy.writer.append_state("chain", "verify", {"ok": True, "checked": 7, "checked_at": "2026-10-26T10:00:00Z"})
     assert not _run(settings, healthy, frozen_clock)["chain_verified"].ok   # 27 h old
 

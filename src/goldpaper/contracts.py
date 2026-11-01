@@ -58,7 +58,7 @@ def dec(x: Any) -> Decimal:
 
 
 def dec_str(x: Any, scale: int = 4) -> str:
-    """Exactly `scale` places, rounded half-even once (reference._q4)."""
+    """Exactly `scale` places, rounded half-even once."""
     q = Decimal(1).scaleb(-scale)
     return str(dec(x).quantize(q, rounding=ROUND_HALF_EVEN))
 
@@ -122,7 +122,7 @@ def covers(scope: str, code: str) -> bool:
 
 
 class Registries:
-    """The registry files in contracts/; the same accessors as reference.Registries."""
+    """The registry files in contracts/."""
 
     def __init__(self, root: Path | None = None):
         self.root = Path(root) if root else CONTRACTS_DIR
@@ -136,31 +136,13 @@ class Registries:
         self.producers = self.raw["producers"]
         self.sources = self.raw["sources"]["items"]
         self.vocab = self.raw["vocabularies"]
-        self.rules = self.vocab["resolution_rules"]
 
-    # --- reference.Registries parity
     def active(self, items: Iterable[Mapping[str, Any]], key: str) -> list:
         return [i[key] for i in items if i.get("status") == "active"]
 
     def card(self, name: str) -> dict | None:
         return next((p for p in self.producers["producers"] if p["name"] == name), None)
 
-    def values_for(self, binding: str, card: Mapping[str, Any]) -> list:
-        """reference.values_for."""
-        if binding == "categories":
-            codes = self.active(self.categories, "code")
-            if scope := card.get("categories"):
-                return [c for c in codes if any(covers(s, c) for s in scope)] + ["other"]
-            return codes
-        if binding == "finding_types":
-            return [t for t in self.vocab[binding] if t != "record" or card["name"] == "memory"]
-        if binding == "resolution_rules.event":
-            return [r["code"] for r in self.rules if r["status"] == "active" and r["kind"] == "event"]
-        if binding in ("impact_channels", "scenario_tags"):
-            return list(self.vocab[binding])
-        raise KeyError(binding)
-
-    # --- lookups
     def source(self, source_id: str) -> dict | None:
         return next((s for s in self.sources if s["source_id"] == source_id), None)
 
@@ -182,12 +164,12 @@ class Registries:
         p = next((i for i in self.problems["items"] if i["code"] == code), None)
         return p["level"] if p else None
 
-    def reference_series(self, asset: str = "gold.pk.24k") -> tuple[str, str, str, str]:
-        """(series, side, flat_band_pct, resolution rule) of an asset's view reference."""
+    def reference_series(self, asset: str = "gold.pk.24k") -> tuple[str, str, str]:
+        """(series, side, flat_band_pct) of an asset's view reference."""
         a = next((a for a in self.vocab["assets"] if a["value"] == asset), None)
         if a is None:
             raise KeyError(asset)
-        return a["view_reference"]["series"], a["view_reference"]["side"], a["flat_band_pct"], a["view_resolution_rule"]
+        return a["view_reference"]["series"], a["view_reference"]["side"], a["flat_band_pct"]
 
     def stamp(self) -> RegistryStamp:
         """Every registry's version and one hash over all of them."""
@@ -211,30 +193,3 @@ def problem(code: str, message: str, *, field: str | None = None, source: str | 
         else:
             raise KeyError(f"problem code {code} is not in contracts/problems.json")
     return Problem(code=code, message=message[:500], field=field, source=source, level=level)  # type: ignore[arg-type]
-
-
-def render_llm_schema(template: Mapping[str, Any], reg: Registries, card: Mapping[str, Any],
-                      max_findings: int | None = None) -> dict:
-    """reference.render_llm_schema."""
-    schema = copy.deepcopy(dict(template))
-
-    def walk(node: Any) -> None:
-        if isinstance(node, dict):
-            c = node.get("$comment", "")
-            if isinstance(c, str) and c.startswith("enum-from-registry:"):
-                values = reg.values_for(c.split(":", 1)[1], card)
-                nullable = isinstance(node.get("type"), list) and "null" in node["type"]
-                node.clear()
-                node["type"] = ["string", "null"] if nullable else "string"
-                node["enum"] = values + ([None] if nullable else [])
-                return
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-
-    walk(schema)
-    limit = min(max_findings or card.get("default_max_findings") or 25, 25)
-    schema["properties"]["findings"]["maxItems"] = limit
-    return schema

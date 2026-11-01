@@ -29,12 +29,10 @@ from goldpaper.contracts import Registries
 from goldpaper.data import db, writer as wr
 from goldpaper.data.collectors import base, news, prices
 from goldpaper.data.http import HostThrottle, urllib_transport
-from goldpaper.decision.checks_engine import ChecksEngine
-from goldpaper.decision.scoreboard import compute
 from goldpaper.ids import new_id
 from goldpaper.ops import backup, health
 from goldpaper.output import notifier as nt
-from goldpaper.output.compose import alert_message, live_cutoff, weekly_inputs, weekly_message
+from goldpaper.output.compose import alert_message
 from goldpaper.records import chain
 from goldpaper.timeutil import MarketCalendar, SystemClock, fmt_pkt, karachi_date, to_utc_str
 from goldpaper.types import Notification
@@ -238,34 +236,6 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     return RETRY if (run.status, run.attempt) == ("failed", 1) else RUN_EXIT.get(run.status, FAILED)
 
 
-@locked("resolve")
-def cmd_resolve(args: argparse.Namespace, settings: Settings) -> int:
-    clock = _clock()
-    outcomes = ChecksEngine(store=_store(settings), writer=_writer(settings), calendar=_calendar(),
-                            rules=settings.rules, clock=clock).resolve(clock.now())
-    emit({"outcomes": [{"outcome_id": o.outcome_id, "target_id": o.target_id, "component": o.component,
-                        "result": o.result} for o in outcomes]})
-    return OK
-
-
-def cmd_scoreboard(args: argparse.Namespace, settings: Settings) -> int:
-    board = compute(_store(settings), live_cutoff(_clock().now()), settings.rules)
-    if args.json:
-        emit(dataclasses.asdict(board))
-    else:
-        print("\n".join(board.lines))
-    return OK
-
-
-@locked("weekly")
-def cmd_weekly(args: argparse.Namespace, settings: Settings) -> int:
-    clock = _clock()
-    msg = weekly_message(**weekly_inputs(_store(settings), clock.now(), settings.rules), clock=clock)
-    res = _outbox(settings, clock).send(msg)
-    say(f"Weekly summary {msg.msg_id}: {res.detail}")
-    return OK if res.ok else FAILED
-
-
 def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
     clock, outbox = _clock(), nt.Outbox(settings.outbox_dir)
     if args.action == "list":
@@ -445,7 +415,7 @@ def cmd_restore_test(args: argparse.Namespace, settings: Settings) -> int:
 
 @locked("verify-chain")
 def cmd_verify_chain(args: argparse.Namespace, settings: Settings) -> int:
-    """Writes ('chain', 'verify'): no new call while it is not ok."""
+    """Writes ('chain', 'verify'): no new decision while it is not ok."""
     v = chain.verify_chain(_store(settings))
     data = {"ok": bool(v.ok), "checked": v.checked, "head_hash": v.head_hash, "first_bad_seq": v.first_bad_seq,
             "message": v.message, "checked_at": to_utc_str(_clock().now())}
@@ -507,8 +477,8 @@ def cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
 
 
 COMMANDS: dict[str, Command] = {
-    "collect": cmd_collect, "writer": cmd_writer, "init-db": cmd_init_db, "run": cmd_run, "resolve": cmd_resolve,
-    "scoreboard": cmd_scoreboard, "weekly": cmd_weekly, "notify": cmd_notify, "notify-test": cmd_notify_test,
+    "collect": cmd_collect, "writer": cmd_writer, "init-db": cmd_init_db, "run": cmd_run, "notify": cmd_notify,
+    "notify-test": cmd_notify_test,
     "health": cmd_health, "backup": cmd_backup, "restore-test": cmd_restore_test,
     "verify-chain": cmd_verify_chain, "prune-articles": cmd_prune_articles, "token": cmd_token, "source": cmd_source,
     "budget": cmd_budget,
@@ -523,9 +493,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("writer", help="the single store writer").add_argument("action", choices=["serve"])
     sub.add_parser("init-db", help="create or migrate the store")
     sub.add_parser("run", help="the predictor run of the current slot").add_argument("kind", choices=["daily"])
-    sub.add_parser("resolve", help="checks engine: resolve due calls and views")
-    sub.add_parser("scoreboard", help="print the scoreboard").add_argument("--json", action="store_true")
-    sub.add_parser("weekly", help="the Sunday summary")
     n = sub.add_parser("notify", help="the notifier queue")
     n.add_argument("action", choices=["retry", "list", "unit-failed", "skip"])
     n.add_argument("unit", nargs="?", metavar="UNIT_OR_NAME", help="the failed unit, or the message to skip")

@@ -45,14 +45,14 @@ def _names(folder: Path, pattern="*.json") -> list[str]:
 
 def test_outbox_writes_json_and_text(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
-    n = compose.weekly_message(calls=[], scoreboard_lines=[], data_gaps=[], lesson_proposals=[], clock=frozen_clock)
+    n = compose.no_decision_message(reason="data", failed_data=[], ledger_lines=[], slot="x", clock=frozen_clock)
     r = ob.send(n)
     assert r == SendResult(msg_id=n.msg_id, ok=True, adapter="outbox", queued=True, detail="queued in the outbox")
     q = settings.outbox_dir / "queue"
     name = f"20261027T130000Z_{n.msg_id}"
     assert _names(q, "*") == [f"{name}.json", f"{name}.txt"]
     data = json.loads((q / f"{name}.json").read_text(encoding="utf-8"))
-    assert data["msg_id"] == n.msg_id and data["kind"] == "weekly" and data["text"] == n.text
+    assert data["msg_id"] == n.msg_id and data["kind"] == "no_decision" and data["text"] == n.text
     assert data["queued_at"] == "2026-10-27T13:00:00Z"
     assert (q / f"{name}.txt").read_text(encoding="utf-8") == n.text + "\n"
     assert list((settings.outbox_dir / "tmp").iterdir()) == []      # no temp file left behind
@@ -117,7 +117,7 @@ def test_a_run_message_is_written_once_per_slot(settings, frozen_clock):
     ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
 
     def msg(slot):
-        return compose.no_decision_message(reason="data", failed_data=[], scoreboard_lines=[], slot=slot,
+        return compose.no_decision_message(reason="data", failed_data=[], ledger_lines=[], slot=slot,
                                            clock=frozen_clock)
     first, again = msg("2026-10-27T13:00:00Z"), msg("2026-10-27T13:00:00Z")
     assert ob.send(first).queued

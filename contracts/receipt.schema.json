@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "contracts/receipt.schema.json",
   "title": "Receipt",
-  "description": "What every write tool returns (write_prediction, write_opinion, remember). Reading tools return a Report; writing tools return a Receipt. The write is checked, hashed and stored by code, never by the model.",
+  "description": "What every write tool returns (write_opinion, write_decision). Reading tools return a Report; writing tools return a Receipt. The write is checked, hashed and stored by code, never by the model.",
   "type": "object",
   "additionalProperties": false,
   "required": ["contract", "schema_version", "receipt_id", "action", "record_type", "record_id", "status", "hash", "prev_hash", "created_at", "run_id", "errors", "warnings"],
@@ -11,7 +11,7 @@
     "schema_version": { "const": "1.0" },
     "receipt_id": { "type": "string", "pattern": "^rcp_[0-9A-HJKMNP-TV-Z]{26}$" },
     "action": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "The write tool called." },
-    "record_type": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "e.g. prediction, report, lesson_proposal." },
+    "record_type": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "e.g. report, decision." },
     "record_id": {
       "type": ["string", "null"],
       "pattern": "^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$",

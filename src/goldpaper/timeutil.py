@@ -1,5 +1,4 @@
-"""Time: UTC storage, Karachi display, clocks, run slots, sessions and holidays (twins of reference.py), world market
-hours."""
+"""Time: UTC storage, Karachi display, clocks, run slots, run days and holidays, counter and world market hours."""
 
 from __future__ import annotations
 
@@ -17,9 +16,6 @@ UTC = timezone.utc
 PKT = timezone(timedelta(hours=5), "PKT")
 NEW_YORK = ZoneInfo("America/New_York")
 UTC_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
-SESSION_EPOCH = date(2026, 1, 5)  # a Monday; the reference's epoch for session_index
-SESSIONS_PER_BLOCK = 12
-DEADLINE_UTC_TIME = "19:00:00Z"   # midnight in Karachi: the end of a deadline session (reference.session_deadline)
 
 
 class NaiveTimeError(ValueError):
@@ -95,7 +91,7 @@ def fmt_pkt(value: str | datetime, *, with_date: bool = True) -> str:
 
 
 def karachi_date(value: str | datetime | date) -> date:
-    """A date or 'YYYY-MM-DD' passes through (reference._kdate)."""
+    """A date or 'YYYY-MM-DD' passes through."""
     if isinstance(value, date) and not isinstance(value, datetime):
         return value
     if isinstance(value, str) and len(value) == 10:
@@ -164,7 +160,7 @@ def age_seconds(ts: str, now: datetime | str) -> int:
 
 
 class MarketCalendar:
-    """Sessions of the TT-bar counter; version is calendar.json's."""
+    """Run days and the TT-bar counter's hours; version is calendar.json's."""
 
     def __init__(self, holidays: Iterable[date | str] = (), *, weekdays: Iterable[int] = range(6),
                  open_hhmm: str = "11:00", close_hhmm: str = "21:00", version: str = "test"):
@@ -188,47 +184,10 @@ class MarketCalendar:
         d = karachi_date(day)
         return d.weekday() in self.weekdays and d not in self.holidays
 
-    def sessions_between(self, start: str | date | datetime, end: str | date | datetime) -> int:
-        """reference.sessions_between."""
-        d, last, n = karachi_date(start), karachi_date(end), 0
-        while d < last:
-            d += timedelta(days=1)
-            if self.is_session(d):
-                n += 1
-        return n
-
-    def nth_session_after(self, start: str | date | datetime, n: int) -> date:
-        if n < 1:
-            raise ValueError("n must be at least 1")
-        d, k = karachi_date(start), 0
-        while k < n:
-            d += timedelta(days=1)
-            if self.is_session(d):
-                k += 1
-        return d
-
-    def session_deadline(self, as_of: str | datetime, n_sessions: int) -> str:
-        """reference.session_deadline: 19:00:00Z (Karachi midnight) on the n-th session after as_of."""
-        return f"{self.nth_session_after(as_of, n_sessions).isoformat()}T{DEADLINE_UTC_TIME}"
-
     # --- hours
-    def counter_close_at(self, day: date) -> datetime:
-        return datetime.combine(day, self.close, tzinfo=PKT)
-
     def in_counter_hours(self, ts: str | datetime) -> bool:
         k = parse_utc(ts).astimezone(PKT)
         return self.is_session(k.date()) and self.open <= k.time().replace(tzinfo=None) < self.close
-
-
-def session_index(ts: str | datetime) -> int:
-    """Mon–Sat Karachi dates from SESSION_EPOCH to ts, a Sunday with Saturday (reference.session_index: no holidays)."""
-    weeks, rest = divmod((parse_utc(ts).astimezone(PKT).date() - SESSION_EPOCH).days, 7)
-    return weeks * 6 + min(rest, 5)
-
-
-def count_independent(times: Iterable[str]) -> int:
-    """n_ind: the number of distinct 12-session blocks the times fall in (reference.count_independent)."""
-    return len({session_index(t) // SESSIONS_PER_BLOCK for t in times})
 
 
 def world_market_open(ts: str | datetime) -> bool:

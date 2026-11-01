@@ -6,7 +6,7 @@ from typing import Any, Literal, Mapping
 
 from goldpaper.contracts import ContractError, validate
 
-BUILD_DIGEST_VERSION = "1.0.0"
+BUILD_DIGEST_VERSION = "2.0.0"
 STATEMENT_DIGEST_CHARS = 300
 
 
@@ -22,13 +22,8 @@ def build_digest(report: Mapping[str, Any], signals: Literal["shown", "hidden"] 
     v = report["view"]
     view = None
     if show and v:
-        view = {
-            "direction": v["direction"], "probabilities": v["probabilities"],
-            "reference_series": v["reference_series"], "reference_side": v["reference_side"],
-            "reference_unit": v["reference_unit"], "reference_value": v["reference_value"],
-            "expected_low": v["expected_low"], "expected_high": v["expected_high"], "ends_at": v["ends_at"],
-            "confidence_level": v["confidence"]["level"], "drivers": v["drivers"], "counterpoints": v["counterpoints"],
-        }
+        view = {k: v[k] for k in ("probabilities", "reference_series", "reference_side", "reference_unit",
+                                  "reference_value", "ends_at")}
     top = []
     for f in report["findings"][:top_n]:
         imp = f["impact"]

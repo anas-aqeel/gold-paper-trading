@@ -81,7 +81,7 @@ def test_systemd_analyze_verifies_the_units_with_their_drop_in(tmp_path):
 
 
 def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
-    assert len(SERVICES) == 10 and len(TIMERS) == 7
+    assert len(SERVICES) == 8 and len(TIMERS) == 5
     for name, u in SERVICES.items():
         assert one(u, "User") in USERS and one(u, "Group") == "goldpaper", f"{name}: never root"
         for key, want in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("PrivateTmp", "yes"),
@@ -124,7 +124,7 @@ def test_each_job_calls_a_real_cli_command():
     collect = SERVICES["goldpaper-collect.service"]
     assert collect["Service"]["ExecStart"] == [f"{PY} collect all"]
     assert collect["Service"]["ExecStartPost"] == [f"{PY} prune-articles"]
-    assert one(collect, "OnSuccess", "Unit") == "goldpaper-resolve.service"
+    assert "OnSuccess" not in collect["Unit"], "no settlement after a collection"
 
 
 def test_each_run_collects_first_then_retries_once_30_minutes_after_a_failure():
@@ -179,7 +179,7 @@ def test_every_timer_has_its_service_and_belongs_to_the_target():
         assert one(t, "WantedBy", "Install") == "goldpaper.target" and one(t, "PartOf", "Unit") == "goldpaper.target"
     assert parse_unit(UNITS / "goldpaper-notify.path")["Path"]["PathChanged"] == [f"{DATA}/outbox/queue"]
     persistent = {n for n, t in TIMERS.items() if one(t, "Persistent", "Timer") == "true"}
-    assert persistent == {"goldpaper-backup.timer", "goldpaper-verify-chain.timer", "goldpaper-resolve.timer"}
+    assert persistent == {"goldpaper-backup.timer", "goldpaper-verify-chain.timer"}
 
 
 @pytest.mark.skipif(not ANALYZE, reason="systemd-analyze not installed")
@@ -188,9 +188,7 @@ def test_schedules_match_phase1():
     assert _next(cal["goldpaper-run-daily.timer"][0], "2026-10-31 07:00:00 UTC", 3) == \
         ["2026-10-31 13:00:00", "2026-11-02 07:00:00", "2026-11-02 13:00:00"]   # 12:00, 18:00 PKT Mon–Sat
     assert len(cal["goldpaper-run-daily.timer"]) == 1
-    assert _next(cal["goldpaper-weekly.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-11-01 14:00:00"]
     assert _next(cal["goldpaper-verify-chain.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-10-27 06:30:00"]
-    assert _next(cal["goldpaper-resolve.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-10-27 16:20:00"]
     assert _next(cal["goldpaper-health.timer"][0], "2026-10-27 13:00:00 UTC", 2) == ["2026-10-27 13:02:00",
                                                                                       "2026-10-27 13:17:00"]
     assert _next(cal["goldpaper-backup.timer"][0], "2026-10-27 13:00:00 UTC", 1) == ["2026-10-27 13:07:00"]

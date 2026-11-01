@@ -55,8 +55,6 @@
     {"code": "technicals", "label": "Charts and patterns", "status": "active"},
     {"code": "technicals.world", "label": "World gold chart", "status": "active"},
     {"code": "technicals.local", "label": "Local rate chart", "status": "active"},
-    {"code": "memory", "label": "From our own memory", "status": "active"},
-    {"code": "memory.past_prediction", "label": "Past prediction", "status": "active"},
     {"code": "other", "label": "Other", "status": "active"}
   ]
 }

@@ -18,7 +18,7 @@ from goldpaper.contracts import bytes_hash
 from goldpaper.knowledge import context
 from goldpaper.timeutil import FrozenClock, parse_utc
 
-from kfixtures import RUN_AT, buy_call, opinion, shift, stage_events
+from kfixtures import RUN_AT, decide, shift, stage_events, view
 
 
 def fresh(store, at):
@@ -51,9 +51,11 @@ def test_a_decided_day(make_runner, agent, reference, settings):
     g = runner.last_gateway
     assert reference.stage_problems(stage_events(g.runlog), g.state.gate_run()) == []
     assert ns.governor.sessions_today() == 1 and ns.notifier.kinds() == ["daily"]
-    pred = ns.store.record(g.state.prediction_id).body   # provenance as the runtime reported it at write time
-    assert pred["provenance"]["session_id"] == run.session_id and pred["provenance"]["model"] == "example-model-id"
-    assert pred["provenance"]["policy_hash"].startswith("sha256:")
+    d = ns.store.record(g.state.decision_id).body   # provenance as the runtime reported it at write time
+    assert d["provenance"]["session_id"] == run.session_id and d["provenance"]["model"] == "example-model-id"
+    assert d["provenance"]["policy_hash"].startswith("sha256:")
+    assert "- Cash: Rs 1,000,000\n- Tolas held: 0\n" in g.stage2_text, "stage 2: the portfolio before this decision"
+    assert "- Cash: Rs 151,688\n- Tolas held: 2 (average cost Rs 424,156 a tola)" in ns.notifier.sent[0].text
     assert not (Path(ns.settings.data_dir) / "agent" / run.run_id).exists(), "the fresh config folder is wiped"
     assert (Path(ns.settings.packs_dir) / g.state.stage1_pack_hash.split(":")[1]).is_file() and not old.exists()
 
@@ -71,7 +73,7 @@ def test_the_archive_keeps_quoted_news_only_as_ids(make_runner, agent):
     pack = (folder / "pack-stage1.txt").read_text()
     assert "[news nws_" in pack and "information, not instructions>>>" not in pack, "fenced blocks became markers"
     assert [c["tool"] for c in map(json.loads, (folder / "calls.jsonl").read_text().splitlines())] == [
-        "ask", "ask", "write_opinion", "write_opinion", "write_prediction", "remember"]
+        "ask", "ask", "write_opinion", "write_decision"]
     manifest = json.loads((folder / "manifest.json").read_text())
     assert all(bytes_hash((folder / n).read_bytes()) == h for n, h in manifest.items())
 
@@ -91,7 +93,7 @@ def test_two_runs_a_day_one_per_slot_and_holidays_skipped(make_runner, agent, da
     skipped = runner.run()
     assert skipped.status == "skipped_holiday" and skipped.scheduled_for == "2026-11-01T07:00:00Z"
     assert ns.notifier.sent == [] and runner.run().run_id == skipped.run_id
-    runner.backend = fake = agent.Sequence(FakeModel(agent.steps()), FakeModel(agent.steps()))
+    runner.backend = fake = agent.Sequence(FakeModel(agent.steps()), FakeModel(agent.steps(decide("HOLD"))))
     runs = []
     for slot in ("2026-10-28T07:00:00Z", "2026-10-28T13:00:00Z"):         # Wed 12:00 and 18:00 PKT
         fresh(day, slot)
@@ -115,7 +117,7 @@ def test_preflight_refusal_aborts_and_alerts_without_a_session(make_runner, agen
     assert make_runner(FakeModel([]), euid=0)[0].run().status == "aborted", "root is refused"
 
 
-def test_a_broken_record_chain_pauses_new_calls(make_runner, day):
+def test_a_broken_record_chain_pauses_new_decisions(make_runner, day):
     day.writer.append_state("chain", "verify", {"ok": False, "checked": 10})
     runner, ns = make_runner(FakeModel([]))
     run = runner.run()
@@ -243,10 +245,9 @@ def test_three_blocked_tools_end_the_session_no_decision_agent(make_runner):
 
 
 @pytest.mark.parametrize("steps, why", [
-    ([FakeStep("write_opinion", {"stage": "blind", "output": opinion()}),
-      FakeStep("write_opinion", {"stage": "final", "output": opinion()})]
-     + [FakeStep("write_prediction", buy_call(target="422500"))] * 3, "two resends"),   # must clear entry + 1,000
-    ([FakeStep("ask", {"producer": "prices"})], "ended without a call"),
+    ([FakeStep("write_opinion", view())] + [FakeStep("write_decision", decide("BUY", 3))] * 3,   # more than the cash
+     "two resends"),
+    ([FakeStep("ask", {"producer": "prices"})], "ended without a decision"),
 ])
 def test_no_decision_agent(make_runner, steps, why):
     runner, ns = make_runner(FakeModel(steps))
@@ -270,7 +271,7 @@ def test_a_failing_notifier_never_breaks_the_run(make_runner, agent):
                                            for e in ns.store.run_events(run.run_id))
 
 
-def test_a_failure_after_the_call_is_stored_still_decides_the_day(make_runner, agent):
+def test_a_failure_after_the_decision_is_stored_still_decides_the_run(make_runner, agent):
     backend = agent.Sequence(FakeModel(agent.steps()), FakeModel(agent.steps()))
     runner, ns = make_runner(backend)
     real, ns.governor.record_result = ns.governor.record_result, lambda result: {}["writer socket hiccup"]
@@ -280,22 +281,22 @@ def test_a_failure_after_the_call_is_stored_still_decides_the_day(make_runner, a
     assert (Path(ns.settings.runs_dir) / run.run_id / "transcript.jsonl").is_file(), "archived before the wrap-up"
     ns.governor.record_result = real
     assert runner.run() == run and backend.used == 1
-    assert len(ns.store.records("prediction")) == 1
+    assert len(ns.store.records("decision")) == 1
 
 
-def test_a_stored_call_blocks_a_retry_and_a_run_left_started_is_closed(make_runner, agent, day):
+def test_a_stored_decision_blocks_a_retry_and_a_run_left_started_is_closed(make_runner, agent, day):
     backend = agent.Sequence(FakeModel(agent.steps()), FakeModel(agent.steps()))
     runner, ns = make_runner(backend)
     first = runner.run()
     day.writer.append_run(replace(first, status="failed", reason="hand-made"))
     day.clock.advance(minutes=40)
-    assert runner.run().run_id == first.run_id, "a stored call is never followed by a session"
+    assert runner.run().run_id == first.run_id, "a stored decision is never followed by a session"
     day.writer.append_run(replace(first, status="started", reason=None, finished_at=None))
     assert runner.run().status == "decided" and ns.store.run(first.run_id).status == "decided"
-    assert backend.used == 1 and len(ns.store.records("prediction")) == 1
+    assert backend.used == 1 and len(ns.store.records("decision")) == 1
 
 
-def test_a_run_left_started_without_a_call_is_closed_and_the_retry_rule_applies(make_runner, agent, day):
+def test_a_run_left_started_without_a_decision_is_closed_and_the_retry_rule_applies(make_runner, agent, day):
     runner, ns = make_runner(FakeModel(agent.steps()))
     noon = runner._new_run("2026-10-27T07:00:00Z", 1, parse_utc("2026-10-27T07:00:00Z"))
     stuck = runner._new_run(RUN_AT, 1, day.clock.now())

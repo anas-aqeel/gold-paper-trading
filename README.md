@@ -6,9 +6,9 @@ Paper only: nothing in it can place a real order. Research, not advice.
 ## How it works
 1. 12:00 and 18:00 PKT Mon–Sat, each run first collects prices (pakgold.net, livepriceofgold.com, gold-api.com, sarafa.pk) and news (Business Recorder, APP, Fed, GDELT): checked, de-duplicated, append-only.
 2. Then one Claude session (Agent SDK, your Max plan) reads them through a gated tool server; nothing stored after the cutoff is visible.
-3. It writes a blind view, sees its open calls, then writes a final view and one BUY or AVOID call on one 2-tola bar.
-4. Code checks the call, stores it write-once with a snapshot of what it saw, and settles it on the TT-bar price within 12 trading days.
-5. You get an email; a scoreboard compares results with a no-skill baseline.
+3. It writes a blind view, sees its paper portfolio, then makes one decision: BUY n, SELL n or HOLD (whole tolas).
+4. Code fills it at the stored TT-bar prices and stores it write-once with a snapshot of what it saw; the paper ledger (Rs 1,000,000 to start) is recomputed from these records.
+5. You get an email with the balance sheet and net worth against buy-and-hold.
 
 ## Layout
 | Path | Contents |

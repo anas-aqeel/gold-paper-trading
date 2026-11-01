@@ -9,7 +9,7 @@ from goldpaper.types import NewsItem, Observation, StoredRecord
 
 NOT_AVAILABLE = "NOT_AVAILABLE_AT_CUTOFF"
 LOCKED = "RECORD_LOCKED_UNTIL_BLIND"
-DECISION_RECORD_TYPES = ("prediction", "snapshot")
+DECISION_RECORD_TYPES = ("decision", "snapshot")
 
 
 def _utc(s: str) -> datetime:
@@ -41,11 +41,11 @@ def readable(record: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
 
 
 def blind_locked(read: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
-    """reference.blind_locked: open calls and other runs' predictor Reports until the blind receipt."""
+    """reference.blind_locked: past decisions and other runs' predictor Reports until the blind receipt."""
     if run.get("blind_receipt_id"):
         return False
     rt = read.get("record_type")
-    return ((rt in DECISION_RECORD_TYPES and read.get("status") == "open")
+    return (rt in DECISION_RECORD_TYPES
             or (rt in ("report", "digest") and read.get("producer") == "predictor"
                 and read.get("root_run_id") != run["root_run_id"]))
 

@@ -11,7 +11,7 @@ from jsonschema import Draft7Validator
 
 from goldpaper.config import RULES, Rules
 from goldpaper.knowledge.readers import Readers
-from goldpaper.knowledge.registries import PREDICTION_PARTS, PREDICTOR_TOOLS, ToolSpec
+from goldpaper.knowledge.registries import PREDICTOR_TOOLS, ToolSpec
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.write_tools import WriteTools
 from goldpaper.types import Brief, Problem, Receipt, RunState
@@ -91,7 +91,7 @@ class Gateway:
         write, refused = self.specs[name].kind == "write", self.state.rejected_writes.get(name, 0)
         if write and refused > self.rules.write_resends:
             return self._done(name, tool_input, {"problems": [_problem(INVALID_INPUT, (
-                f"No resends left for {name}: it was refused {refused} times. Today is recorded as no decision "
+                f"No resends left for {name}: it was refused {refused} times. This run is recorded as no decision "
                 "(agent)."))]})
         answer = self._checked_call(name, tool_input)
         if write and answer_code(answer) not in ("ok", INTERNAL_FAILURE):
@@ -100,7 +100,7 @@ class Gateway:
                 answer["problems"].append(_problem(INVALID_INPUT, f"Resends left for {name}: "
                                                                   f"{self.resends_left(name)}."))
         answer = self._done(name, tool_input, answer)
-        if name == "write_opinion" and answer_code(answer) == "ok" and tool_input["stage"] == "blind":
+        if name == "write_opinion" and answer_code(answer) == "ok":
             answer = self.calls[-1]["answer"] = self._after_blind(answer)   # logged after the write's tool_call
         return answer
 
@@ -129,10 +129,8 @@ class Gateway:
             "ask": lambda: r.ask(d["producer"], {k: v for k, v in d.items() if k != "producer"}),
             "get_report": lambda: r.get_report(d["report_id"], d.get("section")),
             "get_finding": lambda: r.get_finding(d["finding_id"]),
-            "get_prediction": lambda: r.get_prediction(d["decision_id"], tuple(d.get("parts") or PREDICTION_PARTS)),
-            "write_opinion": lambda: w.write_opinion(d["stage"], d["output"]),
-            "write_prediction": lambda: w.write_prediction(d),
-            "remember": lambda: w.remember(d["text"], tuple(d.get("evidence_ids") or ())),
+            "write_opinion": lambda: w.write_opinion(d),
+            "write_decision": lambda: w.write_decision(d),
         }[name]()
         if isinstance(answer, Receipt):
             self.receipts.append(answer := answer.contract())
@@ -149,9 +147,7 @@ class Gateway:
         receipt_id = answer.get("receipt_id") if answer.get("contract") == "receipt" else None
         refs = [x for x in (receipt_id, answer.get("record_id") if receipt_id else None,
                             (answer.get("digest") or answer).get("report_id")) if isinstance(x, str)]
-        write = None
-        if self.specs[name].kind == "write" and code == "ok":   # only a stored write is a stage step
-            write = {"tool": name} | ({"stage": tool_input["stage"]} if name == "write_opinion" else {})
+        write = {"tool": name} if self.specs[name].kind == "write" and code == "ok" else None   # a stored write
         try:
             self.runlog.log_tool_call(
                 name, tool_input if isinstance(tool_input, Mapping) else {"input": repr(tool_input)}, answer=code,
@@ -168,12 +164,10 @@ class Gateway:
             self.failures += 1
             self._log("error", data={"tool": "reveal", "error": type(exc).__name__})
             return {"receipt": receipt, "stage2": None, "problems": [_problem(
-                INTERNAL_FAILURE, "Your blind view is saved, but your open calls could not be shown because of an "
-                                  "internal error. Do not write a final view or a call; say that the reveal failed.")]}
+                INTERNAL_FAILURE, "Your blind view is saved, but your portfolio could not be shown because of an "
+                                  "internal error. Do not write a decision; say that the reveal failed.")]}
         self.stage2_text = brief.text
-        self._log("reveal", data={"pack_hash": brief.pack_hash, "open_calls": len(brief.open_calls),
-                                  "token_estimate": brief.token_estimate},
-                  refs=list(brief.open_calls))
+        self._log("reveal", data={"pack_hash": brief.pack_hash, "token_estimate": brief.token_estimate})
         return {"receipt": receipt, "stage2": brief.text}
 
     def record_block(self, tool_name: str, reason: str | None = None) -> int:

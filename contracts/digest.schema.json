@@ -32,9 +32,8 @@
         { "type": "null" },
         {
           "type": "object", "additionalProperties": false,
-          "required": ["direction", "probabilities", "reference_series", "reference_side", "reference_unit", "reference_value", "expected_low", "expected_high", "ends_at", "confidence_level", "drivers", "counterpoints"],
+          "required": ["probabilities", "reference_series", "reference_side", "reference_unit", "reference_value", "ends_at"],
           "properties": {
-            "direction": { "type": "string" },
             "probabilities": {
               "type": "object", "additionalProperties": false, "required": ["up", "flat", "down"],
               "properties": { "up": { "type": "number" }, "flat": { "type": "number" }, "down": { "type": "number" } }
@@ -43,12 +42,7 @@
             "reference_side": { "type": ["string", "null"] },
             "reference_unit": { "type": "string" },
             "reference_value": { "type": "string" },
-            "expected_low": { "type": ["string", "null"] },
-            "expected_high": { "type": ["string", "null"] },
-            "ends_at": { "type": "string" },
-            "confidence_level": { "type": "string" },
-            "drivers": { "type": "array", "items": { "type": "string" } },
-            "counterpoints": { "type": "array", "items": { "type": "string" } }
+            "ends_at": { "type": "string" }
           }
         }
       ]

@@ -29,7 +29,7 @@
     },
     "opinion_stage": {
       "$ref": "#/definitions/word",
-      "description": "From the opinion_stage vocabulary: blind or final. Only the predictor writes a blind view, before it may see its open calls; everything else is final. Only final views count in track records and trust weights."
+      "description": "blind or final. The predictor writes only a blind view, before it may see its portfolio; tool Reports are final."
     },
     "status": {
       "enum": ["complete", "partial", "empty", "failed"],
@@ -43,7 +43,7 @@
     },
     "view": {
       "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/view" }],
-      "description": "The producer's own scored call on the asset. Tools leave it null."
+      "description": "The predictor's blind view on the asset. Tools leave it null."
     },
     "findings": {
       "type": "array",
@@ -181,62 +181,33 @@
     "view": {
       "type": "object",
       "additionalProperties": false,
-      "description": "A scored call on the asset's reference series. The wrapper stamps everything about the reference and the horizon; the model gives probabilities, range, confidence and reasons.",
+      "description": "The predictor's blind view on the asset's reference series. The model gives the probabilities and one sentence; code stamps the reference and the horizon.",
       "required": [
-        "view_id", "direction", "probabilities", "reference_series", "reference_side", "reference_value", "reference_unit",
-        "reference_observed_at", "reference_session_date", "flat_band_pct", "horizon_days", "ends_at", "resolution_rule",
-        "expected_low", "expected_high", "events", "confidence", "drivers", "counterpoints", "change_indicators", "scenario_tags", "rationale"
+        "view_id", "probabilities", "reference_series", "reference_side", "reference_value", "reference_unit",
+        "reference_observed_at", "flat_band_pct", "horizon_days", "ends_at", "rationale"
       ],
       "properties": {
         "view_id": { "$ref": "#/definitions/id_view" },
-        "direction": {
-          "enum": ["up", "down", "flat", "mixed", "unclear"],
-          "description": "The producer's label. When up, down or flat it must be the largest of the probabilities."
-        },
         "probabilities": {
           "type": "object",
           "additionalProperties": false,
           "required": ["up", "flat", "down"],
-          "description": "Chance that, at ends_at, the reference series is above (up), within (flat) or below (down) the band of ±flat_band_pct around reference_value. They sum to 1. Scored with the Brier and log score.",
+          "description": "Chance that, at ends_at, the reference series is above (up), within (flat) or below (down) the band of ±flat_band_pct around reference_value. They sum to 1.",
           "properties": {
             "up": { "$ref": "#/definitions/probability" },
             "flat": { "$ref": "#/definitions/probability" },
             "down": { "$ref": "#/definitions/probability" }
           }
         },
-        "reference_series": { "$ref": "#/definitions/code", "description": "The asset's view series from the registry (stamped by code, the same for every producer)." },
+        "reference_series": { "$ref": "#/definitions/code", "description": "The asset's view series from the registry (stamped by code)." },
         "reference_side": { "$ref": "#/definitions/word_or_null" },
         "reference_value": { "$ref": "#/definitions/decimal", "description": "The series value in force at as_of, frozen here." },
         "reference_unit": { "type": "string", "maxLength": 20 },
         "reference_observed_at": { "$ref": "#/definitions/utc_or_null" },
-        "reference_session_date": { "$ref": "#/definitions/date_or_null", "description": "For a daily fixing: the session the frozen value belongs to." },
-        "flat_band_pct": { "$ref": "#/definitions/decimal", "description": "Copied from the registry when the view was made, so later rescoring uses the same band." },
+        "flat_band_pct": { "$ref": "#/definitions/decimal", "description": "Copied from the registry when the view was made." },
         "horizon_days": { "type": "integer", "minimum": 1, "maximum": 400 },
         "ends_at": { "$ref": "#/definitions/utc", "description": "as_of + horizon_days (calendar days)." },
-        "resolution_rule": { "$ref": "#/definitions/code", "description": "How the view is resolved, from the resolution-rules registry (rules are never edited; a change is a new code)." },
-        "expected_low": { "$ref": "#/definitions/decimal_or_null", "description": "Lower end of the producer's 80% range for the series at ends_at." },
-        "expected_high": { "$ref": "#/definitions/decimal_or_null", "description": "Upper end of the 80% range." },
-        "events": {
-          "type": "array",
-          "maxItems": 10,
-          "description": "Probabilities for pre-registered events from the resolution-rules registry, e.g. the standard event P(E) (res.std_e12.v1).",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["rule", "probability", "deadline_at"],
-            "properties": {
-              "rule": { "$ref": "#/definitions/code" },
-              "probability": { "$ref": "#/definitions/probability" },
-              "deadline_at": { "$ref": "#/definitions/utc", "description": "When the event resolves, fixed when written with the holiday list in force." }
-            }
-          }
-        },
-        "confidence": { "$ref": "#/definitions/confidence" },
-        "drivers": { "type": "array", "items": { "$ref": "#/definitions/id_finding" }, "description": "Findings in this report that support the view." },
-        "counterpoints": { "type": "array", "items": { "$ref": "#/definitions/id_finding" }, "description": "Findings in this report that argue against it. Kept, not averaged away." },
-        "change_indicators": { "type": "array", "items": { "type": "string", "maxLength": 200 }, "maxItems": 10, "description": "What would change this view." },
-        "scenario_tags": { "type": "array", "items": { "$ref": "#/definitions/code" }, "description": "The situation as this producer sees it. Kept as a regime call; trust learning uses code-computed tags." },
-        "rationale": { "type": "string", "maxLength": 800 }
+        "rationale": { "type": "string", "maxLength": 300 }
       }
     },
 
@@ -253,7 +224,7 @@
           "enum": ["world", "local", "both"],
           "description": "world: the asset's global price driver (for gold, the dollar price). local: the local part only (rupee, premium, local demand and supply). both."
         },
-        "channels": { "type": "array", "items": { "$ref": "#/definitions/word" }, "maxItems": 6, "description": "From the impact_channels vocabulary." },
+        "channels": { "type": "array", "items": { "$ref": "#/definitions/word" }, "maxItems": 6, "description": "How it acts on the price, e.g. usd_strength." },
         "probability": { "$ref": "#/definitions/probability_or_null", "description": "Optional: chance the asset moves this way over the horizon." },
         "rationale": { "type": "string", "maxLength": 400 }
       }
@@ -280,14 +251,14 @@
       ],
       "properties": {
         "finding_id": { "$ref": "#/definitions/id_finding", "description": "Unique across the store; a finding belongs to exactly one report." },
-        "type": { "$ref": "#/definitions/word", "description": "From the finding_types vocabulary: event, scheduled, analysis, sentiment, record (memory only)." },
+        "type": { "$ref": "#/definitions/word", "description": "event, scheduled, analysis or sentiment." },
         "category": { "$ref": "#/definitions/code", "description": "Main category from the category registry." },
         "also_categories": { "type": "array", "items": { "$ref": "#/definitions/code" }, "maxItems": 5 },
         "title": { "type": "string", "maxLength": 160 },
         "statement": { "type": "string", "maxLength": 700, "description": "What is claimed. For tools (assigned_by=rules) this is the source's own text, treated by readers as quoted material." },
         "occurred_at": { "$ref": "#/definitions/utc_or_null", "description": "When it happened. For type 'scheduled', when it is due (may be after as_of); for every other type, at or before as_of." },
         "published_at": { "$ref": "#/definitions/utc_or_null", "description": "Earliest publication among its evidence. Null if unknown; never the run time." },
-        "available_at": { "$ref": "#/definitions/utc", "description": "When the system first had it: when its newest evidence entered the store (memory: when the lesson was approved or the outcome resolved). At or before the report's as_of." },
+        "available_at": { "$ref": "#/definitions/utc", "description": "When the system first had it: when its newest evidence entered the store. At or before the report's as_of." },
         "valid_until": { "$ref": "#/definitions/utc_or_null" },
         "entities": { "type": "array", "items": { "$ref": "#/definitions/entity" }, "maxItems": 12 },
         "impact": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/impact" }] },

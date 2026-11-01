@@ -1,27 +1,23 @@
-"""Messages in plain English: daily, no decision, weekly, alerts. Quoted text is sanitised."""
+"""Messages in plain English: a run's decision, no decision, alerts. Quoted text is sanitised."""
 
 from __future__ import annotations
 
 import html
 import re
 import unicodedata
-from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
-from goldpaper.config import Rules
 from goldpaper.contracts import dec, registries
 from goldpaper.ids import new_id
-from goldpaper.knowledge.reports import (cut, deadline_day, fmt_amount, fmt_pct as _pct, fmt_rs as _rs, resolved_calls,
-                                         series_label)
-from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, pkt_at, to_utc_str
-from goldpaper.types import Cutoff, Notification, NotificationKind, PriceQuote, RunState
+from goldpaper.knowledge.reports import cut, fmt_amount, fmt_rs as _rs, series_label
+from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, to_utc_str
+from goldpaper.types import Notification, NotificationKind, PriceQuote
 
 DISCLAIMER = "Paper test, not advice."
 MAX_CHARS = 4000
 REMOVED = "[text removed]"
 LIST_MAX_ITEMS = 15
-FAILED_FETCH = ("http_error", "network_error", "bad_content", "source_paused", "rate_limited")
 
 
 _SCRIPT = re.compile(r"(?is)<(script|style)\b.*?</\1\s*>")
@@ -101,9 +97,6 @@ _UNIT_WORDS = {"PKR/tola": " a tola", "PKR/10g": " per 10 g", "PKR/USD": " a dol
 _STATUS_WORD = {"verified": "verified", "unverified": "one source", "suspect": "SUSPECT",
                 "failed": "FAILED (not read this run)"}
 _FLAG_WORD = {"market_closed": "market closed, last close", "not_confirmed_today": "not confirmed today"}
-_RESULT_WORD = {"came_true": "came true", "false": "did not come true", "void": "void",
-                "not_filled": "not filled (the price ran more than 1% above the call)",
-                "unresolved": "unresolved (no TT-bar price near the deadline; never guessed)"}
 
 
 def _value(value: Any, name: str) -> str:
@@ -111,9 +104,9 @@ def _value(value: Any, name: str) -> str:
     return fmt_amount(dec(value), unit) + _UNIT_WORDS.get(unit, "")
 
 
-def _day(value: str | datetime | date, year: bool = True) -> str:
+def _day(value: str | datetime | date) -> str:
     k = karachi_date(value)
-    return f"{k:%a} {k.day} {k:%b}" + (f" {k:%Y}" if year else "")
+    return f"{k:%a} {k.day} {k:%b %Y}"
 
 
 def _when(ts: str, today: date) -> str:
@@ -145,50 +138,29 @@ def _notification(kind: NotificationKind, lines: Sequence[str], clock: Clock, *,
                         dedupe_key=dedupe_key, priority=priority)  # type: ignore[arg-type]
 
 
-def _scoreboard(lines: Sequence[str]) -> list[str]:
-    return ["Scoreboard:"] + _bullets([c for s in lines if (c := _clean(s))], "- No resolved calls yet.")
-
-
-def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote], resolved: Sequence[Mapping[str, Any]],
-                  scoreboard_lines: Sequence[str], slot: str, clock: Clock) -> Notification:
-    p, today = prediction, karachi_date(prediction["as_of"])
-    exits, bar = p["exit_rules"], f"one {p['size']['tola']}-tola bar"
-    sessions = exits["deadline_sessions"]
-    deadline = f"{sessions} trading days (last session {_day(deadline_day(exits['deadline_at']), year=False)})"
-    seen = next(m for m in p["market_conditions"] if (m["name"], m["side"]) == (p["entry"]["series"], "sell"))
-    seen_text = f"{_value(seen['value'], seen['name'])} at {_when(seen['observed_at'], today)}"
-    target, stop = _rs(exits["target"]), _rs(exits["stop"])
-    lines = [f"Gold paper call, {_day(p['as_of'])} (cutoff {_when(p['as_of'], today)})", ""]
-    if p["call"] == "BUY":
-        lines += [f"Call: BUY {bar} at market (paper only).", f"Entry: the next TT-bar sell price; it was {seen_text}.",
-                  f"Target: {target} a tola on the TT-bar buy.", f"Stop: {stop} a tola on the TT-bar buy.",
-                  f"Deadline: {deadline}; if neither level is reached it sells at the TT-bar buy then."]
-    else:
-        lines += [f"Call: AVOID. Do not buy {bar} now (paper only).",
-                  f"It comes true if buying now (TT-bar sell, {seen_text}) and selling {sessions} trading days later "
-                  f"nets zero or less after costs.",
-                  f"Levels of the paper buy it turned down: target {target}, stop {stop} a tola on the TT-bar buy; "
-                  f"deadline {deadline}."]
-    baseline = p["baseline"]
-    lines += [f"Confidence: {_pct(p['confidence'])} that it comes true (no-skill baseline: "
-              f"{_pct(baseline) if baseline is not None else 'not yet available'}).",
-              f"Expected net return after costs: {p['expected_net_return_pct']}%.",
-              f"Why: {_one_line(p['rationale'], 600)}", "", "Prices used:"]
+def daily_message(*, decision: Mapping[str, Any], prices: Sequence[PriceQuote], ledger_lines: Sequence[str],
+                  slot: str, clock: Clock) -> Notification:
+    d, today = decision, karachi_date(decision["as_of"])
+    lines = [f"Gold paper decision, {_day(d['as_of'])} (cutoff {_when(d['as_of'], today)})", ""]
+    f, n = d["fill"], d["tolas"]
+    lines.append(f"Decision: {d['action']}" + (f" {n} tola{'s' * (n != 1)}" if n else "") + " (paper only).")
+    if f and d["action"] == "BUY":
+        lines.append(f"Fill: {n} × ({_rs(f['price'])} TT-bar sell + {_rs(f['packing_per_tola'])} packing) = "
+                     f"{_rs(f['amount'])}.")
+    elif f:
+        lines.append(f"Fill: {n} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])}.")
+    lines += [f"Why: {_one_line(d['reason'], 600)}", "", "Prices used:"]
     lines += [_price_line(q, today) for q in prices] or _bullets(
         [f"{series_label(m['name'], m['side'])}: {_value(m['value'], m['name'])} ({_when(m['observed_at'], today)})"
-         for m in p["market_conditions"]], "- Not recorded.")
-    calls = [f"Call of {_day(o['target_as_of'], year=False)} ({o['call']}): {_RESULT_WORD[o['result']]}"
-             + (f", net {_rs(o['net_pkr'], signed=True)} for the bar after costs" if o.get("net_pkr") else "")
-             for o in resolved]
-    lines += ["", "Resolved today:"] + _bullets(calls, "- No call resolved today.")
-    lines += [""] + _scoreboard(scoreboard_lines) + ["", DISCLAIMER]
+         for m in d["market_conditions"]], "- Not recorded.")
+    lines += ["", "Portfolio:"] + _bullets([_clean(x) for x in ledger_lines], "- Not available.") + ["", DISCLAIMER]
     return _notification("daily", lines, clock, dedupe_key=f"daily:{slot}")
 
 
 _SAID = re.compile(r"^\s*no decision today(?:\s*\(([^)]{1,40})\))?\s*[:.]?\s*(.*)$", re.I | re.S)
 
 
-def no_decision_message(*, reason: str, failed_data: Sequence[str], scoreboard_lines: Sequence[str], slot: str,
+def no_decision_message(*, reason: str, failed_data: Sequence[str], ledger_lines: Sequence[str], slot: str,
                         clock: Clock) -> Notification:
     today = karachi_date(clock.now())
     said = _SAID.match(reason or "")
@@ -197,57 +169,8 @@ def no_decision_message(*, reason: str, failed_data: Sequence[str], scoreboard_l
     lines = [f"No decision today, {_day(today)} ({label}).", f"Why: {why}"]
     if failed_data:
         lines += ["", "Data that failed:"] + _bullets([_one_line(f, 200) for f in failed_data], "")
-    lines += ["", "Open calls are still checked against new prices as usual.", ""]
-    lines += _scoreboard(scoreboard_lines) + ["", DISCLAIMER]
+    lines += ["", "Portfolio:"] + _bullets([_clean(x) for x in ledger_lines], "- Not available.") + ["", DISCLAIMER]
     return _notification("no_decision", lines, clock, dedupe_key=f"no_decision:{slot}")
-
-
-def live_cutoff(now: datetime) -> Cutoff:
-    """A fresh live cutoff at `now` for a read outside a run (scoreboard, weekly)."""
-    rid, at = new_id("run", now), to_utc_str(now)
-    return Cutoff(run_id=rid, root_run_id=rid, mode="live", as_of=at, slot=at)
-
-
-def weekly_inputs(store: Any, now: datetime, rules: Rules) -> dict:
-    from goldpaper.decision.scoreboard import compute
-    today = karachi_date(now)
-    monday = pkt_at(today - timedelta(days=today.weekday()), "00:00")
-    since, until = to_utc_str(monday), to_utc_str(now)
-    state = RunState(cutoff=live_cutoff(now))
-    results = {p.record_id: o.body["result"] for p, o in resolved_calls(store, state)}
-    calls = [dict(r.body, result=results.get(r.record_id)) for r in store.records("prediction", stored_by=until)
-             if since <= r.body["as_of"] <= until]
-    failed: dict[str, Counter] = {}
-    for f in store.fetch_logs(since=since, until=until):
-        if f.outcome in FAILED_FETCH:
-            failed.setdefault(f.feed_id, Counter())[f.outcome] += 1
-    gaps = [f"{feed}: {sum(c.values())} failed fetches ({', '.join(f'{k} {v}' for k, v in sorted(c.items()))})"
-            for feed, c in sorted(failed.items())]
-    gaps += [f"{_day(r.scheduled_for, year=False)}: run {r.kind} ended '{r.status.replace('_', ' ')}'"
-             + (f" ({r.reason})" if r.reason else "") for r in store.runs(since=since)
-             if r.status not in ("decided", "started", "skipped_holiday")]
-    proposals = [r.body["text"] for r in store.records("lesson_proposal", stored_by=until) if r.stored_at >= since]
-    return {"calls": calls, "scoreboard_lines": list(compute(store, state.cutoff, rules).lines), "data_gaps": gaps,
-            "lesson_proposals": proposals}
-
-
-def weekly_message(*, calls: Sequence[Mapping[str, Any]], scoreboard_lines: Sequence[str], data_gaps: Sequence[str],
-                   lesson_proposals: Sequence[str], clock: Clock) -> Notification:
-    today = karachi_date(clock.now())
-    start = today - timedelta(days=today.weekday())
-    end = start + timedelta(days=5) if today.weekday() == 6 else today
-    lines = [f"Weekly summary, {start.day} {start:%b} to {end.day} {end:%b %Y}", "",
-             f"Calls this week: {len(calls)} ({sum(c['call'] == 'BUY' for c in calls)} BUY, "
-             f"{sum(c['call'] == 'AVOID' for c in calls)} AVOID)"]
-    lines += _bullets([f"{_day(c['as_of'], year=False)}: {c['call']}, target {_rs(c['exit_rules']['target'])}, stop "
-                       f"{_rs(c['exit_rules']['stop'])}; {_RESULT_WORD.get(c.get('result') or '', 'open')}"
-                       for c in sorted(calls, key=lambda c: c["as_of"])], "- None.")
-    rates = [f"- {_clean(s)}" for s in scoreboard_lines if _clean(s)]
-    lines += ["", "Came-true rates:" if rates else "Came-true rates: none yet."] + rates
-    lines += ["", "Data gaps:"] + _bullets([_one_line(g, 300) for g in data_gaps], "- None recorded.")
-    lines += ["", "Lesson proposals (stored only; the predictor does not see them until Phase 2):"]
-    lines += _bullets([_one_line(p, 300) for p in lesson_proposals], "- None.") + ["", DISCLAIMER]
-    return _notification("weekly", lines, clock, dedupe_key=f"weekly:{end.isoformat()}")
 
 
 def alert_message(*, key: str, text: str, cleared: bool, clock: Clock) -> Notification:

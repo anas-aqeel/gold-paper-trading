@@ -30,10 +30,10 @@ from goldpaper.knowledge import context
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import predictor_tools
-from goldpaper.decision.scoreboard import compute
+from goldpaper.decision import ledger
 from goldpaper.output import compose
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.write_tools import WriteTools, calls_on
+from goldpaper.records.write_tools import WriteTools, decisions_on
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, slot_at, to_utc_str
 from goldpaper.types import Brief, Cutoff, DataGate, Problem, Run, RunState, SessionResult, to_dict
 
@@ -462,15 +462,15 @@ class DailyRunner:
         self.last_spec: SessionSpec | None = None
 
     def run(self) -> Run:
-        """Runs left 'started' are closed first; a slot with a run returns it, unless its attempt 1 failed with no call
-        (then attempt 2 runs); a holiday is skipped."""
+        """Runs left 'started' are closed first; a slot with a run returns it, unless its attempt 1 failed with no
+        decision (then attempt 2 runs); a holiday is skipped."""
         slot = slot_at(self.clock.now(), self.rules.run_slots_pkt)
         runs = [r if r.status != "started" else self._recover_stuck(r) for r in self._recent_runs(slot)]
         attempt = 1
         if mine := [r for r in runs if r.scheduled_for == slot]:
             last = mine[-1]
-            if last.status != "failed" or last.attempt > 1 or calls_on(self.store, slot, self.rules.run_slots_pkt):
-                return last     # a stored call is never followed by a session (Q13)
+            if last.status != "failed" or last.attempt > 1 or decisions_on(self.store, slot, self.rules.run_slots_pkt):
+                return last     # a stored decision is never followed by a session (Q13)
             attempt = 2
         if not self.calendar.is_session(karachi_date(slot)):
             return self._closed_run(slot, "skipped_holiday", f"{karachi_date(slot):%a %d %b %Y} is not a run day "
@@ -486,11 +486,11 @@ class DailyRunner:
     def _recover_stuck(self, run: Run) -> Run:
         shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
         log = self._log_of(run.run_id)
-        if calls := [p for p in calls_on(self.store, run.scheduled_for, self.rules.run_slots_pkt)
-                     if p.run.root_run_id == run.root_run_id]:
-            state = RunState(cutoff=self._cutoff(run), prediction_id=calls[-1].record_id)
+        if done := [d for d in decisions_on(self.store, run.scheduled_for, self.rules.run_slots_pkt)
+                    if d.run.root_run_id == run.root_run_id]:
+            state = RunState(cutoff=self._cutoff(run), decision_id=done[-1].record_id)
             self._daily_message(log, state, None)
-            return self._finish(run, "decided", "The call was stored; the runner stopped before its wrap-up "
+            return self._finish(run, "decided", "The decision was stored; the runner stopped before its wrap-up "
                                                 "(process ended), so the message was sent late.")
         text = (f"The runner stopped without finishing the run started at {fmt_pkt(run.started_at or run.as_of)} "
                 "(the process ended: out of memory, the service timeout or a restart); nothing was decided.")
@@ -540,13 +540,13 @@ class DailyRunner:
         except Exception as exc:  # our own code failed around the session: record it, alert, never leave 'started'
             shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
             log.log("error", "runner", data={"where": "session setup or wrap-up", "error": type(exc).__name__})
-            if state.prediction_id:   # the call is stored: the run is decided, never 'failed' (no second call)
-                text = (f"The call was stored; the wrap-up after it failed inside the system ({type(exc).__name__}). "
-                        "The message was still sent.")
+            if state.decision_id:   # stored: the run is decided, never 'failed' (no second decision)
+                text = (f"The decision was stored; the wrap-up after it failed inside the system "
+                        f"({type(exc).__name__}). The message was still sent.")
                 self._alert(log, "agent-internal", text)
                 self._daily_message(log, state, checked)
                 return self._finish(run, "decided", text)
-            text = f"The run failed inside the system ({type(exc).__name__}); no call was made."
+            text = f"The run failed inside the system ({type(exc).__name__}); no decision was made."
             self._alert(log, "agent-internal", text)
             return self._finish(run, "failed", text)
 
@@ -560,8 +560,8 @@ class DailyRunner:
             return self._finish(run, "aborted", text)
         if (self.store.state("chain", "verify") or {}).get("ok") is False:
             log.log("precheck", "runner", data={"check": "chain", "ok": False})
-            text = ("The record chain check failed, so new calls are paused until it is fixed (collectors and checks "
-                    "keep running).")
+            text = ("The record chain check failed, so new decisions are paused until it is fixed (collectors and "
+                    "checks keep running).")
             self._alert(log, "chain-paused", text)
             return self._finish(run, "aborted", text)
         gate = context.data_gate(state, self.store, rules=self.rules, registries=self.registries)
@@ -569,7 +569,7 @@ class DailyRunner:
                                             "news_failed": gate.news_failed})
         if not gate.ok:
             reason = "No decision today (data): " + " ".join(gate.reasons)
-            self._no_decision_message(log, state.cutoff, reason, list(gate.reasons))
+            self._no_decision_message(log, state, reason, list(gate.reasons))
             return self._finish(run, "no_decision_data", reason)
         budget = self.governor.allow()
         log.log("precheck", "runner", data={"check": "budget", "ok": budget.allowed, "reason": budget.reason,
@@ -580,7 +580,7 @@ class DailyRunner:
         if self.governor.stop_all_in_force():
             self._alert(log, "agent-stopped", budget.reason)
             return self._finish(run, "aborted", budget.reason)
-        self._no_decision_message(log, state.cutoff, f"No decision today (usage budget): {budget.reason}", [])
+        self._no_decision_message(log, state, f"No decision today (usage budget): {budget.reason}", [])
         return self._finish(run, "no_decision_budget", budget.reason)
 
     def _settle_cutoff(self, as_of: str) -> None:
@@ -591,15 +591,15 @@ class DailyRunner:
             self.sleep(min(wait, 2.0))
 
     def _reveal(self, state: RunState) -> Brief:
-        brief = context.build_stage2(state, self.store)
+        brief = context.build_stage2(state, self.store, self.rules)
         context.store_pack(brief, self.settings)
         return brief
 
     def _setup(self, run: Run, log: RunLog, state: RunState, gate: DataGate) -> tuple[Brief, SessionSpec, Gateway]:
         s = self.settings
         article_text = rp.article_text_loader(Path(s.articles_dir))
-        brief = context.build_stage1(state, self.store, registries=self.registries, calendar=self.calendar,
-                                     rules=self.rules, article_text=article_text,
+        brief = context.build_stage1(state, self.store, registries=self.registries, rules=self.rules,
+                                     article_text=article_text,
                                      goal_text=(Path(s.agent_home) / "GOAL.md").read_text(encoding="utf-8"))
         context.store_pack(brief, s)
         log.log("context", "runner", data={"stage": 1, "pack_hash": brief.pack_hash, "news": len(brief.news),
@@ -618,8 +618,7 @@ class DailyRunner:
         common = {"state": state, "store": self.store, "writer": self.writer, "registries": self.registries,
                   "clock": self.clock, "rules": self.rules}
         gateway = Gateway(state=state, readers=Readers(**common, article_text=article_text), runlog=log,
-                          write_tools=WriteTools(**common, calendar=self.calendar, settings=s, provenance=prov,
-                                                 runlog=log),
+                          write_tools=WriteTools(**common, settings=s, provenance=prov, runlog=log),
                           tool_specs=predictor_tools(self.registries), reveal=self._reveal, rules=self.rules)
 
         def on_init(init: Mapping[str, Any]) -> list[Problem]:
@@ -663,7 +662,7 @@ class DailyRunner:
         elif status == "aborted" or result.error_class == "guardrail":
             self._alert(log, f"agent-{result.error_class or status}", reason)
         if status not in ("decided", "aborted") and not retry:
-            self._no_decision_message(log, state.cutoff, reason, [])
+            self._no_decision_message(log, state, reason, [])
             if status == "failed":
                 self._alert(log, "agent-failed", reason)
         return self._finish(run, status, reason)
@@ -683,8 +682,8 @@ class DailyRunner:
     def _outcome(self, state: RunState, gateway: Gateway, result: SessionResult, verdict: str) -> tuple[str, str]:
         """(status, reason); 'failed' is the one status that is retried."""
         ec = result.error_class
-        if state.prediction_id:
-            return "decided", "The call was made and stored."
+        if state.decision_id:
+            return "decided", "The decision was made and stored."
         if ec == "guardrail":
             return ("no_decision_agent", f"No decision today (agent): the session was ended after "
                     f"{state.blocked_tools} blocked tool attempts.")
@@ -694,14 +693,14 @@ class DailyRunner:
         if ec == "rate_limit":
             until = f" until {fmt_pkt(result.resets_at)}" if result.resets_at else ""
             return "no_decision_budget", f"Claude usage limit reached{until}; this run is skipped, with no retry."
-        if exhausted := [t for t in ("write_opinion", "write_prediction") if gateway.resends_left(t) == 0]:
+        if exhausted := [t for t in ("write_opinion", "write_decision") if gateway.resends_left(t) == 0]:
             return ("no_decision_agent", "No decision today (agent): the writes were refused after two resends "
                     f"({', '.join(exhausted)}).")
         if verdict == "retry":
-            return "failed", f"The Claude session ended without a call ({ec})."
+            return "failed", f"The Claude session ended without a decision ({ec})."
         if gateway.failures:
-            return "failed", "The session hit an internal tool failure and made no call."
-        return "no_decision_agent", "No decision today (agent): the session ended without a call."
+            return "failed", "The session hit an internal tool failure and made no decision."
+        return "no_decision_agent", "No decision today (agent): the session ended without a decision."
 
     def _archive(self, run: Run, log: RunLog, spec: SessionSpec, brief: Brief, gateway: Gateway,
                  result: SessionResult) -> None:
@@ -742,27 +741,23 @@ class DailyRunner:
         except Exception as exc:
             log.log("error", "notifier", data={"error": type(exc).__name__})
 
-    def _scoreboard(self, cutoff: Cutoff) -> list[str]:
+    def _ledger(self, state: RunState) -> list[str]:
         try:
-            return list(compute(self.store, cutoff, self.rules).lines)
-        except Exception:   # a broken scoreboard never stops the daily message
-            return ["Scoreboard: not available today."]
+            return ledger.lines(state, self.store, self.rules)
+        except Exception:   # a broken ledger view never stops the message
+            return ["Portfolio: not available."]
 
     def _daily_message(self, log: RunLog, state: RunState, gate: DataGate | None) -> None:
         def make() -> Any:
-            since = self.store.last_shown_cutoff(state.cutoff.as_of)
-            resolved = [dict(o.body) | {"call": p.body["call"]} for p, o in rp.resolved_calls(self.store, state)
-                        if since is None or o.stored_at > since]
             quotes = (gate or context.data_gate(state, self.store, rules=self.rules, registries=self.registries)).quotes
-            return compose.daily_message(prediction=dict(self.store.record(state.prediction_id).body),
-                                         prices=list(quotes), resolved=resolved, slot=state.cutoff.slot,
-                                         scoreboard_lines=self._scoreboard(state.cutoff), clock=self.clock)
+            return compose.daily_message(decision=dict(self.store.record(state.decision_id).body),
+                                         prices=list(quotes), ledger_lines=self._ledger(state),
+                                         slot=state.cutoff.slot, clock=self.clock)
         self._send(log, make)
 
-    def _no_decision_message(self, log: RunLog, cutoff: Cutoff, reason: str, failed: list[str]) -> None:
-        self._send(log, lambda: compose.no_decision_message(reason=reason, failed_data=failed, slot=cutoff.slot,
-                                                            scoreboard_lines=self._scoreboard(cutoff),
-                                                            clock=self.clock))
+    def _no_decision_message(self, log: RunLog, state: RunState, reason: str, failed: list[str]) -> None:
+        self._send(log, lambda: compose.no_decision_message(reason=reason, failed_data=failed, slot=state.cutoff.slot,
+                                                            ledger_lines=self._ledger(state), clock=self.clock))
 
     def _alert(self, log: RunLog, key: str, text: str) -> None:
         self._send(log, lambda: compose.alert_message(key=key, text=text, cleared=False, clock=self.clock))

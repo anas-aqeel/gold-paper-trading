@@ -1,4 +1,4 @@
-"""The prices, news and memory tool Reports and the helpers the brief, readers and write tools share. Tools give no
+"""The prices and news tool Reports and the helpers the brief, readers, write tools and ledger share. Tools give no
 view; 'failed' is never 'nothing found'; every row passes the gate at the cutoff."""
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ from goldpaper.data.collectors.news import NEWS_FEED_KINDS
 from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.dedupe import group_stories
 from goldpaper.ids import new_id
-from goldpaper.knowledge.gate import news_gate, observation_gate, readable, record_gate
-from goldpaper.timeutil import PKT, Clock, fmt_day, fmt_pkt, parse_utc, to_utc_str
+from goldpaper.knowledge.gate import news_gate, observation_gate, readable
+from goldpaper.timeutil import Clock, fmt_pkt, parse_utc, to_utc_str
 from goldpaper.types import (Cutoff, FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState,
                              StoredRecord)
 
@@ -31,8 +31,6 @@ SERIES_LABELS = {
     FX_SERIES: "Open-market dollar",
 }
 DISPLAY_ORDER = (TT_SERIES, WORLD_SERIES, FX_SERIES, RAWA, SARAFA)
-RESULT_WORDS = {"came_true": "came true", "false": "did not come true", "not_filled": "not filled",
-                "unresolved": "unresolved", "void": "void"}
 
 ArticleText = Callable[[NewsItem], "str | None"]
 
@@ -346,89 +344,4 @@ def news_report(state: RunState, store: SqliteStoreReader, *, registries: Regist
     r["summary"] = cut(". ".join(parts) + ".", 1500)
     r["status"] = "partial" if (failed or partly) else ("complete" if kept else "empty")
     r["status_reason"] = cut("; ".join(r["coverage"]["gaps"] + [m for _, m in partly]), 500) or None
-    return _pending(r)
-
-
-def resolved_calls(store: SqliteStoreReader, state: RunState) -> list[tuple[StoredRecord, StoredRecord]]:
-    """(call, outcome) for other runs' calls whose outcome is readable at the cutoff, newest first."""
-    c, run = state.cutoff, state.cutoff.gate_run()
-    out, seen = [], set()
-    for o in reversed(store.records("outcome", stored_by=c.as_of, where={"component": "call"})):
-        p = store.record(o.body["target_id"]) if o.body["target_id"] not in seen else None
-        seen.add(o.body["target_id"])
-        if p and readable(record_gate(o), run) and readable(record_gate(p), run) and p.run.root_run_id != c.root_run_id:
-            out.append((p, o))
-    return out
-
-
-def call_label(body: Mapping[str, Any]) -> str:
-    return f"{body['prediction_id']} (cutoff {fmt_pkt(body['as_of'])})"
-
-
-def called_price(body: Mapping[str, Any]) -> str | None:
-    return next((m["value"] for m in body["market_conditions"] if (m["name"], m["side"]) == (TT_SERIES, "sell")), None)
-
-
-def deadline_day(deadline_at: str):
-    """The Karachi date of a deadline session (19:00Z is midnight in Karachi)."""
-    return (parse_utc(deadline_at) - timedelta(seconds=1)).astimezone(PKT).date()
-
-
-def deadline_note(deadline_at: str, calendar_version: str) -> str:
-    return f"Deadline: end of {fmt_day(deadline_day(deadline_at))} (calendar {calendar_version})."
-
-
-def evidence_from_record(stored: StoredRecord, *, evidence_id: str) -> dict:
-    names = {"prediction": "prediction registry", "outcome": "outcomes", "snapshot": "decision snapshots"}
-    return {"evidence_id": evidence_id, "kind": "memory_record", "source_id": None,
-            "source_name": names.get(stored.record_type, stored.record_type), "url": None, "title": None,
-            "author": None, "language": None, "published_at": None, "fetched_at": None,
-            "available_at": stored.stored_at, "excerpt": None, "content_hash": body_hash(stored),
-            "document_ref": stored.record_id, "reliability": None}
-
-
-def _memory_finding(p: StoredRecord, o: StoredRecord, clock: Clock) -> tuple[dict, list[dict]]:
-    b, ob = p.body, o.body
-    evs = [evidence_from_record(x, evidence_id=new_id("evd", clock.now())) for x in (p, o)]
-    er, price, result = b["exit_rules"], called_price(b), RESULT_WORDS.get(ob["result"], ob["result"])
-    statement = (f"{b['call']} one 2-tola bar" + (f" with the TT-bar sell at {fmt_amount(price, 'PKR/tola')}"
-                                                   if price else "")
-                 + f"; target {fmt_amount(er['target'], 'PKR/tola')} and stop {fmt_amount(er['stop'], 'PKR/tola')}"
-                 f" on the TT-bar buy over {er['deadline_sessions']} trading days. Outcome: {result} (resolved "
-                 f"{fmt_pkt(o.stored_at)})" + (f"; net Rs {Decimal(ob['net_pkr']):,.0f}" if ob.get("net_pkr") else "")
-                 + ".")
-    return {"finding_id": new_id("fnd", clock.now()), "type": "record", "category": "memory.past_prediction",
-            "also_categories": [], "title": cut(f"{call_label(b)}: {b['call']}, {result}", 160),
-            "statement": cut(statement, 700), "occurred_at": None, "published_at": None,
-            "available_at": o.stored_at, "valid_until": None, "entities": [], "impact": None, "confidence": None,
-            "importance": None, "assigned_by": "rules", "evidence_ids": [e["evidence_id"] for e in evs],
-            "metric_ids": [], "derived_from": [], "scenario_tags": list(b.get("scenario_tags", [])),
-            "extensions": {}}, evs
-
-
-def memory_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
-                  request: Mapping[str, Any], rules: Rules = RULES) -> PendingRecord:
-    """Resolved past calls with outcomes, newest first, up to 10."""
-    card = registries.card("memory")
-    r = report_shell(card, request, state, clock)
-    cap = min(request.get("max_findings") or card.get("default_max_findings") or rules.memory_max_items,
-              rules.memory_max_items)
-    since = request.get("since")
-    words = str((request.get("params") or {}).get("query") or "").lower().split()
-    found = [(p, o) for p, o in resolved_calls(store, state) if not (since and o.stored_at <= since)
-             and all(w in f"{p.body['rationale']} {p.body['call']}".lower() for w in words)]
-    for p, o in found[:cap]:
-        finding, evs = _memory_finding(p, o, clock)
-        r["findings"].append(finding)
-        r["evidence"] += evs
-    tally = Counter(o.body["result"] for _, o in found[:cap])
-    r["coverage"]["categories"] = ["memory.past_prediction"]
-    if len(found) > cap:
-        r["warnings"].append(_p("TRUNCATED", f"Kept the newest {cap} of {len(found)} resolved calls.", registries,
-                                field="findings"))
-    n = len(r["findings"])
-    r["status"] = "complete" if n else "empty"
-    r["summary"] = (f"{n} resolved past call{'s' if n != 1 else ''} (newest first): "
-                    + ", ".join(f"{k} {RESULT_WORDS.get(c, c)}" for c, k in sorted(tally.items())) + "." if n else
-                    "No resolved past call matches the query." if words else "No past call has resolved yet.")
     return _pending(r)

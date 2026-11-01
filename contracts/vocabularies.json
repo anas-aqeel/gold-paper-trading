@@ -1,17 +1,8 @@
 {
   "version": "1.0",
   "assets": [
-    {"value": "gold.pk.24k", "view_reference": {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell"}, "flat_band_pct": "0.5", "view_resolution_rule": "res.view.dir3.v1"}
+    {"value": "gold.pk.24k", "view_reference": {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell"}, "flat_band_pct": "0.5"}
   ],
-  "finding_types": ["event", "scheduled", "analysis", "sentiment", "record"],
-  "impact_channels": ["safe_haven", "usd_strength", "real_rates", "inflation_hedge", "central_bank_demand", "etf_flows", "physical_demand", "risk_sentiment", "crypto_substitution", "pkr_fx", "local_premium", "local_demand", "local_supply", "local_liquidity", "domestic_rates", "other"],
-  "evidence_kinds": ["article", "video", "post", "data_feed", "official", "report", "transcript", "tool_output", "memory_record", "other"],
-  "units": ["PKR/tola", "PKR/10g", "USD/oz", "PKR/USD", "pct", "index"],
-  "scenario_tags": ["scenario.calm_trend", "scenario.high_volatility", "scenario.conflict_escalation", "scenario.fed_week", "scenario.us_data_week", "scenario.sbp_week", "scenario.pkr_stress", "scenario.local_premium_wide", "scenario.festival_demand", "scenario.record_highs", "scenario.rate_stale", "scenario.local_market_closed", "scenario.rate_suspended"],
-  "resolution_rules": [
-    {"code": "res.view.dir3.v1", "kind": "view", "status": "active", "text": "Start = view.reference_value (frozen at as_of). End = for a continuous series, the last stored verified or unverified value of the same name and side with observed_at (else available_at) at or before ends_at; for a daily fixing, the latest fixing available by ends_at (for each session, the latest available value wins). Class: up if end > start × (1 + flat_band_pct/100); down if end < start × (1 − flat_band_pct/100); otherwise flat. If no end value exists in the 3 market sessions before ends_at, the view is unresolved and not scored. Scores: three-class Brier and log score of probabilities; interval score of expected_low/high as an 80% range. Note: view horizons are calendar days; the standard event below counts market sessions."},
-    {"code": "res.std_e12.v1", "kind": "event", "status": "active", "text": "The standard event: a buy at the TT-bar sell rate in force after as_of, plus Rs 2,000 packing per bar, sold at the TT-bar buy rate in force 12 market sessions later, nets more than zero. P(E) is scored with the Brier and log score and against the as-of climatology."},
-    {"code": "res.call.buy.v1", "kind": "call", "status": "active", "text": "One 2-tola bar. Entry = the first verified or unverified TT-bar sell in counter hours, not market_closed, after the call was written and within its valid_for sessions; more than 1% above the TT-bar sell the call saw → not filled. Exit = the first such TT-bar buy at or past the target or the stop, else the last one by the deadline (12 market sessions after as_of). Net = (exit − entry) × 2 − Rs 2,000 packing. Came true if the target was reached first and net > 0. No TT-bar price in the 3 market sessions up to the deadline → unresolved."},
-    {"code": "res.call.avoid.v1", "kind": "call", "status": "active", "text": "A shadow buy of one 2-tola bar with the entry of res.call.buy.v1; its target and stop are ignored. Exit = the last verified or unverified TT-bar buy in counter hours by the deadline (12 market sessions after as_of). Net = (exit − entry) × 2 − Rs 2,000 packing. Came true if net ≤ 0. No TT-bar price in the 3 market sessions up to the deadline → unresolved."}
-  ]
+  "evidence_kinds": ["article", "video", "post", "data_feed", "official", "report", "transcript", "tool_output", "other"],
+  "units": ["PKR/tola", "PKR/10g", "USD/oz", "PKR/USD", "pct", "index"]
 }

@@ -10,7 +10,7 @@ from goldpaper.agent import gateway as gw
 from goldpaper.agent.gateway import Gateway
 from goldpaper.knowledge.registries import PREDICTOR_TOOLS, predictor_tools
 
-from kfixtures import PREV_RUN_ID, buy_call, full_run, make_rig, opinion, seeded_rig, stage_events
+from kfixtures import PREV_RUN_ID, decide, full_run, make_rig, seeded_rig, stage_events, view
 
 
 def events(rig):
@@ -43,8 +43,9 @@ def test_invalid_input_is_refused_before_anything_runs(rig):
         ("ask", {"producer": "broker"}, "producer"), ("ask", {"producer": "news", "as_of": "2030-01-01"}, None),
         ("get_report", {"report_id": "../../etc/passwd"}, "report_id"),
         ("get_report", {"report_id": "rpt_01M5Z870BGQJYZE13Y23CC08KX", "section": "secrets"}, "section"),
-        ("get_prediction", {"decision_id": "prd_01M5Z870BGQJYZE13Y23CC08KX", "parts": ["since"]}, "parts/0"),
-        ("write_prediction", buy_call(entry="400000"), None), ("remember", "not an object", None)]:
+        ("write_decision", decide(price="400000"), None), ("write_decision", decide(tolas=0), "tolas"),
+        ("write_decision", decide("SELL", 1.5), "tolas"), ("write_opinion", view(up="0.5"), "up"),
+        ("write_opinion", "not an object", None)]:
         a = rig.gateway.dispatch(name, tool_input)
         assert a["problems"][0]["code"] == "LLM_OUTPUT_INVALID" and a["problems"][0]["field"] == field, (name, a)
     assert len(rig.store.reader.chain()) == before and rig.state.read_ids[-1].startswith("nws_")
@@ -64,7 +65,7 @@ def test_refusals_and_failures_are_plain_answers_never_exceptions(kstore, settin
     kstore.prices()
     rig = make_rig(kstore, settings)
     g = rig.gateway
-    a = g.dispatch("get_report", {"report_id": prev.state.final_report_id})
+    a = g.dispatch("get_report", {"report_id": prev.state.blind_report_id})
     assert gw.is_refusal(a) and a["problems"][0]["code"] == "RECORD_LOCKED_UNTIL_BLIND"
     assert g.dispatch("get_finding", {"finding_id": "fnd_01M5Z80K90M4Y44N9C69NTYZYP"})["problems"][0]["code"] == \
         "NOT_AVAILABLE_AT_CUTOFF"
@@ -78,28 +79,30 @@ def test_the_blind_view_unlocks_and_reveals_stage_two_in_the_same_answer(kstore,
     prev = full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z")
     rig = seeded_rig(kstore, settings)
     g = rig.gateway
-    locked = g.dispatch("get_prediction", {"decision_id": prev.state.prediction_id})
+    locked = g.dispatch("get_report", {"report_id": prev.state.blind_report_id})
     assert locked["problems"][0]["code"] == "RECORD_LOCKED_UNTIL_BLIND"
-    a = g.dispatch("write_opinion", {"stage": "blind", "output": opinion()})
+    assert g.dispatch("write_decision", decide())["status"] == "rejected", "no decision before the blind view"
+    a = g.dispatch("write_opinion", view())
     assert a["receipt"]["status"] == "accepted" and a["stage2"].startswith("Stage 2")
     assert rig.state.blind_receipt_id == a["receipt"]["receipt_id"] and rig.state.revealed
     t = [e.type for e in events(rig)]
     assert t[-4:] == ["report", "blind_view", "tool_call", "reveal"] and t.count("blind_view") == 1
     assert events(rig)[-1].data["pack_hash"] == rig.state.stage2_pack_hash
-    second = g.dispatch("write_opinion", {"stage": "blind", "output": opinion()})
+    second = g.dispatch("write_opinion", view())
     assert second["status"] == "rejected" and "stage2" not in second
-    assert g.dispatch("write_opinion", {"stage": "final", "output": opinion()})["status"] == "accepted"
-    assert g.dispatch("write_prediction", buy_call())["status"] == "accepted"
+    assert "Tolas held: 1 (average cost Rs 424,156 a tola)" in a["stage2"], "yesterday's BUY 1"
+    assert g.dispatch("get_report", {"report_id": prev.state.blind_report_id})["report"]["opinion_stage"] == "blind"
+    assert g.dispatch("write_decision", decide())["status"] == "accepted"
     staged = stage_events(rig.runlog)
     assert reference.stage_problems(staged, rig.state.gate_run()) == []
     lie = [dict(e, answer="ok") if e.get("answer") == "RECORD_LOCKED_UNTIL_BLIND" else e for e in staged]
     assert reference.stage_problems(lie, rig.state.gate_run()), "a locked read logged as 'ok' is caught"
-    assert [r["status"] for r in g.receipts] == ["accepted", "rejected", "accepted", "accepted"]
+    assert [r["status"] for r in g.receipts] == ["rejected", "accepted", "rejected", "accepted"]
 
 
 def test_a_reveal_failure_is_reported_and_counted(rig):
     rig.gateway.reveal = lambda st: {}["boom"]
-    a = rig.gateway.dispatch("write_opinion", {"stage": "blind", "output": opinion()})
+    a = rig.gateway.dispatch("write_opinion", view())
     assert a["receipt"]["status"] == "accepted" and a["stage2"] is None
     assert a["problems"][0]["code"] == "SOURCE_FAILED" and rig.gateway.failures == 1
 
@@ -137,9 +140,9 @@ def test_the_sdk_server_serves_exactly_the_predictor_tools_with_schemas_that_res
     tools = listed["result"]["tools"]
     assert [t["name"] for t in tools] == list(PREDICTOR_TOOLS)
     assert all(t["_meta"]["anthropic/maxResultSizeChars"] == gw.MAX_RESULT_CHARS for t in tools)
-    assert {t["name"] for t in tools if t["annotations"]["readOnlyHint"]} == set(PREDICTOR_TOOLS[:4])
+    assert {t["name"] for t in tools if t["annotations"]["readOnlyHint"]} == set(PREDICTOR_TOOLS[:3])
     assert json.loads(called["result"]["content"][0]["text"])["digest"]["producer"]["name"] == "prices"
     assert bad["result"]["isError"] is True, "the SDK itself refuses a tool it does not serve"
-    # a '$ref' resolves against the root of the tool's schema: the SDK checks the input before our handler runs
-    schema = next(t["inputSchema"] for t in tools if t["name"] == "write_opinion")
-    jsonschema.validate({"stage": "blind", "output": opinion()}, schema)
+    # the SDK checks the input against the served schema before our handler runs
+    jsonschema.validate(view(), next(t["inputSchema"] for t in tools if t["name"] == "write_opinion"))
+    jsonschema.validate(decide(), next(t["inputSchema"] for t in tools if t["name"] == "write_decision"))

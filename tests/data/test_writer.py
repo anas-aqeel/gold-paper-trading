@@ -168,7 +168,7 @@ def test_fetch_logs_are_checked(writer):
 
 def test_records_chain_and_fill_their_fields(writer, reader):
     s1, s2 = writer.append_records([
-        pending("outcome", "out_01M5Z80K90E4M2JBPP4EF0ZKYE", {"x": 1, "stored_at": None, "prev_hash": None,
+        pending("decision", "dcn_01M5Z80K90E4M2JBPP4EF0ZKYE", {"x": 1, "stored_at": None, "prev_hash": None,
                                                               "hash": None}),
         pending("note", "rpt_01M5Z80K90E4M2JBPP4EF0ZKYE", {"y": 2}, run=None)])
     assert (s1.seq, s1.prev_hash, s1.body["prev_hash"], s1.body["stored_at"]) == (1, None, None, "2026-10-27T13:00:00Z")
@@ -177,9 +177,9 @@ def test_records_chain_and_fill_their_fields(writer, reader):
     assert s2.prev_hash == s1.hash and s2.hash == chain_hash(s1.hash, {"y": 2}) and reader.chain_head() == s2
 
 
-def test_links_pin_a_snapshot_to_its_prediction(writer):
+def test_links_pin_a_snapshot_to_its_decision(writer):
     p, s, n = writer.append_records([
-        pending("prediction", "prd_01M5Z80K90E4M2JBPP4EF0ZKYE", {"call": "BUY", "stored_at": None, "hash": None}),
+        pending("decision", "dcn_01M5Z80K90E4M2JBPP4EF0ZKYE", {"action": "BUY", "stored_at": None, "hash": None}),
         pending("snapshot", "snp_01M5Z80K90E4M2JBPP4EF0ZKYE", {"decision_hash": None},
                 links={"decision_hash": (0, "hash")}),
         pending("note", "rpt_01M5Z80K90E4M2JBPP4EF0ZKYE", {"hash": None}, links={"hash": (0, "hash")})])
@@ -188,8 +188,8 @@ def test_links_pin_a_snapshot_to_its_prediction(writer):
 
 
 def test_record_contract_validated_all_or_nothing(writer, reader):
-    receipt = Receipt(receipt_id="rcp_01M5Z80K90E4M2JBPP4EF0ZKYE", action="write_prediction", record_type="prediction",
-                      record_id="prd_01M5Z80K90E4M2JBPP4EF0ZKYE", status="accepted", hash="sha256:" + "1" * 64,
+    receipt = Receipt(receipt_id="rcp_01M5Z80K90E4M2JBPP4EF0ZKYE", action="write_decision", record_type="decision",
+                      record_id="dcn_01M5Z80K90E4M2JBPP4EF0ZKYE", status="accepted", hash="sha256:" + "1" * 64,
                       prev_hash=None, created_at="2026-10-27T13:05:00Z",
                       run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE").contract()
     ok = pending("note", "rpt_01M5Z80K90E4M2JBPP4EF0ZKYE", {"a": 1})
@@ -204,7 +204,7 @@ def test_record_contract_validated_all_or_nothing(writer, reader):
     (pending("note", "rpt_01M5Z80K90E4M2JBPP4EF0ZKYE"), "not stored"),                  # the same id twice
     (pending("note", "rpt_01M5Z80K90E4M2JBPP4EF0ZKYF", {"h": None}, links={"h": (0, "hash")}), "earlier record"),
     (pending("note", "rpt_01M5Z80K90E4M2JBPP4EF0ZKYG", as_of="yesterday"), "as_of"),
-    (pending("prediction", "prd_01M5Z80K90E4M2JBPP4EF0ZKYH", {"prediction_id": "prd_other"}), "record id"),
+    (pending("decision", "dcn_01M5Z80K90E4M2JBPP4EF0ZKYH", {"decision_id": "dcn_other"}), "record id"),
 ])
 def test_record_refusals(writer, reader, rec, match):
     writer.append_records([pending("note", "rpt_01M5Z80K90E4M2JBPP4EF0ZKYE")])
@@ -275,7 +275,7 @@ def test_socket_round_trip(serve, reader, make_obs, settings, frozen_clock):
     assert client.append_fetch_logs([FetchLog(fetch_id="fch_01M5Z80K90E4M2JBPP4EF0ZKYE", feed_id="f", source_id="s",
                                               collector="c", url=None, started_at=T12, finished_at=T12,
                                               outcome="ok")])[0].action == "stored"
-    p, s = client.append_records([pending("prediction", "prd_01M5Z80K90E4M2JBPP4EF0ZKYE", {"hash": None}),
+    p, s = client.append_records([pending("decision", "dcn_01M5Z80K90E4M2JBPP4EF0ZKYE", {"hash": None}),
                                   pending("snapshot", "snp_01M5Z80K90E4M2JBPP4EF0ZKYE", {"decision_hash": None},
                                           links={"decision_hash": (0, "hash")})])
     assert s.body["decision_hash"] == p.hash and s.run == REF and reader.record(s.record_id) == s
@@ -286,7 +286,7 @@ def test_socket_round_trip(serve, reader, make_obs, settings, frozen_clock):
     with pytest.raises(WriteRefused):
         client.append_run_event(RunEvent(run_id=RUN, seq=9, ts=T12, actor="r", type="error"))
     with pytest.raises(ContractError):
-        client.append_records([pending("note", "prd_01M5Z80K90E4M2JBPP4EF0ZKYE")])
+        client.append_records([pending("note", "dcn_01M5Z80K90E4M2JBPP4EF0ZKYE")])
     with pytest.raises(PermissionError):
         serve(None).append_state("source", "x", {})                          # a user with no role
 
@@ -323,11 +323,11 @@ def test_each_service_user_writes_only_what_it_needs(serve, make_obs, settings, 
     for row in refused:
         with pytest.raises(PermissionError):
             client.append_state(*row)
-    may_write = {"agent": {"report", "prediction", "snapshot", "receipt"}, "collector": {"outcome"}, "sender": set()}
-    for rt in ("prediction", "report", "snapshot", "receipt", "outcome"):
+    may_write = {"agent": {"report", "decision", "snapshot", "receipt"}, "collector": set(), "sender": set()}
+    for rt in ("decision", "report", "snapshot", "receipt"):
         if rt not in may_write[role]:
             with pytest.raises(PermissionError):
-                client.append_records([pending(rt, "prd_01M5Z80K90E4M2JBPP4EF0ZKYE")])
+                client.append_records([pending(rt, "dcn_01M5Z80K90E4M2JBPP4EF0ZKYE")])
     if role != "collector":                                         # nobody else types in prices or news
         for call in (lambda: client.append_observations([make_obs(TT, "sell", "400000", T12)]),
                      lambda: client.append_news([news(settings, at=T12)])):

@@ -27,19 +27,15 @@ SECRET_ENV = {   # secret name (systemd credential file) → the one environment
     "gmail_app_password": "GOLDPAPER_GMAIL_APP_PASSWORD",   # the sender only
     "backup_age_recipient": "GOLDPAPER_BACKUP_RECIPIENT",   # an age PUBLIC key; the VPS never holds the private one
 }
-RULES_VERSION = "p1.4"
+RULES_VERSION = "p1.5"
 
 
 @dataclass(frozen=True, slots=True)
 class Rules:
-    # Costs and sizes (Q14)
-    packing_per_bar_pkr: Decimal = Decimal("2000")          # Rs 2,000 packing per 2-tola bar
-    bar_tola: Decimal = Decimal("2")                        # one 2-tola bar per BUY
-    buy_min_target_margin_per_tola: Decimal = Decimal("1000")  # BUY target > entry + Rs 1,000 a tola
-    # Horizons (Q12)
-    call_horizon_sessions: int = 12
-    view_horizon_days: int = 14
-    view_range_pct: int = 80
+    # Paper ledger (Q14): 1-tola bars, bought at the TT-bar sell plus packing, sold at the TT-bar buy
+    start_cash_pkr: Decimal = Decimal("1000000")
+    packing_per_tola_pkr: Decimal = Decimal("2000")
+    view_horizon_days: int = 14                             # the blind view (Q12)
     # Data checks
     parity_wide_pct: Decimal = Decimal("10")                # > 10% from parity (world × dollar mid) → suspect
     world_verify_pct: Decimal = Decimal("0.5")              # two world sources within 0.5%...
@@ -58,14 +54,8 @@ class Rules:
     brief_max_news: int = 20
     brief_max_tokens: int = 12000
     reader_news_default: int = 20
-    memory_max_items: int = 10
     # Write tools
     write_resends: int = 2
-    baseline_min_sessions: int = 20
-    # Checks engine and scoreboard (Q15)
-    fill_guard_pct: Decimal = Decimal("1")
-    unresolved_window_sessions: int = 3
-    scoreboard_min_independent: int = 10
     # Session runner and budget governor (Q2, Q9, Q10)
     max_turns: int = 30
     session_timeout_seconds: int = 20 * 60

@@ -3,8 +3,6 @@ Description=goldpaper: collect at run start: the live gold rate, world spot, the
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target
 OnFailure=goldpaper-alert@%n.service
-# after every price reading the checks engine resolves due calls and views (PHASE1 flow 13)
-OnSuccess=goldpaper-resolve.service
 
 [Service]
 Type=oneshot
