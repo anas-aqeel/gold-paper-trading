@@ -6,7 +6,7 @@ import json
 import pytest
 from jsonschema import Draft7Validator
 
-from goldpaper.contracts import Registries, load_schema
+from goldpaper.contracts import Registries, covers, load_schema
 from goldpaper.knowledge import registries as kr
 
 
@@ -58,4 +58,4 @@ def test_a_live_tool_or_reader_not_on_the_list_fails_the_build(tmp_path, registr
 
 def test_covers_equals_reference(reference):
     for scope, code in [("geopolitics", "geopolitics.conflict"), ("geo", "geopolitics"), ("macro.us", "macro.global")]:
-        assert kr.covers(scope, code) == reference.covers(scope, code)
+        assert covers(scope, code) == reference.covers(scope, code)

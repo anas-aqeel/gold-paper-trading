@@ -10,7 +10,6 @@ import socket
 import ssl
 import threading
 from email import message_from_bytes, policy
-from pathlib import Path
 
 import pytest
 
@@ -26,7 +25,6 @@ from goldpaper.types import Notification, SendResult
 SENDER, RECIPIENT = "ai-sender@example.com", "you@example.org"
 TYPED_PASSWORD, PASSWORD = "abcd efgh ijkl mnop", "abcdefghijklmnop"   # as Google shows it; as it is sent
 ENV = {"GOLDPAPER_GMAIL_APP_PASSWORD": TYPED_PASSWORD}
-REPO = Path(__file__).resolve().parents[2]
 
 
 def _secret_forms(password: str = PASSWORD) -> list[str]:
@@ -313,6 +311,13 @@ def test_refusals_are_not_retried_and_hold_delivery(settings, gmail_settings, fr
     assert retry_queued(_gmail(gmail_settings, frozen_clock), settings.outbox_dir, frozen_clock) == []
 
 
+def test_an_unreadable_hold_file_still_holds(settings):
+    outbox = Outbox(settings.outbox_dir)
+    outbox.ensure()
+    (outbox.dir("attempts") / "held.json").write_text("{")
+    assert outbox.held()["detail"] == "The hold file could not be read."
+
+
 def test_gmail_saying_too_many_logins_gets_fewer_logins(settings, gmail_settings, frozen_clock, fake_smtp):
     """Every login answered '454 Too many login attempts', one new message an hour, the timer every 5 minutes: the
     pause is the sender's, so the logins thin out (at most 2 in hour 4), and one success ends it."""
@@ -351,6 +356,7 @@ def test_the_email_recipient_must_be_exactly_one_plain_address(gmail_settings, f
 
 
 def test_not_configured_without_the_app_password_or_a_sender(gmail_settings, frozen_clock, tmp_path, monkeypatch):
+    assert SET_SECRET_COMMAND == "sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password"
     with pytest.raises(NotConfigured, match="set-secret.sh gmail_app_password"):
         _gmail(gmail_settings, frozen_clock, {})
     with pytest.raises(NotConfigured, match="not 16 letters") as e:
@@ -366,18 +372,6 @@ def test_not_configured_without_the_app_password_or_a_sender(gmail_settings, fro
     cfg.write_text(f'[notifier]\nadapter = "gmail_smtp"\nfrom = "{SENDER}"\nto = "{RECIPIENT}"\n')
     s = load_settings({"GOLDPAPER_CONFIG": str(cfg), "GOLDPAPER_NOTIFY_TO": "me@example.org"})
     assert (s.notifier, s.notify_from, s.notify_to) == ("gmail_smtp", SENDER, "me@example.org")   # env wins
-
-
-def test_no_real_email_address_in_the_repo():
-    """The real addresses are personal data: only the VPS admin config holds them."""
-    allowed = re.compile(r"@(?:[\w-]+\.)*example\.(?:com|org|net)$|@[\w.-]+\.example$|"
-                         r"\.(?:service|timer)$", re.I)                       # systemd template instances
-    found = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
-    files = [p for r in ("src", "tests", "deploy", "agent_home", "contracts", "docs") for p in (REPO / r).rglob("*")
-             if p.is_file() and "__pycache__" not in p.parts] + [REPO / "README.md"]
-    assert [f"{p.relative_to(REPO)}: {m}" for p in files for m in found.findall(p.read_text(errors="replace"))
-            if not allowed.search(m)] == []
-    assert SET_SECRET_COMMAND == "sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password"
 
 
 def _admin(monkeypatch, settings, adapter="gmail_smtp", pin=False) -> None:

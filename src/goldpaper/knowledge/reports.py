@@ -3,6 +3,7 @@ view; 'failed' is never 'nothing found'; every row passes the gate at the cutoff
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -10,19 +11,17 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from goldpaper.config import RULES, Rules
-from goldpaper.contracts import Registries, assert_valid, content_hash, dec, dec_str, problem
-from goldpaper.data.checks import (ASSOCIATION_SERIES as ASSOCIATION_METRICS, FX_SERIES as _FX, RAWA, SARAFA,
-                                   TT_BAR as TT_SERIES, WORLD_SERIES as _W, freshness)
+from goldpaper.contracts import Registries, assert_valid, content_hash, covers, dec, dec_str, problem
+from goldpaper.data.checks import (ASSET, ASSOCIATION_SERIES as ASSOCIATION_METRICS, FX_SERIES as _FX, RAWA,
+                                   SARAFA, TT_BAR as TT_SERIES, WORLD_SERIES as _W, freshness)
 from goldpaper.data.collectors.news import NEWS_FEED_KINDS
 from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.dedupe import group_stories
 from goldpaper.ids import new_id
 from goldpaper.knowledge.gate import news_gate, observation_gate, readable, record_gate
-from goldpaper.knowledge.registries import covers
 from goldpaper.timeutil import PKT, Clock, MarketCalendar, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState, StoredRecord
 
-ASSET = "gold.pk.24k"
 WORLD_SERIES, FX_SERIES = _W[0], _FX[0]
 OK_FETCH = ("ok", "not_modified", "skipped_overlap")
 SERIES_LABELS = {
@@ -87,7 +86,7 @@ def quote_words(q: PriceQuote) -> str:
     return ", ".join([fmt_amount(q.value, q.unit), f"read {fmt_pkt(q.observed_at)}", q.status] + extra)
 
 
-def _source_name(registries: Registries, source_id: str | None) -> str:
+def source_name(registries: Registries, source_id: str | None) -> str:
     return (registries.source(source_id) or {}).get("name", source_id) if source_id else "unknown"
 
 
@@ -281,7 +280,7 @@ def evidence_from_news(item: NewsItem, *, evidence_id: str, registries: Registri
     gdelt = item.source_id == "src_gdelt"
     host = (item.url or "").split("//", 1)[-1].split("/", 1)[0] or "unknown publisher"
     return {"evidence_id": evidence_id, "kind": "article", "source_id": None if gdelt else item.source_id,
-            "source_name": host if gdelt else _source_name(registries, item.source_id), "url": item.url,
+            "source_name": host if gdelt else source_name(registries, item.source_id), "url": item.url,
             "title": cut(item.title, 300), "author": None, "language": item.language,
             "published_at": item.published_at, "fetched_at": item.fetched_at, "available_at": item.fetched_at,
             "excerpt": cut(text, 600), "content_hash": item.fingerprint, "document_ref": item.item_id,
@@ -308,7 +307,7 @@ def _news_finding(lead: NewsItem, others: Sequence[NewsItem], registries: Regist
 
 def _news_coverage_into(r: dict, store: SqliteStoreReader, registries: Registries, as_of: str, kept: bool) -> tuple:
     ok, failed, partly = news_coverage(store, registries, as_of)
-    names = [_source_name(registries, f["source"]) for f in failed]
+    names = [source_name(registries, f["source"]) for f in failed]
     r["coverage"].update(sources_ok=ok, sources_failed=failed)
     r["warnings"] += [_p("SOURCE_FAILED", msg, registries, source=s) for s, msg in partly]
     r["warnings"] += [_p("SOURCE_FAILED", f"{n}: {f['error']}", registries, source=f["source"])
@@ -352,9 +351,7 @@ def news_report(state: RunState, store: SqliteStoreReader, *, registries: Regist
                  errors=[_p("ALL_SOURCES_FAILED", "Every news source failed; see coverage.sources_failed.",
                             registries)])
         return _pending(r)
-    counts: dict[str, int] = {}
-    for f in kept:
-        counts[f["category"]] = counts.get(f["category"], 0) + 1
+    counts = Counter(f["category"] for f in kept)
     parts = [f"{len(kept)} {'story' if len(kept) == 1 else 'stories'} "
              + (f"since {fmt_pkt(since)}" if since else "on request")
              + (f" (of {len(leads)})" if len(leads) > len(kept) else "")]
@@ -434,12 +431,11 @@ def memory_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
     words = str((request.get("params") or {}).get("query") or "").lower().split()
     found = [(p, o) for p, o in resolved_calls(store, state) if not (since and o.stored_at <= since)
              and all(w in f"{p.body['rationale']} {p.body['call']}".lower() for w in words)]
-    tally: dict[str, int] = {}
     for p, o in found[:cap]:
         finding, evs = _memory_finding(p, o, clock)
         r["findings"].append(finding)
         r["evidence"] += evs
-        tally[o.body["result"]] = tally.get(o.body["result"], 0) + 1
+    tally = Counter(o.body["result"] for _, o in found[:cap])
     r["coverage"]["categories"] = ["memory.past_prediction"]
     if len(found) > cap:
         r["warnings"].append(_p("TRUNCATED", f"Kept the newest {cap} of {len(found)} resolved calls.", registries,

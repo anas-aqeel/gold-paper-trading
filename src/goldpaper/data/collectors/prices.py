@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from goldpaper.contracts import content_hash, dec, dec_str, problem
 from goldpaper.data import http
-from goldpaper.data.checks import FX_SERIES, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
+from goldpaper.data.checks import ASSET, FX_SERIES, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
 from goldpaper.data.collectors.base import CollectContext, backoff_state, fetch, refused
 from goldpaper.data.writer import alert_state
 from goldpaper.ids import new_id
@@ -36,7 +36,6 @@ LIVE_GOLD_RATE_UA = "Mozilla/5.0 GoldMarketReader/3.0"
 SARAFA_CARD_FILE, SARAFA_CARD_FN = "association_rate.py", "readlatestgoldprice"
 SARAFA_CARD_PAGES = {"sarafa": ("https://sarafa.pk/en/", "src_sarafa_pk")}
 SARAFA_CARD_UA = "GoldPriceReader/1.0"
-ASSET_LOCAL = "gold.pk.24k"
 GOLD_API_FEED = "feed_gold_api_xau"
 CLOCK_ALERT_KEY = "clock_offset"
 _TOOL_ERROR_OUTCOME = {"HTTP_ERROR": "http_error", "TIMEOUT": "network_error", "NETWORK_ERROR": "network_error"}
@@ -140,7 +139,7 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
                 continue
             for side in ("buy", "sell"):
                 add(name, side, b.get(side), f"local.{block}.{side}", "PKR/tola", "src_pakgold", "local_pkr",
-                    source_ts=ts, flags=flags, extra=extra, asset=ASSET_LOCAL)
+                    source_ts=ts, flags=flags, extra=extra, asset=ASSET)
         fx = (raw.get("fx") or {}).get("pakgold_open_market") or {}
         for side in ("buy", "sell"):
             add(FX_SERIES[0], side, fx.get(side), f"fx.pakgold_open_market.{side}", "PKR/USD", "src_pakgold",
@@ -186,7 +185,7 @@ def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId,
              **{k: raw.get(k) for k in ("source_data_timestamp", "city", "pathoor_price_per_tola")}}
     return [_obs(SARAFA, "level", v, "PKR/tola", "src_sarafa_pk", tool=tool, source_ts=ts, fetched_at=fetched_at,
                  fetch_id=fetch_id, raw=raw, mode=mode, flags=["no_timezone"] if p and p.code == "NO_TIMEZONE" else [],
-                 extra=extra, asset=ASSET_LOCAL)], [p] if p else []
+                 extra=extra, asset=ASSET)], [p] if p else []
 
 
 class _ToolCollector:

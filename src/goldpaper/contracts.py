@@ -116,6 +116,11 @@ def lenient(schema: Mapping[str, Any]) -> dict:
     return s
 
 
+def covers(scope: str, code: str) -> bool:
+    """reference.covers: code == scope or code starts with scope + '.'."""
+    return code == scope or code.startswith(scope + ".")
+
+
 class Registries:
     """The registry files in contracts/; the same accessors as reference.Registries."""
 
@@ -145,7 +150,7 @@ class Registries:
         if binding == "categories":
             codes = self.active(self.categories, "code")
             if scope := card.get("categories"):
-                return [c for c in codes if any(c == s or c.startswith(s + ".") for s in scope)] + ["other"]
+                return [c for c in codes if any(covers(s, c) for s in scope)] + ["other"]
             return codes
         if binding == "finding_types":
             return [t for t in self.vocab[binding] if t != "record" or card["name"] == "memory"]

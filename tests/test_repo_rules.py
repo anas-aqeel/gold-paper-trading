@@ -18,11 +18,11 @@ import pytest
 
 import goldpaper
 from goldpaper.agent.runner import SKILL_NAMES
+from goldpaper.config import REPO_ROOT as REPO
 
-REPO = Path(__file__).resolve().parents[1]
 SKIP_DIRS = {".venv", ".git", "var", "__pycache__", ".pytest_cache", "node_modules"}
-TEXT_SUFFIXES = {".py", ".md", ".json", ".toml", ".txt", ".lock", ".html", ".xml", ".service", ".timer", ".sh",
-                 ".cfg", ".ini", ".yaml", ".yml", ".env", ""}
+TEXT_SUFFIXES = {".py", ".md", ".json", ".toml", ".txt", ".lock", ".html", ".xml", ".service", ".timer", ".path",
+                 ".slice", ".target", ".conf", ".sh", ".cfg", ".ini", ".yaml", ".yml", ".env", ""}
 
 MODEL_ID = re.compile(r"claude-(opus|sonnet|haiku|instant)[a-z0-9.\-]*|claude-[0-9][0-9.\-]*-(opus|sonnet|haiku)", re.I)
 SECRET = re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{20,}|xox[bp]-[A-Za-z0-9\-]{10,}|"
@@ -47,6 +47,15 @@ def test_no_model_identifiers_or_secrets_and_your_tools_unchanged():
     assert [f"{p.relative_to(REPO)}: {m.group(0)[:12]}…" for p, t in texts.items() for m in SECRET.finditer(t)] == []
     for rel, digest in USER_TOOLS.items():
         assert hashlib.sha256((REPO / rel).read_bytes()).hexdigest() == digest, f"{rel} must not be rewritten"
+
+
+def test_no_real_email_address_in_the_repo():
+    """The real addresses are personal data: only the VPS admin config holds them."""
+    allowed = re.compile(r"@(?:[\w-]+\.)*example\.(?:com|org|net)$|@[\w.-]+\.example$|"
+                         r"\.(?:service|timer)$", re.I)                       # systemd template instances
+    found = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+    assert [f"{p.relative_to(REPO)}: {m}" for p in repo_text_files()
+            for m in found.findall(p.read_text(errors="replace")) if not allowed.search(m)] == []
 
 
 def test_no_order_tool_anywhere():

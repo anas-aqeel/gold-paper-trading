@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 
 from goldpaper.contracts import dec, problem
-from goldpaper.data.checks import ASSOCIATION_SERIES, association_formula_ok
+from goldpaper.data.checks import ASSET, ASSOCIATION_SERIES, association_formula_ok
 from goldpaper.data.collectors.base import CollectContext
 from goldpaper.data.db import read_article
 from goldpaper.data.dedupe import normalise_text
@@ -161,7 +161,7 @@ class AssociationReader:
                      "formula_ok": formula_ok, "chain_ok": chain_ok,
                      "yesterday": None if yesterday is None else _whole(yesterday),
                      "formula": f"100 x quoted $/oz + {rules.association_offset_pkr}"}
-            common = dict(asset="gold.pk.24k", side="level", source_id=r.source_id, source_tool=SOURCE_TOOL,
+            common = dict(asset=ASSET, side="level", source_id=r.source_id, source_tool=SOURCE_TOOL,
                           source_ts=item.published_at, observed_at=self._time(item), fetched_at=item.fetched_at,
                           available_at=item.stored_at or item.fetched_at, session_date=day.isoformat(),
                           fetch_id=item.fetch_id, raw_sha256=item.text_sha256, mode=mode)

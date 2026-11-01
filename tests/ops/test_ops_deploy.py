@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 
 from goldpaper import cli
+from goldpaper.config import REPO_ROOT
 
-REPO = Path(__file__).resolve().parents[2]
-DEPLOY, UNITS = REPO / "deploy", REPO / "deploy" / "systemd"
+DEPLOY, UNITS = REPO_ROOT / "deploy", REPO_ROOT / "deploy" / "systemd"
 PY = "/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli"
 USERS = {"goldpaper-collector", "goldpaper-writer", "goldpaper-agent", "goldpaper-sender"}
 DATA = "/var/lib/goldpaper"

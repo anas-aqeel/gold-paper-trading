@@ -177,6 +177,8 @@ def test_the_call_comes_after_the_final_view_and_once_per_day(rig, kstore, setti
     ready(retry)
     assert "one call per trading day" in retry.tools.write_prediction(buy_call()).errors[0].message
     assert len(kstore.reader.records("prediction")) == 1
+    assert wt.calls_on(kstore.reader, "2026-10-26T19:00:00Z")            # the Karachi day: 00:00 to 24:00 PKT
+    assert wt.calls_on(kstore.reader, "2026-10-27T19:00:00Z") == []
 
 
 def test_code_fills_ids_times_prices_and_writes_the_snapshot_in_the_same_batch(rig):

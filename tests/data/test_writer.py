@@ -56,6 +56,16 @@ def test_change_mismatch_clears_after_two_readings_30_minutes_apart(writer, read
     assert [o.value for o in rows].count("435000") == 4                          # every reading is stored
 
 
+def test_a_hold_is_an_unbroken_run(writer, market, make_obs):
+    market("2026-10-27T11:00:00Z", tt_sell="422156")
+    seen = []
+    for at, value in (("2026-10-27T11:15:00Z", "435000"), ("2026-10-27T11:30:00Z", "422156"),
+                      ("2026-10-27T11:50:00Z", "435000")):
+        market(at)
+        seen.append(writer.append_observations([make_obs(TT, "sell", value, at)])[0].status)
+    assert seen == ["suspect", "unverified", "suspect"]
+
+
 def test_world_spot_verified_by_a_second_source_while_fresh(writer, frozen_clock, make_obs):
     def put(value, at, source, now):
         frozen_clock.set(now)
@@ -115,6 +125,11 @@ def news(settings, *, fixed="40446128", title="Gold price per tola falls Rs1,300
     return NewsItem(item_id=new_id("nws", parse_utc(at)), source_id=source, feed_id=feed, fixed_id=fixed, version=1,
                     fingerprint=fingerprint(title, text), title=title, url=None, published_at=published,
                     modified_at=at, fetched_at=at, available_at=at, text_ref=ref, text_sha256=sha, **kw)
+
+
+def test_a_backfill_copy_of_a_live_item_is_skipped(writer, settings):
+    assert writer.append_news([news(settings)])[0].status == "new"
+    assert writer.append_news([news(settings, mode="backfill")])[0].action == "skipped"
 
 
 def test_news_new_skipped_updated(writer, reader, frozen_clock, settings):

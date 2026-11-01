@@ -15,6 +15,7 @@ from goldpaper.timeutil import (MarketCalendar, PKT, UTC, age_seconds, is_future
                                 world_last_close, world_market_open)
 from goldpaper.types import ObsStatus, Observation, PriceQuote
 
+ASSET = "gold.pk.24k"   # Phase 1's one asset
 TT_BAR = "gold.pk.rwp.tt_bar.tola_24k"
 RAWA = "gold.pk.rwp.rawa.tola_24k"
 SARAFA = "gold.pk.khi.sarafa_card.tola_24k"

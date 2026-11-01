@@ -122,7 +122,9 @@ def group_stories(items: Sequence[NewsItem], rules: Rules) -> list[StoryGroup]:
         g = next((g for g in groups if abs(seen[i] - seen[g[0]]) <= window
                   and title_overlap(items[i].title, items[g[0]].title) >= threshold
                   and not conflicting_titles(items[i].title, items[g[0]].title)), None)
-        g.append(i) if g is not None else groups.append([i])
+        if g is None:
+            groups.append(g := [])
+        g.append(i)
     return [StoryGroup(lead=items[g[0]], others=tuple(items[i] for i in g[1:]),
                        also_reported_by=len({outlet(items[i]) for i in g[1:]} - {outlet(items[g[0]])}))
             for g in sorted(groups, key=lambda g: g[0])]

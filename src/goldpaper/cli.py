@@ -17,7 +17,7 @@ import tempfile
 import time
 import traceback
 from collections import Counter
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
@@ -77,12 +77,9 @@ def job_lock(job: str, locks_dir: Path) -> Iterator[None]:
         if writable:           # who holds it, for a person looking at the folder
             os.ftruncate(fd, 0)
             os.write(fd, f"{os.getpid()}\n".encode("ascii"))
-        try:
-            yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+        yield
     finally:
-        os.close(fd)
+        os.close(fd)           # closing the only descriptor releases the flock
 
 
 def say(text: str) -> None:
@@ -306,10 +303,8 @@ def _notify_retry(settings: Settings, outbox: Any, clock: Any) -> int:
         notifier = nt.get_notifier(settings, clock)
     except (nt.NotConfigured, ValueError) as e:
         if settings.notifier != nt.OutboxNotifier.name and (held is None or held.get("name") == nt.NOT_STARTED):
-            detail = f"The sender ({settings.notifier}) cannot start: {e}"
-            for value, label in ((settings.notify_to, "[your address]"), (settings.notify_from, "[sender address]")):
-                if value and value.strip():
-                    detail = re.sub(re.escape(value.strip()), label, detail, flags=re.I)
+            detail = nt.hide_addresses(f"The sender ({settings.notifier}) cannot start: {e}", settings.notify_to,
+                                       settings.notify_from)
             outbox.ensure()
             outbox.hold_not_started(settings.notifier, detail, (held or {}).get("at") or to_utc_str(clock.now()))
         raise
@@ -443,8 +438,9 @@ def cmd_backup(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def cmd_restore_test(args: argparse.Namespace, settings: Settings) -> int:
-    with tempfile.TemporaryDirectory(prefix="goldpaper-restore-", ignore_cleanup_errors=True) as tmp:
-        report = backup.restore_test(Path(args.backup), Path(args.identity), Path(args.work_dir or tmp))
+    with nullcontext(args.work_dir) if args.work_dir else \
+            tempfile.TemporaryDirectory(prefix="goldpaper-restore-", ignore_cleanup_errors=True) as work:
+        report = backup.restore_test(Path(args.backup), Path(args.identity), Path(work))
     emit(dataclasses.asdict(report))
     say(report.message)
     return OK if report.ok else FAILED

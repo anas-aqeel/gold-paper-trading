@@ -13,7 +13,7 @@ import pytest
 from goldpaper.agent import runner as rn
 from goldpaper.agent.fake_model import default_init
 from goldpaper.agent.gateway import allowed_tool_ids
-from goldpaper.config import EXAMPLE_MODEL_ID, SECRET_ENV, is_forbidden_agent_env
+from goldpaper.config import EXAMPLE_MODEL_ID, REPO_ROOT, SECRET_ENV, is_forbidden_agent_env
 
 GOLD = [t for t in allowed_tool_ids() if t != "Skill"]
 
@@ -296,6 +296,10 @@ def test_tool_search_is_off_and_checked(spec):
 
 def test_the_pins_match_dev_md_and_the_sdk_knows_dont_ask():
     import claude_agent_sdk as sdk
-    assert (rn.PINNED_SDK_VERSION, rn.PINNED_CLI_VERSION) == ("0.2.176", "2.1.316")
+    from claude_agent_sdk._cli_version import __cli_version__
+    from importlib.metadata import version
+    dev = (REPO_ROOT / "docs" / "DEV.md").read_text(encoding="utf-8")
+    assert f"`claude-agent-sdk` {rn.PINNED_SDK_VERSION} bundles CLI {rn.PINNED_CLI_VERSION}" in dev
+    assert (version("claude-agent-sdk"), __cli_version__) == (rn.PINNED_SDK_VERSION, rn.PINNED_CLI_VERSION)
     hints = typing.get_type_hints(sdk.ClaudeAgentOptions)
     assert "dontAsk" in typing.get_args(typing.get_args(hints["permission_mode"])[0])

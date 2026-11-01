@@ -225,6 +225,7 @@ def test_paid_extra_usage_stops_the_session(setup):
     (AssistantMessage(content=[], model="m", error="billing_error"), "billing"),
     (AssistantMessage(content=[], model="m", error="server_error"), "overloaded"),
     (AssistantMessage(content=[], model="m", error="rate_limit"), "rate_limit"),
+    (AssistantMessage(content=[], model="m", error="invalid_request"), "unknown"),
     (result(subtype="error_max_turns", is_error=True), "max_turns"),
     (result(is_error=True, api_error_status=529), "overloaded"),
     (result(is_error=True, api_error_status=404, result="model not found"), "model_not_found"),

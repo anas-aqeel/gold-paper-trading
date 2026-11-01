@@ -41,7 +41,7 @@ def test_tt_bar_near_parity_passes(make_obs, world, fx):
 
 
 @pytest.mark.parametrize("factor,status", [("0.899", "suspect"), ("0.901", "unverified"), ("1.099", "unverified"),
-                                           ("1.101", "suspect")])
+                                           ("1.1", "unverified"), ("1.101", "suspect")])
 def test_wide_bound_is_ten_percent(make_obs, world, fx, factor, status):
     value = str((PARITY * Decimal(factor)).quantize(Decimal("0.0001")))
     assert check(make_obs(TT, "sell", value, T0), world=world, fx=fx).status == status
@@ -55,11 +55,14 @@ def test_per_10g_read_as_per_tola_is_suspect_and_rereading_never_clears_it(make_
     assert v.status == "suspect" and "wide_bound" in v.flags and "per-10 g" in v.reason
     assert check(make_obs(TT, "sell", "361913", T0), world=world).status == "unverified"    # parity needs both
     assert check(make_obs(TT, "sell", "0", T0)).status == "suspect"
+    assert {check(make_obs(n, "sell", "361913", T0), world=world, fx=fx).status for n in checks.LOCAL_SERIES} == \
+        {"suspect"}                                                                             # every local series
 
 
 @pytest.mark.parametrize("new,held_minutes,status", [
     ("435000", None, "suspect"),        # +3.04% while parity did not move
     ("434000", None, "unverified"),     # +2.81%
+    ("434820.68", None, "unverified"),  # +3.00% exactly
     ("435000", 30, "unverified"),       # held on two readings 30 min apart
     ("435000", 29, "suspect"),
 ])
@@ -70,6 +73,13 @@ def test_change_against_parity(make_obs, world, fx, new, held_minutes, status):
               "2026-10-27T11:00:00Z"), prev_world=world, prev_fx=fx, held_since=held)
     assert v.status == status and ("change_mismatch" in v.flags) is (status == "suspect")
     assert v.details["parity_change_pct"] == "0.0000" and ("change_cleared_by" in v.details) is bool(held_minutes == 30)
+
+
+def test_a_hold_needs_the_same_value(make_obs, world, fx):
+    v = check(make_obs(TT, "sell", "435000", T0), world=world, fx=fx, previous=make_obs(TT, "sell", "422156",
+              "2026-10-27T11:00:00Z"), prev_world=world, prev_fx=fx,
+              held_since=make_obs(TT, "sell", "434999", "2026-10-27T11:00:00Z"))
+    assert v.status == "suspect"
 
 
 @pytest.mark.parametrize("prev_world,previous", [("3900", "405000"),    # catching up with a world move

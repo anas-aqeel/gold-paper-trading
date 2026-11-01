@@ -31,7 +31,7 @@ from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
 from goldpaper.types import Cutoff
 
-from kfixtures import opinion, stage_events
+from kfixtures import must, opinion, stage_events
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
 SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when your live_gold_rate sample was read (its retrieved_at)
@@ -238,12 +238,6 @@ def cycle(settings, agent_home, registries, calendar, fake_transport, fixtures_d
               sarafa_sample=sample_sarafa_card)
     yield c
     c.conn.close()
-
-
-def must(pred: Callable[[dict], bool]) -> Callable[[dict], None]:
-    def check(answer: dict) -> None:
-        assert pred(answer), json.dumps(answer, default=str)[:2000]
-    return check
 
 
 def text_of(answer: dict) -> str:

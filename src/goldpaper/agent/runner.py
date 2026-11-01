@@ -143,9 +143,10 @@ def _agent_home_problems(settings: Settings, uid: int) -> list[Problem]:
     writable = [str(p.relative_to(home)) or "." for p in [home, *sorted(home.rglob("*"))]
                 if (st := p.lstat()).st_uid == uid or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
                 or stat.S_ISLNK(st.st_mode)]
+    if not writable:
+        return []
     return [_p(P_HOME_WRITABLE, "The agent home must be admin-owned and read-only for goldpaper-agent; these are owned "
-               f"by it, group/world-writable or symlinks: {', '.join(writable[:8])}.", "agent_home")] if writable \
-        else []
+               f"by it, group/world-writable or symlinks: {', '.join(writable[:8])}.", "agent_home")]
 
 
 def _version_problems() -> list[Problem]:
@@ -707,7 +708,7 @@ class DailyRunner:
             self._daily_message(log, state, gate)
         elif status == "aborted" or result.error_class == "guardrail":
             self._alert(log, f"agent-{result.error_class or status}", reason)
-        if status != "decided" and status != "aborted" and nxt is None:
+        if status not in ("decided", "aborted") and nxt is None:
             self._no_decision_message(log, state.cutoff, reason, [])
             if status == "failed":
                 self._alert(log, "agent-failed", reason)

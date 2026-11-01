@@ -101,7 +101,7 @@ def _news_blocks(state: RunState, store: SqliteStoreReader, registries: Registri
                              excerpt=rp.cut(" ".join(text.split()), EXCERPT_CHARS) if text else None,
                              published_at=lead.published_at, first_stored_at=lead.first_stored_at,
                              categories=tuple(lead.categories), is_old=lead.is_old)
-        head = [", ".join(line.categories[:3]), rp._source_name(registries, lead.source_id),
+        head = [", ".join(line.categories[:3]), rp.source_name(registries, lead.source_id),
                 f"published {fmt_pkt(line.published_at)}" if line.published_at else "publish time unknown",
                 f"first stored {fmt_pkt(line.first_stored_at)}"]
         head += [f"also reported by {also}"] if also else []
@@ -120,7 +120,7 @@ def _prices_part(state: RunState, store: SqliteStoreReader, table: HandleTable, 
             continue
         shown.append(q)
         lines.append(f"- {table.add_id(obs.observation_id, store)} {rp.series_label(name, side)}: {rp.quote_words(q)} "
-                     f"(source {rp._source_name(registries, obs.source_id)}).")
+                     f"(source {rp.source_name(registries, obs.source_id)}).")
     q_by = {(q.name, q.side): q for q in shown}
     sell, buy = q_by.get((rp.TT_SERIES, "sell")), q_by.get((rp.TT_SERIES, "buy"))
     cost = cost_line(Decimal(sell.value), Decimal(buy.value), rules) if sell and buy else None
@@ -152,7 +152,7 @@ def build_stage1(state: RunState, store: SqliteStoreReader, *, registries: Regis
     else:
         news_head = f"News first stored since {fmt_pkt(since)} (newest first; old items last):"
     if failed and ok_sources:
-        names = ", ".join(rp._source_name(registries, f["source"]) for f in failed)
+        names = ", ".join(rp.source_name(registries, f["source"]) for f in failed)
         news_head += f"\nThese news sources failed at their last fetch: {names}. News is partial."
     text = (f"Stage 1 brief for run {c.run_id}.\nCutoff: {c.as_of} ({fmt_pkt(c.as_of)}). Nothing stored after it "
             f"exists for you.\n\n{RULES_TEXT.format(nonce=nonce)}\n\nGoal:\n{goal_text.strip()}\n\n"

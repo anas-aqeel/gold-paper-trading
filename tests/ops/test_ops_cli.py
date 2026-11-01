@@ -73,8 +73,9 @@ def collected(env, monkeypatch):
     ("src_gdelt", ["feed_gdelt_gold", "feed_gdelt_fed", "feed_gdelt_dollar", "feed_gdelt_central_banks",
                    "feed_gdelt_conflict", "feed_gdelt_pakistan_economy"]),
 ])
-def test_collect_wiring(collected, what, expected, capsys):
+def test_collect_wiring(collected, what, expected, settings, capsys):
     assert cli.main(["collect", what]) == 0 and collected == expected
+    assert (settings.locks_dir / f"collect-{what}.lock").is_file(), "each target has its own lock"
     assert "fetches (ok 1)" in capsys.readouterr().err
 
 
@@ -126,12 +127,15 @@ def test_resolve_scoreboard_and_weekly_on_a_stored_call(env, settings, capsys):
     assert cli.main(["scoreboard"]) == 0 and "BUY came true 1 of 1" in capsys.readouterr().out
     assert cli.main(["scoreboard", "--json"]) == 0 and json.loads(capsys.readouterr().out)["calls_resolved"] == 1
     env.k.fetches("2026-10-29T21:00:00Z", failed=("feed_brecorder_latest",))
+    env.k.fetches("2026-10-25T18:59:59Z", failed=("feed_fed_monetary",))    # the week starts Monday 00:00 PKT
+    env.k.fetches("2026-10-25T19:00:00Z", failed=("feed_app_business",))
     env.clock.set("2026-11-01T14:00:00Z")                              # Sunday 19:00 PKT
     assert cli.main(["weekly"]) == 0 and cli.main(["weekly"]) == 0     # a second start is not sent twice
     [text] = _queued(settings)
     assert text.startswith("Weekly summary, 26 Oct to 31 Oct 2026") and "Calls this week: 1 (1 BUY, 0 AVOID)" in text
     assert "BUY, target Rs 430,000, stop Rs 415,000; came true" in text and "BUY came true 1 of 1" in text
     assert "- feed_brecorder_latest: 1 failed fetches (http_error 1)" in text
+    assert "- feed_app_business: 1 failed fetches" in text and "feed_fed_monetary" not in text
 
 
 def test_notify_list_retry_and_unit_failed(env, capsys):
@@ -243,6 +247,8 @@ def test_backup_and_restore_test_commands(env, monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(backup, "_verify_chain", lambda conn: (True, None, "0 records checked"))
     assert cli.main(["restore-test", made, "--identity", str(key)]) == 0
     assert json.loads(capsys.readouterr().out)["newest_price_at"] == "2026-10-27T12:50:28Z"
+    assert cli.main(["restore-test", made, "--identity", str(key), "--work-dir", str(tmp_path / "w")]) == 0
+    assert (tmp_path / "w").is_dir(), "a given work folder is kept (deploy/restore-test.sh deletes it)"
     assert cli.main(["restore-test", made, "--identity", str(tmp_path / "missing.key")]) == 1
 
 

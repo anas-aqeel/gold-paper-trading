@@ -292,6 +292,13 @@ def check_email_recipient(to: str | None) -> str:
     return to.strip()
 
 
+def hide_addresses(text: str, recipient: str | None, sender: str | None) -> str:
+    for address, label in ((recipient, "[your address]"), (sender, "[sender address]")):
+        if address and address.strip():
+            text = re.sub(re.escape(address.strip()), label, text, flags=re.I)
+    return text
+
+
 def _one_line(text: str, limit: int) -> str:
     t = " ".join(_CONTROL.sub(" ", text).split())
     return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
@@ -386,8 +393,7 @@ class GmailNotifier:
     def _result(self, message: Notification, *, ok: bool, queued: bool, detail: str) -> SendResult:
         for form in self._hidden:
             detail = re.sub(re.escape(form), "[hidden]", detail, flags=re.I)
-        for address, label in ((self.recipient, "[your address]"), (self.sender, "[sender address]")):
-            detail = re.sub(re.escape(address), label, detail, flags=re.I)
+        detail = hide_addresses(detail, self.recipient, self.sender)
         if not ok:
             log.warning("Email %s (%s) not sent: %s", message.msg_id, message.kind, detail)
         return SendResult(msg_id=message.msg_id, ok=ok, adapter=self.name, queued=queued, detail=detail,
@@ -396,8 +402,6 @@ class GmailNotifier:
     def send(self, message: Notification) -> SendResult:
         try:
             em = build_email(message, sender=self.sender, recipient=self.recipient)
-        except NotConfigured as e:                      # an address is refused: never send, hold delivery
-            return self._result(message, ok=False, queued=False, detail=f"Nothing was sent: {e}")
         except (ValueError, TypeError) as e:
             return self._result(message, ok=False, queued=True, detail=f"The email could not be built: {e}")
         try:

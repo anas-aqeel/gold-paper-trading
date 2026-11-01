@@ -26,11 +26,6 @@ class ToolSpec:
     input_schema: Mapping[str, Any]
 
 
-def covers(scope: str, code: str) -> bool:
-    """reference.covers: code == scope or code starts with scope + '.'."""
-    return code == scope or code.startswith(scope + ".")
-
-
 def _live(item: Mapping[str, Any]) -> bool:
     return item.get("status", "active") == "active" and int(item.get("phase", 99)) <= 1
 

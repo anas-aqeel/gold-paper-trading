@@ -37,7 +37,7 @@ class Fill:
         return cls(observation_id=obs.observation_id, value=dec(obs.value), observed_at=obs.observed_at)
 
 
-def _key(obs: Observation) -> tuple[str, str, str]:
+def reading_key(obs: Observation) -> tuple[str, str, str]:
     return obs.observed_at, obs.stored_at or "", obs.observation_id
 
 
@@ -46,14 +46,14 @@ def entry_fill(called_price: Decimal, sells_after_call: Sequence[Observation], r
     """The first fillable sell after the call; not_filled when > fill_guard_pct above the called price."""
     if not sells_after_call:
         return None, "pending"
-    fill = Fill.of(min(sells_after_call, key=_key))
+    fill = Fill.of(min(sells_after_call, key=reading_key))
     return fill, "not_filled" if fill.value > dec(called_price) * (1 + rules.fill_guard_pct / 100) else "filled"
 
 
 def _deadline_exit(readings: Sequence[Observation], deadline_at: str, calendar: MarketCalendar, window: int
                    ) -> tuple[Fill | None, Literal["deadline", "unresolved"]]:
     """The last reading by the deadline; unresolved without one in the last `window` sessions (reference.end_value)."""
-    last = max((o for o in readings if o.observed_at <= deadline_at), key=_key, default=None)
+    last = max((o for o in readings if o.observed_at <= deadline_at), key=reading_key, default=None)
     if last is None or calendar.sessions_between(last.observed_at, deadline_day(deadline_at)) >= window:
         return None, "unresolved"
     return Fill.of(last), "deadline"
@@ -64,7 +64,7 @@ def exit_fill(target: Decimal, stop: Decimal, buys_after_entry: Sequence[Observa
               window_sessions: int = RULES.unresolved_window_sessions) -> tuple[Fill | None, ExitHow]:
     """The first buy in counter hours at or past the target or stop; else the deadline's last reading."""
     in_hours = sorted((o for o in buys_after_entry
-                       if o.observed_at <= deadline_at and calendar.in_counter_hours(o.observed_at)), key=_key)
+                       if o.observed_at <= deadline_at and calendar.in_counter_hours(o.observed_at)), key=reading_key)
     for o in in_hours:
         if dec(o.value) >= dec(target):
             return Fill.of(o), "target"
@@ -214,12 +214,12 @@ class ChecksEngine:
                        ) -> list[Outcome]:
         ends, window = v["ends_at"], self.rules.unresolved_window_sessions
         common = dict(base, resolves_at=ends)
-        end = self._end_value(v["reference_series"], v["reference_side"], ends, body["run"]["mode"])
-        if end is None:
+        e = self._end_value(v["reference_series"], v["reference_side"], ends, body["run"]["mode"])
+        if e is None:
             note = (f"No TT-bar sell in the last {window} trading days before {_day(ends)}, so the view is "
                     f"unresolved, never guessed.")
             return [self._outcome(**common, component=c, result="unresolved", notes=note) for c in todo]
-        e, start, probs = end, dec(v["reference_value"]), v["probabilities"]
+        start, probs = dec(v["reference_value"]), v["probabilities"]
         cls = classify_dir3(start, e.value, dec(v["flat_band_pct"]))
         said = (f"TT-bar sell {_rs(e.value)} ({_at(e)}) against {_rs(start)} at the cutoff: "
                 f"{(e.value / start - 1) * 100:+.2f}%")
@@ -268,7 +268,8 @@ class ChecksEngine:
         rows = self.store.observations(name, side, observed_from=after, observed_to=until, stored_by=stored_by,
                                        mode=mode)
         return sorted((o for o in rows if o.observed_at > after and o.status in USABLE_STATUSES
-                       and self.calendar.in_counter_hours(o.observed_at) and "market_closed" not in o.flags), key=_key)
+                       and self.calendar.in_counter_hours(o.observed_at) and "market_closed" not in o.flags),
+                      key=reading_key)
 
     def _end_value(self, name: str, side: str, ends_at: str, mode: str) -> Fill | None:
         """res.view.dir3.v1's end value: the last usable value observed and stored by ends_at; None without one in the

@@ -488,17 +488,19 @@ class _OpinionBuilder:
         t = self.t
         if h.kind == "metric":
             return self._copy(h.report_id, "metrics", h.ref_id)
-        o = next((o for o in (rp.readable_latest(t.store, t.state, *k) for k in rp.price_series(t.registries))
-                  if o is not None and o.observation_id == h.ref_id), None) if h.ref_id not in self._made else None
-        if o is not None:
-            ev = self._made_evidence(f"fetch:{o.source_id}:{o.fetch_id}", lambda: rp.evidence_from_observation(
-                o, evidence_id=new_id("evd", self.now), registries=t.registries))
-            q = rp.price_quote(o, at=t.state.cutoff.as_of, calendar=t.calendar, rules=t.rules, registries=t.registries)
-            m = rp.metric_from_observation(o, q, metric_id=new_id("met", self.now), evidence_id=ev,
-                                           registries=t.registries)
-            self.metrics[m["metric_id"]] = m
-            self._made[h.ref_id] = m["metric_id"]
-        return self._made.get(h.ref_id)
+        if h.ref_id in self._made:
+            return self._made[h.ref_id]
+        rows = (rp.readable_latest(t.store, t.state, *k) for k in rp.price_series(t.registries))
+        o = next((o for o in rows if o is not None and o.observation_id == h.ref_id), None)
+        if o is None:
+            return None
+        ev = self._made_evidence(f"fetch:{o.source_id}:{o.fetch_id}", lambda: rp.evidence_from_observation(
+            o, evidence_id=new_id("evd", self.now), registries=t.registries))
+        q = rp.price_quote(o, at=t.state.cutoff.as_of, calendar=t.calendar, rules=t.rules, registries=t.registries)
+        m = rp.metric_from_observation(o, q, metric_id=new_id("met", self.now), evidence_id=ev, registries=t.registries)
+        self.metrics[m["metric_id"]] = m
+        self._made[h.ref_id] = m["metric_id"]
+        return m["metric_id"]
 
     def _carry(self, h: Handle, ev: list[str], mets: list[str], ext: dict) -> bool | None:
         rec = self.report(h.report_id)

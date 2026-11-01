@@ -7,7 +7,7 @@ from statistics import NormalDist
 
 import pytest
 
-from goldpaper.config import RULES
+from goldpaper.config import REPO_ROOT, RULES
 from goldpaper.contracts import bytes_hash, content_hash, validate
 from goldpaper.records import baseline as bl
 from goldpaper.records import write_tools as sn
@@ -112,8 +112,8 @@ def test_avoid_baseline_is_the_share_of_losing_round_trips(kstore, calendar, ste
     assert bl.avoid_baseline(store=kstore.reader, cutoff=cutoff_after(days), calendar=calendar, rules=RULES) == share
 
 
-def test_file_hashes_of_the_agent_home(repo_root):
-    home = repo_root / "agent_home"
+def test_file_hashes_of_the_agent_home():
+    home = REPO_ROOT / "agent_home"
     files = sn.agent_file_hashes(home)
     paths = [f["path"] for f in files]
     assert paths == sorted(paths) and "CLAUDE.md" in paths and "GOAL.md" in paths

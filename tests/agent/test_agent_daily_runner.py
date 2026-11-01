@@ -195,6 +195,15 @@ def test_a_usage_limit_hit_in_session_waits_then_retries(make_runner, agent, day
     assert statuses(ns) == ["no_decision_budget", "decided"]
 
 
+def test_a_usage_limit_resetting_after_2100_ends_the_day_without_waiting(make_runner):
+    fake = FakeModel([FakeStep("ask", {"producer": "prices"})], error_class="rate_limit",
+                     resets_at="2026-10-27T16:30:00Z")      # 21:30 PKT
+    runner, ns = make_runner(fake)
+    run = runner.run()
+    assert run.status == "no_decision_budget" and "No retry is possible today" in run.reason
+    assert ns.sleeps == [] and fake.sessions == 1
+
+
 def test_a_login_error_stops_all_runs_until_cleared(make_runner, agent, day):
     fake = FakeModel([], error_class="auth")
     runner, ns = make_runner(fake)

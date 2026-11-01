@@ -9,6 +9,7 @@ import pytest
 from jsonschema import Draft7Validator
 
 from goldpaper import contracts
+from goldpaper.config import REPO_ROOT
 
 from kfixtures import buy_call, full_run
 
@@ -117,11 +118,11 @@ def test_phase1_registry_entries(registries):
     assert registries.reference_series() == ("gold.pk.rwp.tt_bar.tola_24k", "sell", "0.5", "res.view.dir3.v1")
 
 
-def test_problem_codes(registries, repo_root):
+def test_problem_codes(registries):
     assert contracts.problem("NOT_AVAILABLE_AT_CUTOFF", "past the gate", reg=registries).level == "error"
     assert contracts.problem("LOCAL_STALE_V3", "x", source="live_gold_rate", reg=registries).level == "warning"
     with pytest.raises(KeyError):
         contracts.problem("MADE_UP", "x", reg=registries)
-    raised = {a or b for p in (repo_root / "src" / "goldpaper").rglob("*.py")
+    raised = {a or b for p in (REPO_ROOT / "src" / "goldpaper").rglob("*.py")
               for a, b in PROBLEM_CALL.findall(p.read_text(encoding="utf-8"))}
     assert raised and raised <= {i["code"] for i in registries.problems["items"]}, "every code src raises is registered"

@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import pytest
 
@@ -59,6 +60,13 @@ FEED_OF = {"src_brecorder": "feed_brecorder_latest", "src_app": "feed_app_busine
 def shift(ts: str, **delta: float) -> str:
     from datetime import timedelta
     return to_utc_str(parse_utc(ts) + timedelta(**delta))
+
+
+def must(pred: Callable[[dict], bool]) -> Callable[[dict], None]:
+    """A FakeStep expectation: the tool's answer must satisfy pred."""
+    def check(answer: dict) -> None:
+        assert pred(answer), json.dumps(answer, default=str)[:2000]
+    return check
 
 
 @dataclass

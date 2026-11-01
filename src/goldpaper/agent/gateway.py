@@ -162,8 +162,6 @@ class Gateway:
         return answer
 
     def _after_blind(self, receipt: dict) -> dict:
-        self._log("blind_view", data={"receipt_id": receipt["receipt_id"], "report_id": receipt["record_id"]},
-                  refs=[receipt["receipt_id"], receipt["record_id"]])
         try:
             brief = self.reveal(self.state)
         except Exception as exc:

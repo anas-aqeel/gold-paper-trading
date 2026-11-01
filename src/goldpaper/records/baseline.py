@@ -12,7 +12,7 @@ from decimal import Decimal
 from goldpaper.config import Rules
 from goldpaper.data.checks import TT_BAR as TT_SERIES
 from goldpaper.data.db import SqliteStoreReader
-from goldpaper.decision.checks_engine import _key, net_pkr
+from goldpaper.decision.checks_engine import net_pkr, reading_key
 from goldpaper.knowledge.gate import observation_gate, readable
 from goldpaper.timeutil import MarketCalendar, karachi_date
 from goldpaper.types import Cutoff, Observation
@@ -34,7 +34,7 @@ def daily_closes(store: SqliteStoreReader, cutoff: Cutoff, calendar: MarketCalen
         if o.status == "suspect" or not calendar.in_counter_hours(o.observed_at):
             continue
         day = karachi_date(o.observed_at).isoformat()
-        if day not in last or _key(o) > _key(last[day]):
+        if day not in last or reading_key(o) > reading_key(last[day]):
             last[day] = o
     return [(d, Decimal(last[d].value)) for d in sorted(last)]
 
@@ -78,7 +78,7 @@ def buy_baseline(entry: Decimal, target: Decimal, stop: Decimal, *, store: Sqlit
     if len(closes) < rules.baseline_min_sessions:
         return None
     rows = _readable_rows(store, cutoff, "buy")
-    start = Decimal(max(rows, key=_key).value) if rows else Decimal(entry)
+    start = Decimal(max(rows, key=reading_key).value) if rows else Decimal(entry)
     sigma = session_sigma(closes, calendar)
     return round(barrier_probability(start, Decimal(target), Decimal(stop), sigma, rules.call_horizon_sessions), 4)
 

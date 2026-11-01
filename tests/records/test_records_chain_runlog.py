@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from goldpaper.contracts import chain_hash, validate
+from goldpaper.contracts import chain_hash, content_hash, validate
 from goldpaper.records import write_tools as rc
 from goldpaper.records.chain import verify_chain
 from goldpaper.records.runlog import RunLog
@@ -26,12 +26,20 @@ def test_a_whole_run_leaves_an_intact_chain(kstore, settings, reference):
         assert chain_hash(r.prev_hash, r.body) == reference.chain_hash(r.prev_hash, r.body) == r.hash
 
 
+def _forge(r, **edits):
+    """Edit the body and recompute its hashes, as a forger would."""
+    body = {k: v for k, v in r.body.items() if k != "hash"} | edits
+    h = chain_hash(r.prev_hash, body)
+    return dataclasses.replace(r, body=body | {"hash": h}, hash=h, content_hash=content_hash(body))
+
+
 @pytest.mark.parametrize("tamper, why", [
     (lambda r: dataclasses.replace(r, body=dict(r.body) | {"rationale": "edited"}), "no longer give its hash"),
     (lambda r: dataclasses.replace(r, prev_hash="sha256:" + "1" * 64), "prev_hash is not the hash"),
     (lambda r: dataclasses.replace(r, seq=r.seq + 1), "missing or out of order"),
     (lambda r: dataclasses.replace(r, content_hash="sha256:" + "2" * 64), "content_hash does not match"),
     (lambda r: dataclasses.replace(r, body=dict(r.body) | {"hash": "sha256:" + "3" * 64}), "hash inside the record"),
+    (lambda r: _forge(r, prev_hash="sha256:" + "4" * 64), "prev_hash inside the record"),
 ])
 def test_verify_chain_finds_the_first_break(kstore, settings, tamper, why):
     full_run(kstore, settings)

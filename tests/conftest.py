@@ -9,13 +9,12 @@ from typing import Any, Mapping
 
 import pytest
 
-from goldpaper.config import EXAMPLE_MODEL_ID, Settings, is_forbidden_agent_env, load_settings
+from goldpaper.config import EXAMPLE_MODEL_ID, REPO_ROOT, Settings, is_forbidden_agent_env, load_settings
 from goldpaper.contracts import Registries
 from goldpaper.timeutil import FrozenClock, MarketCalendar
 
 from kfixtures import RUN_AT, kstore, rig  # noqa: F401
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 CONTRACT_TESTS = REPO_ROOT / "tests" / "contract"
 
@@ -44,11 +43,6 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def repo_root() -> Path:
-    return REPO_ROOT
-
-
-@pytest.fixture
 def fixtures_dir() -> Path:
     return FIXTURES
 
@@ -72,7 +66,7 @@ def settings(tmp_data_dir: Path, db_path: Path) -> Settings:
     The repo paths (contracts, registries, your tools, agent_home) point into the real repo, read-only."""
     s = load_settings({"GOLDPAPER_DATA_DIR": str(tmp_data_dir), "GOLDPAPER_DB": str(db_path),
                        "GOLDPAPER_MODE": "test", "GOLDPAPER_MODEL": EXAMPLE_MODEL_ID,
-                       "GOLDPAPER_CONFIG": str(tmp_data_dir / "no-admin-config.toml")}, repo_root=REPO_ROOT)
+                       "GOLDPAPER_CONFIG": str(tmp_data_dir / "no-admin-config.toml")})
     for d in (s.articles_dir, s.packs_dir, s.runs_dir, s.outbox_dir, s.locks_dir, s.backups_dir,
               s.db_path.parent, s.writer_socket.parent):
         d.mkdir(parents=True, exist_ok=True)

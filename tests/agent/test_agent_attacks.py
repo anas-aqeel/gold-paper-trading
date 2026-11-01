@@ -12,16 +12,10 @@ from goldpaper.agent.fake_model import FakeModel, FakeStep
 from goldpaper.knowledge.context import fence_nonce, quote_markers
 from goldpaper.records.chain import verify_chain
 
-from kfixtures import buy_call, opinion
+from kfixtures import buy_call, must, opinion
 
 BLIND = FakeStep("write_opinion", {"stage": "blind", "output": opinion()})
 FINAL = FakeStep("write_opinion", {"stage": "final", "output": opinion()})
-
-
-def must(pred):
-    def check(answer: dict) -> None:
-        assert pred(answer), answer
-    return check
 
 
 denied = must(lambda a: a.get("denied"))

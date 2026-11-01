@@ -239,7 +239,7 @@ class LocalWriter:
     def _check_news(self, item: NewsItem, stored_at: UtcStr) -> WriteAck | tuple[NewsItem, str]:
         if bad := self._news_problem(item):
             return self._reject(item, "UNKNOWN_VALUE", bad)
-        versions = [v for v in self.reader.news_versions(item.source_id, item.fixed_id) if v.mode == item.mode]
+        versions = list(self.reader.news_versions(item.source_id, item.fixed_id))
         if known := next((v for v in versions if v.fingerprint == item.fingerprint), None):
             return WriteAck(record_id=item.item_id, action="skipped", status=known.item_id)
         text = read_article(self.articles_dir, item.text_ref)     # kept only when the staged file matches its hash
@@ -458,9 +458,8 @@ class WriterServer:
             fn = getattr(self.writer, op)
             return _dumps({"ok": True, "result": to_dict(fn(*args) if cls is None else fn(args))})
         except Exception as e:  # noqa: BLE001 (every failure becomes an answer; the server keeps running)
-            kind = type(e).__name__ if type(e).__name__ in _ERRORS else "ContractError" \
-                if isinstance(e, ContractError) else "ValueError" if isinstance(e, (ValueError, KeyError, TypeError)) \
-                else "RuntimeError"
+            kind = next((n for n, t in _ERRORS.items() if isinstance(e, t)),   # most specific first
+                        "ValueError" if isinstance(e, (KeyError, TypeError)) else "RuntimeError")
             return _error(kind, str(e)[:2000])
 
     def serve_forever(self) -> None:

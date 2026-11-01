@@ -45,7 +45,6 @@ def verify_chain(store: SqliteStoreReader) -> ChainVerdict:
     prev: StoredRecord | None = None
     checked = 0
     for rec in store.chain():
-        why = None
         if rec.seq != (prev.seq + 1 if prev else 1):
             why = f"expected seq {prev.seq + 1 if prev else 1}; a record is missing or out of order."
         elif rec.prev_hash != (prev.hash if prev else None):

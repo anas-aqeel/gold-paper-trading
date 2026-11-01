@@ -202,10 +202,11 @@ def test_a_429_backs_the_feed_off(ctx, writer, reader, fake_transport, frozen_cl
 
 
 class WindowedGdelt:
-    """GDELT stand-in: one article every `every` seconds in [start, end], newest first, at most maxrecords."""
+    """GDELT stand-in: one article every `every` seconds in [start, end], newest first, at most maxrecords; those at a
+    multiple of `untitled` seconds have no title."""
 
-    def __init__(self, inner, every: int):
-        self.inner, self.every, self.windows = inner, every, []
+    def __init__(self, inner, every: int, untitled: int = 0):
+        self.inner, self.every, self.untitled, self.windows = inner, every, untitled, []
 
     def __call__(self, url, headers, timeout):
         if not url.startswith(GDELT):
@@ -215,7 +216,8 @@ class WindowedGdelt:
                 for k in ("startdatetime", "enddatetime"))
         self.windows.append((a, b))
         times = range(int(a.timestamp()) // self.every * self.every + self.every, int(b.timestamp()) + 1, self.every)
-        arts = [{"url": f"https://example.com/a/{t}", "title": f"(Illustrative) story {t}", "language": "English",
+        arts = [{"url": f"https://example.com/a/{t}", "language": "English",
+                 "title": "" if self.untitled and t % self.untitled == 0 else f"(Illustrative) story {t}",
                  "seendate": datetime.fromtimestamp(t, timezone.utc).strftime("%Y%m%dT%H%M%SZ")}
                 for t in sorted(times, reverse=True)[:int(q["maxrecords"][0])]]
         return 200, {"Content-Type": "application/json"}, json.dumps({"articles": arts}).encode()
@@ -231,6 +233,14 @@ def test_a_full_gdelt_answer_is_halved_until_nothing_is_cut(ctx, writer, reader,
     assert len(r.news) == 90 and {(f.outcome, f.problem) for f in r.fetch_logs} == {("ok", None)}
     assert r.fetch_logs[0].items_new == 0                                # its cut answer is replaced by the halves
     assert not (reader.state("cursor", "feed_gdelt_gold") or {}).get("open")
+
+
+def test_refused_items_count_toward_a_full_gdelt_answer(ctx, writer, fake_transport, frozen_clock):
+    collect("feed_gdelt_gold", ctx, writer)
+    t = WindowedGdelt(fake_transport, every=60, untitled=600)            # every tenth article is refused
+    frozen_clock.advance(hours=1)
+    collect("feed_gdelt_gold", dataclasses.replace(ctx, transport=t), writer)
+    assert len(t.windows) == 3, "75 articles, some refused, is still GDELT's maximum: the window is halved"
 
 
 def test_when_the_request_budget_runs_out_the_rest_is_read_next_time(ctx, writer, reader, fake_transport,

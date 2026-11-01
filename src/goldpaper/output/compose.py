@@ -146,8 +146,7 @@ def _notification(kind: NotificationKind, lines: Sequence[str], clock: Clock, *,
 
 
 def _scoreboard(lines: Sequence[str]) -> list[str]:
-    kept = [_clean(s) for s in lines if _clean(s)]
-    return ["Scoreboard:"] + (_bullets(kept, "") if kept else ["- No resolved calls yet."])
+    return ["Scoreboard:"] + _bullets([c for s in lines if (c := _clean(s))], "- No resolved calls yet.")
 
 
 def daily_message(*, prediction: Mapping[str, Any], prices: Sequence[PriceQuote], resolved: Sequence[Mapping[str, Any]],
