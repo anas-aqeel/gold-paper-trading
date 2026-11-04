@@ -6,13 +6,13 @@
 - Observations, reports and decisions carry `asset` (gold first), so other assets reuse the core.
 
 ## 2. Layers at a glance
-| Layer | Phase 1 parts | Module |
+| Layer | Parts | Module |
 | --- | --- | --- |
 | 0 Platform | Timers, locks, health, heartbeat, backups, installer | `ops/`, `cli.py`, `deploy/` |
-| 1 Data | Collectors, data checks, news dedupe, single writer, store | `data/` |
-| 2 Tools | Readers (with price and news history), unit and currency conversion, time gate, digest, context builder | `knowledge/`, `units.py` |
-| 3 Agents | Tool gateway, web log, session runner, budget governor, predictor v1 | `agent/`, `agent_home/` |
-| 4 Decisions and records | Write tools, receipts, hash chain, snapshot, run log, paper ledger | `records/`, `decision/` |
+| 1 Data | Collectors, history backfill, data checks, news dedupe, single writer, store | `data/` |
+| 2 Tools | Readers (price and news history, article text), analysis (base rates, daily range, rupee result after costs, long view), unit and currency conversion, time gate, digest, a brief per session | `knowledge/`, `units.py` |
+| 3 Agents | Cycle runner, a gateway per session, web log, session runner, budget governor (our own usage count), predictor and critic | `agent/`, `agent_home/<role>/` |
+| 4 Decisions and records | Write tools in their order (reasoning, draft view, critique, final view, decision), receipts, hash chain, snapshot, run log, paper ledger | `records/`, `decision/` |
 | 5 Interfaces | Messages, outbox, Gmail sender | `output/` |
 | Shared | Rules and settings, contracts and registries, time, ids, types | `config.py`, `contracts.py`, `timeutil.py`, `ids.py`, `types.py` |
 
@@ -22,10 +22,10 @@
 | Observation | One price reading with source, times, status and flags | `observation` table |
 | NewsItem | One version of a news item: fixed id, fingerprint, times, categories | `news_item` table |
 | FetchLog | One request: outcome, HTTP status, ETag, Last-Modified, counts | `fetch_log` table |
-| Report | A tool's output: status, findings, metrics, `stored_at` | `report` |
-| Decision | BUY n, SELL n or HOLD, its fill at the stored TT-bar price, reason, snapshot ref | `decision` |
-| Reasoning | The self-questioning before a decision: 3 to 5 scenarios with evidence (ids or URLs), a pre-mortem | `reasoning` |
-| Snapshot | What the model saw at the decision: the brief's hash, seen reports, read ids, the web log | `snapshot` |
+| Report | A tool's output: status, findings, metrics, `stored_at`. Also the predictor's view (`views` for days, weeks and months; drivers; `predictor/signals@1`: levels, proposed trade, long view, answers) and the critic's critique (objections, checklist) | `report` |
+| Decision | BUY n, SELL n or HOLD as the final view proposes, its fill at the stored TT-bar price, reason, snapshot ref, view ref, contested | `decision` |
+| Reasoning | The self-questioning before the draft view: 3 to 5 scenarios with evidence (ids or URLs), a pre-mortem | `reasoning` |
+| Snapshot | What the model saw at the decision: the brief's hash, seen reports, read ids, the web log, both agent homes' hashes | `snapshot` |
 | Receipt | What every write returns: id, status, hash, field errors | `receipt` |
 
 ## 4. One cycle
@@ -33,10 +33,14 @@
 collect at run start ──▶ writer (checks, dedupe) ──▶ store (append-only)
                                                │  cutoff after collection (12:00 and 18:00 PKT runs)
                                                ▼
-context builder ──▶ brief (portfolio) ──▶ [ predictor session ] ◀──▶ gateway: readers (time gate), write tools
-                                               │  ◀──▶ web search and fetch (logged)
-                                               │  research as it judges best → reasoning → one decision
+cycle runner: data gate, budget, time budget; each session fresh, its own home, gateway and brief (code facts, ids)
+   predictor session 1 ◀──▶ readers, analysis, web (logged) → reasoning → draft view
+   critic              ◀──▶ readers, analysis, web (logged) → critique (C1–C12)
+   predictor session 2 ◀──▶ the same tools → answers, final view → decision as the final proposes
+   round 2 only by rule: the critic again, then a fresh predictor session; at most 2 critiques
                                                ▼
-     reasoning, decision + snapshot (hash chain) ──▶ paper ledger ──▶ email ──▶ encrypted backup
+     decision + snapshot (hash chain) ──▶ paper ledger ──▶ email ──▶ encrypted backup
 every step ──▶ run log
 ```
+- Model-written text (views, critiques, news) reaches a session only as a quoted tool result, never in a brief.
+- Levels are signals in the email, never paper fills.

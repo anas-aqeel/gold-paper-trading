@@ -127,12 +127,12 @@ def test_a_broken_check_does_not_hide_the_others(settings, healthy, frozen_clock
 
 
 def test_a_run_left_started_fails_the_stuck_runs_check(settings, healthy, frozen_clock):
-    """A runner killed mid-run leaves its run 'started': health says so after the session timeout + 10 minutes."""
+    """A runner killed mid-run leaves its run 'started': health says so after the cycle's cap + 10 minutes."""
     healthy.writer.append_run(Run(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", root_run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE",
                                   mode="live", kind="daily", scheduled_for="2026-10-27T13:00:00Z",
                                   as_of="2026-10-27T13:00:00Z", started_at="2026-10-27T13:00:00Z"))
-    assert _run(settings, healthy, frozen_clock, "2026-10-27T13:40:00Z")["stuck_runs"].ok
-    c = _run(settings, healthy, frozen_clock, "2026-10-27T13:41:00Z")["stuck_runs"]
+    assert _run(settings, healthy, frozen_clock, "2026-10-27T14:20:00Z")["stuck_runs"].ok
+    c = _run(settings, healthy, frozen_clock, "2026-10-27T14:21:00Z")["stuck_runs"]
     assert not c.ok and "18:00 PKT" in c.message and "still marked running" in c.message
 
 

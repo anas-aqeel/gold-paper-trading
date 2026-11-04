@@ -12,7 +12,8 @@ from kfixtures import full_run
 
 @pytest.fixture
 def reports(kstore, settings):
-    """{producer name: Report body}: the prices and news Reports of one whole run."""
+    """{producer name: Report body}: the prices and news Reports, the views and the critique of one whole run (the
+    last of each producer)."""
     kstore.news("(Illustrative) Gold price falls by Rs1,300 per tola", categories=("local.pk.gold_market",))
     kstore.fetches()
     full_run(kstore, settings).readers.ask("news", {})
@@ -23,7 +24,7 @@ def reports(kstore, settings):
 def test_every_stored_report_digests_exactly_like_the_reference(reports, reference, signals):
     assert (digest.BUILD_DIGEST_VERSION, digest.STATEMENT_DIGEST_CHARS) == \
         (reference.BUILD_DIGEST_VERSION, reference.STATEMENT_DIGEST_CHARS)
-    assert set(reports) == {"prices", "news"}
+    assert set(reports) == {"prices", "news", "predictor", "critic"}
     for name, r in reports.items():
         ours = digest.build_digest(r, signals=signals)
         assert canonical_bytes(ours) == canonical_bytes(reference.build_digest(r, signals=signals)), name

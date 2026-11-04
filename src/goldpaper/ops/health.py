@@ -149,9 +149,9 @@ def _notify_delivery(settings: Settings, now: datetime) -> HealthCheck:
 
 
 def _stuck_runs(settings: Settings, store: Any, now: datetime) -> HealthCheck:
-    """A run still 'started' after the session timeout + 10 min: its runner died. The next start closes it; this tells
-    you in the meantime."""
-    limit = timedelta(seconds=settings.rules.session_timeout_seconds, minutes=STUCK_RUN_GRACE_MINUTES)
+    """A run still 'started' after the cycle's cap + 10 min: its runner died. The next start closes it; this tells you
+    in the meantime."""
+    limit = timedelta(minutes=settings.rules.cycle_cap_minutes + STUCK_RUN_GRACE_MINUTES)
     stuck = [r for r in store.runs(since=to_utc_str(now - timedelta(days=3))) if r.kind == "daily"
              and r.status == "started" and now - parse_utc(r.started_at or r.as_of) > limit]
     if not stuck:

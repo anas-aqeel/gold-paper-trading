@@ -11,6 +11,7 @@
     {"code": "UNKNOWN_VALUE", "level": "warning", "meaning": "A reader met a value it doesn't know and read it as null."},
     {"code": "LLM_OUTPUT_INVALID", "level": "error", "meaning": "The model's output could not be made valid; nothing was kept."},
     {"code": "UNIT_SUSPECT", "level": "warning", "meaning": "A number looks like the wrong unit or scale (lakh, per 10 g)."},
+    {"code": "ROUND_TWO", "level": "warning", "meaning": "The final view is stored; the critic checks it again before the decision, which a fresh session writes."},
     {"code": "NOT_AVAILABLE_AT_CUTOFF", "level": "error", "meaning": "The record failed the time gate: it is from another run and was stored after the run's cutoff, or it is not a live record. Nothing is returned."}
   ]
 }

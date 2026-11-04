@@ -75,7 +75,7 @@ def test_settings_from_env_and_no_model_default(tmp_path):
     s = config.load_settings({"GOLDPAPER_DATA_DIR": str(tmp_path), "GOLDPAPER_CONFIG": str(tmp_path / "none.toml")})
     assert s.model is None and s.notifier == "outbox" and s.mode == "live" and s.effort == "high"
     assert s.db_path == tmp_path / "store" / "live.sqlite3"
-    assert (s.agent_home / "CLAUDE.md").is_file()
+    assert (s.agent_home / "predictor" / "CLAUDE.md").is_file() and (s.agent_home / "critic" / "CLAUDE.md").is_file()
 
 
 def test_settings_from_admin_toml(tmp_path):
@@ -88,6 +88,11 @@ def test_settings_from_admin_toml(tmp_path):
                                                       ).effort == "xhigh"
     s2 = config.load_settings({"GOLDPAPER_CONFIG": str(cfg), "GOLDPAPER_MODEL": "other-placeholder"})
     assert s2.model == "other-placeholder"                        # env wins
+    cfg.write_text(f'[agent]\nmodel = "{config.EXAMPLE_MODEL_ID}"\n[agent.critic]\nmodel = "top-placeholder"\n'
+                   '[budget.weekly]\n"top-placeholder" = "40"\n')
+    s3 = config.load_settings({"GOLDPAPER_CONFIG": str(cfg)})
+    assert (s3.model_for("predictor"), s3.model_for("critic")) == (config.EXAMPLE_MODEL_ID, "top-placeholder")
+    assert s3.effort_for("critic") == "high" and s3.weekly_budget == {"top-placeholder": Decimal("40")}
 
 
 def test_forbidden_agent_env_and_secrets(tmp_path):
@@ -107,8 +112,8 @@ def test_rules_hash_is_stable():
     assert config.rules_hash(config.Rules(weekly_usage_skip_pct=90)) != config.rules_hash()
     r = config.RULES
     assert (r.start_cash_pkr, r.packing_per_tola_pkr) == (Decimal(1000000), Decimal(2000))
-    assert (r.recent_decisions_shown, r.max_turns, r.session_timeout_seconds, r.sessions_per_day) == (5, 60, 1800, 4)
-    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p1.8"
+    assert (r.recent_decisions_shown, r.max_turns, r.cycle_cap_minutes, r.runs_per_day) == (5, 60, 70, 3)
+    assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p2.0"
 
 
 def test_ids():

@@ -12,19 +12,25 @@ import pytest
 
 from goldpaper.agent import runner as rn
 from goldpaper.agent.fake_model import default_init
-from goldpaper.agent.gateway import allowed_tool_ids
+from goldpaper.agent.gateway import gold_tool_ids
 from goldpaper.config import EXAMPLE_MODEL_ID, REPO_ROOT, SECRET_ENV, is_forbidden_agent_env
 
-GOLD = [t for t in allowed_tool_ids() if t.startswith("mcp__gold__")]
+GOLD = list(gold_tool_ids("predictor_1"))
 WEB = ["WebSearch", "WebFetch"]
+
+
+def make_spec(settings, tmp_path, token, session="predictor_1"):
+    cfg = tmp_path / "cfg"
+    env = rn.agent_env({"CLAUDE_CODE_OAUTH_TOKEN": token}, config_dir=cfg)
+    return rn.SessionSpec(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", session=session, prompt="brief",
+                          agent_home=settings.agent_home / session.split("_")[0], model=EXAMPLE_MODEL_ID,
+                          allowed_tools=rn.allowed_tools(session), env=env, config_dir=cfg,
+                          timeout_seconds=25 * 60)
 
 
 @pytest.fixture
 def spec(settings, tmp_path, agent):
-    cfg = tmp_path / "cfg"
-    env = rn.agent_env({"CLAUDE_CODE_OAUTH_TOKEN": agent.FAKE_TOKEN}, config_dir=cfg)
-    return rn.SessionSpec(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKYE", prompt="brief", agent_home=settings.agent_home,
-                          model=EXAMPLE_MODEL_ID, allowed_tools=allowed_tool_ids(), env=env, config_dir=cfg)
+    return make_spec(settings, tmp_path, agent.FAKE_TOKEN)
 
 
 async def _noop_hook(i, t, c):
@@ -40,7 +46,7 @@ def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
     from claude_agent_sdk import HookMatcher
     from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
-    o = rn.build_options(spec, mcp_server={"type": "sdk", "name": "gold", "instance": object()},
+    o = rn.build_options(spec, mcp_server={"type": "sdk", "name": "predictor", "instance": object()},
                          pretool_hook=_noop_hook, posttool_hook=_post_hook)
     m = o.hooks["PreToolUse"]
     assert list(o.hooks) == ["PreToolUse", "PostToolUse", "PostToolUseFailure"] and len(m) == 1
@@ -48,7 +54,7 @@ def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
     for event in ("PostToolUse", "PostToolUseFailure"):
         (post,) = o.hooks[event]
         assert (post.matcher, post.hooks) == ("WebSearch|WebFetch", [_post_hook]), "only the web tools are logged"
-    assert o.cwd == str(settings.agent_home) and o.verbatim_prompts is True and o.session_id is None
+    assert o.cwd == str(settings.agent_home / "predictor") and o.verbatim_prompts is True and o.session_id is None
     assert o.extra_args == {"no-session-persistence": None}
     assert rn.FLAG_SETTINGS["autoMemoryEnabled"] is False and rn.FLAG_SETTINGS["disableSkillShellExecution"]
     assert o.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and o.env["CLAUDE_CONFIG_DIR"] == str(spec.config_dir)
@@ -61,7 +67,7 @@ def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
         return cmd[cmd.index(flag) + 1]
     assert val("--tools") == "Skill,WebSearch,WebFetch"
     allowed = val("--allowedTools").split(",")
-    assert allowed == GOLD + WEB + [f"Skill({n})" for n in rn.SKILL_NAMES]   # never a bare 'Skill'
+    assert allowed == GOLD + WEB + [f"Skill({n})" for n in spec.skills]   # never a bare 'Skill'
     disallowed = val("--disallowedTools").split(",")
     assert set(disallowed) == set(rn.DISALLOWED_TOOLS) and not set(WEB) & set(disallowed)
     assert {"Bash", "Write", "Edit", "NotebookEdit", "Task", "Agent", "Read", "ToolSearch"} <= set(disallowed)
@@ -69,14 +75,38 @@ def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
     assert val("--model") == EXAMPLE_MODEL_ID
     assert (o.thinking, o.effort) == ({"type": "adaptive"}, "high") and o.max_thinking_tokens is None
     assert val("--thinking") == "adaptive" and val("--effort") == "high", "high reasoning effort by default"
-    assert val("--system-prompt-file") == str(Path(settings.agent_home) / "CLAUDE.md")
+    assert val("--system-prompt-file") == str(Path(settings.agent_home) / "predictor" / "CLAUDE.md")
     assert "--setting-sources=project" in cmd and "--strict-mcp-config" in cmd and "--no-session-persistence" in cmd
-    assert json.loads(val("--mcp-config")) == {"mcpServers": {"gold": {"type": "sdk", "name": "gold"}}}
+    assert json.loads(val("--mcp-config")) == {"mcpServers": {"predictor": {"type": "sdk", "name": "predictor"}}}
     assert json.loads(val("--settings")) == rn.FLAG_SETTINGS
     joined = " ".join(cmd)
     for banned in ("--bare", "--resume", "--continue", "--fork-session", "--session-id", "--dangerously",
                    "bypassPermissions", "--add-dir", "--plugin-dir"):
         assert banned not in joined
+
+
+def test_the_critic_gets_its_own_server_and_home_no_skills_and_no_view_or_decision(settings, tmp_path, agent):
+    from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
+
+    spec = make_spec(settings, tmp_path, agent.FAKE_TOKEN, "critic")
+    o = rn.build_options(spec, mcp_server={"type": "sdk", "name": "critic", "instance": object()},
+                         pretool_hook=_noop_hook, posttool_hook=_post_hook)
+    t = SubprocessCLITransport(prompt="brief", options=o)
+    t._cli_path = "/opt/claude-code/claude"
+    cmd = t._build_command()
+
+    def val(flag):
+        return cmd[cmd.index(flag) + 1]
+    assert val("--tools") == "WebSearch,WebFetch" and o.skills == [] and o.cwd == str(settings.agent_home / "critic")
+    allowed = val("--allowedTools").split(",")
+    assert allowed == list(gold_tool_ids("critic")) + WEB and "mcp__critic__write_critique" in allowed
+    assert not [t for t in allowed if t.endswith(("write_view", "write_decision", "write_reasoning")) or "Skill" in t]
+    assert json.loads(val("--mcp-config")) == {"mcpServers": {"critic": {"type": "sdk", "name": "critic"}}}
+    assert val("--system-prompt-file") == str(Path(settings.agent_home) / "critic" / "CLAUDE.md")
+    ok, why = rn.tool_allowed("Skill", {"skill": "research"}, spec)
+    assert not ok and "skills" not in why
+    doc = rn.policy_document(spec)
+    assert (doc["session"], doc["mcp_server"], doc["skills"], doc["tools"]) == ("critic", "critic", [], WEB)
 
 
 def test_disallowed_tools_are_unique_and_keep_skill():
@@ -149,7 +179,9 @@ API_LIKE = "sk-ant-" + "api03-" + "z" * 30   # built at run time: never a litera
     ({}, {}, 1000, [rn.P_TOKEN_MISSING]),
     ({}, {"CLAUDE_CODE_OAUTH_TOKEN": API_LIKE}, 1000, [rn.P_TOKEN_IS_API_KEY]),
     ({"model": None}, OK_ENV, 1000, [rn.P_MODEL_MISSING]),
+    ({"model": None, "roles": {"predictor": {"model": "p"}, "critic": {"model": "c"}}}, OK_ENV, 1000, []),
     ({"effort": "very high"}, OK_ENV, 1000, [rn.P_EFFORT]),
+    ({"roles": {"critic": {"effort": "max+"}}}, OK_ENV, 1000, [rn.P_EFFORT]),
     ({}, OK_ENV, 0, [rn.P_ROOT]),
     ({"model": None}, {"ANTHROPIC_API_KEY": "k"}, 0, [rn.P_ENV_FORBIDDEN, rn.P_TOKEN_MISSING, rn.P_MODEL_MISSING,
                                                       rn.P_ROOT]),
@@ -171,6 +203,11 @@ def test_preflight_refuses_api_keys_other_auth_and_other_providers(settings, var
     assert "secret-value-123" not in problems[0].message and "Max plan" in problems[0].message
 
 
+def test_preflight_names_each_role_missing_a_model(settings):
+    (p,) = rn.preflight(replace(settings, model=None, roles={"critic": {"model": "c"}}), OK_ENV, euid=1000)
+    assert p.code == rn.P_MODEL_MISSING and p.message.startswith("No model is configured for the predictor. ")
+
+
 def test_preflight_refuses_an_incomplete_or_writable_agent_home(settings, tmp_path, agent_home):
     assert codes(rn.preflight(replace(settings, agent_home=tmp_path / "none"), OK_ENV, euid=1000)) == \
         [rn.P_HOME_MISSING]
@@ -178,19 +215,21 @@ def test_preflight_refuses_an_incomplete_or_writable_agent_home(settings, tmp_pa
     live = replace(settings, agent_home=home, mode="live")
     other_uid = os.stat(home).st_uid + 4242
     assert rn.preflight(live, OK_ENV, euid=other_uid) == []                      # admin-owned, read-only: fine
-    (home / ".claude" / "skills" / "decide-trade" / "SKILL.md").chmod(0o666)
+    (home / "predictor" / ".claude" / "skills" / "decide-trade" / "SKILL.md").chmod(0o666)
     assert codes(rn.preflight(live, OK_ENV, euid=other_uid)) == [rn.P_HOME_WRITABLE]
-    (home / ".claude" / "skills" / "decide-trade" / "SKILL.md").chmod(0o644)
-    (home / "link").symlink_to(home / "GOAL.md")             # a symlink can point anywhere: refused
+    (home / "predictor" / ".claude" / "skills" / "decide-trade" / "SKILL.md").chmod(0o644)
+    (home / "link").symlink_to(home / "predictor" / "GOAL.md")             # a symlink can point anywhere: refused
     assert codes(rn.preflight(live, OK_ENV, euid=other_uid)) == [rn.P_HOME_WRITABLE]
     (home / "link").unlink()
     owner = os.stat(home).st_uid                       # files owned by the service user itself: refused
     assert rn.P_HOME_WRITABLE in codes(rn.preflight(live, OK_ENV, euid=owner))
-    (home / ".claude" / "skills" / "research" / "SKILL.md").unlink()       # every skill the runner names
+    (home / "predictor" / ".claude" / "skills" / "research" / "SKILL.md").unlink()   # every skill the runner names
     (missing,) = rn.preflight(live, OK_ENV, euid=other_uid)
-    assert missing.code == rn.P_HOME_MISSING and missing.message.endswith("missing: .claude/skills/research/SKILL.md.")
-    (home / "CLAUDE.md").unlink()
-    assert codes(rn.preflight(live, OK_ENV, euid=other_uid)) == [rn.P_HOME_MISSING]
+    assert missing.code == rn.P_HOME_MISSING and missing.message.endswith(
+        "missing: predictor/.claude/skills/research/SKILL.md.")
+    (home / "critic" / "CLAUDE.md").unlink()
+    (missing,) = rn.preflight(live, OK_ENV, euid=other_uid)
+    assert missing.message.endswith("missing: predictor/.claude/skills/research/SKILL.md, critic/CLAUDE.md.")
 
 
 def test_preflight_refuses_another_sdk_or_cli_version(settings, monkeypatch):
@@ -217,14 +256,16 @@ def test_hook_allows_only_the_gold_tools_the_web_tools_and_listed_skills(spec):
         assert run_hook(hook, t) == {}                       # no decision: it never grants, rules still apply
     assert run_hook(hook, "Skill", {"skill": "research"}) == {}
     assert run_hook(hook, "Skill", {"skill": "/decide-trade"}) == {}
+    assert run_hook(hook, "Skill", {"skill": "view"}) == {}
     assert blocked == []
 
 
 @pytest.mark.parametrize("name,tool_input", [
     ("Bash", {"command": "cat /etc/goldpaper/config.toml"}), ("Read", {"file_path": "/proc/self/environ"}),
     ("Write", {"file_path": "/var/lib/goldpaper/store/live.sqlite3"}), ("Edit", {}), ("Task", {}), ("Agent", {}),
-    ("NotebookEdit", {}), ("ToolSearch", {}), ("WebBrowser", {}),
-    ("mcp__gold__place_order", {}), ("mcp__broker__buy", {}), ("mcp__evil__ask", {}), ("paper_order", {}),
+    ("NotebookEdit", {}), ("ToolSearch", {}), ("WebBrowser", {}), ("mcp__predictor__write_critique", {}),
+    ("mcp__critic__ask", {}), ("mcp__gold__ask", {}), ("Skill", {"skill": "challenge-premises"}),
+    ("mcp__predictor__place_order", {}), ("mcp__broker__buy", {}), ("mcp__evil__ask", {}), ("paper_order", {}),
     ("Skill", {"skill": "update-config"}), ("Skill", {}), ("", {}), ("SomethingNew", {}),
 ])
 def test_hook_denies_everything_else(spec, name, tool_input):
@@ -254,11 +295,13 @@ def test_the_post_hook_logs_each_web_search_and_fetch(spec):
 @pytest.mark.parametrize("change,field", [
     ({"claude_code_version": "2.2.0"}, "claude_code_version"),
     ({"model": "another-model"}, "model"),
-    ({"tools": list(allowed_tool_ids()) + ["Bash"]}, "tools"),
-    ({"tools": list(allowed_tool_ids())[1:]}, "tools"),
+    ({"tools": list(rn.allowed_tools("predictor_1")) + ["Bash"]}, "tools"),
+    ({"tools": list(rn.allowed_tools("predictor_1"))[1:]}, "tools"),
+    ({"tools": list(rn.allowed_tools("predictor_2"))}, ["tools", "tools"]),      # session 2's: extra and missing
     ({"permissionMode": "bypassPermissions"}, "permissionMode"),
-    ({"mcp_servers": [{"name": "gold", "status": "failed"}]}, "mcp_servers"),
-    ({"mcp_servers": [{"name": "gold", "status": "connected"}, {"name": "github", "status": "connected"}]},
+    ({"mcp_servers": [{"name": "predictor", "status": "failed"}]}, "mcp_servers"),
+    ({"mcp_servers": [{"name": "critic", "status": "connected"}]}, ["mcp_servers", "mcp_servers"]),
+    ({"mcp_servers": [{"name": "predictor", "status": "connected"}, {"name": "github", "status": "connected"}]},
      "mcp_servers"),
     ({"apiKeySource": "ANTHROPIC_API_KEY"}, "apiKeySource"),
     ({"cwd": "/home/claude/project"}, "cwd"),
@@ -268,11 +311,12 @@ def test_the_post_hook_logs_each_web_search_and_fetch(spec):
 def test_startup_check_finds_each_mismatch(spec, change, field):
     init = default_init(spec, "s1") | change
     problems = rn.startup_check(init, spec)
-    assert [p.field for p in problems] == [field] and problems[0].code == rn.P_STARTUP
+    assert [p.field for p in problems] == ([field] if isinstance(field, str) else field)
+    assert {p.code for p in problems} == {rn.P_STARTUP}
 
 
 def test_startup_check_ignores_extra_skills_but_records_them(spec):
-    init = default_init(spec, "s1") | {"skills": list(rn.SKILL_NAMES) + ["simplify"]}
+    init = default_init(spec, "s1") | {"skills": list(spec.skills) + ["simplify"]}
     assert rn.startup_check(init, spec) == []
 
 

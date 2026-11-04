@@ -9,12 +9,20 @@ from typing import Any, Mapping, Sequence
 from goldpaper.contracts import dec, registries
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import cut, fmt_amount, fmt_rs as _rs, series_label, source_name
+from goldpaper.records.write_tools import CHECKS, DRIVER, OBJECTION, SIGNALS, horizons_line, trade
 from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
 DISCLAIMER = "Paper test, not advice."
-MAX_CHARS = 4000
+MAX_CHARS = 8000
 LIST_MAX_ITEMS = 15
+DISAGREE_MAX = 3
+BOARD = {"sell": "TT-bar sell (you pay, plus packing)", "buy": "TT-bar buy (you get)"}
+CHECK_NAMES = dict(zip(CHECKS, (
+    "a source that does not say this", "a number from no tool or record", "a missed driver",
+    "more sure than past moves allow", "dissent not answered", "selling after a quick rise", "the long view ignored",
+    "the gain does not beat the costs", "the trade not taken", "old news or a page's instruction followed",
+    "arguing from what we hold", "direction resting only on price")))
 
 
 _URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]{1,20}://|www\.)\S+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}/\S*")
@@ -90,10 +98,55 @@ def _sources(web: Sequence[Mapping[str, Any]], news: Sequence[NewsItem]) -> list
     return ["", "Sources read:"] + _bullets(items, "- Only the stored prices and news.")
 
 
+def _level(lv: Mapping[str, Any]) -> str:
+    """'TT-bar buy (you get) below Rs 419,000: SELL all, take cash. Now Rs 420,956, Rs 1,956 away; ...'."""
+    side = lv["board"]["side"]
+    other = "TT-bar buy" if side == "sell" else "TT-bar sell"
+    return (f"{BOARD[side]} {lv['crosses']} {_rs(lv['price'])}: {lv['label']}. Now {_rs(lv['board_now'])}, "
+            f"{_rs(abs(dec(lv['distance'])))} away; the {other} is {_rs(lv['other_board_now'])}. Why: "
+            f"{_one_line(lv['reason'], 200)}")
+
+
+def _view(view: Mapping[str, Any]) -> list[str]:
+    """Levels on their board prices, the horizons with their main drivers, the long view and the asymmetry."""
+    s, drivers = view["extensions"][SIGNALS], {f["finding_id"]: f for f in view["findings"]}
+    lines = ["", "Levels (signals for you, never paper trades):"] + [f"- {_level(lv)}" for lv in s["levels"]]
+    lines += ["", f"Horizons: {horizons_line(view)}"]
+    for v in view["views"]:
+        effect = {i: dec(drivers[i]["extensions"][DRIVER]["rupees_per_tola"]) for i in v["drivers"]}
+        main = max(effect, key=lambda i: abs(effect[i]), default=None)
+        lines.append(f"- {v['horizon']}: " + (f"{_one_line(drivers[main]['title'], 160)} "
+                                              f"({_rs(effect[main], signed=True)} a tola)" if main else "no driver"))
+    return lines + ["", f"Long view: {_one_line(s['long_view']['text'], 300)}",
+                    f"Risk and reward ({trade(s['proposed'])}): {_one_line(s['proposed']['asymmetry'], 300)}"]
+
+
+def _disagree(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[str, Any]], contested: bool) -> list[str]:
+    """Objections the final view rejects: blocking or major in the last final, a major in an earlier one too."""
+    finals = [v for v in views if v.get("opinion_stage") == "final"]
+    objections = {f["finding_id"]: f for c in critiques for f in c["findings"]}
+    rows = []
+    for v in finals:
+        s = v["extensions"][SIGNALS]
+        for a in s["answers"]:
+            o = objections[a["objection"]]
+            x = o["extensions"][OBJECTION]
+            if a["verdict"] == "reject" and (x["severity"] == "major" or (x["severity"] == "blocking"
+                                                                          and v is finals[-1])):
+                rows.append(f"- {CHECK_NAMES[x['check']]} ({x['severity']}): {_one_line(o['title'], 200).rstrip('.')}. "
+                            f"Rejected: {_one_line(a['reason'], 300)}"
+                            + " The evidence it rested on was set aside." * (x["target"] in s["struck"]))
+    head = "Where we disagree" + (" (contested: the trade stands against a major objection)" if contested else "")
+    return ["", head + ":"] + rows[:DISAGREE_MAX] if rows else []
+
+
 def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | None = None,
+                views: Sequence[Mapping[str, Any]] = (), critiques: Sequence[Mapping[str, Any]] = (),
                 prices: Sequence[PriceQuote], ledger_lines: Sequence[str], slot: str, clock: Clock, held: int = 0,
                 web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = ()) -> Notification:
-    """Three plain lines first (the decision, why, what would change its mind), then the books, then the details."""
+    """Three plain lines first (the decision, why, what would change its mind), the trade, the final view (levels,
+    horizons, long view, where the critic and the predictor disagree), then the books and the details. views and
+    critiques: the run's, in order."""
     d, f, n = decision, decision["fill"], decision["tolas"]
     today, tolas = karachi_date(d["as_of"]), f"{n} tola{'s' * (n != 1)}"
     lines = [f"{_headline(d['action'], n, held)} ({_run(slot)}, paper only).", f"Why: {_one_line(d['reason'], 600)}"]
@@ -104,6 +157,8 @@ def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | N
                       f"{_rs(f['amount'])} paid."]
     elif f:
         lines += ["", f"Trade: {tolas} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])} received."]
+    if views:
+        lines += _view(views[-1]) + _disagree(views, critiques, bool(d.get("contested")))
     lines += _balance_sheet(ledger_lines)
     lines += ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"] + [_price_line(q, today) for q in prices]
     if reasoning:

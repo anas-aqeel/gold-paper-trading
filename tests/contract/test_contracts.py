@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import json
+import random
 import re
 from decimal import Decimal
 
@@ -10,6 +12,7 @@ from jsonschema import Draft7Validator
 
 from goldpaper import contracts
 from goldpaper.config import REPO_ROOT
+from goldpaper.records import write_tools as wt
 
 from kfixtures import decide, full_run
 
@@ -32,18 +35,22 @@ def test_the_folder_holds_the_schemas_and_registries_only():
 
 @pytest.fixture
 def stored(kstore, settings):
-    """One of every record a run produces, by contract: report, reasoning, decision, snapshot, receipt, digest."""
+    """One of every record a run produces, by contract (Reports by producer and stage): the prices Report, the draft
+    and final views, the critique, reasoning, decision, snapshot, receipt, digest."""
     rig = full_run(kstore, settings)
-    out = {r.body["contract"]: r.body for r in kstore.reader.chain() if "contract" in r.body}
+    out = {"/".join(x for x in (r.body["contract"], r.body.get("producer", {}).get("name"), r.body.get("opinion_stage"))
+                    if x): r.body for r in kstore.reader.chain() if "contract" in r.body}
     out["receipt"] = rig.tools.write_decision(decide()).contract()       # refused: one decision a run
     out["digest"] = rig.readers.ask("prices", {})["digest"]
     return out
 
 
 def test_stored_records_validate_and_hash_like_the_reference(stored, reference):
-    assert sorted(stored) == ["decision", "digest", "reasoning", "receipt", "report", "snapshot"]
-    for name, doc in stored.items():
-        assert contracts.validate(doc) == [], name
+    assert sorted(stored) == ["decision", "digest", "reasoning", "receipt", "report/critic", "report/predictor/draft",
+                              "report/predictor/final", "report/prices", "snapshot"]
+    for key, doc in stored.items():
+        name = doc["contract"]
+        assert contracts.validate(doc) == [], key
         assert contracts.lenient(contracts.load_schema(name)) == reference.lenient(contracts.load_schema(name))
         assert contracts.canonical_bytes(doc) == reference.canonical_bytes(doc)
         assert contracts.content_hash(doc) == reference.content_hash(doc)
@@ -54,7 +61,8 @@ def test_stored_records_validate_and_hash_like_the_reference(stored, reference):
 
 
 def test_readers_read_any_1_x_and_refuse_a_new_major(stored):
-    for name, doc in stored.items():
+    for key, doc in stored.items():
+        name = doc["contract"]
         strict = Draft7Validator(contracts.load_schema(name))
         reader = Draft7Validator(contracts.lenient(contracts.load_schema(name)))
         newer = copy.deepcopy(doc) | {"schema_version": "1.9", "field_added_in_1_9": {"anything": True}}
@@ -62,9 +70,33 @@ def test_readers_read_any_1_x_and_refuse_a_new_major(stored):
             newer["status"] = "status_added_in_1_9"
             for f in newer["findings"]:
                 f |= {"another_new_field": "x", "type": "type_added_in_1_9", "title": f["title"] + " x" * 400}
-        assert not list(reader.iter_errors(newer)), name
-        assert list(strict.iter_errors(newer)), name
-        assert list(reader.iter_errors(dict(doc, schema_version="2.0"))), name
+        assert not list(reader.iter_errors(newer)), key
+        assert list(strict.iter_errors(newer)), key
+        assert list(reader.iter_errors(dict(doc, schema_version="2.0"))), key
+
+
+def test_the_order_of_a_runs_writes_is_the_reference_twin(reference):
+    """Every sequence of up to 8 writes, at either critique cap: production and the reference allow the same next
+    write."""
+    kinds = [{"tool": "write_reasoning"}, {"tool": "write_view", "stage": "draft"}, {"tool": "write_critique"},
+             {"tool": "write_view", "stage": "final", "round2": False}, {"tool": "write_view", "stage": "final",
+                                                                          "round2": True}, {"tool": "write_decision"}]
+    for n in range(9):
+        for done in itertools.product(kinds, repeat=n) if n < 6 else (random.Random(n).choices(kinds, k=n)
+                                                                    for _ in range(2000)):
+            assert all(wt.next_stage(done, cap) == reference.next_stage(done, cap) for cap in (1, 2)), done
+            assert all(wt.write_stage(w) == reference.write_stage(w) for w in done)
+    r2 = kinds[4]
+    for done, want in [((), "reasoning"), (kinds[:1], "draft"), (kinds[:2], "critique"), (kinds[:3], "final"),
+                       (kinds[:4], "decision"), (kinds[:3] + [r2], "critique"),
+                       (kinds[:3] + [r2, kinds[2], r2], "final"), (kinds[:4] + [kinds[5]], None)]:
+        assert wt.next_stage(done) == reference.next_stage(done) == want, (done, want)
+    assert wt.next_stage(kinds[:3] + [r2], 1) == reference.next_stage(kinds[:3] + [r2], 1) == "final", "round 2 cut"
+    assert reference.stage_problems([{"seq": 1, "type": "decision", "write": kinds[5]}], {}) == [
+        "seq 1: decision before the reasoning"]
+    assert reference.stage_problems([{"seq": n, "type": "x", "write": w} for n, w in
+                                     enumerate(kinds[:4] + [kinds[5], kinds[2]], 1)], {}) == [
+        "seq 6: critique after the decision"]
 
 
 def test_canonical_bytes_unicode_and_order():

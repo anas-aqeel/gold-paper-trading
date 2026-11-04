@@ -1,14 +1,16 @@
-"""Price collectors: the live gold rate and sarafa.pk page readers, and gold-api.com (the second world source and our
-clock check). While a reader runs, redirects stay on the same host and nothing is stored from a page that tried to
-leave it. Failures are logged, never guessed; the readers' own codes pass through verbatim."""
+"""Price collectors: the live gold rate and sarafa.pk page readers, gold-api.com (the second world source and our clock
+check) and the parser of APP's daily interbank dollar post. While a reader runs, redirects stay on the same host and
+nothing is stored from a page that tried to leave it. Failures are logged, never guessed; the readers' own codes pass
+through verbatim."""
 
 from __future__ import annotations
 
 import json
+import re
 import urllib.request
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from goldpaper.contracts import content_hash, dec, dec_str, problem
@@ -16,6 +18,8 @@ from goldpaper.data import http
 from goldpaper.data.checks import ASSET, FX, RAWA, SARAFA, TT_BAR, WORLD_SERIES, clock_offset_seconds
 from goldpaper.data.collectors import live_gold_rate, sarafa
 from goldpaper.data.collectors.base import CollectContext, Fetch, backoff_state, fetch, pause_on_block, refused
+from goldpaper.data.collectors.news import RawItem
+from goldpaper.data.dedupe import normalise_text
 from goldpaper.data.writer import alert_state
 from goldpaper.ids import new_id
 from goldpaper.timeutil import Clock, karachi_date, parse_source_time, parse_utc, to_utc_str
@@ -26,6 +30,9 @@ LIVE_GOLD_RATE_PAGES = {k: (u, "src_pakgold" if k == "local_pkr" else "src_livep
 SARAFA_CARD_PAGES = {"sarafa": (sarafa.SOURCE_URL, "src_sarafa_pk")}
 GOLD_API_FEED = "feed_gold_api_xau"
 CLOCK_ALERT_KEY = "clock_offset"
+INTERBANK = "fx.usdpkr.interbank"
+APP_INTERBANK = re.compile(r"against (?:the )?US Dollar in (?:the )?interbank trading,? and closed at "
+                           r"Rs\.? ?(\d{3}(?:\.\d{1,2})?)\b")
 _TOOL_ERROR_OUTCOME = {"HTTP_ERROR": "http_error", "TIMEOUT": "network_error", "NETWORK_ERROR": "network_error"}
 
 
@@ -145,12 +152,32 @@ def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId,
                  extra=extra, asset=ASSET)], [p] if p else []
 
 
+def observations_from_app_interbank(posts: Sequence[RawItem], *, fetch_id: RecordId, fetched_at: UtcStr,
+                                    mode: RunMode = "live", extra: Mapping[str, Any] | None = None
+                                    ) -> tuple[list[Observation], list[Problem]]:
+    """APP's rupee posts → the SBP interbank dollar close, one a Karachi day (the latest post), from the fixed
+    sentence '... against the US Dollar in interbank trading and closed at Rs 276.71'. A rupee post without it stores
+    nothing and is reported: a changed format fails closed."""
+    rows, missed = {}, []
+    for p in sorted(posts, key=lambda p: p.published_at or ""):
+        if (m := APP_INTERBANK.search(normalise_text(p.text))) and p.published_at:
+            rows[karachi_date(p.published_at)] = _obs(
+                INTERBANK, "level", m[1], "PKR/USD", "src_app", tool="app_interbank", source_ts=p.published_at,
+                fetched_at=fetched_at, fetch_id=fetch_id, raw={"post": p.fixed_id, "close": m[1]}, mode=mode,
+                flags=[], extra={"url": p.url, **(extra or {})})
+        elif re.match(r"(?:Rupee|Dollar)\b", p.title):
+            missed.append(p.url or p.fixed_id)
+    return list(rows.values()), [problem("UNKNOWN_VALUE", f"{len(missed)} APP rupee posts lack the fixed interbank "
+                                         f"sentence; nothing was stored from them: {', '.join(missed[:3])}.",
+                                         source="src_app")] if missed else []
+
+
 class _ToolCollector:
     """One guarded, host-spaced run of a page reader; one FetchLog per page, from its own per-page report. A second
     site paused or backing off (its own 'feed:source' back-off row) is left out; the feed's own source stops the run."""
     name = feed_id = ""
     pages: Mapping[str, tuple[str, str]] = {}
-    read: Callable[[Clock, list[str]], Mapping[str, Any]]
+    read: Callable[[Clock, list[str], str], Mapping[str, Any]]   # (clock, page keys, our user agent)
 
     def __init__(self, tool: Callable[[], Mapping[str, Any]] | None = None):
         self._tool = tool
@@ -161,7 +188,8 @@ class _ToolCollector:
         guard, previous = http.SameHostRedirects(), getattr(urllib.request, "_opener", None)
         urllib.request.install_opener(urllib.request.build_opener(guard))
         try:
-            return self._tool() if self._tool else self.read(ctx.clock, keys), None, guard.refused
+            got = self._tool() if self._tool else self.read(ctx.clock, keys, ctx.settings.user_agent)
+            return got, None, guard.refused
         except Exception as e:  # noqa: BLE001 (a reader failing is logged, never guessed)
             return None, f"The {self.name} reader failed: {type(e).__name__}: {str(e)[:200]}", guard.refused
         finally:
@@ -241,7 +269,7 @@ class LiveGoldRateCollector(_ToolCollector):
 
 class SarafaCardCollector(_ToolCollector):
     name, feed_id, pages = "association_rate", "feed_sarafa_card", SARAFA_CARD_PAGES
-    read = staticmethod(lambda clock, keys: sarafa.read(clock))
+    read = staticmethod(lambda clock, keys, user_agent: sarafa.read(clock, user_agent))
 
     def _map(self, raw, fetch_ids, fetched_at, mode):
         return observations_from_sarafa_card(raw, fetch_id=fetch_ids["sarafa"], fetched_at=fetched_at, mode=mode)

@@ -183,7 +183,7 @@ PROMPTING=0
 missing=()
 for s in "${NAMES[@]}"; do
     [[ -f $CRED/$s ]] || install -o root -g root -m 0600 /dev/null "$CRED/$s"   # empty = not set (read_secret)
-    [[ -s $CRED/$s ]] || missing+=("$s")
+    [[ -s $CRED/$s || $s == gold_api_key ]] || missing+=("$s")   # the gold-api key is optional
 done
 
 # ------------------------------------------------------------------ 6. update: stop, back up, verify (old release)

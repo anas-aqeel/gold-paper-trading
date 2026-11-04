@@ -8,9 +8,9 @@ import pytest
 
 from goldpaper.agent import gateway as gw
 from goldpaper.agent.gateway import Gateway
-from goldpaper.knowledge.registries import PREDICTOR_TOOLS, predictor_tools
+from goldpaper.knowledge.registries import SESSION_TOOLS, session_tools
 
-from kfixtures import decide, reasoning, stage_events
+from kfixtures import WEB_URL, decide, fetched, reasoning, stage_events, view
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
@@ -20,16 +20,20 @@ def events(rig):
 
 
 def test_names_ids_and_the_build_fails_on_a_tool_not_on_the_list(registries):
-    assert gw.tool_id("ask") == "mcp__gold__ask"
-    assert gw.allowed_tool_ids() == tuple(f"mcp__gold__{n}" for n in PREDICTOR_TOOLS) + ("Skill", "WebSearch",
-                                                                                          "WebFetch")
-    with pytest.raises(ValueError):
-        gw.tool_id("place_order")
-    specs = predictor_tools(registries)
+    assert "mcp__predictor__ask" in gw.gold_tool_ids("predictor_1")
+    assert gw.gold_tool_ids("critic") == tuple(f"mcp__critic__{n}" for n in SESSION_TOOLS["critic"])
+    for session, name in (("predictor_1", "place_order"), ("critic", "write_view"), ("critic", "write_decision"),
+                          ("predictor_1", "write_critique"), ("predictor_1", "write_decision"),
+                          ("predictor_2", "write_reasoning")):
+        assert f"mcp__{gw.role_of(session)}__{name}" not in gw.gold_tool_ids(session)
     extra = gw.ToolSpec("place_order", "write", "x", {"type": "object"})
-    for bad in (specs + [extra], specs[:-1], specs + [specs[0]]):
-        with pytest.raises(ValueError, match="exactly"):
-            Gateway(state=None, readers=None, write_tools=None, runlog=None, tool_specs=bad, clock=None)
+    for session in SESSION_TOOLS:
+        specs = session_tools(registries, session)
+        others = [x for x in session_tools(registries, "predictor_2") if x.name not in SESSION_TOOLS[session]]
+        for bad in (specs + [extra], specs[:-1], specs + [specs[0]], specs[:-1] + others[:1]):
+            with pytest.raises(ValueError, match="exactly"):
+                Gateway(session=session, state=None, readers=None, write_tools=None, runlog=None, tool_specs=bad,
+                        clock=None)
 
 
 def test_a_read_routes_to_the_readers_and_logs_a_tool_call(rig):
@@ -41,7 +45,8 @@ def test_a_read_routes_to_the_readers_and_logs_a_tool_call(rig):
 
 
 def test_invalid_input_is_refused_before_anything_runs(rig):
-    before = len(rig.store.reader.chain())
+    before, shown = len(rig.store.reader.chain()), list(rig.state.read_ids)
+    session = {"write_decision": "predictor_2", "write_critique": "critic"}
     for name, tool_input, field in [
         ("ask", {"producer": "broker"}, "producer"), ("ask", {"producer": "news", "as_of": "2030-01-01"}, None),
         ("get_report", {"report_id": "../../etc/passwd"}, "report_id"),
@@ -50,16 +55,21 @@ def test_invalid_input_is_refused_before_anything_runs(rig):
         ("write_decision", decide("SELL", 1.5), "tolas"), ("price_history", {"series": TT, "days": 366}, "days"),
         ("news_history", {"days": 121}, "days"), ("write_reasoning", "not an object", None),
         ("convert_units", {"value": 1.5, "from_unit": "tola", "to_unit": "gram", "kind": "amount"}, "value"),
-        ("convert_currency", {"amount": "1", "from": "USD", "to": "EUR"}, "to")]:
-        a = rig.gateway.dispatch(name, tool_input)
+        ("convert_currency", {"amount": "1", "from": "USD", "to": "EUR"}, "to"),
+        ("write_view", view(stage="blind"), "stage"), ("write_view", view(tolas="2 at Rs 1"), "proposed/tolas"),
+        ("write_critique", {"objections": [], "checks": "all pass"}, "checks"),
+        ("move_odds", {"series": "tt_bar_buy", "days": 7, "move_pct": 3.0}, "move_pct"),
+        ("remaining_move_after_costs", {"tolas": 1, "scenarios": [{"price": "1", "chance": 0.5}]},
+         "scenarios/0/chance")]:
+        a = rig.gateway_for(session.get(name, "predictor_1")).dispatch(name, tool_input)
         assert a["problems"][0]["code"] == "LLM_OUTPUT_INVALID" and a["problems"][0]["field"] == field, (name, a)
-    assert len(rig.store.reader.chain()) == before and len(rig.state.read_ids) == 8, "only the brief's prices"
+    assert len(rig.store.reader.chain()) == before and rig.state.read_ids == shown, "only the brief's ids"
     assert {e.data["answer"] for e in events(rig) if e.type == "tool_call"} == {"LLM_OUTPUT_INVALID"}
 
 
 def test_a_too_long_text_names_the_limit_not_the_text(rig):
     long = "The rupee firmed. " * 25   # 450 characters
-    msg = rig.gateway.dispatch("write_decision", decide(reason=long))["problems"][0]["message"]
+    msg = rig.gateway_for("predictor_2").dispatch("write_decision", decide(reason=long))["problems"][0]["message"]
     assert "the text is too long (450 characters; the limit is 400)" in msg and "rupee" not in msg
 
 
@@ -69,6 +79,10 @@ def test_an_unknown_tool_is_refused_and_counted_as_a_blocked_attempt(rig):
     ev = events(rig)[-1]
     assert ev.type == "refusal" and ev.actor == "guardrail" and ev.data["tool"] == "place_order"
     assert rig.gateway.record_block("Bash") == 2
+    critic = rig.gateway_for("critic")   # the critic writes no view or decision; the predictor no critique
+    for g, name in ((critic, "write_view"), (critic, "write_decision"), (rig.gateway, "write_critique")):
+        assert g.dispatch(name, {})["problems"][0]["code"] == "UNKNOWN_VALUE"
+    assert rig.state.blocked_tools == 5 and rig.store.reader.records("report") == []
 
 
 def test_refusals_and_failures_are_plain_answers_never_exceptions(rig, monkeypatch):
@@ -89,11 +103,43 @@ def test_history_reads_then_the_reasoning_then_one_decision(rig, reference):
     assert n["count"] == 1 and n["items"][0]["item_id"] in rig.state.read_ids
     assert {e.data["reads"][0]["read"]["tool"] for e in events(rig) if e.type == "tool_call"} == {"price_history",
                                                                                                   "news_history"}
-    assert "Write your reasoning first" in g.dispatch("write_decision", decide())["errors"][0]["message"]
+    two = rig.gateway_for("predictor_2")
+    assert "Write your reasoning first" in two.dispatch("write_decision", decide())["errors"][0]["message"]
     assert g.dispatch("write_reasoning", reasoning(rig.state, evidence=[h["rows"][0][6]]))["status"] == "accepted"
-    assert g.dispatch("write_decision", decide())["status"] == "accepted"
     assert reference.stage_problems(stage_events(rig.runlog), rig.state.gate_run()) == []
-    assert [r["status"] for r in g.receipts] == ["rejected", "accepted", "accepted"]
+    assert [r["status"] for r in two.receipts + g.receipts] == ["rejected", "accepted"]
+
+
+def test_numbers_answers_and_web_results_show_go_into_the_run(rig):
+    g = rig.gateway
+    g.dispatch("convert_units", {"value": "1", "from_unit": "tola", "to_unit": "gram", "kind": "amount"})
+    g.log_web("WebFetch", {"url": WEB_URL, "prompt": "p"}, {"url": WEB_URL, "result": "(Illustrative) Up 2.75%."})
+    g.log_web("WebFetch", {"url": "https://example.org/x", "prompt": "p"}, error="HTTP 403 after 9876 bytes")
+    assert {"11.6638038", "2.75"} <= rig.state.numbers and "9876" not in rig.state.numbers
+
+
+def test_no_number_comes_from_a_write_or_a_record_the_model_wrote(rig):
+    """A refusal echoing an unfound number, the reasoning and the draft read back add nothing to the run's numbers:
+    the same claim stays refused."""
+    g, claim = rig.gateway, "(Illustrative) The TT-bar rose Rs 512,345."
+    fetched(rig.state)
+    assert g.dispatch("write_reasoning", reasoning(rig.state, premise=claim))["status"] == "accepted"
+    assert "reasoning" in g.dispatch("get_report", {"report_id": rig.state.reasoning_id})
+    told = view(drivers=[dict(view()["drivers"][0], statement=claim)])
+    for _ in range(2):
+        assert "Rs 512,345 is in no brief" in g.dispatch("write_view", told)["errors"][0]["message"]
+    assert "512345" not in rig.state.numbers
+
+
+def test_each_write_has_its_own_two_resends(rig):
+    """Refusals count per write until one is accepted: the final view gets two resends of its own."""
+    g = rig.gateway
+    for _ in range(2):
+        assert g.dispatch("write_reasoning", reasoning(rig.state, directions=("up", "flat", "up")))["status"] == \
+            "rejected"
+    assert g.resends_left("write_reasoning") == 1
+    assert g.dispatch("write_reasoning", reasoning(rig.state))["status"] == "accepted"
+    assert "write_reasoning" not in rig.state.rejected_writes and g.resends_left("write_reasoning") == 2
 
 
 def test_answer_codes_tool_results_and_quoted_news_for_the_archive(rig):
@@ -110,7 +156,30 @@ def test_answer_codes_tool_results_and_quoted_news_for_the_archive(rig):
                                                                   else "[quoted news cut: ") for m in q.values())
 
 
-def test_the_sdk_server_serves_exactly_the_predictor_tools_with_schemas_that_resolve(rig):
+@pytest.mark.parametrize("session", list(SESSION_TOOLS))
+def test_the_sdk_server_is_named_by_role_and_serves_exactly_its_tools(rig, session):
+    from claude_agent_sdk._internal.sdk_mcp_bridge import SdkMcpBridge
+
+    g = rig.gateway_for(session)
+    config = g.sdk_server()
+    assert config["name"] == gw.role_of(session)
+    listed = asyncio.run(_list(SdkMcpBridge(config["name"], config["instance"])))["result"]["tools"]
+    assert [t["name"] for t in listed] == list(SESSION_TOOLS[session])
+    assert {t["name"] for t in listed if not t["annotations"]["readOnlyHint"]} == {
+        n for n in SESSION_TOOLS[session] if n.startswith("write_")}
+
+
+async def _list(bridge):
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}}
+    try:
+        await bridge.handle(init)
+        return await bridge.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    finally:
+        await bridge.aclose()
+
+
+def test_the_sdk_server_answers_calls_with_schemas_that_resolve(rig):
     from claude_agent_sdk._internal.sdk_mcp_bridge import SdkMcpBridge
 
     config = rig.gateway.sdk_server()
@@ -118,7 +187,7 @@ def test_the_sdk_server_serves_exactly_the_predictor_tools_with_schemas_that_res
         "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}}
 
     async def call(*messages):
-        bridge = SdkMcpBridge("gold", config["instance"])
+        bridge = SdkMcpBridge("predictor", config["instance"])
         try:
             return [await bridge.handle(m) for m in (init, *messages)][1:]
         finally:
@@ -129,12 +198,10 @@ def test_the_sdk_server_serves_exactly_the_predictor_tools_with_schemas_that_res
          "params": {"name": "ask", "arguments": {"producer": "prices"}}},
         {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "place_order", "arguments": {}}}))
     tools = listed["result"]["tools"]
-    assert [t["name"] for t in tools] == list(PREDICTOR_TOOLS)
     assert all(t["_meta"]["anthropic/maxResultSizeChars"] == gw.MAX_RESULT_CHARS for t in tools)
-    assert {t["name"] for t in tools if t["annotations"]["readOnlyHint"]} == set(PREDICTOR_TOOLS[:7])
     assert json.loads(called["result"]["content"][0]["text"])["digest"]["producer"]["name"] == "prices"
     assert bad["result"]["isError"] is True, "the SDK itself refuses a tool it does not serve"
     # the SDK checks the input against the served schema before our handler runs
     schemas = {t["name"]: t["inputSchema"] for t in tools}
     jsonschema.validate({"series": TT, "days": 90}, schemas["price_history"])
-    jsonschema.validate(decide(), schemas["write_decision"])
+    jsonschema.validate(view(), schemas["write_view"])

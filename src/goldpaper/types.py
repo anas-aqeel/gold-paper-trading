@@ -291,14 +291,20 @@ class RunEvent:
 
 @dataclass(slots=True, kw_only=True)
 class RunState:
-    """One run's mutable state, shared by the gateway, readers, write tools and context builder."""
+    """One run's mutable state, shared by every session of the run (the gateways, readers, write tools and context
+    builder); the cycle sets role before each session."""
     cutoff: Cutoff
+    role: Literal["predictor", "critic"] = "predictor"
+    critique_cap: int = 2                              # the cycle lowers it to 1 in degrade mode or when time is short
     reasoning_id: RecordId | None = None
     decision_id: RecordId | None = None
+    writes: list[dict] = field(default_factory=list)   # accepted writes in order: {tool, record_id, stage?, round2?}
     brief_hash: str | None = None
     read_ids: list[RecordId] = field(default_factory=list)
     seen: list[dict] = field(default_factory=list)
     web: list[dict] = field(default_factory=list)      # every web search and fetch, as the hook logged it
+    numbers: set[str] = field(default_factory=set)     # every number in the briefs, tool answers and web results
+    after_costs: set[int] = field(default_factory=set)  # tolas sizes remaining_move_after_costs answered this run
     rejected_writes: dict[str, int] = field(default_factory=dict)
     blocked_tools: int = 0
 
@@ -365,8 +371,9 @@ class SessionResult:
 class BudgetDecision:
     allowed: bool
     reason: str
-    sessions_today: int
-    weekly_utilization_pct: float | None = None
+    runs_today: int
+    weekly_utilization_pct: float | None = None   # the higher of our own count and the plan's reading
+    degrade: bool = False                          # one critique, no round 2
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

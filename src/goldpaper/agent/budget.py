@@ -1,11 +1,14 @@
-"""The budget governor keeps Claude usage inside your Max plan: at most 4 sessions a day (two runs, each with one
-retry); skip above 80% weekly use (Q9); a usage limit skips the run, never waits; a login, billing or unknown error
-stops all runs until you clear it."""
+"""The budget governor keeps Claude usage inside your Max plan: at most 3 runs a day (retries not counted). Weekly use
+is our own count, each session's use per role and model over the last 7 days against the admin config's weekly budget
+per model, or the plan's own weekly reading when that is higher: from 60% a run gets one critique, above 80% runs are
+skipped (Q9). A usage limit skips the run, never waits; a login, billing or unknown error stops all runs until you
+clear it."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from decimal import Decimal
+from typing import Any, Literal, Mapping
 
 from goldpaper.config import Rules
 from goldpaper.data.db import SqliteStoreReader
@@ -15,6 +18,7 @@ from goldpaper.types import BudgetDecision, SessionResult
 
 KIND = "budget"
 RETRY_CLASSES = ("crash", "timeout", "max_turns", "overloaded")
+CUT_OFF = ("crash", "timeout", "guardrail", "rate_limit")   # a session that may end before its ResultMessage
 STOP_REASONS = {
     "auth": "Claude login failed: the login token may have expired or been revoked. Create a new one with "
             "`claude setup-token` on your own device and store it on the VPS.",
@@ -32,22 +36,42 @@ def _utc_from_unix(value: Any) -> str | None:
 
 
 class BudgetGovernor:
-    def __init__(self, *, store: SqliteStoreReader, writer: StoreWriter, rules: Rules, clock: Clock):
+    def __init__(self, *, store: SqliteStoreReader, writer: StoreWriter, rules: Rules, clock: Clock,
+                 weekly_budget: Mapping[str, Decimal] | None = None):
         self.store, self.writer, self.rules, self.clock = store, writer, rules, clock
+        self.weekly_budget = dict(weekly_budget or {})
 
     def _state(self, key: str) -> dict:
         return dict(self.store.state(KIND, key) or {})
 
-    def sessions_today(self) -> int:
-        s = self._state("sessions")
-        return int(s.get("count", 0)) if s.get("date") == karachi_date(self.clock.now()).isoformat() else 0
+    def runs_today(self) -> int:
+        s = self._state("runs")
+        return len(s.get("run_ids", [])) if s.get("date") == karachi_date(self.clock.now()).isoformat() else 0
+
+    def _week(self) -> list[dict]:
+        """Each session's use in the last 7 days: {at, run_id, session, model, usd}."""
+        since = self.clock.now() - timedelta(days=7)
+        return [u for u in self._state("use").get("sessions", []) if parse_utc(u["at"]) > since]
+
+    def week_use(self) -> dict[str, Decimal]:
+        """Our own count per model over the last 7 days: Claude Code's API-price estimate in US dollars."""
+        out: dict[str, Decimal] = {}
+        for u in self._week():
+            out[u["model"]] = out.get(u["model"], Decimal(0)) + Decimal(u["usd"])
+        return out
 
     def stop_all_in_force(self) -> dict | None:
         s = self._state("stop_all")
         return s if s.get("active") else None
 
     def weekly_utilization_pct(self) -> float | None:
-        """The highest weekly-window use seen this week, in percent, else None."""
+        """The higher of our own count (the model nearest its weekly budget) and the plan's weekly reading."""
+        own = [float(v / self.weekly_budget[m] * 100) for m, v in self.week_use().items()
+               if self.weekly_budget.get(m)]
+        return max([*own, *filter(None, [self.plan_weekly_pct()])], default=None)
+
+    def plan_weekly_pct(self) -> float | None:
+        """The highest weekly-window use the plan reported this week, in percent, else None."""
         now, pcts = self.clock.now(), []
         for wtype, w in (self._state("usage").get("windows") or {}).items():
             if not str(wtype).startswith("seven_day") or w.get("utilization") is None:
@@ -73,33 +97,49 @@ class BudgetGovernor:
         return "unknown" if unknown else None
 
     def allow(self) -> BudgetDecision:
-        """Refused for a stop-all, the daily session cap, weekly use over the limit or a usage limit."""
-        n, pct, stop = self.sessions_today(), self.weekly_utilization_pct(), self.stop_all_in_force()
+        """Refused for a stop-all, the daily run cap, weekly use over the limit or a usage limit; degraded (one
+        critique) from the degrade level."""
+        n, pct, stop, r = self.runs_today(), self.weekly_utilization_pct(), self.stop_all_in_force(), self.rules
 
         def no(reason: str) -> BudgetDecision:
-            return BudgetDecision(allowed=False, sessions_today=n, weekly_utilization_pct=pct, reason=reason)
+            return BudgetDecision(allowed=False, runs_today=n, weekly_utilization_pct=pct, reason=reason)
         if stop:
             return no(f"Claude runs are stopped since {fmt_pkt(stop['since'])}: {stop['reason']} Fix it, then clear "
                       "the stop.")
-        if n >= self.rules.sessions_per_day:
-            return no(f"{n} Claude sessions have already run today; the limit is {self.rules.sessions_per_day} (two "
-                      "runs, each with one retry).")
+        if n >= r.runs_per_day:
+            return no(f"{n} runs have already started today; the limit is {r.runs_per_day} (retries not counted).")
         until = self.usage_limit_until()
         if until == "unknown":
             return no("A Claude usage limit is in force with no reset time, so runs are skipped for the rest of today.")
         if until:
             return no(f"The Claude usage limit is reached until {fmt_pkt(until)}, so this run is skipped.")
-        if pct is not None and pct > self.rules.weekly_usage_skip_pct:
-            return no(f"Weekly Max use is at {pct:.0f}%, above the {self.rules.weekly_usage_skip_pct}% limit, so the "
+        if pct is not None and pct > r.weekly_usage_skip_pct:
+            return no(f"Weekly Max use is at {pct:.0f}%, above the {r.weekly_usage_skip_pct}% limit, so the "
                       "run is skipped to keep your own Claude use from running short.")
-        return BudgetDecision(allowed=True, sessions_today=n, weekly_utilization_pct=pct,
-                              reason=f"Allowed: {n} of {self.rules.sessions_per_day} sessions used today.")
+        degrade = pct is not None and pct >= r.weekly_usage_degrade_pct
+        return BudgetDecision(allowed=True, runs_today=n, weekly_utilization_pct=pct, degrade=degrade,
+                              reason=f"Allowed: {n} of {r.runs_per_day} runs started today" + (
+                                  f"; weekly use is at {pct:.0f}%, so this run gets one critique." if degrade else "."))
 
-    def record_start(self, run_id: str) -> None:
-        today = karachi_date(self.clock.now()).isoformat()
-        s = self._state("sessions")
-        runs = list(s.get("run_ids", [])) if s.get("date") == today else []
-        self.writer.append_state(KIND, "sessions", {"date": today, "count": len(runs) + 1, "run_ids": runs + [run_id]})
+    def record_start(self, run_id: str, attempt: int) -> None:
+        """A run's first session starts; a retry is not counted."""
+        today, s = karachi_date(self.clock.now()).isoformat(), self._state("runs")
+        if attempt == 1:
+            runs = list(s.get("run_ids", [])) if s.get("date") == today else []
+            self.writer.append_state(KIND, "runs", {"date": today, "run_ids": runs + [run_id]})
+
+    def record_use(self, result: SessionResult, *, run_id: str, session: str, model: str) -> None:
+        """Our own count: the session's use per model, from the result's model_usage; a session cut off before its
+        result counts as the costliest session of its model this week (an estimate)."""
+        now, week = to_utc_str(self.clock.now()), self._week()
+        new = [{"at": now, "run_id": run_id, "session": session, "model": str(m),
+                "usd": str(Decimal(str(u.get("costUSD") or 0)))} for m, u in (result.model_usage or {}).items()]
+        if not new and result.error_class in CUT_OFF and (seen := [Decimal(u["usd"]) for u in week
+                                                                   if u["model"] == model]):
+            new = [{"at": now, "run_id": run_id, "session": session, "model": model, "usd": str(max(seen)),
+                    "estimate": True}]
+        if new:
+            self.writer.append_state(KIND, "use", {"sessions": week + new, "updated_at": now})
 
     def record_rate_limit(self, info: Any) -> None:
         now, status, overage_status = to_utc_str(self.clock.now()), info.status, info.overage_status

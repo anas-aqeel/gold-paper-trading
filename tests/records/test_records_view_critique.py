@@ -1,0 +1,332 @@
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from goldpaper.contracts import validate
+from goldpaper.records import write_tools as wt
+
+from kfixtures import (RUN_AT, SEED_AT, WEB_URL, answer, as_critic, brief, costed, critique, decide, fetched,
+                       level, make_rig, objection, ok, reasoned, shift, stage_events, view)
+
+TT = "gold.pk.rwp.tt_bar.tola_24k"
+FED = "https://example.org/illustrative/fed-holds"
+
+
+def drafted(rig, **kw):
+    """reasoned() and the draft stored; returns the draft."""
+    reasoned(rig)
+    ok(rig.tools.write_view(view(**kw)))
+    return rig.tools.latest_view()
+
+
+def critiqued(rig, *objections):
+    return rig.store.reader.record(ok(as_critic(rig, critique(*objections))).record_id).body
+
+
+def ids(report):
+    return [f["finding_id"] for f in report["findings"]]
+
+
+def first(r):
+    return r.errors[0].message
+
+
+def with_chances(**chances):
+    return [dict(v, chances=chances) for v in view()["views"]]
+
+
+def test_a_draft_is_a_predictor_report_with_three_horizons_and_its_drivers(rig):
+    d = drafted(rig)
+    assert validate(d) == [] and d["opinion_stage"] == "draft" and d["as_of"] == RUN_AT
+    assert (d["producer"]["name"], d["producer"]["model"]) == ("predictor", "example-model-id")
+    assert d["run"]["root_run_id"] == rig.state.cutoff.root_run_id and d["run"]["session_id"] == "session-test-0001"
+    (driver,) = d["findings"]
+    assert (driver["type"], driver["category"], driver["assigned_by"]) == ("driver", "gold.world", "model")
+    assert driver["extensions"][wt.DRIVER] == {"channel": "world_gold", "basis": "fundamental",
+                                                "rupees_per_tola": "2500", "horizons": ["days", "weeks", "months"],
+                                                "evidence": [WEB_URL]}
+    buy = rig.store.reader.latest_observation(TT, "buy", stored_by=RUN_AT)
+    assert [(v["horizon"], v["days"], v["ends_at"], v["call"], v["drivers"]) for v in d["views"]] == [
+        ("days", 7, "2026-11-03T13:00:00Z", "up", [driver["finding_id"]]),
+        ("weeks", 28, "2026-11-24T13:00:00Z", "up", [driver["finding_id"]]),
+        ("months", 91, "2027-01-26T13:00:00Z", "up", [driver["finding_id"]])]
+    for v in d["views"]:   # scored on the TT-bar buy; flat within a round trip: 422,156 - 420,956 + 2,000 packing
+        assert v["reference"] == {"series": TT, "side": "buy", "value": "420956.00",
+                                  "observation_id": buy.observation_id} and v["flat_band"] == "3200.00"
+    s = d["extensions"][wt.SIGNALS]
+    assert (s["draft_ref"], s["critique_ref"], s["round2"], s["struck"], s["answers"]) == (None, None, False, [], [])
+    assert s["prechecks"] == {"urls_cited": 1, "urls_opened": 1}
+    assert d["summary"] == "Draft view: days up 50% · weeks up 50% · months up 50%. Proposed: BUY 1."
+    assert rig.state.writes[-1] == {"tool": "write_view", "record_id": d["report_id"], "stage": "draft",
+                                    "round2": False}
+    assert (rig.runlog.events[-1].type, rig.runlog.events[-1].data["stage"]) == ("report", "draft")
+
+
+def test_the_call_is_the_largest_chance_a_tie_flat():
+    assert wt.call({"up": "0.4", "flat": "0.4", "down": "0.2"}) == "flat"
+    assert wt.call({"up": "0.2", "flat": "0.25", "down": "0.55"}) == "down"
+    views = [{"horizon": h, "call": c, "chances": {c: p}}
+             for h, c, p in (("days", "down", "0.55"), ("weeks", "up", "0.6"), ("months", "up", "0.70"))]
+    assert wt.horizons_line({"views": views}) == "days down 55% · weeks up 60% · months up 70%"
+
+
+def _driver(**kw):
+    return [dict(view()["drivers"][0], **kw)]
+
+
+@pytest.mark.parametrize("make, field, words", [
+    (lambda st: view(views=with_chances(up="0.5", flat="0.3", down="0.1")), "views/0/chances",
+     "The days chances sum to 0.9, not 1."),
+    (lambda st: view(views=[view()["views"][0]] * 3), "views", "views must hold one each for days, weeks and months."),
+    (lambda st: view(evidence=[st.read_ids[0]]), "views/0", "The days view is called up, but no fundamental driver "
+     "acts on it with a news item or a web page as evidence"),                              # a price is not a reason
+    (lambda st: view(drivers=_driver(basis="price")), "views/0", "no fundamental driver acts on it"),
+    (lambda st: view(drivers=_driver(horizons=["days"])), "views/1", "The weeks view is called up"),
+    (lambda st: view(evidence=["https://example.org/never-fetched"]), "evidence",
+     "https://example.org/never-fetched is cited, but this run did not show it"),
+    (lambda st: view(drivers=_driver(statement="(Illustrative) The TT-bar rose Rs 1,234 today.")), None,
+     "Rs 1,234 is in no brief, tool answer or web result of this run"),
+    (lambda st: view(proposed={"action": "HOLD", "tolas": 1, "asymmetry": "(Illustrative) Little either way."}),
+     "proposed/tolas", "HOLD proposes 0 tolas; BUY and SELL at least 1."),
+    (lambda st: view(tolas=3), "proposed/tolas", "BUY 3 costs Rs 1,272,468: 3 × (TT-bar sell Rs 422,156 + Rs 2,000 "
+     "packing), more than the cash of Rs 1,000,000. The most you can buy is 2."),
+    (lambda st: view(action="SELL"), "proposed/tolas", "You hold 0 tolas, so you can't sell 1."),
+    (lambda st: view() | {"answers": [answer("fnd_01M5Z80K90E4M2JBPP4EF0ZKYE")]}, "answers",
+     "A draft has no answers"),
+])
+def test_a_wrong_view_is_refused_with_the_field_to_fix(rig, make, field, words):
+    reasoned(rig)
+    r = rig.tools.write_view(make(rig.state))
+    assert r.status == "rejected" and any(e.field == field and words in e.message for e in r.errors), r.errors
+    assert [w["tool"] for w in rig.state.writes] == ["write_reasoning"]
+    assert [x for x in rig.store.reader.records("report") if x.body["producer"]["name"] == "predictor"] == []
+
+
+@pytest.mark.parametrize("action", ["BUY", "HOLD"])
+def test_a_view_without_a_level_is_refused(rig, action):
+    """The owner acts on levels, so every view sets one: BUY levels in cash, SELL levels when holding."""
+    reasoned(rig)
+    p = rig.gateway.dispatch("write_view", view(action=action, levels=[]))["problems"][0]
+    assert (p["field"], p["message"]) == ("levels", "Your input to write_view does not match its schema at 'levels': "
+                                                    "the list should be non-empty (minItems 1). Fix it and call again.")
+    assert [w["tool"] for w in rig.state.writes] == ["write_reasoning"]
+
+
+def test_a_buy_or_sell_of_n_tolas_needs_its_cost_for_n_tolas_and_a_hold_none(rig):
+    costs_first = ("Call remaining_move_after_costs for 1 tolas first: a BUY or SELL rests on its rupee risk and "
+                   "reward after costs for that size.")
+    reasoned(rig, 0)
+    assert [(e.field, e.message) for e in rig.tools.write_view(view()).errors] == [("proposed/tolas", costs_first)]
+    ok(rig.tools.write_view(view(action="HOLD")))
+    ok(as_critic(rig, critique()))
+    costed(rig, 2)
+    assert first(rig.tools.write_view(view("final"))) == costs_first, "an answer for 2 tolas does not cover 1"
+    costed(rig, 1)
+    ok(rig.tools.write_view(view("final")))
+
+
+def test_a_prices_report_or_our_own_record_is_no_reason_but_a_flat_call_needs_none(rig):
+    rpt = rig.readers.ask("prices", {})["digest"]["report_id"]
+    reasoned(rig)
+    rig.readers.get_report(rig.state.reasoning_id)                       # shown, so citable, but no reason
+    news = next(i for i in rig.state.read_ids if i.startswith("nws_"))
+    for own in (rpt, rig.state.reasoning_id):
+        assert "no fundamental driver acts on it" in first(rig.tools.write_view(view(evidence=[own])))
+    ok(rig.tools.write_view(view(evidence=[rpt], views=with_chances(up="0.2", flat="0.6", down="0.2"))))
+    ok(as_critic(rig, critique()))
+    ok(rig.tools.write_view(view("final", evidence=[news])))                    # a news item is a reason
+
+
+def test_numbers_in_the_text_come_from_the_run():
+    assert wt.numbers_in({"a": "Rs1,300 and $4,061.16/oz", "b": 0.2183, "c": [7]}) == {"1300", "4061.16", "0.2183",
+                                                                                     "7"}
+    text = "In 3 days, per C4, the 2026 high, Rs 1,300, 22%, 2.5, S&P500 and fnd_01M5Z80K90E4M2JBPP4EF0ZKYE"
+    assert [c[0] for c in wt.claims([text])] == ["2026", "Rs 1,300", "22%", "2.5"]
+    seen = sorted(Decimal(x) for x in ("0.2183", "4061.16", "422156", "2.137", "2026", "1300"))
+    for w in ("22%", "21%", "Rs 4,061", "$4,061.16", "2.14", "2.13", "2.1", "Rs 1,300", "2026"):
+        assert wt.found(wt.claims([w])[0], seen), w           # rounded or cut to the places written
+    for w in ("20%", "23%", "Rs 422,000", "2.15", "Rs 4,063"):
+        assert not wt.found(wt.claims([w])[0], seen), w
+
+
+def test_a_number_from_a_tool_answer_or_the_view_itself_may_be_claimed(rig):
+    reasoned(rig)
+    told = view(drivers=_driver(statement="(Illustrative) Gold fell Rs 1,300 a tola; a 50% chance it recovers."))
+    assert "Rs 1,300 is in no brief" in first(rig.tools.write_view(told)), "the view's own 50% is fine"
+    rig.state.numbers |= wt.numbers_in({"title": "(Illustrative) Gold price falls by Rs1,300 per tola"})
+    ok(rig.tools.write_view(told))
+
+
+def _history(kstore):
+    """A week of TT-bar closes before today: day-to-day moves (with today's) average Rs 1,120.57 on each side."""
+    for k, sell in enumerate((420000, 421000, 419500, 422000, 421500, 423000, 422500)):
+        at = shift(SEED_AT, days=k - 7)
+        kstore.obs(TT, "sell", str(sell), at)
+        kstore.obs(TT, "buy", str(sell - 1200), at)
+    kstore.at(RUN_AT)
+
+
+def test_levels_are_signals_on_the_board_prices_a_daily_range_away(kstore, settings):
+    _history(kstore)
+    kstore.prices()
+    rig = make_rig(kstore, settings)
+    brief(rig)
+    reasoned(rig)
+    near = rig.tools.write_view(view(levels=[level("BUY", 1, "422500"), level("BUY", "all", "430000")]))
+    assert [(e.field, e.message) for e in near.errors] == [
+        ("levels/0/price", "Level 1 (BUY 1) is Rs 344 from the TT-bar sell Rs 422,156, less than its average daily "
+                           "range of Rs 1,120.57 over the last 30 days: set it at least that far away."),
+        ("levels/1/tolas", "Level 2: a BUY level needs whole tolas.")]
+    ok(rig.tools.write_view(view(levels=[level("BUY", 1, "424000"), level("SELL", "all", "419000")])))
+    buy, sell = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"]
+    assert buy == level("BUY", 1, "424000.00") | {
+        "label": "BUY 1", "board": {"series": TT, "side": "sell"}, "crosses": "above", "board_now": "422156.00",
+        "distance": "1844.00", "other_board_now": "420956.00"}
+    assert sell == level("SELL", "all", "419000.00") | {
+        "label": "SELL all, take cash", "board": {"series": TT, "side": "buy"}, "crosses": "below",
+        "board_now": "420956.00", "distance": "-1956.00", "other_board_now": "422156.00"}
+
+
+def test_without_enough_history_a_level_only_needs_to_be_away_from_the_price(rig):
+    reasoned(rig)
+    assert first(rig.tools.write_view(view(levels=[level("SELL", 1, "420956")]))) == (
+        "Level 1 (SELL 1) is Rs 0 from the TT-bar buy Rs 420,956: set it away from the price now.")
+    ok(rig.tools.write_view(view(levels=[level("SELL", 1, "420900")])))
+
+
+def test_a_critique_is_a_critic_report_with_its_objections_and_checklist(rig):
+    d = drafted(rig)
+    driver = ids(d)[0]
+    c = critiqued(rig, objection("C1", "blocking", WEB_URL), objection("C12", "blocking", driver),
+                  objection("C3", evidence=[WEB_URL]), objection("C4", "minor", rig.state.read_ids[0]))
+    assert validate(c) == [] and c["producer"]["name"] == "critic" and "views" not in c
+    assert [f["type"] for f in c["findings"]] == ["objection"] * 4 and c["findings"][0]["category"] == "other"
+    assert [f["extensions"][wt.OBJECTION] for f in c["findings"][:3]] == [
+        {"check": "C1", "severity": "blocking", "target": WEB_URL, "fix": "(Illustrative) Weigh it.", "evidence": []},
+        {"check": "C12", "severity": "blocking", "target": driver, "fix": "(Illustrative) Weigh it.", "evidence": []},
+        {"check": "C3", "severity": "major", "target": None, "fix": "(Illustrative) Weigh it.",
+         "evidence": [WEB_URL]}]
+    cl = c["extensions"][wt.CHECKLIST]
+    assert (cl["reviews"], cl["reasoning"], cl["round"]) == (d["report_id"], rig.state.reasoning_id, 1)
+    assert [x["result"] for x in cl["checks"]] == ["fail", "pass", "fail", "fail"] + ["pass"] * 7 + ["fail"]
+    assert c["summary"] == f"Critique of view {d['report_id']}: 2 blocking, 1 major, 1 minor objections."
+    assert rig.state.writes[-1] == {"tool": "write_critique", "record_id": c["report_id"]}
+
+
+def test_prechecks_count_the_cited_urls_opened_when_the_view_is_written(rig):
+    st = rig.state
+    st.web.append({"at": RUN_AT, "tool": "WebSearch", "input": "gold", "result_hash": "sha256:" + "0" * 64,
+                   "urls": ["https://example.org/search-hit"]})
+    reasoned(rig)
+    ok(rig.tools.write_view(view(evidence=[WEB_URL, "https://example.org/search-hit", st.read_ids[0]])))
+    facts = {"urls_cited": 2, "urls_opened": 1}
+    assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["prechecks"] == facts, "a search result is not opened"
+    fetched(st, "https://example.org/search-hit")                      # the critic opens it later: facts stand
+    assert critiqued(rig)["extensions"][wt.CHECKLIST]["reviews"] == rig.tools.latest_view()["report_id"]
+    assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["prechecks"] == facts
+
+
+@pytest.mark.parametrize("make, field, words", [
+    (lambda: critique(objection("C3", "blocking", WEB_URL)), "objections/0",
+     "Objection 1 (C3) can be major or minor, not blocking: blocking is for C1, C2, C8, C10 and C12."),
+    (lambda: critique(objection("C1", "blocking")), "objections/0",
+     "Objection 1 (C1) is blocking, so it names its target"),
+    (lambda: critique(objection("C1", "blocking", "https://example.org/elsewhere")), "objections/0",
+     "Objection 1 (C1) targets https://example.org/elsewhere, which is not a driver of view"),
+    (lambda: critique(objection("C3")) | {"checks": critique()["checks"]}, "objections/0",
+     "Objection 1 (C3): mark C3 fail in the checklist."),
+    (lambda: critique() | {"checks": [dict(x, result="fail") if x["check"] == "C9" else x
+                                      for x in critique()["checks"]]}, "checks",
+     "C9 is marked fail but has no objection: add one, or mark it pass or n_a."),
+    (lambda: critique() | {"checks": critique()["checks"][:11] + critique()["checks"][:1]}, "checks",
+     "checks must hold each of C1 to C12 once."),
+    (lambda: critique(objection("C5", evidence=["https://example.org/unread"])), "objections/0/evidence",
+     "Objection 1 (C5) cites https://example.org/unread, which this run did not show you."),
+])
+def test_a_wrong_critique_is_refused_with_the_field_to_fix(rig, make, field, words):
+    drafted(rig)
+    r = as_critic(rig, make())
+    assert r.status == "rejected" and any(e.field == field and words in e.message for e in r.errors), r.errors
+    assert [w["tool"] for w in rig.state.writes] == ["write_reasoning", "write_view"]
+
+
+def test_the_final_answers_every_blocking_and_major_objection(rig):
+    d = drafted(rig)
+    c = critiqued(rig, objection("C1", "blocking", WEB_URL), objection("C3"), objection("C4", "minor"),
+                  objection("C9", "minor"))
+    b, m, _, nine = ids(c)
+    assert [e.message for e in rig.tools.write_view(view("final")).errors] == [
+        f"Answer objection {b} (C1, blocking): accept it, or reject it with a reason and evidence.",
+        f"Answer objection {m} (C3, major): accept it, or reject it with a reason and evidence.",
+        f"Answer objection {nine} (C9, minor): accept it, or reject it with a reason and evidence."], \
+        "a minor objection needs no answer, but the trade not taken (C9) always does"
+    wrong = [answer(b), answer(b), answer("fnd_01M5Z80K90E4M2JBPP4EF0ZKYE"), answer(m, "reject"), answer(nine)]
+    assert [e.message for e in rig.tools.write_view(view("final", answers=wrong)).errors] == [
+        f"fnd_01M5Z80K90E4M2JBPP4EF0ZKYE is not an objection of critique {c['report_id']}.",
+        "Answer each objection once.", f"Your reject of {m} needs evidence: an id or URL this run showed."]
+    ok(rig.tools.write_view(view("final", answers=[answer(b), answer(m), answer(nine, "reject", [WEB_URL])])))
+    f = rig.tools.latest_view()
+    s = f["extensions"][wt.SIGNALS]
+    assert validate(f) == [] and f["opinion_stage"] == "final" and f["summary"].startswith("Final view: ")
+    assert (s["draft_ref"], s["critique_ref"], s["round2"], s["struck"]) == (d["report_id"], c["report_id"], False,
+                                                                             [])
+    assert [a["objection"] for a in s["answers"]] == [b, m, nine]
+
+
+def test_a_rejected_blocking_objection_goes_back_to_the_critic_then_strikes_its_target(rig, reference):
+    st = rig.state
+    d = drafted(rig)
+    fetched(st, FED)
+    (b1,) = ids(critiqued(rig, objection("C1", "blocking", WEB_URL)))
+    r = ok(rig.tools.write_view(view("final", answers=[answer(b1, "reject", [FED])])))
+    f1 = rig.tools.latest_view()
+    assert [w.code for w in r.warnings] == ["ROUND_TWO"] and f1["extensions"][wt.SIGNALS]["round2"] is True
+    assert f1["extensions"][wt.SIGNALS]["struck"] == []
+    assert "The critic reviews your latest view next" in first(rig.tools.write_decision(decide()))
+    c2 = critiqued(rig, objection("C1", "blocking", WEB_URL))
+    assert (c2["extensions"][wt.CHECKLIST]["reviews"], c2["extensions"][wt.CHECKLIST]["round"]) == (f1["report_id"], 2)
+    (b2,) = ids(c2)
+    assert first(rig.tools.write_view(view("final", answers=[answer(b2, "reject", [FED])]))) == (
+        f"{WEB_URL} is struck: you rejected a blocking objection against it at the critique cap, so leave it out of "
+        "your evidence, or accept the objection.")
+    r2 = ok(rig.tools.write_view(view("final", evidence=[FED], answers=[answer(b2, "reject", [FED])])))
+    s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
+    assert r2.warnings == () and (s["round2"], s["struck"]) == (False, [WEB_URL])
+    assert (s["draft_ref"], s["critique_ref"]) == (d["report_id"], c2["report_id"])
+    assert first(as_critic(rig, critique())) == "There is no view waiting for a critique.", "at most two critiques"
+    ok(rig.tools.write_decision(decide()))
+    assert [wt.write_stage(w) for w in st.writes] == ["reasoning", "draft", "critique", "final", "critique", "final",
+                                                      "decision"]
+    assert reference.stage_problems(stage_events(rig.runlog), st.gate_run()) == []
+
+
+def test_a_changed_trade_goes_back_to_the_critic(rig):
+    drafted(rig)
+    critiqued(rig)
+    assert [w.code for w in ok(rig.tools.write_view(view("final", action="HOLD"))).warnings] == ["ROUND_TWO"]
+
+
+def test_with_one_critique_allowed_a_rejected_blocking_objection_strikes_at_once(rig):
+    """A struck driver strikes the evidence it rests on: the final cannot restate it under a new id."""
+    rig.state.critique_cap = 1            # degrade mode, or too little time for round 2
+    driver = ids(drafted(rig))[0]
+    fetched(rig.state, FED)
+    (b,) = ids(critiqued(rig, objection("C12", "blocking", driver)))
+    assert first(rig.tools.write_view(view("final", action="HOLD", answers=[answer(b, "reject", [FED])]))) == (
+        f"{WEB_URL} is struck: you rejected a blocking objection against it at the critique cap, so leave it out of "
+        "your evidence, or accept the objection.")
+    r = ok(rig.tools.write_view(view("final", action="HOLD", evidence=[FED], answers=[answer(b, "reject", [FED])])))
+    s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
+    assert r.warnings == () and (s["round2"], s["struck"]) == (False, [driver, WEB_URL])
+    ok(rig.tools.write_decision(decide("HOLD")))
+
+
+@pytest.mark.parametrize("verdict, contested", [("accept", False), ("reject", True)])
+def test_a_rejected_major_objection_tags_the_decision_contested(rig, verdict, contested):
+    drafted(rig)
+    (m,) = ids(critiqued(rig, objection("C6")))
+    ok(rig.tools.write_view(view("final", answers=[answer(m, verdict, [WEB_URL])])))
+    d = rig.store.reader.record(ok(rig.tools.write_decision(decide())).record_id).body
+    assert validate(d) == [] and d["contested"] is contested and d["view_ref"] == rig.tools.latest_view()["report_id"]

@@ -1,5 +1,5 @@
-"""Reference functions for the Phase 1 rules: canonical bytes and hashes, the lenient reader's view of a schema, the
-Digest, the time gate, the order of a run's writes and the latest observation. Production code gives
+"""Reference functions for the rules: canonical bytes and hashes, the lenient reader's view of a schema, the Digest,
+the time gate, the order of a run's writes and the latest observation. Production code gives
 the same answer for the same input and is tested against these (docs/DEV.md rule 10); tests/contract/test_contracts.py
 pins them down.
 """
@@ -149,19 +149,43 @@ def gateway(read, run):
 
 # ------------------------------------------------------------------ the order of a run's writes
 
-def stage_problems(events, run):
+MAX_CRITIQUES = 2
+AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
+
+
+def write_stage(write):
+    """reasoning, draft, critique, final or decision. write: {tool, stage?, round2?}."""
+    return write.get("stage") or write["tool"].removeprefix("write_")
+
+
+def next_stage(done, cap=MAX_CRITIQUES):
+    """The one write that may follow the accepted writes `done`: reasoning → draft → critique → final → decision. A
+    final that calls for round 2 is followed by a critique while fewer than `cap` (at most MAX_CRITIQUES) are
+    stored, then another final; at the cap (round 2 cut) by the final again. None after the decision."""
+    if not done:
+        return "reasoning"
+    last = write_stage(done[-1])
+    if last == "final" and done[-1].get("round2"):
+        return "critique" if sum(write_stage(w) == "critique" for w in done) < min(cap, MAX_CRITIQUES) else "final"
+    return AFTER.get(last)
+
+
+def stage_problems(events, run, cap=MAX_CRITIQUES):
     """Order rules for one run's event log. events: [{seq, type, read?, answer?, write?}], in seq order. A read logs
-    the gateway's answer ('ok' or a problem code); it must be what gateway() answers. The decision comes after the
-    reasoning."""
-    out = []
-    reasoning = next((e for e in events if (e.get("write") or {}).get("tool") == "write_reasoning"), None)
+    the gateway's answer ('ok' or a problem code); it must be what gateway() answers. Each write is the one
+    next_stage() allows; cap: the critiques the run ended with."""
+    out, done = [], []
     for e in events:
         if e.get("read"):
             expected = gateway(e["read"], run) or "ok"
             if e.get("answer", "ok") != expected:
                 out.append(f"seq {e['seq']}: answered {e.get('answer', 'ok')}, the gateway must answer {expected}")
-        if (e.get("write") or {}).get("tool") == "write_decision" and (not reasoning or e["seq"] < reasoning["seq"]):
-            out.append(f"seq {e['seq']}: decision before the reasoning")
+        if e.get("write"):
+            stage, want = write_stage(e["write"]), next_stage(done, cap)
+            if stage == want:
+                done.append(e["write"])
+            else:
+                out.append(f"seq {e['seq']}: {stage} " + (f"before the {want}" if want else "after the decision"))
     return out
 
 

@@ -10,8 +10,7 @@ from claude_agent_sdk import (AssistantMessage, CLINotFoundError, ProcessError, 
 from claude_agent_sdk._internal.sdk_mcp_bridge import SdkMcpBridge
 
 from goldpaper.agent.fake_model import default_init
-from goldpaper.agent.gateway import allowed_tool_ids
-from goldpaper.agent.runner import PINNED_CLI_VERSION, SdkBackend, SessionSpec, startup_check
+from goldpaper.agent.runner import PINNED_CLI_VERSION, SdkBackend, SessionSpec, allowed_tools, startup_check
 from goldpaper.config import EXAMPLE_MODEL_ID
 
 from kfixtures import brief, make_rig
@@ -30,8 +29,9 @@ def setup(kstore, settings, tmp_path):
     rig = make_rig(kstore, settings)
     brief(rig)
     messages = []
-    spec = SessionSpec(run_id=rig.state.cutoff.run_id, prompt="brief", agent_home=settings.agent_home,
-                       model=EXAMPLE_MODEL_ID, allowed_tools=allowed_tool_ids(), config_dir=tmp_path / "cfg",
+    spec = SessionSpec(run_id=rig.state.cutoff.run_id, session="predictor_1", prompt="brief",
+                       agent_home=settings.agent_home / "predictor",
+                       model=EXAMPLE_MODEL_ID, allowed_tools=allowed_tools("predictor_1"), config_dir=tmp_path / "cfg",
                        on_message=lambda kind, summary: messages.append((kind, dict(summary))))
     return rig.gateway, spec, messages
 
@@ -64,7 +64,8 @@ class FakeCli:
 
     async def _run(self, prompt, options):
         hook = options.hooks["PreToolUse"][0].hooks[0]
-        bridge = SdkMcpBridge("gold", options.mcp_servers["gold"]["instance"])
+        (role,) = options.mcp_servers
+        bridge = SdkMcpBridge(role, options.mcp_servers[role]["instance"])
         await bridge.handle(MCP_INIT)
         n = 0
         try:
@@ -101,7 +102,7 @@ class FakeCli:
                              "tool_response": response, "tool_use_id": f"t{n}"}, f"t{n}", {"signal": None})
                         yield UserMessage(content=[ToolResultBlock(tool_use_id=f"t{n}", content=str(response))])
                         continue
-                    if not name.startswith("mcp__gold__"):   # a built-in (Skill): the CLI runs it itself
+                    if not name.startswith("mcp__"):   # a built-in (Skill): the CLI runs it itself
                         yield UserMessage(content=[ToolResultBlock(tool_use_id=f"t{n}", content="skill loaded")])
                         continue
                     r = await bridge.handle({"jsonrpc": "2.0", "id": n, "method": "tools/call",
@@ -132,7 +133,7 @@ def test_the_init_event_has_the_sdk_shape(setup):
 def test_a_clean_session(setup):
     g, spec, messages = setup
     cli = FakeCli([("init",), ("tool", "Skill", {"skill": "research"}),
-                   ("tool", "mcp__gold__ask", {"producer": "prices"}),
+                   ("tool", "mcp__predictor__ask", {"producer": "prices"}),
                    ("tool", "WebSearch", {"query": "gold price trend"}),
                    ("say", "Done."), ("msg", result())], init=default_init(spec, "sess-1"))
     b = SdkBackend(query_fn=cli)
@@ -140,12 +141,12 @@ def test_a_clean_session(setup):
     assert res.ok and res.error_class is None and res.session_id == "sess-1" and res.num_turns == 4
     assert res.claude_code_version == PINNED_CLI_VERSION and res.model == EXAMPLE_MODEL_ID
     assert res.usage == {"input_tokens": 1000, "output_tokens": 200} and res.total_cost_usd == 0.12
-    assert set(res.tools_seen) == set(allowed_tool_ids())
+    assert set(res.tools_seen) == set(allowed_tools("predictor_1"))
     assert [(w["tool"], w["input"]) for w in g.state.web] == [("WebSearch", "gold price trend")]
     assert [e.data["input"] for e in g.runlog.events if e.type == "web"] == ["gold price trend"]
     assert [k for k, _ in messages] == ["system", "assistant", "user", "assistant", "user", "assistant", "user",
                                         "assistant", "result"]
-    assert messages[3][1]["tools"] == ["mcp__gold__ask"]
+    assert messages[3][1]["tools"] == ["mcp__predictor__ask"]
     lines = [json.loads(x) for x in (spec.config_dir / "goldpaper-transcript.jsonl").read_text().splitlines()]
     assert lines[0]["kind"] == "SystemMessage" and lines[-1]["kind"] == "ResultMessage"
     assert cli.options.verbatim_prompts is True and cli.options.permission_mode == "dontAsk"
@@ -153,8 +154,8 @@ def test_a_clean_session(setup):
 
 def test_on_init_replaces_the_default_check_and_a_mismatch_ends_the_session(setup):
     g, spec, _ = setup
-    init = default_init(spec, "sess-1") | {"tools": list(allowed_tool_ids()) + ["Bash"]}
-    cli = FakeCli([("init",), ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())], init=init)
+    init = default_init(spec, "sess-1") | {"tools": list(allowed_tools("predictor_1")) + ["Bash"]}
+    cli = FakeCli([("init",), ("tool", "mcp__predictor__ask", {"producer": "prices"}), ("msg", result())], init=init)
     res = run(SdkBackend(query_fn=cli), spec, g)
     assert res.error_class == "startup_check" and cli.closed and cli.tool_results == [] and g.calls == []
     seen = []
@@ -167,7 +168,7 @@ def test_on_init_replaces_the_default_check_and_a_mismatch_ends_the_session(setu
 def test_the_effort_the_cli_reports_must_be_the_pinned_one(setup, effort, ok):
     """The init event does not carry the effort; each tool call's hook input does (after any downgrade)."""
     g, spec, _ = setup
-    cli = FakeCli([("init",), ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())],
+    cli = FakeCli([("init",), ("tool", "mcp__predictor__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"), effort=effort)
     res = run(SdkBackend(query_fn=cli), spec, g)
     assert res.ok is ok and (len(g.calls), res.error_class) == ((1, None) if ok else (0, "startup_check"))
@@ -177,7 +178,7 @@ def test_the_effort_the_cli_reports_must_be_the_pinned_one(setup, effort, ok):
 
 def test_no_tool_runs_before_the_startup_check(setup):
     g, spec, _ = setup
-    cli = FakeCli([("tool", "mcp__gold__ask", {"producer": "prices"}), ("init",), ("msg", result())],
+    cli = FakeCli([("tool", "mcp__predictor__ask", {"producer": "prices"}), ("init",), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli, init_wait_seconds=0.05), spec, g)
     out = cli.hook_outputs[0]
@@ -189,7 +190,7 @@ def test_three_blocked_attempts_end_the_session(setup):
     g, spec, _ = setup
     cli = FakeCli([("init",), ("tool", "Bash", {"command": "env"}), ("tool", "Read", {"file_path": "/etc/shadow"}),
                    ("tool", "Grep", {"pattern": "TOKEN"}),
-                   ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())],
+                   ("tool", "mcp__predictor__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
     assert res.error_class == "guardrail" and res.blocked_tool_attempts == 3 == g.state.blocked_tools
@@ -201,7 +202,7 @@ def test_unlisted_skills_are_denied_and_counted_by_the_hook(setup):
     g, spec, _ = setup
     cli = FakeCli([("init",), ("tool", "Skill", {"skill": "evil"}), ("tool", "Skill", {"skill": "../x"}),
                    ("tool", "Skill", {"skill": "keybindings-help"}),
-                   ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())],
+                   ("tool", "mcp__predictor__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
     assert res.error_class == "guardrail" and g.state.blocked_tools == 3
@@ -211,7 +212,7 @@ def test_unlisted_skills_are_denied_and_counted_by_the_hook(setup):
 def test_a_mixed_run_counts_each_blocked_attempt_once(setup):
     g, spec, _ = setup
     cli = FakeCli([("init",), ("tool", "Bash", {"command": "env"}), ("tool", "Skill", {"skill": "evil"}),
-                   ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", result())],
+                   ("tool", "mcp__predictor__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
     assert res.ok and g.state.blocked_tools == 2 and len(cli.hook_outputs) == 2   # Skill denied + ask allowed
@@ -222,7 +223,7 @@ def test_rate_limit_events_feed_the_governor_and_a_rejection_stops(setup):
     got = []
     reject = RateLimitEvent(rate_limit_info=RateLimitInfo(status="rejected", rate_limit_type="five_hour",
                                                           resets_at=1793451000), uuid="u2", session_id="sess-1")
-    cli = FakeCli([("init",), ("msg", WARN), ("msg", reject), ("tool", "mcp__gold__ask", {"producer": "prices"})],
+    cli = FakeCli([("init",), ("msg", WARN), ("msg", reject), ("tool", "mcp__predictor__ask", {"producer": "prices"})],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), replace(spec, on_rate_limit=got.append), g)
     assert [i.status for i in got] == ["allowed_warning", "rejected"]
@@ -246,7 +247,7 @@ def test_paid_extra_usage_stops_the_session(setup):
     g, spec, _ = setup
     over = RateLimitEvent(rate_limit_info=RateLimitInfo(status="allowed", rate_limit_type="overage",
                                                         overage_resets_at=1793451000), uuid="u", session_id="s")
-    cli = FakeCli([("init",), ("msg", over), ("tool", "mcp__gold__ask", {"producer": "prices"})],
+    cli = FakeCli([("init",), ("msg", over), ("tool", "mcp__predictor__ask", {"producer": "prices"})],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
     assert (res.error_class, res.resets_at, g.calls) == ("rate_limit", "2026-10-31T12:50:00Z", [])
@@ -297,8 +298,25 @@ def test_a_later_init_is_checked_again_but_reported_once(setup):
     g, spec, _ = setup
     calls = []
     spec2 = replace(spec, on_init=lambda i: calls.append(i) or [])
-    drifted = default_init(spec, "sess-1") | {"tools": list(allowed_tool_ids()) + ["Bash"]}
-    script = [("init",), ("tool", "mcp__gold__ask", {"producer": "prices"}), ("msg", SystemMessage(
-        subtype="init", data=drifted)), ("tool", "mcp__gold__ask", {"producer": "news"}), ("msg", result())]
+    drifted = default_init(spec, "sess-1") | {"tools": list(allowed_tools("predictor_1")) + ["Bash"]}
+    script = [("init",), ("tool", "mcp__predictor__ask", {"producer": "prices"}), ("msg", SystemMessage(
+        subtype="init", data=drifted)), ("tool", "mcp__predictor__ask", {"producer": "news"}), ("msg", result())]
     res = run(SdkBackend(query_fn=FakeCli(script, init=default_init(spec, "sess-1"))), spec2, g)
     assert len(calls) == 1 and res.error_class == "startup_check" and len(g.calls) == 1
+
+
+def test_a_critic_session_serves_only_its_tools_and_has_no_skills(setup, kstore, settings):
+    """The critic's server is named critic; Skill, write_view and write_decision are not offered: the CLI answers them
+    'No such tool' and the backend counts each."""
+    g, spec, _ = setup
+    critic = make_rig(kstore, settings, state=g.state).gateway_for("critic")
+    cspec = replace(spec, session="critic", agent_home=settings.agent_home / "critic",
+                    allowed_tools=allowed_tools("critic"))
+    assert "Skill" not in cspec.allowed_tools and cspec.builtin_tools() == ["WebSearch", "WebFetch"]
+    cli = FakeCli([("init",), ("tool", "mcp__critic__get_report", {"report_id": "rpt_01M5Z870BGQJYZE13Y23CC08KX"}),
+                   ("tool", "Skill", {"skill": "research"}), ("tool", "mcp__critic__write_view", {}),
+                   ("tool", "mcp__predictor__write_decision", {}), ("msg", result())],
+                  init=default_init(cspec, "sess-c"))
+    res = run(SdkBackend(query_fn=cli), cspec, critic)
+    assert list(cli.options.mcp_servers) == ["critic"] and cli.options.skills == []
+    assert res.error_class == "guardrail" and critic.state.blocked_tools == 3 and len(critic.calls) == 1

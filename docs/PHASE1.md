@@ -94,8 +94,8 @@ prices and news, then the predictor researches as it judges best and makes one d
 - Then, at high reasoning effort, it challenges its own case: 3 to 5 competing scenarios (at least one up, one down),
   each with why it could happen, what we would see, evidence (an id it was shown or a URL it read in this run), the
   case against it and keep or reject; then a pre-mortem.
-- Then exactly one decision a run: BUY n, SELL n or HOLD, n whole tolas ≥ 1, with a one- or two-sentence reason
-  (Q13). No targets, stops or horizon: it decides again every run.
+- Then exactly one decision a run: BUY n, SELL n or HOLD, n whole tolas ≥ 1, with a one- or two-sentence reason,
+  as its final view proposes (Q13).
 
 ### Write tools and record chain
 - The model writes only judgement and the ids it cites as evidence; code fills in every other id, time and price.
@@ -167,7 +167,10 @@ More data, specialists, conversation, lessons in use, real orders.
 10. VPS: Ubuntu 24.04 LTS.
 11. The VPS holds the Claude login token and the Gmail app password, each root-only and loaded by one service.
 12. The predictor decides what to research and which tools to call; it sees its portfolio from the start.
-13. Every run makes one decision: BUY n, SELL n or HOLD, in whole tolas; no targets, stops or horizon.
+13. Every run makes one decision: BUY n, SELL n or HOLD, in whole tolas, as its final view proposes. The view gives
+    chances up, flat and down for days (7), weeks (28) and months (91), and levels: a buy level on the TT-bar sell
+    (what you pay, plus packing), a sell level on the TT-bar buy (what you get), each with its action and reason.
+    Levels are signals for you, never paper fills.
 14. Paper ledger: Rs 1,000,000, 1-tola bars, Rs 2,000 packing a tola on each buy; scored as net worth against
     buy-and-hold.
 15. Sign-off: open; you set it.

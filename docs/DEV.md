@@ -1,6 +1,7 @@
 # Developer guide
 
-How to set up, test and change Phase 1 ([PHASE1.md](PHASE1.md)); layers in [ARCHITECTURE.md](ARCHITECTURE.md).
+How to set up, test and change the system ([PHASE1.md](PHASE1.md) and the critic loop); layers in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 1. Set up
 ```sh
@@ -26,11 +27,14 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 ```sh
 .venv/bin/python -m pytest -q
 ```
-- `tests/integration/test_cycle.py` runs Phase 1 end to end on the real parts, from recorded fixtures to the outbox;
-  only the network, the page readers (their sample outputs) and the model (`FakeModel`) are replaced. It runs three
-  days of 12:00 and 18:00 runs (BUY 2, HOLD, a crash and its retry with a BUY refused for cash, a suspect TT-bar,
-  SELL 1, SELL the rest), each researching with the history tools and a simulated web search and fetch, and checks
-  every email and the final books; then a run with pakgold down, and news feeds down then partial.
+- `tests/integration/test_cycle.py` runs the cycle end to end on the real parts, from recorded fixtures to the outbox;
+  only the network, the page readers (their sample outputs) and the model (`FakeCycle`, a scripted `FakeModel` per
+  session) are replaced. After the keyless backfill, three days of 12:00 and 18:00 runs:
+  - BUY 2 with levels, after session 2 accepts a blocking objection; HOLD;
+  - a crash and its retry: a draft refused for cash, a decision unlike the final view refused, HOLD;
+  - a suspect TT-bar (no session); SELL 1 through round 2 (a struck target, contested); SELL the rest.
+  Each session 1 reads an article, the analysis tools, a simulated web search and fetch; every email and the final
+  books are checked. Then a run with pakgold down, and news feeds down then partial.
 - The page readers' samples were read on 27 Oct 2026; `retime` shifts every timestamp in a copy of a sample by the same
   amount.
 - Never run a file in `src/goldpaper/` as a script: `types.py` would shadow the standard library. Use `python -m goldpaper.<module>`.
@@ -41,7 +45,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | Path | Does | Owner | PHASE1 section |
 | --- | --- | --- | --- |
 | `src/goldpaper/types.py` | Shared dataclasses | scaffolder | — |
-| `src/goldpaper/config.py` | Rules (the numbers), Settings, secrets | scaffolder | all |
+| `src/goldpaper/config.py` | Rules (the numbers, the time budget), Settings (models per role, weekly budget), secrets | scaffolder | all |
 | `src/goldpaper/timeutil.py` | UTC/PKT, clocks, run slots, run days, holidays, counter and world market hours | scaffolder | Scheduler, Data checks |
 | `src/goldpaper/units.py` | Gold units, USD↔PKR, the dollar mid, parity (the price check and the conversion tools) | scaffolder | Data checks |
 | `src/goldpaper/contracts.py` | Registries, schema validation, canonical bytes, hashes, decimals | scaffolder | Registries, Store |
@@ -51,25 +55,28 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
 | `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds, source pausing | data | Price collectors, News collector |
+| `src/goldpaper/data/backfill.py` | `cli backfill`, once: world gold (World Bank monthly, or gold-api daily with its key) and APP interbank dollar history | data | — |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
-| `src/goldpaper/knowledge/registries.py` | The predictor's tool specs from `producers.json` | knowledge | Registries, Readers |
+| `src/goldpaper/knowledge/registries.py` | Each session's tool specs (predictor 1 and 2, critic) from `producers.json` | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, digest (twins of `reference.py`) | knowledge | Readers |
-| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news Reports; `ask`, `price_history`, `news_history`, `get_report`, `get_finding`, `convert_units`, `convert_currency` | knowledge | Readers |
-| `src/goldpaper/knowledge/context.py` | The brief (rules, goal, prices, costs, portfolio, last decisions, tools), cost line, data gate | knowledge | Context builder |
-| `src/goldpaper/records/*` | Write tools (`write_reasoning`, `write_decision`), receipts, chain verify, snapshot (with the web log), run log | knowledge | Write tools and record chain |
+| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices/news Reports; `ask`, `price_history`, `news_history`, `read_news`, `get_report` (a Report or a reasoning), `get_finding`, `move_odds`, `daily_range`, `remaining_move_after_costs`, `convert_units`, `convert_currency` | knowledge | Readers |
+| `src/goldpaper/knowledge/analysis.py` | Daily closes, base rates, daily range, the rupee result after costs, the long view; Decimal | knowledge | — |
+| `src/goldpaper/knowledge/context.py` | A brief per session from code-built fields (session 1: rules, goal and trading style, prices, costs, long view, portfolio, last decisions and news by id; the critic and session 2: ids, pre-checks, portfolio), cost line, data gate | knowledge | Context builder |
+| `src/goldpaper/records/*` | Write tools (`write_reasoning`, `write_view`, `write_critique`, `write_decision`) in their order, receipts, chain verify, snapshot (the web log, both agent homes' hashes), run log | knowledge | Write tools and record chain |
 | `contracts/producers.json`, `metrics.json` | Producer cards and tools, metrics | knowledge | Registries |
-| `src/goldpaper/agent/gateway.py` | SDK MCP server `gold` over readers and write tools; the web log | agent | Readers, Guardrails |
-| `src/goldpaper/agent/runner.py`, `fake_model.py` | Session runner, SDK options, guardrail hook, web log hook, fake model | agent | Session runner and budget governor, Guardrails |
-| `src/goldpaper/agent/budget.py` | Budget governor | agent | Session runner and budget governor |
-| `agent_home/` | System prompt, goal, 3 skills | agent | Predictor v1 |
+| `src/goldpaper/agent/gateway.py` | One Gateway per session, its SDK MCP server named by the role (`predictor`, `critic`); the web log | agent | Readers, Guardrails |
+| `src/goldpaper/agent/cycle.py` | The run: cutoff, gate, governor, the sessions in order with their time budget, round 2 by rule, retry, email, archive | agent | Session runner and budget governor |
+| `src/goldpaper/agent/runner.py`, `fake_model.py` | One session: `SessionSpec` per role, SDK options, guardrail hook, web log hook, archive; fake model with scripted sessions per role | agent | Session runner and budget governor, Guardrails |
+| `src/goldpaper/agent/budget.py` | Budget governor: runs a day, our own usage count per role and model over the week | agent | Session runner and budget governor |
+| `agent_home/predictor/`, `agent_home/critic/` | Predictor: system prompt, goal and trading style, skills `research`, `view`, `decide-trade`. Critic: system prompt with checks C1 to C12 | agent | Predictor v1 |
 | `src/goldpaper/decision/ledger.py` | Paper ledger from the decision records: cash, tolas, average cost, P&L, net worth, buy-and-hold | decision | Paper ledger |
-| `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages | ops | Notifier |
+| `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages (levels, horizons, long view, where we disagree) | ops | Notifier |
 | `src/goldpaper/ops/*` | Health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
 | `src/goldpaper/cli.py`, `deploy/` | Job commands and their locks; units, templates and the shared hardening drop-in; installer, `set-secret.sh` | ops | Scheduler, Install and updates |
 | `contracts/calendar.json` | Holidays and counter hours | you | Q1 |
 | `contracts/*.schema.json`, `vocabularies.json`, `problems.json`, `tests/contract/*` | Record schemas, vocabularies, problem codes; contract tests and the reference twins | scaffolder | Q19 |
 | `tests/conftest.py`, `tests/fixtures/`, `tests/test_*.py` | Shared fixtures, repo-wide tests | scaffolder | — |
-| `tests/kfixtures.py` | Real-store test rig (`KStore`; `make_rig`, `seeded_rig`: readers, write tools, gateway; `brief`, `stage_events`, `must`), fixtures `kstore`, `rig` | knowledge | — |
+| `tests/kfixtures.py` | Real-store test rig (`KStore`; `make_rig`, `seeded_rig`: readers, write tools, gateway; `brief`, `view`, `costed` (the after-costs read), `critique`, `answer`, `stage_events`, `must`), fixtures `kstore`, `rig` | knowledge | — |
 | `tests/<area>/` | Each owner's tests | that owner | — |
 | `tests/integration/` | The cycle end to end | integrator | The flow |
 | `pyproject.toml`, `requirements*` | Pins, pytest settings | scaffolder | — |
@@ -109,23 +116,35 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 1. Each run first starts `cli collect all` → `Collector.collect(CollectContext)` → `CollectResult` → `run_collector`
    hands rows to a `StoreWriter` (`WriterClient` over the Unix socket in production, `LocalWriter` in tests).
 2. The writer runs `data.checks.check_observation`, dedupes news (`data.dedupe`), sets `stored_at`, appends.
-3. 12:00 and 18:00 PKT: `cli run daily` → `DailyRunner.run()`: `preflight` → `RunState(cutoff)` → `context.data_gate` →
-   `BudgetGovernor.allow` → `context.build_brief` → `ModelBackend.run_session(SessionSpec, ...)`.
-4. The model calls `mcp__gold__<tool>` → `Gateway.dispatch` (the one input check against the tool's schema; refused
+3. 12:00 and 18:00 PKT: `cli run daily` → `cycle.Cycle.run()`: `preflight` → `RunState(cutoff)` →
+   `context.data_gate` → `BudgetGovernor.allow` → the sessions in order, each fresh with its own brief, minutes,
+   `agent_home/<role>/`, gateway and archive (`runner.run_session(SessionSpec, ...)`):
+   - predictor session 1 (`context.build_brief`): research, `write_reasoning`, `write_view` (draft);
+   - the critic (`context.critic_brief`): `write_critique`;
+   - predictor session 2 (`context.answer_brief`): `write_view` (final), `write_decision`;
+   - round 2 only when the final calls for it (`ROUND_TWO`) and 20 minutes remain: the critic again, then a fresh
+     predictor session. Cut first when time is short or the round-2 critic writes nothing (a fresh predictor
+     session then writes the final again): open blocking objections are struck, with a driver's evidence, and open
+     majors tag the decision contested.
+4. The model calls `mcp__<role>__<tool>` → `Gateway.dispatch` (the one input check against the tool's schema; refused
    writes counted, two resends) → `Readers` (time gate first) or `WriteTools`. WebSearch and WebFetch run in the CLI;
    the PostToolUse hook logs each one (`Gateway.log_web` → `RunState.web` and a `web` run event).
-5. `write_reasoning` (once; evidence: ids the run showed or URLs in `RunState.web`) sets `RunState.reasoning_id`; then
-   `write_decision` (one per run slot, `write_tools.decisions_on`; checked against `decision.ledger`) writes the
-   decision, filled at the TT-bar prices stored by the cutoff, and its snapshot in one writer batch
-   (`PendingRecord.links`).
-6. After the session: archive the run; one message per run slot (`compose.run_message` or `no_decision_message`)
-   via `output.notifier`. The runner queues its alerts directly; the alert rows of other parts and the health checks
+5. `WriteTools` takes each write only in its order (`write_tools.next_stage`, the twin of `reference.next_stage`):
+   reasoning → draft → critique → final → decision, at most 2 critiques. Evidence is ids the run showed or URLs in
+   `RunState.web`; numbers are ones a brief, read or web result showed (`RunState.numbers`; never a write's receipt
+   nor a record the predictor or critic wrote). A horizon called up or down needs a fundamental driver citing news
+   or a web page. `write_decision`
+   (one per run slot, `write_tools.decisions_on`) must match the final view's proposed trade; it is filled at the
+   TT-bar prices stored by the cutoff and stored with its snapshot in one writer batch (`PendingRecord.links`).
+6. After the sessions: archive the run; one message per run slot (`compose.run_message` or `no_decision_message`)
+   via `output.notifier`. The cycle queues its alerts directly; the alert rows of other parts and the health checks
    go out through `ops.health.relay`. A run that ends well starts `backup` (`OnSuccess=`).
 7. Ops: `health` (also pings the heartbeat), `verify-chain` (no new decision while not ok), `notify retry`.
 
 **CLI wiring.** `collect all|live-gold-rate|gold-api|sarafa|SOURCE_ID` (a source: its active feeds in turn)
 → the collector plus `run_collector`, with `HostThrottle(state_dir=settings.locks_dir)`; `writer serve` →
-`WriterServer`; `run daily` → `DailyRunner(..., backend=SdkBackend())` (exit 75: the unit retries in 30 min);
+`WriterServer`; `run daily` → `Cycle(..., backend=SdkBackend())` (exit 75: the unit retries in 30 min); `backfill`
+(once) → `data.backfill` collectors;
 `notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender; `health`, `backup`, `restore-test`, `verify-chain`, `prune-articles` (after each collection); admin: `token`, `source resume`, `budget`.
 
 **Read-only store access.** Every job but the writer opens the store with `db.connect_ro` as a user that cannot write
@@ -153,10 +172,16 @@ its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit h
 - PostToolUse input: `tool_name`, `tool_input`, `tool_response` (WebSearch `{query, results: [{tool_use_id, content:
   [{title, url}]} | text], durationSeconds}`; WebFetch `{bytes, code, codeText, result, durationMs, url}`);
   PostToolUseFailure carries `error` instead. Both use `HookMatcher(matcher='WebSearch|WebFetch')` and return `{}`.
-- `agent_home/CLAUDE.md` is passed as `system_prompt={'type': 'file', ...}`; `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops
-  it also loading as project memory.
+- Every session is a fresh one-shot `query()` with `cwd` its role's home; `agent_home/<role>/CLAUDE.md` is passed as
+  `system_prompt={'type': 'file', ...}`; `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops it also loading as project memory.
+  Only the predictor has skills; the critic gets no `Skill` tool.
+- Each session's MCP server is named by its role (`create_sdk_mcp_server('predictor' | 'critic', ...)`), so tools are
+  `mcp__predictor__<tool>` or `mcp__critic__<tool>` and every call is attributed.
 - The child inherits the parent's environment (`options.env` only adds or overrides), so the runner refuses provider
   and key variables in the parent and blanks them in the child.
 - `ResultMessage`: `session_id`, `num_turns`, `usage`, `model_usage`, `total_cost_usd`; `RateLimitEvent.rate_limit_info`:
-  `status`, `resets_at`, `rate_limit_type`, `utilization`. A PreToolUse deny is `{'hookSpecificOutput':
+  `status`, `resets_at`, `rate_limit_type`, `utilization` (sent only when a limit's state changes, utilization
+  optional). The governor's weekly count sums `model_usage` per role and model (a session cut off before its
+  `ResultMessage` counts as that model's costliest session of the week); a CLI reading counts when present and the
+  higher figure wins. A PreToolUse deny is `{'hookSpecificOutput':
   {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': ...}}`.

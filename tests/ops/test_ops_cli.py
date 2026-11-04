@@ -105,14 +105,15 @@ class FakeRunner:
                                          ("skipped_holiday:1", 3), ("no_decision_budget:1", 3), ("aborted:1", 1),
                                          ("failed:1", 75), ("failed:2", 1)])   # 75: the unit retries in 30 min
 def test_run_wiring_and_exit_codes(env, monkeypatch, capsys, status, code):
-    from goldpaper.agent import runner
-    monkeypatch.setattr(runner, "DailyRunner", FakeRunner)
+    from goldpaper.agent import cycle, runner
+    monkeypatch.setattr(cycle, "Cycle", FakeRunner)
     monkeypatch.setenv("FAKE_RUN_STATUS", status)
     assert cli.main(["run", "daily"]) == code
     assert json.loads(capsys.readouterr().out)["status"] == status.split(":")[0]
     kw = FakeRunner.made
     assert isinstance(kw["backend"], runner.SdkBackend) and isinstance(kw["notifier"], OutboxNotifier)
     assert kw["store"] is env.store and kw["writer"] is env.writer and kw["clock"] is env.clock
+    assert kw["governor"].weekly_budget == env.settings.weekly_budget
 
 
 def test_notify_list_retry_and_unit_failed(env, capsys):

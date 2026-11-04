@@ -9,6 +9,17 @@ writer_socket = "/run/goldpaper/writer.sock"
 # effort = "high"   # how hard Claude thinks each run: low, medium, high (default), xhigh or max; a level the model
 #                   # does not support is lowered by Claude Code, which fails the startup check and stops all runs
 
+[agent.critic]
+# The critic reviews each draft; by default it uses [agent] model (set the most capable model here if that differs).
+# model = ""
+# effort = "high"
+
+[budget.weekly]
+# Our own weekly use per model, as Claude Code's API-price estimate in US dollars (nothing is billed on the Max plan).
+# Start at half your plan's weekly allowance and calibrate it from the first live weeks. At 60% a run gets one
+# critique; at 80% runs are skipped. A model with no line here is limited only by the plan's own readings.
+# "model-name" = "40"
+
 [notifier]
 # "outbox": messages wait in the outbox; set-secret.sh gmail_app_password switches this to "gmail_smtp".
 adapter = "outbox"

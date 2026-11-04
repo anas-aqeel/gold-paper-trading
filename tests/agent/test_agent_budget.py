@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from decimal import Decimal
+
 import pytest
 
 from goldpaper.agent.budget import BudgetGovernor
@@ -31,26 +34,77 @@ def info(status, wtype, *, resets="2026-10-30T00:00:00Z", utilization=None, over
 
 def test_fresh_day_is_allowed(gov):
     d = gov.allow()
-    assert d.allowed and d.sessions_today == 0 and d.weekly_utilization_pct is None
+    assert d.allowed and d.runs_today == 0 and d.weekly_utilization_pct is None and not d.degrade
 
 
-def test_four_sessions_a_day_then_refused_and_a_new_day_resets(gov, frozen_clock):
-    for run in "ABC":                                  # two runs, each with one retry
-        gov.record_start(f"run_{run}")
+def test_three_runs_a_day_retries_not_counted_then_refused_and_a_new_day_resets(gov, frozen_clock):
+    for run in "AB":
+        gov.record_start(f"run_{run}", 1)
+        gov.record_start(f"run_{run}2", 2)            # its retry
         assert gov.allow().allowed
-    gov.record_start("run_D")
+    gov.record_start("run_C", 1)
     d = gov.allow()
-    assert not d.allowed and d.sessions_today == 4 and "limit is 4" in d.reason
+    assert not d.allowed and d.runs_today == 3 and "the limit is 3 (retries not counted)" in d.reason
     frozen_clock.advance(days=1)
-    assert gov.allow().allowed and gov.sessions_today() == 0
+    assert gov.allow().allowed and gov.runs_today() == 0
 
 
 def test_survives_a_restart(gov, kstore, frozen_clock, settings):
-    for run in "ABCD":
-        gov.record_start(f"run_{run}")
+    for run in "ABC":
+        gov.record_start(f"run_{run}", 1)
     again = BudgetGovernor(store=kstore.reader, writer=kstore.writer, rules=settings.rules, clock=frozen_clock)
     assert not again.allow().allowed
-    assert kstore.reader.state("budget", "sessions")["run_ids"] == ["run_A", "run_B", "run_C", "run_D"]
+    assert kstore.reader.state("budget", "runs")["run_ids"] == ["run_A", "run_B", "run_C"]
+
+
+def used(gov, usd, model="m-top", session="critic"):
+    gov.record_use(SessionResult(session_id="s", ok=True, model_usage={model: {"costUSD": usd, "inputTokens": 9}}),
+                   run_id="run_A", session=session, model=model)
+
+
+def test_a_session_cut_off_before_its_result_counts_as_the_costliest_of_its_model_this_week(kstore, frozen_clock,
+                                                                                            settings):
+    gov = BudgetGovernor(store=kstore.reader, writer=kstore.writer, rules=settings.rules, clock=frozen_clock,
+                         weekly_budget={"m-top": Decimal("10")})
+    cut = SessionResult(session_id=None, ok=False, error_class="timeout")
+    gov.record_use(cut, run_id="run_A", session="predictor_1", model="m-top")
+    assert gov.week_use() == {}, "nothing to estimate from yet"
+    used(gov, 1.5)
+    used(gov, 2.5)
+    for ec in ("timeout", "crash", "guardrail", "rate_limit", "startup_check"):
+        gov.record_use(replace(cut, error_class=ec), run_id="run_A", session="predictor_1", model="m-top")
+    assert gov.week_use() == {"m-top": Decimal("14.0")}, "four estimates of 2.5; a failed startup used nothing"
+    assert kstore.reader.state("budget", "use")["sessions"][-1]["estimate"] is True
+
+
+def test_our_own_count_per_model_over_a_rolling_week_degrades_at_60_and_skips_above_80(kstore, frozen_clock,
+                                                                                         settings):
+    gov = BudgetGovernor(store=kstore.reader, writer=kstore.writer, rules=settings.rules, clock=frozen_clock,
+                         weekly_budget={"m-top": Decimal("10"), "m-fast": Decimal("100")})
+    used(gov, 3.5)
+    used(gov, 40.0, "m-fast", "predictor_1")
+    d = gov.allow()
+    assert d.allowed and not d.degrade and d.weekly_utilization_pct == 40 and gov.week_use() == {
+        "m-top": Decimal("3.5"), "m-fast": Decimal("40.0")}
+    used(gov, 2.5)                                    # m-top at 60%: one critique
+    d = gov.allow()
+    assert d.allowed and d.degrade and "one critique" in d.reason
+    used(gov, 2.1)                                    # 81%
+    assert not gov.allow().allowed and "81%" in gov.allow().reason
+    frozen_clock.advance(days=7)                      # a week on, every session has rolled off
+    assert gov.allow().allowed and gov.week_use() == {}
+    used(gov, 99.0, "m-unbudgeted")                   # a model with no budget counts only in the plan's reading
+    assert gov.weekly_utilization_pct() is None
+
+
+def test_the_higher_of_our_count_and_the_plans_reading_wins(kstore, frozen_clock, settings):
+    gov = BudgetGovernor(store=kstore.reader, writer=kstore.writer, rules=settings.rules, clock=frozen_clock,
+                         weekly_budget={"m-top": Decimal("10")})
+    used(gov, 7.0)
+    gov.record_rate_limit(info("allowed_warning", "seven_day", utilization=0.5))
+    assert gov.weekly_utilization_pct() == 70 and gov.allow().degrade
+    gov.record_rate_limit(info("allowed_warning", "seven_day", utilization=0.85))
+    assert gov.weekly_utilization_pct() == pytest.approx(85) and not gov.allow().allowed
 
 
 @pytest.mark.parametrize("util,allowed", [(1.05, False), (0.85, False), (0.81, False), (0.80, True), (0.5, True)])

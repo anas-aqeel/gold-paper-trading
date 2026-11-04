@@ -17,6 +17,7 @@ from goldpaper.data.collectors import live_gold_rate, prices, sarafa
 from goldpaper.data.collectors.base import run_collector
 
 READ_AT = "2026-10-27T17:50:28Z"
+UA = "goldpaper/0.1 (personal non-commercial research; paper trading only)"   # config.Settings.user_agent
 PAKGOLD_URL = live_gold_rate.URLS["local_pkr"]
 PAKGOLD = """<time datetime="2026-10-27T22:50:27+05:00"></time><i id="vRateTime">27-10-2026 20:19</i>
 <b id="vRawaBuy">Rs 417,456</b><b id="vRawaSell">Rs 418,656</b><b id="vPcsBuy">420,956</b><b id="vPcsSell">422,156</b>
@@ -54,8 +55,7 @@ def pages(monkeypatch, frozen_clock):
               live_gold_rate.URLS["converted_spot_pkr"]: lpg(False), sarafa.SOURCE_URL: sarafa_page()}
 
     def https_open(handler, req):
-        ua = "GoldPriceReader/1.0" if req.full_url == sarafa.SOURCE_URL else "Mozilla/5.0 GoldMarketReader/3.0"
-        assert (req.get_header("User-agent"), req.timeout) == (ua, 20)
+        assert (req.get_header("User-agent"), req.timeout) == (UA, 20)
         if isinstance(page := routes[req.full_url], Exception):
             raise page
         status, extra = page if isinstance(page, tuple) else (200, {})
@@ -72,7 +72,7 @@ def pages(monkeypatch, frozen_clock):
 
 
 def test_live_gold_rate_reads_its_three_pages(pages, frozen_clock):
-    raw = live_gold_rate.live_gold_rate(frozen_clock)
+    raw = live_gold_rate.live_gold_rate(frozen_clock, list(live_gold_rate.URLS), UA)
     assert (raw["status"], raw["retrieved_at"], raw["errors"]) == ("success", READ_AT, [])
     rows, _ = prices.observations_from_live_gold_rate(raw, fetch_id="fch_1", fetched_at=READ_AT)
     assert {(o.name, o.side): o.value for o in rows} == {
@@ -96,7 +96,7 @@ def test_live_gold_rate_reads_its_three_pages(pages, frozen_clock):
      "EXTRACTION_FAILED", 200)])                                                # two dollar rows: never pick one
 def test_a_failed_pakgold_page_is_reported_never_guessed(pages, frozen_clock, page, code, status):
     pages[PAKGOLD_URL] = page
-    raw = live_gold_rate.live_gold_rate(frozen_clock)
+    raw = live_gold_rate.live_gold_rate(frozen_clock, list(live_gold_rate.URLS), UA)
     page_report = raw["sources"]["local_pkr"]
     assert (raw["status"], page_report["error"]["code"], page_report["http_status"], raw["local"]["status"],
             raw["international"]["spot"]) == ("partial", code, status, "unavailable", "4061.1600")
@@ -105,11 +105,11 @@ def test_a_failed_pakgold_page_is_reported_never_guessed(pages, frozen_clock, pa
 def test_parts_nothing_stores_cannot_fail_a_page(pages, frozen_clock):
     pages[PAKGOLD_URL] = PAKGOLD + '<b id="vB21">call us</b><b id="vB21">x</b>'           # an unread duplicate id
     pages[live_gold_rate.URLS["international_usd"]] = lpg(True).split("<table>")[0]       # no weight tables
-    raw = live_gold_rate.live_gold_rate(frozen_clock)
+    raw = live_gold_rate.live_gold_rate(frozen_clock, list(live_gold_rate.URLS), UA)
     assert (raw["status"], raw["local"]["tt_bar"]["sell"], raw["international"]["spot"]) == \
         ("success", "422156.0000", "4061.1600")
     pages[sarafa.SOURCE_URL] = sarafa_page().replace("413,200", "412,800")               # another Pathoor discount
-    assert sarafa.read(frozen_clock)["price"] == 418800
+    assert sarafa.read(frozen_clock, UA)["price"] == 418800
 
 
 def test_a_paused_second_site_still_lets_pakgold_be_read(pages, ctx, writer):
@@ -132,7 +132,7 @@ def test_a_429_on_the_second_site_still_lets_the_next_run_read_pakgold(pages, ct
 
 def test_the_shared_transport_keeps_its_guards(pages):
     """urllib_transport (gold-api, every news feed): the handler checks the 20 s timeout; no other host is asked."""
-    ua = {"User-Agent": live_gold_rate.USER_AGENT}
+    ua = {"User-Agent": UA}
     pages[PAKGOLD_URL] = (302, {"Location": live_gold_rate.URLS["international_usd"]})
     assert http.urllib_transport(PAKGOLD_URL, ua, 20.0)[0] == 302
     pages[PAKGOLD_URL] = "x" * (http.MAX_BYTES + 1)
@@ -149,12 +149,12 @@ def test_a_cross_host_redirect_on_a_real_read_stores_nothing_from_that_page(page
 
 
 def test_sarafa_card(pages, frozen_clock, ctx, writer):
-    raw = sarafa.read(frozen_clock)
+    raw = sarafa.read(frozen_clock, UA)
     assert (raw["status"], raw["price"], raw["pathoor_price_per_tola"], raw["source_updated_at"], raw["retrieved_at"]) \
         == ("success", 418800, 413200, "27-Oct-2026, 5:37 pm", READ_AT)
     assert [o.value for o in run_collector(prices.SarafaCardCollector(), ctx, writer).observations] == ["418800"]
     pages[sarafa.SOURCE_URL] = sarafa_page(rate=428830)                       # the embedded data disagrees
-    assert sarafa.read(frozen_clock)["error"]["code"] == "EXTRACTION_FAILED"
+    assert sarafa.read(frozen_clock, UA)["error"]["code"] == "EXTRACTION_FAILED"
 
 
 @pytest.mark.parametrize("error,code", [

@@ -9,6 +9,8 @@ from goldpaper.output.compose import DISCLAIMER, MAX_CHARS
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import NewsItem, PriceQuote
 
+from kfixtures import WEB_URL, answer, as_critic, critique, decide, fetched, objection, ok, reasoned, view
+
 LINK = re.compile(r"https?://|www\.|example\.org", re.I)
 SLOT = "2026-10-27T13:00:00Z"              # the 18:00 PKT run
 
@@ -172,7 +174,7 @@ def test_the_models_own_words_are_kept_whole_with_links_cut(msg_clock, words):
 
 
 def test_a_long_run_message_is_shortened_but_keeps_disclaimer(msg_clock):
-    lines = [f"Line {i} " + "x" * 300 for i in range(15)]
+    lines = [f"Line {i} " + "x" * 600 for i in range(15)]
     t = compose.run_message(slot=SLOT, decision=_decision(), prices=_quotes(), ledger_lines=lines,
                             clock=msg_clock).text
     assert len(t) <= MAX_CHARS
@@ -232,3 +234,107 @@ UNIT = "goldpaper-collect.service"
 def test_alert_text_keeps_our_names_and_cuts_links(msg_clock, text, body):
     a = compose.alert_message(key="k", text=text, cleared=False, clock=msg_clock)
     assert a.text.splitlines()[0] == f"Alert: {body}" and not LINK.search(a.text)
+
+
+def _driver(title, channel, rupees, horizons, evidence=(WEB_URL,)):
+    return {"title": title, "statement": "(Illustrative) It reaches the TT-bar within the horizon.",
+            "channel": channel, "basis": "fundamental", "rupees_per_tola": rupees, "horizons": horizons,
+            "evidence": list(evidence)}
+
+
+def _final_view(rig, answers=(), evidence=(WEB_URL,), stage="final"):
+    """The run's view: the rupee firms over days, the dollar weakens over weeks and months; a BUY and a SELL level."""
+    chances = {"days": ("0.2", "0.25", "0.55"), "weeks": ("0.6", "0.2", "0.2"), "months": ("0.7", "0.2", "0.1")}
+    return ok(rig.tools.write_view(view(stage, answers=list(answers), evidence=evidence, drivers=[
+        _driver("(Illustrative) The dollar weakens", "world_gold", "2500", ["weeks", "months"], evidence),
+        _driver("(Illustrative) The rupee firms", "usd_pkr", "-3000", ["days"], evidence)], views=[
+        {"horizon": h, "chances": dict(zip(("up", "flat", "down"), c)), "what_would_change": ["(Illustrative) War."]}
+        for h, c in chances.items()], levels=[
+        {"action": "BUY", "tolas": 1, "price": "430000", "reason": "(Illustrative) A rise past it confirms the trend."},
+        {"action": "SELL", "tolas": "all", "price": "415000", "reason": "(Illustrative) A fall below it ends it."}])))
+
+
+def _bodies(rig, kind):
+    return [rig.store.reader.record(w["record_id"]).body for w in rig.state.writes if w["tool"] == kind]
+
+
+def _email(rig, msg_clock):
+    st = rig.state
+    ok(rig.tools.write_decision(decide()))
+    return compose.run_message(slot=SLOT, decision=rig.store.reader.record(st.decision_id).body,
+                               reasoning=rig.store.reader.record(st.reasoning_id).body,
+                               views=_bodies(rig, "write_view"), critiques=_bodies(rig, "write_critique"),
+                               prices=_quotes()[:2], ledger_lines=LEDGER, web=st.web, clock=msg_clock).text
+
+
+def _objections(rig, *objections):
+    c = rig.store.reader.record(ok(as_critic(rig, critique(*objections))).record_id).body
+    return [f["finding_id"] for f in c["findings"]]
+
+
+def _reject(oid, evidence=WEB_URL):
+    return answer(oid, "reject", [evidence]) | {"reason": "(Illustrative) The dollar driver already covers it."}
+
+
+def test_a_run_message_shows_levels_horizons_the_long_view_and_where_we_disagree(rig, msg_clock):
+    reasoned(rig)
+    _final_view(rig, stage="draft")
+    c1, c3, c9 = _objections(rig, objection("C1", "blocking", WEB_URL), objection("C3"), objection("C9", "minor"))
+    _final_view(rig, [answer(c1), _reject(c3), _reject(c9)])
+    t = _email(rig, msg_clock)
+    head = [
+        "Buy 1 tola (Tue 27 Oct 2026, 18:00 run, paper only).",
+        "Why: (Illustrative) World strength usually reaches the local rate late.",
+        "What would change its mind: (Illustrative) World spot falls 2% by the next run.",
+        "", "Trade: 1 tola × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 424,156 paid.",
+        "", "Levels (signals for you, never paper trades):",
+        "- TT-bar sell (you pay, plus packing) above Rs 430,000: BUY 1. Now Rs 422,156, Rs 7,844 away; the TT-bar buy "
+        "is Rs 420,956. Why: (Illustrative) A rise past it confirms the trend.",
+        "- TT-bar buy (you get) below Rs 415,000: SELL all, take cash. Now Rs 420,956, Rs 5,956 away; the TT-bar sell "
+        "is Rs 422,156. Why: (Illustrative) A fall below it ends it.",
+        "", "Horizons: days down 55% · weeks up 60% · months up 70%",
+        "- days: (Illustrative) The rupee firms (-Rs 3,000 a tola)",
+        "- weeks: (Illustrative) The dollar weakens (+Rs 2,500 a tola)",
+        "- months: (Illustrative) The dollar weakens (+Rs 2,500 a tola)",
+        "", "Long view: (Illustrative) Gold sits below its high, with room to recover.",
+        "Risk and reward (BUY 1): (Illustrative) More to gain than to lose after costs.",
+        "", "Where we disagree (contested: the trade stands against a major objection):",
+        "- a missed driver (major): (Illustrative) C3 objection. Rejected: (Illustrative) The dollar driver already "
+        "covers it.",
+        "", *BALANCE_SHEET, ""]
+    assert t.splitlines()[:len(head)] == head, "the accepted blocking and the minor C9 are settled"
+    _common_checks(t)
+
+
+def test_after_round_two_a_struck_blocking_objection_and_an_earlier_major_stay_open(rig, msg_clock):
+    other = "https://example.org/illustrative/rupee-firms"
+    reasoned(rig)
+    fetched(rig.state, other)
+    _final_view(rig, stage="draft")
+    c1, c3 = _objections(rig, objection("C1", "blocking", WEB_URL), objection("C3"))
+    _final_view(rig, [_reject(c1), _reject(c3)])                  # a rejected blocking objection: round 2
+    (again,) = _objections(rig, objection("C1", "blocking", WEB_URL))
+    _final_view(rig, [_reject(again, other)], evidence=(other,))   # rejected at the cap: its target is struck
+    lines = _email(rig, msg_clock).split("Where we disagree")[1].split("\n\n")[0].splitlines()
+    assert lines == [" (contested: the trade stands against a major objection):",
+                     "- a missed driver (major): (Illustrative) C3 objection. Rejected: (Illustrative) The dollar "
+                     "driver already covers it.",
+                     "- a source that does not say this (blocking): (Illustrative) C1 objection. Rejected: "
+                     "(Illustrative) The dollar driver already covers it. The evidence it rested on was set aside."], \
+        "the first round's blocking was checked again: not listed; check codes in plain words"
+
+
+def test_a_settled_critique_and_a_hold_in_cash_with_its_buy_level(rig, msg_clock):
+    reasoned(rig, 0)
+    ok(rig.tools.write_view(view(action="HOLD")))
+    (c3,) = _objections(rig, objection("C3"))
+    ok(rig.tools.write_view(view("final", action="HOLD", answers=[answer(c3)])))
+    ok(rig.tools.write_decision(decide("HOLD", None)))
+    t = compose.run_message(slot=SLOT, decision=rig.store.reader.record(rig.state.decision_id).body,
+                            views=_bodies(rig, "write_view"), critiques=_bodies(rig, "write_critique"),
+                            prices=_quotes()[:2], ledger_lines=LEDGER, clock=msg_clock).text
+    assert "\nLevels (signals for you, never paper trades):\n- TT-bar sell (you pay, plus packing) below Rs 410,000: " \
+           "BUY 1. Now Rs 422,156, Rs 12,156 away; the TT-bar buy is Rs 420,956. Why: (Illustrative) A move this far " \
+           "changes the case.\n" in t
+    assert "\nRisk and reward (HOLD): (Illustrative) More to gain" in t and "Where we disagree" not in t
+    _common_checks(t)

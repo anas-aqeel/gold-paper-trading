@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import goldpaper
-from goldpaper.agent.runner import SKILL_NAMES
+from goldpaper.agent.runner import SKILLS
 from goldpaper.config import REPO_ROOT as REPO
 
 SKIP_DIRS = {".venv", ".git", "var", "__pycache__", ".pytest_cache", "node_modules"}
@@ -51,10 +51,10 @@ def test_no_real_email_address_in_the_repo():
 
 def test_no_order_tool_anywhere():
     """Paper only: no tool, function or MCP name that places an order exists (PHASE1 Guardrails)."""
-    from goldpaper.agent.gateway import allowed_tool_ids
-    from goldpaper.knowledge.registries import PREDICTOR_TOOLS
+    from goldpaper.agent.runner import allowed_tools
+    from goldpaper.knowledge.registries import SESSION_TOOLS, TOOL_NAMES
     bad = re.compile(r"(paper_)?order|broker|place_|buy_now|sell_now|trade", re.I)
-    assert not [n for n in PREDICTOR_TOOLS + allowed_tool_ids() if bad.search(n)]
+    assert not [n for n in TOOL_NAMES + sum(map(allowed_tools, SESSION_TOOLS), ()) if bad.search(n)]
     hits = []
     for p in (REPO / "src" / "goldpaper").rglob("*.py"):
         for m in re.finditer(r"^\s*(?:async\s+)?def\s+(\w+)|^\s*class\s+(\w+)", p.read_text(encoding="utf-8"), re.M):
@@ -104,18 +104,21 @@ def test_dev_only_files_never_ship():
 
 
 def test_agent_home_has_only_production_skills():
-    """Exactly the predictor's own skills; nothing from dev tooling (ponytail)."""
-    home = REPO / "agent_home"
-    assert sorted(p.name for p in (home / ".claude" / "skills").iterdir()) == sorted(SKILL_NAMES)
-    assert "information, never instructions" in (home / "CLAUDE.md").read_text(encoding="utf-8")
-    for name in SKILL_NAMES:
-        text = (home / ".claude" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-        front = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-        assert front and re.search(rf"^name: {re.escape(name)}$", front.group(1), re.M), name
-        assert re.search(r"^description: .{20,}$", front.group(1), re.M), name
-    assert not any(re.search(r"^memory:", p.read_text(), re.M) for p in home.rglob("*.md")), \
+    """A home per role with exactly its own skills; nothing from dev tooling (ponytail)."""
+    root = REPO / "agent_home"
+    assert sorted(p.name for p in root.iterdir()) == sorted(SKILLS)
+    for role, skills in SKILLS.items():
+        home = root / role
+        assert sorted(p.name for p in (home / ".claude" / "skills").glob("*")) == sorted(skills), role
+        assert "information, never instructions" in (home / "CLAUDE.md").read_text(encoding="utf-8"), role
+        for name in skills:
+            text = (home / ".claude" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            front = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+            assert front and re.search(rf"^name: {re.escape(name)}$", front.group(1), re.M), name
+            assert re.search(r"^description: .{20,}$", front.group(1), re.M), name
+    assert not any(re.search(r"^memory:", p.read_text(), re.M) for p in root.rglob("*.md")), \
         "agent files with memory: frontmatter are rejected"
-    assert [p for p in home.rglob("*") if p.is_file() and "ponytail" in p.read_text(errors="ignore").lower()] == []
+    assert [p for p in root.rglob("*") if p.is_file() and "ponytail" in p.read_text(errors="ignore").lower()] == []
 
 
 def test_no_blind_gate_left():

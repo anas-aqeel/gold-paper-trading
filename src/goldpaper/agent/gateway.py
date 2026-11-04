@@ -1,6 +1,8 @@
-"""The in-process MCP server 'gold': both backends call Gateway.dispatch (tool on the list, input checked against its
-schema once, refusals counted, reads gated); a fake-model test runs exactly the code a session runs. log_web records
-each built-in web search and fetch (the PostToolUse hook)."""
+"""One Gateway per session, its in-process MCP server named by the session's role ('predictor' or 'critic'): both
+backends call Gateway.dispatch (tool on the session's list, input checked against its schema once, refusals counted,
+reads gated); a fake-model test runs exactly the code a session runs. log_web records each built-in web search and
+fetch (the PostToolUse hook). Every number a read's answer or a web result shows goes into the run's numbers; never one
+from a write's receipt or refusal, a reasoning record or a Report the predictor or the critic wrote."""
 
 from __future__ import annotations
 
@@ -10,32 +12,31 @@ from typing import Any, Callable, Mapping, Sequence
 
 from jsonschema import Draft7Validator
 
-from goldpaper.config import RULES, Rules
+from goldpaper.config import ROLES, RULES, Rules
 from goldpaper.contracts import bytes_hash
 from goldpaper.knowledge.readers import Readers
-from goldpaper.knowledge.registries import PREDICTOR_TOOLS, ToolSpec
+from goldpaper.knowledge.registries import SESSION_TOOLS, ToolSpec
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.write_tools import WriteTools
+from goldpaper.records.write_tools import WriteTools, numbers_in
 from goldpaper.timeutil import Clock, to_utc_str
 from goldpaper.types import Problem, Receipt, RunState
 
-SERVER_NAME = "gold"
 WEB_TOOLS = ("WebSearch", "WebFetch")   # Claude Code's own web tools, allowed and logged
-MAX_RESULT_CHARS = 100_000   # every answer stays inline: the predictor has no Read tool
+MAX_RESULT_CHARS = 100_000   # every answer stays inline: no session has a Read tool
 UNKNOWN_TOOL, INVALID_INPUT, INTERNAL_FAILURE = "UNKNOWN_VALUE", "LLM_OUTPUT_INVALID", "SOURCE_FAILED"
 _ID_OR_HASH = re.compile(r"^(?:[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}|sha256:[0-9a-f]{64}|\d{4}-\d{2}-\d{2}T[\d:]+Z?)$")
 _QUOTED_FIELDS = ("title", "statement", "excerpt", "text", "wording")
 _ID_FIELDS = ("finding_id", "evidence_id", "item_id", "record_id", "report_id")
 
 
-def tool_id(name: str) -> str:
-    if name not in PREDICTOR_TOOLS:
-        raise ValueError(f"{name!r} is not a predictor tool")
-    return f"mcp__{SERVER_NAME}__{name}"
+def role_of(session: str) -> str:
+    """predictor_1 and predictor_2 → predictor; critic → critic."""
+    return session.split("_")[0]
 
 
-def allowed_tool_ids() -> tuple[str, ...]:
-    return tuple(tool_id(n) for n in PREDICTOR_TOOLS) + ("Skill", *WEB_TOOLS)
+def gold_tool_ids(session: str) -> tuple[str, ...]:
+    """The session's own tools as the CLI names them: mcp__<role>__<tool>."""
+    return tuple(f"mcp__{role_of(session)}__{n}" for n in SESSION_TOOLS[session])
 
 
 def is_refusal(answer: Mapping[str, Any]) -> bool:
@@ -82,12 +83,13 @@ def _problem(code: str, message: str, field: str | None = None) -> dict:
 
 class Gateway:
 
-    def __init__(self, *, state: RunState, readers: Readers, write_tools: WriteTools, runlog: RunLog,
+    def __init__(self, *, session: str, state: RunState, readers: Readers, write_tools: WriteTools, runlog: RunLog,
                  tool_specs: Sequence[ToolSpec], clock: Clock, rules: Rules = RULES):
         names = [s.name for s in tool_specs]
-        if sorted(names) != sorted(PREDICTOR_TOOLS):
-            # PHASE1 Guardrails: the build fails if the predictor is given a tool not on its list.
-            raise ValueError(f"the predictor's tools must be exactly {PREDICTOR_TOOLS}, not {names}")
+        if sorted(names) != sorted(SESSION_TOOLS[session]):
+            # Guardrails: the build fails if a session is given a tool not on its list.
+            raise ValueError(f"the tools of {session} must be exactly {SESSION_TOOLS[session]}, not {names}")
+        self.session, self.role = session, role_of(session)
         self.state, self.readers, self.write_tools, self.runlog = state, readers, write_tools, runlog
         self.clock, self.rules = clock, rules
         self.specs = {s.name: s for s in tool_specs}
@@ -104,9 +106,9 @@ class Gateway:
     def dispatch(self, name: str, tool_input: Mapping[str, Any]) -> dict:
         """Run one tool call by bare name; synchronous, so one run's state sees one call at a time."""
         if name not in self.specs:
-            self.record_block(name, reason="not one of the predictor's tools")
+            self.record_block(name, reason=f"not one of the tools of {self.session}")
             return self._done(name, tool_input, {"problems": [_problem(
-                UNKNOWN_TOOL, f"There is no tool called {name[:80]!r}. Your tools are: {', '.join(PREDICTOR_TOOLS)}.",
+                UNKNOWN_TOOL, f"There is no tool called {name[:80]!r}. Your tools are: {', '.join(self.specs)}.",
                 "tool")]}, log=False)
         write, refused = self.specs[name].kind == "write", self.state.rejected_writes.get(name, 0)
         if write and refused > self.rules.write_resends:
@@ -114,7 +116,9 @@ class Gateway:
                 f"No resends left for {name}: it was refused {refused} times. This run is recorded as no decision "
                 "(agent)."))]})
         answer = self._checked_call(name, tool_input)
-        if write and answer_code(answer) not in ("ok", INTERNAL_FAILURE):
+        if write and answer_code(answer) == "ok":
+            self.state.rejected_writes.pop(name, None)   # each write has its own two resends: the final after the draft
+        elif write and answer_code(answer) != INTERNAL_FAILURE:
             self.state.rejected_writes[name] = refused + 1
             if is_refusal(answer):
                 answer["problems"].append(_problem(INVALID_INPUT, f"Resends left for {name}: "
@@ -146,18 +150,28 @@ class Gateway:
             "ask": lambda: r.ask(d["producer"], {k: v for k, v in d.items() if k != "producer"}),
             "price_history": lambda: r.price_history(d["series"], d["days"]),
             "news_history": lambda: r.news_history(d["days"], d.get("query")),
+            "read_news": lambda: r.read_news(d["item_id"]),
             "get_report": lambda: r.get_report(d["report_id"], d.get("section")),
             "get_finding": lambda: r.get_finding(d["finding_id"]),
+            "move_odds": lambda: r.move_odds(d["series"], d["days"], d["move_pct"]),
+            "daily_range": lambda: r.daily_range(d["series"], d["days"]),
+            "remaining_move_after_costs": lambda: r.remaining_move_after_costs(d["tolas"], d["scenarios"]),
             "convert_units": lambda: r.convert_units(d),
             "convert_currency": lambda: r.convert_currency(d),
             "write_reasoning": lambda: w.write_reasoning(d),
+            "write_view": lambda: w.write_view(d),
+            "write_critique": lambda: w.write_critique(d),
             "write_decision": lambda: w.write_decision(d),
         }[name]()
         if isinstance(answer, Receipt):
             self.receipts.append(answer := answer.contract())
         body = answer.get("digest") or answer.get("report") or answer
-        if name in ("get_finding", "news_history") or (body.get("producer") or {}).get("name") == "news":
+        if name in ("get_finding", "news_history", "read_news") or (body.get("producer") or {}).get("name") == "news":
             self._collect_quoted(answer)
+        rid = body.get("report_id")
+        if self.specs[name].kind != "write" and "reasoning" not in answer and not (
+                rid and self.readers.store.record(rid).body["producer"]["name"] in ROLES):
+            self.state.numbers |= numbers_in(answer)
         return answer
 
     def _done(self, name: str, tool_input: Any, answer: dict, *, log: bool = True) -> dict:
@@ -187,7 +201,9 @@ class Gateway:
             {"result_hash": bytes_hash(json.dumps(response, sort_keys=True, ensure_ascii=False, default=str).encode(
                 "utf-8")), "urls": web_urls(tool, tool_input, response)})
         self.state.web.append(entry)
-        self._log("web", actor="predictor", data=entry)
+        if error is None:
+            self.state.numbers |= numbers_in(response)
+        self._log("web", actor=self.role, data=entry)
 
     def record_block(self, tool_name: str, reason: str | None = None) -> int:
         """Count one blocked tool attempt and log a refusal; returns the run's total."""
@@ -219,7 +235,7 @@ class Gateway:
                 self._collect_quoted(v, marker)
 
     def sdk_server(self) -> Any:
-        """One @tool per predictor tool, each calling dispatch() inline."""
+        """One @tool per tool of the session, each calling dispatch() inline; the server is named by the role."""
         from claude_agent_sdk import ToolAnnotations, create_sdk_mcp_server, tool
 
         def handler(name: str) -> Callable[[dict], Any]:
@@ -229,4 +245,4 @@ class Gateway:
         tools = [tool(s.name, s.description, s.input_schema, annotations=ToolAnnotations(
             readOnlyHint=s.kind != "write", destructiveHint=False, openWorldHint=False,
             maxResultSizeChars=MAX_RESULT_CHARS))(handler(s.name)) for s in self.specs.values()]
-        return create_sdk_mcp_server(SERVER_NAME, "1.0.0", tools=tools)
+        return create_sdk_mcp_server(self.role, "1.0.0", tools=tools)

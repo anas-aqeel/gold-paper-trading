@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from goldpaper import cli
-from goldpaper.config import REPO_ROOT, SECRET_ENV
+from goldpaper.config import REPO_ROOT, RULES, SECRET_ENV
 
 DEPLOY, UNITS = REPO_ROOT / "deploy", REPO_ROOT / "deploy" / "systemd"
 PY = "/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli"
@@ -81,7 +81,7 @@ def test_systemd_analyze_verifies_the_units_with_their_drop_in(tmp_path):
 
 
 def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
-    assert len(SERVICES) == 8 and len(TIMERS) == 4
+    assert len(SERVICES) == 9 and len(TIMERS) == 4
     for name, u in SERVICES.items():
         assert one(u, "User") in USERS and one(u, "Group") == "goldpaper", f"{name}: never root"
         for key, want in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("PrivateTmp", "yes"),
@@ -108,7 +108,7 @@ def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
     assert rw("goldpaper-notify.service") == {f"{DATA}/outbox", f"{DATA}/locks"}   # only the sender moves messages
     collect, run = SERVICES["goldpaper-collect.service"], SERVICES["goldpaper-run@.service"]
     assert one(collect, "User") == "goldpaper-collector" and one(collect, "TimeoutStartSec") == "15min"
-    assert one(run, "TimeoutStartSec") == "40min"
+    assert one(run, "TimeoutStartSec") == f"{RULES.cycle_cap_minutes + 10}min", "the cycle's cap plus 10 minutes"
 
 
 def test_each_job_calls_a_real_cli_command():
@@ -157,7 +157,8 @@ def test_each_service_loads_only_its_own_secret_and_only_the_sender_delivers():
     assert holders == {"claude_oauth_token": {"goldpaper-run@.service"},
                        "healthchecks_ping_url": {"goldpaper-health.service"},
                        "backup_age_recipient": {"goldpaper-backup.service"},
-                       "gmail_app_password": {"goldpaper-notify.service"}}
+                       "gmail_app_password": {"goldpaper-notify.service"},
+                       "gold_api_key": {"goldpaper-backfill.service"}}
     run = SERVICES["goldpaper-run@.service"]
     assert one(run, "User") == "goldpaper-agent" and one(run, "KillMode") == "control-group"
     # the agent searches and fetches the public web, never this host, the tailnet, private or metadata ranges

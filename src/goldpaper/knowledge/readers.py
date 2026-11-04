@@ -1,12 +1,13 @@
-"""The predictor's read tools. Every read passes gate.gateway(); a record that does not exist answers like one past the
-gate. Ids returned go into state.read_ids, Digests into state.seen. The history tools return stored rows that pass the
-gate. The conversion tools use units.py, as the price check does, and round only their answer."""
+"""The predictor's and the critic's read tools. Every read passes gate.gateway(); a record that does not exist answers
+like one past the gate. Ids returned go into state.read_ids, Digests into state.seen. The history tools return stored
+rows that pass the gate; the analysis tools compute over them (knowledge.analysis). The conversion tools use units.py,
+as the price check does, and round only their answer."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from goldpaper import units
 from goldpaper.config import RULES, Rules
@@ -14,11 +15,11 @@ from goldpaper.contracts import Registries, problem
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
-from goldpaper.knowledge import reports as rp
+from goldpaper.knowledge import analysis as an, reports as rp
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
-from goldpaper.knowledge.gate import NOT_AVAILABLE, gateway, observation_gate, readable, record_gate
+from goldpaper.knowledge.gate import NOT_AVAILABLE, gateway, news_gate, record_gate
 from goldpaper.timeutil import PKT, Clock, fmt_pkt, karachi_date, parse_utc, to_utc_str
-from goldpaper.types import Observation, RunState, StoredRecord
+from goldpaper.types import NewsItem, Observation, RunState, StoredRecord
 
 NEVER = "9999-12-31T23:59:59Z"
 ANSWER_PLACES = Decimal("1e-10")
@@ -27,6 +28,7 @@ PROBLEM_TEXT = {
                    "was stored after the cutoff, or it was never stored).",
 }
 NEWS_HISTORY_MAX = 100
+NEWS_EXCERPT_CHARS, NEWS_TEXT_CHARS = 300, 6000
 PRICE_COLUMNS = ("date", "side", "value", "status", "source", "read_at", "observation_id")
 
 
@@ -104,13 +106,19 @@ class Readers:
 
     # --- get_report and get_finding
     def get_report(self, report_id: str, section: str | None = None) -> dict:
+        """A Report (a section of it), or a reasoning record, as of the cutoff."""
         self.last_reads = []
         stored = self.store.record(report_id)
-        if stored is None or stored.record_type != "report":
+        if stored is None or stored.record_type not in ("report", "reasoning"):
             return self._absent("get_report", "report")
-        if code := self._check(self._report_read(stored, "get_report")):
+        report = stored.record_type == "report"
+        read = self._report_read(stored, "get_report") if report else {
+            "tool": "get_report", "record_type": "reasoning", "gate": record_gate(stored)}
+        if code := self._check(read):
             return self._refuse(code)
         self.state.read_ids.append(stored.record_id)
+        if not report:
+            return {"reasoning": dict(stored.body)}
         if section is None:
             return {"report": dict(stored.body)}
         return {"report_id": stored.record_id, "section": section, section: stored.body[section]}
@@ -137,18 +145,18 @@ class Readers:
         self.last_reads = []
         c = self.state.cutoff
         self._check({"tool": "price_history", "record_type": "observation", "series": series, "days": days})
-        rows = [o for o in self.store.select(Observation, "observation", [
-            ("name = ?", series), ("mode = ?", "live"), ("stored_at <= ?", c.as_of), ("observed_at <= ?", c.as_of),
-            ("observed_at >= ?", self._since(days))], "observed_at, stored_at, observation_id")
-            if readable(observation_gate(o), c.gate_run())]
-        last = sorted({(karachi_date(o.observed_at), o.side): o for o in rows}.items())   # the last one wins
+        last = sorted(((d, o) for side in (self.registries.metric(series) or {}).get("sides", ())
+                       for d, o in an.day_closes(self.store, c, series, side, self._since(days))),
+                      key=lambda x: (x[0], x[1].side))
         self.state.read_ids.extend(o.observation_id for _, o in last)
-        return {"series": series, "label": rp.series_label(series, None), "unit": rows[0].unit if rows else None,
+        return {"series": series, "label": rp.series_label(series, None), "unit": last[0][1].unit if last else None,
                 "columns": list(PRICE_COLUMNS),
                 "rows": [[str(d), o.side, answer_number(Decimal(o.value)), o.status,
                           rp.source_name(self.registries, o.source_id), fmt_pkt(o.observed_at, with_date=False),
-                          o.observation_id] for (d, _), o in last],
-                "note": "Stored since collection began; use WebSearch for older history."}
+                          o.observation_id] for d, o in last],
+                "note": "Stored since collection began; world gold (World Bank monthly averages, or gold-api daily) "
+                        "and the interbank dollar (APP's archive) also before it, backfilled and marked by their "
+                        "source. Use WebSearch for older history."}
 
     def news_history(self, days: int, query: str | None = None) -> dict:
         """Stored, tagged items first stored in the last `days`, newest first, at most NEWS_HISTORY_MAX."""
@@ -157,10 +165,60 @@ class Readers:
         items = rp.readable_news(self.store, self.state, since=self._since(days), categories=None,
                                  query=(query or "").strip() or None)[:NEWS_HISTORY_MAX]
         self.state.read_ids.extend(i.item_id for i in items)
-        return {"items": [{"item_id": i.item_id, "title": i.title, "source": rp.publisher(i, self.registries),
-                           "url": i.url, "published_at": i.published_at and fmt_pkt(i.published_at),
-                           "first_stored_at": fmt_pkt(i.first_stored_at), "categories": list(i.categories)}
-                          for i in items], "count": len(items)}
+        return {"items": [self._item(i) | {"excerpt": rp.cut(self._text(i), NEWS_EXCERPT_CHARS)} for i in items],
+                "count": len(items)}
+
+    def _text(self, item: NewsItem) -> str | None:
+        return self.article_text(item) if self.article_text else None
+
+    def _item(self, i: NewsItem) -> dict:
+        return {"item_id": i.item_id, "title": i.title, "source": rp.publisher(i, self.registries), "url": i.url,
+                "published_at": i.published_at and fmt_pkt(i.published_at),
+                "first_stored_at": fmt_pkt(i.first_stored_at), "categories": list(i.categories)}
+
+    def read_news(self, item_id: str) -> dict:
+        """One stored item's article text (at most NEWS_TEXT_CHARS; None when the feed gave only a title or the text
+        is past 90 days), as of the cutoff."""
+        self.last_reads = []
+        item = next(iter(self.store.select(NewsItem, "news_item", [("item_id = ?", item_id)], "version")), None)
+        if item is None:
+            return self._absent("read_news", "news")
+        if code := self._check({"tool": "read_news", "record_type": "news", "gate": news_gate(item)}):
+            return self._refuse(code)
+        self.state.read_ids.append(item.item_id)
+        return self._item(item) | {"text": rp.cut(self._text(item), NEWS_TEXT_CHARS)}
+
+    # --- move_odds, daily_range and remaining_move_after_costs
+    def _analysis(self, tool: Callable[..., dict], series: str, *args: Any) -> dict:
+        """A tool over a series' daily closes; history too short or coarse for it is a plain refusal."""
+        self.last_reads = []
+        self._check({"tool": tool.__name__, "record_type": "observation", "series": series})
+        try:
+            return {"series": series, "label": an.LABELS[series]} | tool(
+                an.points(self.store, self.state.cutoff, series), *args)
+        except ValueError as e:
+            return self._refuse(NOT_AVAILABLE, str(e))
+
+    def move_odds(self, series: str, days: int, move_pct: str) -> dict:
+        return self._analysis(an.move_odds, series, days, move_pct)
+
+    def daily_range(self, series: str, days: int) -> dict:
+        return self._analysis(an.daily_range, series, days, karachi_date(self.state.cutoff.as_of))
+
+    def remaining_move_after_costs(self, tolas: int, scenarios: list) -> dict:
+        """At the TT-bar buy and sell stored by the cutoff."""
+        st = self.state
+        buy, sell = (rp.readable_latest(self.store, st, rp.TT_SERIES, s) for s in ("buy", "sell"))
+        if buy is None or sell is None:
+            return self._refuse(NOT_AVAILABLE, "No TT-bar buy and sell were stored by the cutoff.")
+        try:
+            out = an.after_costs(tolas, scenarios, tt_sell=sell.value, tt_buy=buy.value,
+                                 packing=self.rules.packing_per_tola_pkr)
+        except ValueError as e:
+            return self._refuse("LLM_OUTPUT_INVALID", str(e), field="scenarios")
+        st.read_ids.extend([buy.observation_id, sell.observation_id])
+        st.after_costs.add(tolas)
+        return out | {"ids": [buy.observation_id, sell.observation_id]}
 
     # --- convert_units and convert_currency
     def convert_units(self, d: Mapping[str, Any]) -> dict:

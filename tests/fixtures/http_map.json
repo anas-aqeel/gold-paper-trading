@@ -34,6 +34,15 @@
       }
     },
     {
+      "url": "https://www.app.com.pk/wp-json/wp/v2/posts?search=interbank",
+      "match": "prefix",
+      "file": "backfill/app-interbank.json",
+      "headers": {
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-WP-TotalPages": "1"
+      }
+    },
+    {
       "url": "https://www.app.com.pk/wp-json/wp/v2/posts",
       "match": "prefix",
       "file": "news/app-wp-tola.json",
@@ -62,6 +71,22 @@
       "headers": {
         "Content-Type": "application/json",
         "Date": "Tue, 27 Oct 2026 17:48:31 GMT"
+      }
+    },
+    {
+      "url": "https://thedocs.worldbank.org/en/doc/74e8be41ceb20fa0da750cda2f6b9e4e-0050012026/related/CMO-Historical-Data-Monthly.xlsx",
+      "file": "backfill/world-bank-monthly.xlsx",
+      "headers": {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      }
+    },
+    {
+      "url": "https://api.gold-api.com/history",
+      "match": "prefix",
+      "file": "backfill/gold-api-history.json",
+      "note": "(Illustrative) values in gold-api's documented /history format: a real answer needs your key",
+      "headers": {
+        "Content-Type": "application/json"
       }
     }
   ]

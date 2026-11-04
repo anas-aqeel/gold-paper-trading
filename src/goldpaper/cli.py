@@ -22,11 +22,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
-from goldpaper.agent import runner
+from goldpaper.agent import cycle, runner
 from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.config import Settings, load_settings, read_secret
 from goldpaper.contracts import Registries
-from goldpaper.data import db, writer as wr
+from goldpaper.data import backfill, db, writer as wr
 from goldpaper.data.collectors import base, news, prices
 from goldpaper.data.http import HostThrottle, urllib_transport
 from goldpaper.ids import new_id
@@ -112,6 +112,11 @@ def _transport():
 
 def _outbox(settings: Settings, clock):
     return nt.OutboxNotifier(settings.outbox_dir, clock)
+
+
+def _governor(settings: Settings, store, writer, clock) -> BudgetGovernor:
+    return BudgetGovernor(store=store, writer=writer, rules=settings.rules, clock=clock,
+                          weekly_budget=settings.weekly_budget)
 
 
 def _locked(job: str, settings: Settings, body: Callable[[], int]) -> int:
@@ -212,6 +217,19 @@ def cmd_init_db(args: argparse.Namespace, settings: Settings) -> int:
     return OK
 
 
+@locked("backfill")
+def cmd_backfill(args: argparse.Namespace, settings: Settings) -> int:
+    """Once: world gold and interbank dollar history for the long view and base rates; a re-run adds only new rows."""
+    clock, store, writer = _clock(), _store(settings), _writer(settings)
+    ctx, failed = _collect_context(settings, clock, store), False
+    for collector in backfill.collectors(read_secret("gold_api_key")):
+        r = base.run_collector(collector, ctx, writer)
+        failed |= any(f.outcome != "ok" for f in r.fetch_logs)
+        say(f"{collector.feed_id}: {sum(f.items_new for f in r.fetch_logs)} rows stored from {len(r.fetch_logs)} "
+            "fetches." + "".join(f"\n  {p.message}" for p in r.problems))
+    return FAILED if failed else OK
+
+
 def cmd_prune_articles(args: argparse.Namespace, settings: Settings) -> int:
     """After every news collection: article text older than 90 days goes (Q6)."""
     days = settings.rules.article_text_days
@@ -227,10 +245,10 @@ def cmd_prune_articles(args: argparse.Namespace, settings: Settings) -> int:
 @locked("run")
 def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     clock, store, writer = _clock(), _store(settings), _writer(settings)
-    run = runner.DailyRunner(
+    run = cycle.Cycle(
         settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store, writer=writer,
         registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
-        governor=BudgetGovernor(store=store, writer=writer, rules=settings.rules, clock=clock)).run()
+        governor=_governor(settings, store, writer, clock)).run()
     emit({"run_id": run.run_id, "kind": run.kind, "status": run.status, "reason": run.reason, "attempt": run.attempt})
     say(f"Run {run.run_id}: {run.status}" + (f" ({run.reason})" if run.reason else ""))
     return RETRY if (run.status, run.attempt) == ("failed", 1) else RUN_EXIT.get(run.status, FAILED)
@@ -461,11 +479,11 @@ def cmd_source(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
-    gov = BudgetGovernor(store=_store(settings), writer=_writer(settings) if args.action == "clear-stop" else None,
-                         rules=settings.rules, clock=_clock())
+    gov = _governor(settings, _store(settings), _writer(settings) if args.action == "clear-stop" else None, _clock())
     stop = gov.stop_all_in_force()
     if args.action == "show":
-        emit({"stop_all": stop, "weekly_utilization_pct": gov.weekly_utilization_pct()})
+        emit({"stop_all": stop, "weekly_utilization_pct": gov.weekly_utilization_pct(), "runs_today": gov.runs_today(),
+              "week_usd": {m: str(v) for m, v in gov.week_use().items()}})
         say(f"Runs are stopped: {stop.get('reason')}" if stop else "Runs are not stopped.")
     elif not stop:
         say("Runs are not stopped; nothing to clear.")
@@ -481,7 +499,7 @@ COMMANDS: dict[str, Command] = {
     "notify-test": cmd_notify_test,
     "health": cmd_health, "backup": cmd_backup, "restore-test": cmd_restore_test,
     "verify-chain": cmd_verify_chain, "prune-articles": cmd_prune_articles, "token": cmd_token, "source": cmd_source,
-    "budget": cmd_budget,
+    "budget": cmd_budget, "backfill": cmd_backfill,
 }
 
 
@@ -492,7 +510,8 @@ def build_parser() -> argparse.ArgumentParser:
         "what", metavar="all|" + "|".join(PRICE_TOOLS) + "|SOURCE_ID")
     sub.add_parser("writer", help="the single store writer").add_argument("action", choices=["serve"])
     sub.add_parser("init-db", help="create or migrate the store")
-    sub.add_parser("run", help="the predictor run of the current slot").add_argument("kind", choices=["daily"])
+    sub.add_parser("run", help="the cycle of the current slot: predictor, critic, decision").add_argument(
+        "kind", choices=["daily"])
     n = sub.add_parser("notify", help="the notifier queue")
     n.add_argument("action", choices=["retry", "list", "unit-failed", "skip"])
     n.add_argument("unit", nargs="?", metavar="UNIT_OR_NAME", help="the failed unit, or the message to skip")
@@ -506,6 +525,7 @@ def build_parser() -> argparse.ArgumentParser:
     rt.add_argument("--work-dir", help="keep the restored files here (default: a temp folder, removed)")
     sub.add_parser("verify-chain", help="re-check the record chain")
     sub.add_parser("prune-articles", help="delete article text older than 90 days")
+    sub.add_parser("backfill", help="once: world gold and interbank dollar history")
     t = sub.add_parser("token", help="record the Claude login token's expiry date")
     t.add_argument("action", choices=["expires-on"])
     t.add_argument("date", help="YYYY-MM-DD")

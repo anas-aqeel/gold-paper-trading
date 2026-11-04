@@ -7,11 +7,12 @@ from goldpaper.contracts import chain_hash, validate
 from goldpaper.records import write_tools as wt
 from goldpaper.records.chain import verify_chain
 
-from kfixtures import PREV_RUN_ID, RUN_AT, brief, decide, full_run, make_rig, make_state, reasoning, shift
+from kfixtures import (PREV_RUN_ID, RUN_AT, as_critic, brief, costed, critique, decide, fetched, full_run,
+                       make_rig, make_state, ok, reasoning, ready, shift, stage_events, view)
 
 
 def write(rig, tool, tool_input):
-    """Call a write tool as the model does; returns the receipt@1 (or the problems of a refused input)."""
+    """Call a session 1 write tool as the model does; returns the receipt@1 (or the problems of a refused input)."""
     a = rig.gateway.dispatch(tool, tool_input)
     return a.get("receipt") or a
 
@@ -20,9 +21,8 @@ def errs(answer):
     return answer.get("errors") or answer.get("problems")
 
 
-def reasoned(rig):
-    """The reasoning is stored: the decision may follow."""
-    assert rig.tools.write_reasoning(reasoning(rig.state)).status == "accepted"
+def first(r):
+    return r.errors[0].message
 
 
 def test_sentences():
@@ -33,18 +33,41 @@ def test_sentences():
     assert wt.sentences("One. Two. Three.") == 3 and wt.sentences("  ") == 0
 
 
-def test_the_order_is_reasoning_then_one_decision_per_slot(rig, kstore, settings):
-    assert "Write your reasoning first" in rig.tools.write_decision(decide()).errors[0].message
-    assert rig.tools.write_reasoning(reasoning(rig.state)).status == "accepted"
-    assert "already stored" in rig.tools.write_reasoning(reasoning(rig.state)).errors[0].message, "one per run"
-    assert rig.tools.write_decision(decide()).status == "accepted"
-    assert "one decision per run" in rig.tools.write_decision(decide("HOLD")).errors[0].message
+def test_the_order_is_reasoning_draft_critique_final_then_one_decision_per_slot(rig, kstore, settings, reference):
+    t, st = rig.tools, rig.state
+    fetched(st)
+    costed(rig, 1)
+    for r in (t.write_decision(decide()), t.write_view(view())):
+        assert "Write your reasoning first" in first(r)
+    assert first(as_critic(rig, critique())) == "There is no view waiting for a critique."
+    ok(t.write_reasoning(reasoning(st)))
+    for r in (t.write_reasoning(reasoning(st)), t.write_view(view("final")), t.write_decision(decide())):
+        assert "Your reasoning is stored; write your draft view next" in first(r)
+    ok(t.write_view(view()))
+    for r in (t.write_view(view()), t.write_view(view("final")), t.write_decision(decide())):
+        assert "The critic reviews your latest view next" in first(r)
+    assert first(t.write_critique(critique())) == "The predictor cannot use write_critique."
+    st.role = "critic"
+    for r in (t.write_view(view("final")), t.write_decision(decide()), t.write_reasoning(reasoning(st))):
+        assert first(r).startswith("The critic cannot use write_"), "the critic writes no view, decision or reasoning"
+    st.role = "predictor"
+    ok(as_critic(rig, critique()))
+    assert first(as_critic(rig, critique())) == "There is no view waiting for a critique."
+    for r in (t.write_decision(decide()), t.write_view(view())):
+        assert "answer it in your final view next" in first(r)
+    ok(t.write_view(view("final")))
+    ok(t.write_decision(decide()))
+    for r in (t.write_decision(decide("HOLD")), t.write_view(view("final")), t.write_reasoning(reasoning(st))):
+        assert "one decision per run" in first(r)
+    assert [wt.write_stage(w) for w in st.writes] == ["reasoning", "draft", "critique", "final", "decision"]
+    assert reference.stage_problems(stage_events(rig.runlog), st.gate_run()) == []
+    assert len(kstore.reader.records("receipt", where={"status": "rejected"})) == 19, "every refused write is stored"
     # a retry has a new root: the slot's decision still stands alone
     retry = make_rig(kstore, settings, state=make_state(run_id="run_01M5Z8ZZ00E4M2JBPP4EF0ZKYE",
                                                          as_of=shift(RUN_AT, minutes=40)))
     brief(retry)
-    reasoned(retry)
-    assert "one decision per run" in retry.tools.write_decision(decide()).errors[0].message
+    ready(retry)
+    assert "one decision per run" in first(retry.tools.write_decision(decide()))
     assert len(kstore.reader.records("decision")) == 1
     slots = RULES.run_slots_pkt
     assert wt.decisions_on(kstore.reader, "2026-10-27T18:59:59Z", slots)      # the 18:00 PKT slot, to 23:59 PKT
@@ -61,9 +84,14 @@ def test_the_reasoning_is_stored_chained_with_its_receipt_and_pinned_in_the_snap
     assert r["hash"] == rec.hash == chain_hash(rec.prev_hash, rec.body) and r["prev_hash"] == rec.prev_hash
     assert validate(rec.body, "reasoning") == [] and rec.body["as_of"] == RUN_AT
     assert (rec.body["scenarios"], rec.body["premortem"]) == (tool_input["scenarios"], tool_input["premortem"])
-    assert rig.state.reasoning_id == rec.record_id
+    assert rig.state.reasoning_id == rec.record_id and rig.state.writes[0]["record_id"] == rec.record_id
     assert rig.store.reader.records("receipt", where={"receipt_id": r["receipt_id"]})[0].body["receipt"] == r
     assert [e.type for e in rig.runlog.events][-2:] == ["reasoning", "tool_call"]
+    fetched(rig.state)
+    costed(rig, 1)
+    ok(rig.tools.write_view(view()))
+    ok(as_critic(rig, critique()))
+    ok(rig.tools.write_view(view("final")))
     d = rig.store.reader.record(rig.tools.write_decision(decide()).record_id).body
     assert rig.store.reader.record(d["snapshot_ref"]).body["reasoning_ref"] == rec.record_id
     assert rec.seq < rig.store.reader.record(d["decision_id"]).seq and verify_chain(rig.store.reader).ok
@@ -123,14 +151,14 @@ def test_two_resends_then_no_decision_agent(rig):
         assert g.resends_left("write_reasoning") == left
     a = write(rig, "write_reasoning", reasoning(rig.state))
     assert "No resends left" in a["problems"][0]["message"] and rig.state.rejected_writes == {"write_reasoning": 3}
-    assert g.resends_left("write_decision") == 2, "each write tool counts its own refusals"
-    bad = write(rig, "write_decision", decide(tolas=0))
-    assert "Resends left for write_decision: 2." in bad["problems"][-1]["message"]
+    assert g.resends_left("write_view") == 2, "each write tool counts its own refusals"
+    bad = write(rig, "write_view", view(stage="blind"))
+    assert "Resends left for write_view: 2." in bad["problems"][-1]["message"]
     assert len(rig.store.reader.records("receipt", where={"status": "rejected"})) == 3, "every refused write is stored"
 
 
 def test_a_buy_is_filled_at_the_stored_tt_bar_sell_plus_packing_with_its_snapshot(rig):
-    reasoned(rig)
+    ready(rig, "BUY", 2)
     tt = "gold.pk.rwp.tt_bar.tola_24k"
     rig.store.prices(shift(RUN_AT, minutes=1), overrides={(tt, "sell"): "430000", (tt, "buy"): "428800"})  # too late
     rig.clock.advance(minutes=4)
@@ -144,6 +172,7 @@ def test_a_buy_is_filled_at_the_stored_tt_bar_sell_plus_packing_with_its_snapsho
     assert (d["action"], d["tolas"]) == ("BUY", 2) and d["fill"] == {
         "series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell", "price": "422156.00", "packing_per_tola": "2000.00",
         "amount": "848312.00", "observation_id": sell.observation_id}
+    assert d["view_ref"] == rig.tools.latest_view()["report_id"] and d["contested"] is False
     mc = {(m["name"], m["side"]): m["value"] for m in d["market_conditions"]}
     assert mc[("gold.pk.rwp.tt_bar.tola_24k", "buy")] == "420956.0000" and len(mc) == 5
     assert mc[("gold.world.spot.usd_oz", "spot")] == "4061.1600"
@@ -151,7 +180,7 @@ def test_a_buy_is_filled_at_the_stored_tt_bar_sell_plus_packing_with_its_snapsho
     assert snap.seq == rec.seq + 1 and snap.body["decision_hash"] == rec.hash
     assert snap.body["decision_id"] == r.record_id
     assert snap.body["decision_kind"] == "BUY" and snap.body["market_values"] == d["market_conditions"]
-    assert rig.state.decision_id == r.record_id
+    assert rig.state.decision_id == r.record_id and rig.state.writes[-1]["record_id"] == r.record_id
     last = rig.runlog.events[-1]
     assert last.type == "decision" and (last.data["action"], last.data["tolas"]) == ("BUY", 2)
 
@@ -168,29 +197,21 @@ def test_a_sell_is_filled_at_the_tt_bar_buy_and_a_hold_has_no_fill(kstore, setti
 
 
 @pytest.mark.parametrize("decision, field, words", [
-    (decide("BUY", 3), "tolas", "BUY 3 costs Rs 1,272,468: 3 × (TT-bar sell Rs 422,156 + Rs 2,000 packing), more "
-                                "than the cash of Rs 1,000,000. The most you can buy is 2."),
-    (decide("SELL", 1), "tolas", "You hold 0 tolas, so you can't sell 1."),
     (decide("BUY", None), "tolas", "BUY needs tolas: a whole number of at least 1."),
     (decide(reason="One. Two. Three."), "reason", "reason must be one or two sentences; yours has 3."),
+    (decide("BUY", 2), "action", "proposes BUY 1; the decision must match it."),
+    (decide("HOLD"), "action", "proposes BUY 1; the decision must match it."),
 ])
-def test_a_decision_that_cannot_be_filled_is_refused_in_plain_english(rig, decision, field, words):
-    reasoned(rig)
-    a = write(rig, "write_decision", decision)
-    assert a["status"] == "rejected" and [(e["field"], e["message"]) for e in errs(a)] == [(field, words)]
+def test_a_decision_unlike_the_final_view_is_refused_in_plain_english(rig, decision, field, words):
+    ready(rig, "BUY", 1)
+    r = rig.tools.write_decision(decision)
+    assert r.status == "rejected" and [(e.field, e.message) for e in r.errors][0][0] == field
+    assert words in r.errors[0].message
     assert rig.state.decision_id is None and rig.store.reader.records("decision") == []
 
 
-def test_no_fill_without_a_stored_tt_bar_price(kstore, settings):
-    kstore.prices(skip=[("gold.pk.rwp.tt_bar.tola_24k", "buy")])
-    rig = make_rig(kstore, settings)
-    brief(rig)
-    reasoned(rig)
-    assert "nothing can be filled" in rig.tools.write_decision(decide("HOLD")).errors[0].message
-
-
 def test_a_failed_receipt_write_leaves_the_stored_decision_on_the_run(rig, monkeypatch):
-    reasoned(rig)
+    ready(rig)
     append = rig.tools.writer.append_records
 
     def fail_on_the_decision_receipt(pending):
@@ -199,6 +220,7 @@ def test_a_failed_receipt_write_leaves_the_stored_decision_on_the_run(rig, monke
         return append(pending)
 
     monkeypatch.setattr(rig.tools.writer, "append_records", fail_on_the_decision_receipt)
-    assert "internal error" in errs(write(rig, "write_decision", decide()))[0]["message"]
-    assert rig.gateway.failures == 1
+    g = rig.gateway_for("predictor_2")
+    assert "internal error" in errs(g.dispatch("write_decision", decide()))[0]["message"]
+    assert g.failures == 1
     assert rig.state.decision_id == wt.decisions_on(rig.store.reader, RUN_AT, RULES.run_slots_pkt)[0].record_id

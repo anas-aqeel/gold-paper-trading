@@ -12,7 +12,6 @@ from goldpaper.timeutil import to_utc_str
 
 SOURCE_URL = "https://sarafa.pk/en/"
 MAX_HTML_BYTES = 5_000_000
-USER_AGENT = "GoldPriceReader/1.0"
 
 ERROR_MESSAGES = {
     "HTTP_ERROR": "The source returned an unsuccessful HTTP status.",
@@ -163,7 +162,7 @@ def parse_gold_card(html):
     }
 
 
-def read(clock):
+def read(clock, user_agent):
     """Always the same keys and value types."""
     result = {
         "schema_version": "2.0",
@@ -182,7 +181,7 @@ def read(clock):
         "error": None,
     }
     try:
-        result.update(status="success", **parse_gold_card(fetch_html(SOURCE_URL, USER_AGENT, MAX_HTML_BYTES)))
+        result.update(status="success", **parse_gold_card(fetch_html(SOURCE_URL, user_agent, MAX_HTML_BYTES)))
     except Exception as exc:
         code = page_error_code(exc)
         result["error"] = {"code": code, "message": ERROR_MESSAGES[code]}

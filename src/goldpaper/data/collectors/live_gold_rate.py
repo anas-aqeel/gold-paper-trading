@@ -18,7 +18,6 @@ URLS = {
 }
 MAX_AGE_SECONDS, MAX_BYTES = 300, 3_000_000
 PKT = timezone(timedelta(hours=5))
-USER_AGENT = "Mozilla/5.0 GoldMarketReader/3.0"
 ERROR_MESSAGES = {"HTTP_ERROR": "Source returned an unsuccessful HTTP status.",
     "TIMEOUT": "Source request timed out.", "NETWORK_ERROR": "Source could not be reached.",
     "INVALID_RESPONSE": "Source did not return supported HTML.",
@@ -158,10 +157,10 @@ def parse_pakgold(html):
     w.append(issue(source,"LOCAL_VALUES_INCLUDE_PROVIDER_ADJUSTMENTS","local.pricing_method"))
     return {"local":loc,"international":q,"fx":fx,"updated_at":loc["source_updated_at"],"warnings":w}
 
-def load_source(s,clock):
+def load_source(s,clock,user_agent):
     info,data,code=source_template(s),None,None
     try:
-        html=fetch_html(URLS[s],USER_AGENT,MAX_BYTES); info["http_status"]=200
+        html=fetch_html(URLS[s],user_agent,MAX_BYTES); info["http_status"]=200
         data=parse_pakgold(html) if s=="local_pkr" else parse_liveprice(html,s)
         info.update(status="ok",source_updated_at=data["updated_at"],timestamp_kind="page_updated" if s=="local_pkr" else "page_live_update")
     except Exception as e:
@@ -179,10 +178,10 @@ def freshness(timestamp,now):
     if a < -90: return "clock_skew",a
     return ("stale" if a>MAX_AGE_SECONDS else "fresh"),max(a,0)
 
-def live_gold_rate(clock,keys=tuple(URLS)):
-    """Reads only the pages in keys (a paused site's pages are left out and stay unavailable)."""
+def live_gold_rate(clock,keys,user_agent):
+    """Reads only the pages in keys (a paused site's pages are left out and stay unavailable), as user_agent."""
     r=empty_result()
-    with ThreadPoolExecutor(max_workers=3) as pool: loaded=dict(zip(keys,pool.map(lambda s:load_source(s,clock),keys)))
+    with ThreadPoolExecutor(max_workers=3) as pool: loaded=dict(zip(keys,pool.map(lambda s:load_source(s,clock,user_agent),keys)))
     now=getattr(clock,"precise_now",clock.now)(); r["retrieved_at"]=iso(now)   # ages truncate toward zero
     for s,(info,data) in loaded.items():
         if info["status"]=="ok":

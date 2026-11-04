@@ -10,6 +10,7 @@
 #   healthchecks_ping_url  goldpaper-health   https://hc-ping.com/<your check's id>
 #   backup_age_recipient   goldpaper-backup   the age PUBLIC key (age1...), never the private key
 #   gmail_app_password     goldpaper-notify   the 16-letter Google app password of the AI's own Gmail account
+#   gold_api_key           goldpaper-backfill optional: a gold-api key for daily world gold history
 # Values are written root-only (0600) to /etc/goldpaper/credentials/NAME. A new gmail_app_password lifts a hold on
 # email and, with both addresses set, switches [notifier] adapter to "gmail_smtp"; check with: sudo goldpaper notify-test
 #
@@ -18,7 +19,7 @@
 # and the file keeps its owner and mode. The addresses are personal data: nothing here prints them.
 set -Eeuo pipefail
 
-NAMES=(claude_oauth_token healthchecks_ping_url backup_age_recipient gmail_app_password)
+NAMES=(claude_oauth_token healthchecks_ping_url backup_age_recipient gmail_app_password gold_api_key)
 
 # One plain email address (the same rule as goldpaper.output.notifier.EMAIL_ADDRESS): no name, no list, ASCII only.
 EMAIL_RE='^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$'

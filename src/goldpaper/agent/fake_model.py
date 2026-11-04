@@ -1,5 +1,6 @@
 """A scripted stand-in for the model (DEV rule 6): plays steps through the same gateway a real session uses, with the
-CLI's init event, 'No such tool' handling and the web hooks (a web step answers with its scripted response)."""
+CLI's init event, 'No such tool' handling and the web hooks (a web step answers with its scripted response).
+FakeCycle plays one script per session of a cycle."""
 
 from __future__ import annotations
 
@@ -8,18 +9,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from goldpaper.agent.gateway import SERVER_NAME, WEB_TOOLS, Gateway, tool_id
-from goldpaper.agent.runner import (PERMISSION_MODE, PINNED_CLI_VERSION, SKILL_NAMES, SessionSpec, Transcript,
-                                    make_posttool_hook, make_pretool_hook)
-from goldpaper.knowledge.registries import PREDICTOR_TOOLS
+from goldpaper.agent.gateway import WEB_TOOLS, Gateway
+from goldpaper.agent.runner import (PERMISSION_MODE, PINNED_CLI_VERSION, SessionSpec, Transcript, make_posttool_hook,
+                                    make_pretool_hook)
+from goldpaper.knowledge.registries import TOOL_NAMES
 from goldpaper.types import RunState, SessionResult
 
 
 @dataclass(frozen=True, slots=True)
 class FakeStep:
-    """A gold tool, a web tool or any other name (to test the guardrail), its input (or a function of the run state,
-    for an input that cites this run's ids), a web tool's response (None: the call fails), an optional check of the
-    answer."""
+    """A gold tool by its bare name (sent as the session's mcp__<role>__<name>), a web tool or any other name (to test
+    the guardrail), its input (or a function of the run state, for an input that cites this run's ids), a web tool's
+    response (None: the call fails), an optional check of the answer."""
     tool: str
     tool_input: Mapping[str, Any] | Callable[[RunState], Mapping[str, Any]] = field(default_factory=dict)
     expect: Callable[[dict], None] | None = None
@@ -30,16 +31,17 @@ def default_init(spec: SessionSpec, session_id: str) -> dict:
     return {"type": "system", "subtype": "init", "uuid": f"init-{session_id}", "session_id": session_id,
             "apiKeySource": "none", "claude_code_version": PINNED_CLI_VERSION, "cwd": str(spec.agent_home),
             "tools": list(spec.allowed_tools),
-            "mcp_servers": [{"name": "gold", "status": "connected", "source": "sdk"}],
+            "mcp_servers": [{"name": spec.role, "status": "connected", "source": "sdk"}],
             "model": spec.model, "permissionMode": PERMISSION_MODE, "slash_commands": [], "output_style": "default",
-            "skills": list(SKILL_NAMES), "plugins": []}
+            "skills": list(spec.skills), "plugins": []}
 
 
 class FakeModel:
+    """One scripted session; cost_usd is the session's use as the CLI reports it (model_usage costUSD)."""
 
     def __init__(self, steps: Sequence[FakeStep], *, error_class: str | None = None, resets_at: str | None = None,
-                 init: Mapping[str, Any] | None = None):
-        self.steps, self.error_class, self.resets_at = list(steps), error_class, resets_at
+                 init: Mapping[str, Any] | None = None, cost_usd: float | None = None):
+        self.steps, self.error_class, self.resets_at, self.cost_usd = list(steps), error_class, resets_at, cost_usd
         self.init_overrides = dict(init or {})
         self.answers: list[dict] = []
         self.expect_failures: list[str] = []
@@ -49,7 +51,7 @@ class FakeModel:
     async def run_session(self, spec: SessionSpec, gateway: Gateway) -> SessionResult:
         self.sessions += 1
         self.answers = []
-        sid = f"fake-session-{spec.run_id}"
+        sid = f"fake-{spec.config_dir.name}-{spec.run_id}"
         init = default_init(spec, sid) | self.init_overrides
         transcript = Transcript(spec.transcript_file())
         transcript.add("SystemMessage", {"subtype": "init", "data": init})
@@ -81,12 +83,13 @@ class FakeModel:
     async def _step(self, n: int, step: FakeStep, spec: SessionSpec, gateway: Gateway, hooks: Any,
                     transcript: Transcript) -> tuple[dict, bool]:
         tool_input = dict(step.tool_input(gateway.state) if callable(step.tool_input) else step.tool_input)
-        wire, use_id = tool_id(step.tool) if step.tool in PREDICTOR_TOOLS else step.tool, f"toolu_fake_{n:03d}"
+        wire = f"mcp__{spec.role}__{step.tool}" if step.tool in TOOL_NAMES else step.tool
+        use_id = f"toolu_fake_{n:03d}"
         transcript.add("AssistantMessage", {"content": [{"type": "tool_use", "id": use_id, "name": wire,
                                                          "input": tool_input}], "model": spec.model})
         if spec.on_message is not None:
             spec.on_message("assistant", {"tools": [wire], "text_chars": 0, "error": None})
-        if wire != "Skill" and wire not in spec.allowed_tools:   # the CLI's 'No such tool', counted by the backend
+        if wire not in spec.allowed_tools:   # the CLI's 'No such tool', counted by the backend
             stop = gateway.record_block(wire) >= spec.blocked_tool_limit
             answer: dict = {"denied": True, "reason": f"No such tool available: {wire[:80]}"}
         else:
@@ -98,7 +101,7 @@ class FakeModel:
             answer = ({"denied": True, "reason": out["hookSpecificOutput"]["permissionDecisionReason"]} if denied
                       else self._skill(spec, tool_input) if wire == "Skill"
                       else await self._web(step, base, hooks[1], use_id) if wire in WEB_TOOLS
-                      else gateway.dispatch(wire.removeprefix(f"mcp__{SERVER_NAME}__"), tool_input))
+                      else gateway.dispatch(step.tool, tool_input))
         if answer.get("denied"):
             self.denied.append(wire)
         self.answers.append(answer)
@@ -111,6 +114,7 @@ class FakeModel:
                                          "is_error": error is not None, "num_turns": turns, "session_id": sid})
         return SessionResult(session_id=sid, ok=error is None, error_class=error, num_turns=turns,
                              usage={"input_tokens": 0, "output_tokens": 0}, model=str(init["model"]),
+                             model_usage={} if self.cost_usd is None else {init["model"]: {"costUSD": self.cost_usd}},
                              claude_code_version=str(init["claude_code_version"]), tools_seen=tuple(init["tools"]),
                              blocked_tool_attempts=gateway.state.blocked_tools, transcript_path=str(transcript.path),
                              resets_at=self.resets_at)
@@ -129,3 +133,17 @@ class FakeModel:
         name = str(tool_input.get("skill") or tool_input.get("name") or "").lstrip("/")
         path = Path(spec.agent_home) / ".claude" / "skills" / name / "SKILL.md"
         return {"skill": name, "loaded": path.is_file(), "chars": len(path.read_text("utf-8")) if path.is_file() else 0}
+
+
+class FakeCycle:
+    """A backend for a whole cycle: per session name, a FakeModel or a list of them played in order (the last one
+    repeats); played lists the sessions as they ran."""
+
+    def __init__(self, **sessions: FakeModel | Sequence[FakeModel]):
+        self.sessions = {k: list(v) if isinstance(v, (list, tuple)) else [v] for k, v in sessions.items()}
+        self.played: list[str] = []
+
+    async def run_session(self, spec: SessionSpec, gateway: Gateway) -> SessionResult:
+        queue = self.sessions[spec.session]
+        self.played.append(spec.session)
+        return await (queue.pop(0) if len(queue) > 1 else queue[0]).run_session(spec, gateway)

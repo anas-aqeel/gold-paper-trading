@@ -27,8 +27,10 @@ SECRET_ENV = {   # secret name (systemd credential file) → the one environment
     "healthchecks_ping_url": "GOLDPAPER_HEALTHCHECKS_URL",  # check UUIDs are secrets
     "gmail_app_password": "GOLDPAPER_GMAIL_APP_PASSWORD",   # the sender only
     "backup_age_recipient": "GOLDPAPER_BACKUP_RECIPIENT",   # an age PUBLIC key; the VPS never holds the private one
+    "gold_api_key": "GOLDPAPER_GOLD_API_KEY",               # optional: daily world gold history (cli backfill)
 }
-RULES_VERSION = "p1.8"
+ROLES = ("predictor", "critic")   # each its own home, gateway, sessions, model and effort ([agent.<role>])
+RULES_VERSION = "p2.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,10 +57,18 @@ class Rules:
     reader_news_default: int = 20
     # Write tools
     write_resends: int = 2
-    # Session runner and budget governor (Q2, Q9, Q10)
-    max_turns: int = 60
-    session_timeout_seconds: int = 30 * 60
-    sessions_per_day: int = 4                               # two runs, each with one retry
+    # Cycle runner and budget governor (Q2, Q9, Q10; plan §3.5): minutes from the slot; the run unit's timeout is the
+    # cap plus 10 minutes
+    max_turns: int = 60                                     # per session
+    cycle_cap_minutes: int = 70
+    collect_minutes: int = 5
+    predictor_1_minutes: int = 25                           # research, reasoning, draft
+    critic_minutes: int = 12
+    predictor_2_minutes: int = 12                           # answers, final, decision: always reserved
+    round2_minutes: int = 16                                # the critic and the predictor again, half each...
+    round2_left_minutes: int = 20                           # ...only if this much is left after session 2
+    runs_per_day: int = 3                                   # retries not counted
+    weekly_usage_degrade_pct: int = 60                      # one critique, no round 2
     weekly_usage_skip_pct: int = 80
     blocked_tool_limit: int = 3
     run_slots_pkt: tuple[str, ...] = ("12:00", "18:00")     # Mon–Sat; a failed run is retried 30 min later
@@ -97,7 +107,15 @@ class Settings:
     notify_to: str | None = None    # your inbox, one plain address; admin config only
     notify_from: str | None = None  # the AI's own Gmail address; admin config only
     user_agent: str = "goldpaper/0.1 (personal non-commercial research; paper trading only)"
+    roles: Mapping[str, Mapping[str, str]] = field(default_factory=dict)   # [agent.<role>] model or effort
+    weekly_budget: Mapping[str, Decimal] = field(default_factory=dict)     # [budget.weekly] model → API-price USD
     rules: Rules = field(default_factory=Rules)
+
+    def model_for(self, role: str) -> str | None:
+        return self.roles.get(role, {}).get("model") or self.model
+
+    def effort_for(self, role: str) -> str:
+        return self.roles.get(role, {}).get("effort") or self.effort
 
 
 def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path | None = None) -> Settings:
@@ -130,6 +148,9 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
         notifier=str(pick("GOLDPAPER_NOTIFIER", notif, "adapter", "outbox")),
         notify_to=None if to is None else str(to),            # TOML could hold a bare number
         notify_from=None if sender is None else str(sender),
+        roles={r: {k: str(v) for k, v in agent[r].items() if k in ("model", "effort") and v not in (None, "")}
+               for r in ROLES if isinstance(agent.get(r), Mapping)},
+        weekly_budget={str(m): Decimal(str(v)) for m, v in cfg.get("budget", {}).get("weekly", {}).items()},
     )
 
 

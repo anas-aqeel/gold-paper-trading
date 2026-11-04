@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pytest
 
-from goldpaper.agent.runner import SKILL_NAMES
 from goldpaper.config import REPO_ROOT
 from goldpaper.contracts import bytes_hash, content_hash, validate
 from goldpaper.records import write_tools as sn
@@ -10,19 +9,23 @@ from goldpaper.records import write_tools as sn
 from kfixtures import RUN_AT, full_run, make_state
 
 
-def test_file_hashes_of_the_agent_home():
+def test_file_hashes_cover_both_homes():
     home = REPO_ROOT / "agent_home"
     files = sn.agent_file_hashes(home)
     paths = [f["path"] for f in files]
-    assert paths == sorted(paths) and "CLAUDE.md" in paths and "GOAL.md" in paths
-    assert sum(p.startswith(".claude/skills/") for p in paths) == len(SKILL_NAMES)
-    claude = next(f for f in files if f["path"] == "CLAUDE.md")
-    assert claude["hash"] == bytes_hash((home / "CLAUDE.md").read_bytes())
+    assert paths == sorted(paths) == sorted(p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file())
+    assert {"predictor/CLAUDE.md", "predictor/GOAL.md", "critic/CLAUDE.md"} <= set(paths)
+    skills = [p for p in paths if p.startswith("predictor/.claude/skills/")]
+    claude = next(f for f in files if f["path"] == "predictor/CLAUDE.md")
+    assert claude["hash"] == bytes_hash((home / "predictor" / "CLAUDE.md").read_bytes())
     named = sn.named_file_hashes(files)
     assert named["prompt"] == claude["hash"] and set(named) == {"prompt", "agent_files", "goal", "playbooks"}
     assert named["agent_files"] == content_hash(files)
+    assert named["playbooks"] == content_hash([f for f in files if f["path"] in skills]) and skills
+    critic = [f if f["path"] != "critic/CLAUDE.md" else f | {"hash": "sha256:" + "9" * 64} for f in files]
+    assert sn.named_file_hashes(critic)["agent_files"] != named["agent_files"], "the critic's prompt is pinned too"
     with pytest.raises(ValueError):
-        sn.named_file_hashes([f for f in files if f["path"] != "GOAL.md"])
+        sn.named_file_hashes([f for f in files if f["path"] != "predictor/GOAL.md"])
 
 
 def test_build_snapshot_needs_the_brief_and_the_reasoning():
@@ -31,8 +34,8 @@ def test_build_snapshot_needs_the_brief_and_the_reasoning():
               decision_kind="BUY", market_values=[], provenance={
                   "session_id": None, "model": "example-model-id", "claude_code_version": "2.1.316",
                   "policy_hash": "sha256:" + "0" * 64, "release_tag": "p1-dev"},
-              files=[{"path": "CLAUDE.md", "hash": "sha256:" + "1" * 64},
-                     {"path": "GOAL.md", "hash": "sha256:" + "2" * 64}])
+              files=[{"path": "predictor/CLAUDE.md", "hash": "sha256:" + "1" * 64},
+                     {"path": "predictor/GOAL.md", "hash": "sha256:" + "2" * 64}])
     st.reasoning_id = "rsn_01MEM0WHR80F8ASSSYSK9K4Y6Z"
     with pytest.raises(ValueError, match="brief"):
         sn.build_snapshot(st, **kw)
@@ -61,7 +64,7 @@ def test_snapshot_of_a_whole_run_is_complete(kstore, settings):
     assert validate(snap, "snapshot") == []
     assert snap["decision_id"] == st.decision_id and snap["decision_kind"] == "BUY"
     assert snap["decision_hash"] == dec.hash == dec.body["hash"]
-    assert snap["brief"] == st.brief_hash and snap["web"] == [] and snap["seen"] == st.seen
+    assert snap["brief"] == st.brief_hash and snap["web"] == st.web and len(st.web) == 1 and snap["seen"] == st.seen
     assert snap["reasoning_ref"] == st.reasoning_id and kstore.reader.record(st.reasoning_id).record_type == "reasoning"
     assert snap["read_ids"] == list(dict.fromkeys(st.read_ids))
     assert any(i.startswith("obs_") for i in snap["read_ids"]) and any(i.startswith("rpt_") for i in snap["read_ids"])

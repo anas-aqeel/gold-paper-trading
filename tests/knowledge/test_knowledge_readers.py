@@ -5,7 +5,7 @@ import pytest
 from goldpaper.contracts import content_hash
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 
-from kfixtures import NEXT_RUN_ID, RUN_AT, make_rig, make_state, seeded_rig, shift
+from kfixtures import NEXT_RUN_ID, PREV_RUN_ID, RUN_AT, fetched, make_rig, make_state, ok, reasoning, seeded_rig, shift
 
 def assert_answers_match_reference(rig, reference):
     for r in rig.readers.last_reads:
@@ -54,6 +54,17 @@ def test_get_report_of_its_own_child_and_one_section(rig, reference):
     sec = rig.readers.get_report(rid, "summary")
     assert sec == {"report_id": rid, "section": "summary", "summary": out["report"]["summary"]}
     assert_answers_match_reference(rig, reference)
+
+
+def test_get_report_reads_this_runs_reasoning_never_an_earlier_run(kstore, settings, reference):
+    rig = seeded_rig(kstore, settings)
+    fetched(rig.state)
+    rid = ok(rig.tools.write_reasoning(reasoning(rig.state))).record_id
+    assert rig.readers.get_report(rid) == {"reasoning": kstore.reader.record(rid).body}
+    assert_answers_match_reference(rig, reference)
+    other = make_rig(kstore, settings, state=make_state(run_id=PREV_RUN_ID, as_of=shift(RUN_AT, days=-1)))
+    assert other.readers.get_report(rid)["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF"
+    assert_answers_match_reference(other, reference)
 
 
 def test_unknown_and_later_records_answer_the_same_not_available(kstore, settings, reference):
@@ -157,3 +168,35 @@ def test_convert_currency_without_a_stored_dollar_is_a_plain_refusal(kstore, set
     assert p["code"] == "NOT_AVAILABLE_AT_CUTOFF" and p["message"] == (
         "No open-market dollar buy and sell were stored by the cutoff, so nothing can be converted.")
     assert rig.state.read_ids == []
+
+
+def test_read_news_gives_the_stored_text_bounded_and_gated(kstore, settings, reference):
+    from goldpaper.knowledge.readers import NEWS_TEXT_CHARS
+    from goldpaper.knowledge.reports import article_text_loader
+    long = "(Illustrative) Gold rose as the dollar fell. " * 200
+    item = kstore.news("(Illustrative) Gold rises on a weaker dollar", text=long)
+    later = kstore.news("(Illustrative) Gold after the cutoff", stored_at=shift(RUN_AT, minutes=1), text="later")
+    rig = make_rig(kstore, settings, article_text=article_text_loader(kstore.articles_dir))
+    out = rig.readers.read_news(item.item_id)
+    assert (out["title"], out["source"], out["url"]) == (item.title, "Business Recorder", item.url)
+    assert len(out["text"]) <= NEWS_TEXT_CHARS and out["text"].endswith("…")
+    assert rig.state.read_ids == [item.item_id]
+    for gone in (later.item_id, "nws_01M5Z80K90E4M2JBPP4EF0ZKYE"):
+        assert rig.readers.read_news(gone)["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF"
+    assert rig.state.read_ids == [item.item_id]
+    excerpt = rig.readers.news_history(30)["items"][0]["excerpt"]
+    assert len(excerpt) <= 300 and long.startswith(excerpt[:-1])
+    assert_answers_match_reference(rig, reference)
+
+
+def test_analysis_tools_read_the_stored_history_as_of_the_cutoff(rig, reference):
+    (p,) = rig.readers.move_odds("tt_bar_buy", 7, "0.76")["problems"]
+    assert p["code"] == "NOT_AVAILABLE_AT_CUTOFF" and p["message"].startswith("Only 0 windows of 7 days fit")
+    assert rig.readers.daily_range("parity", 14)["problems"][0]["message"].startswith("Only 0 day-to-day changes")
+    out = rig.readers.remaining_move_after_costs(1, [{"price": "430000", "chance": "1"}])
+    assert (out["tt_bar_sell"], out["tt_bar_buy"], out["round_trip_per_tola"], out["if_bought_now"]["worst_pkr"]) == \
+        ("422156", "420956", "3200", "5844")
+    assert rig.state.read_ids == out["ids"] and len(out["ids"]) == 2
+    (bad,) = rig.readers.remaining_move_after_costs(1, [{"price": "430000", "chance": "0.5"}])["problems"]
+    assert bad["code"] == "LLM_OUTPUT_INVALID" and bad["field"] == "scenarios"
+    assert_answers_match_reference(rig, reference)

@@ -6,12 +6,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
 import pytest
 
-from goldpaper.agent.gateway import Gateway
 from goldpaper.config import EXAMPLE_MODEL_ID, RULES, Settings
 from goldpaper.contracts import Registries, bytes_hash
 from goldpaper.data.db import SqliteStoreReader, connect_rw
@@ -20,17 +20,18 @@ from goldpaper.data.writer import LocalWriter, stage_article_text
 from goldpaper.ids import new_id
 from goldpaper.knowledge.context import build_brief
 from goldpaper.knowledge.readers import Readers
-from goldpaper.knowledge.registries import predictor_tools
+from goldpaper.knowledge.registries import session_tools
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.write_tools import WriteTools
+from goldpaper.records.write_tools import CHECKS, WriteTools
 from goldpaper.timeutil import FrozenClock, MarketCalendar, parse_utc, to_utc_str
-from goldpaper.types import Cutoff, FetchLog, NewsItem, Observation, Run, RunEvent, RunState
+from goldpaper.types import Cutoff, FetchLog, NewsItem, Observation, Receipt, Run, RunEvent, RunState
 
 RUN_AT = "2026-10-27T13:00:00Z"          # 18:00 PKT, Tuesday 27 Oct 2026
 SEED_AT = "2026-10-27T12:50:00Z"         # 17:50 PKT: the 17:55 price read, world spot a minute later
 RUN_ID = "run_01M5Z80K90E4M2JBPP4EF0ZKYE"
 PREV_RUN_ID = "run_01M5WKAE00E4M2JBPP4EF0ZKYE"  # yesterday's cycle (26 Oct)
 NEXT_RUN_ID = "run_01M62ZMR00E4M2JBPP4EF0ZKYE"  # tomorrow's cycle (28 Oct)
+WEB_URL = "https://example.org/illustrative/dollar-weakens"
 
 SOURCE_OF = {
     "gold.pk.rwp.tt_bar.tola_24k": ("src_pakgold", "live_gold_rate"),
@@ -169,14 +170,16 @@ def kstore(tmp_path: Path, registries: Registries, calendar: MarketCalendar) -> 
 
 
 def stage_events(runlog: RunLog) -> list[dict]:
-    """A run log's events in reference.stage_problems() shape."""
+    """A run log's events in reference.stage_problems() shape: the gateway's checked reads, the write tools' stored
+    writes."""
     out: list[dict] = []
     for e in runlog.events:
         d = e.data
-        if e.type == "tool_call" and (d.get("reads") or d.get("write")):
-            out += [{"seq": e.seq, "type": e.type, "read": r["read"], "answer": r["answer"]}
-                    for r in d.get("reads", [])]
-            out += [{"seq": e.seq, "type": e.type, "write": d["write"]}] if d.get("write") else []
+        if e.type == "tool_call" and d.get("reads"):
+            out += [{"seq": e.seq, "type": e.type, "read": r["read"], "answer": r["answer"]} for r in d["reads"]]
+        elif e.actor == "write_tools" and e.type in ("reasoning", "report", "decision"):
+            out.append({"seq": e.seq, "type": e.type, "write": {k: d[k] for k in ("tool", "stage", "round2")
+                                                                 if k in d}})
         else:
             out.append({"seq": e.seq, "type": e.type})
     return out
@@ -190,14 +193,23 @@ def make_state(run_id: str = RUN_ID, as_of: str = RUN_AT, signals: str = "shown"
 
 @dataclass
 class Rig:
-    """One run's readers, write tools, run log and gateway over the same store."""
+    """One run's readers, write tools and run log over the same store; a gateway per session on first use."""
     state: RunState
     store: KStore
     readers: Readers
     tools: WriteTools
     runlog: RunLog
     clock: FrozenClock
-    gateway: Gateway
+
+    def gateway_for(self, session: str) -> Any:
+        from goldpaper.agent.gateway import Gateway   # the agent layer, only for the tests that dispatch
+        return Gateway(session=session, state=self.state, readers=self.readers, write_tools=self.tools,
+                       runlog=self.runlog, tool_specs=session_tools(self.store.registries, session), clock=self.clock)
+
+    @cached_property
+    def gateway(self) -> Any:
+        """Session 1's gateway."""
+        return self.gateway_for("predictor_1")
 
 
 def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = None, article_text: Any = None) -> Rig:
@@ -211,9 +223,7 @@ def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = Non
                       article_text=article_text)
     tools = WriteTools(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries, rules=RULES,
                        settings=settings, clock=clk, provenance=prov, runlog=runlog)
-    gateway = Gateway(state=st, readers=readers, write_tools=tools, runlog=runlog,
-                      tool_specs=predictor_tools(kstore.registries), clock=clk)
-    return Rig(state=st, store=kstore, readers=readers, tools=tools, runlog=runlog, clock=clk, gateway=gateway)
+    return Rig(state=st, store=kstore, readers=readers, tools=tools, runlog=runlog, clock=clk)
 
 
 def reasoning(state: RunState, *, directions: Sequence[str] = ("up", "down", "flat"), **scenario: Any) -> dict:
@@ -230,10 +240,100 @@ def reasoning(state: RunState, *, directions: Sequence[str] = ("up", "down", "fl
                       "would_reverse_if": "(Illustrative) World spot falls 2% by the next run."}}
 
 
+def fetched(state: RunState, url: str = WEB_URL) -> None:
+    """A page this run fetched, as the web-log hook records it."""
+    state.web.append({"at": state.cutoff.as_of, "tool": "WebFetch", "input": url, "result_hash": "sha256:" + "0" * 64,
+                      "urls": [url]})
+
+
+def level(action: str = "BUY", tolas: int | str = 1, price: str = "410000") -> dict:
+    """One write_view level; by default BUY 1 on a dip, Rs 12,156 below the 27 Oct TT-bar sell."""
+    return {"action": action, "tolas": tolas, "price": price, "reason": "(Illustrative) A move this far changes the "
+                                                                       "case."}
+
+
+def view(stage: str = "draft", *, action: str = "BUY", tolas: int = 1, answers: Sequence[dict] = (),
+         evidence: Sequence[str] = (WEB_URL,), **kw: Any) -> dict:
+    """A write_view input: one fundamental world-gold driver on every horizon citing `evidence` (default the fetched
+    page), each horizon up at 0.5, one level (SELL all for a SELL, else BUY 1), proposing `action` `tolas`; a final
+    carries `answers`."""
+    return {"stage": stage, "levels": [level("SELL", "all") if action == "SELL" else level()], "drivers": [{
+        "title": "(Illustrative) The dollar weakens", "statement": "(Illustrative) A softer dollar lifts world gold, "
+        "and the TT-bar follows within days.", "channel": "world_gold", "basis": "fundamental",
+        "rupees_per_tola": "2500", "horizons": ["days", "weeks", "months"], "evidence": list(evidence)}],
+        "views": [{"horizon": h, "chances": {"up": "0.5", "flat": "0.3", "down": "0.2"},
+                   "counterpoints": ["(Illustrative) The rupee could firm."],
+                   "what_would_change": ["(Illustrative) A stronger dollar."]} for h in ("days", "weeks", "months")],
+        "proposed": {"action": action, "tolas": 0 if action == "HOLD" else tolas,
+                     "asymmetry": "(Illustrative) More to gain than to lose after costs."},
+        "long_view": {"text": "(Illustrative) Gold sits below its high, with room to recover.",
+                      "evidence": list(evidence)}} | ({"answers": list(answers)} if stage == "final" else {}) | kw
+
+
+def objection(check: str = "C3", severity: str = "major", target: str | None = None, **kw: Any) -> dict:
+    """One write_critique objection."""
+    return {"title": f"(Illustrative) {check} objection", "statement": "(Illustrative) The rupee outlook is not "
+            "weighed.", "check": check, "severity": severity, "fix": "(Illustrative) Weigh it.", "evidence": []} | \
+        ({"target": target} if target else {}) | kw
+
+
+def critique(*objections: dict) -> dict:
+    """A write_critique input: the objections, their checks failed, every other check passed."""
+    failed = {o["check"] for o in objections}
+    return {"objections": list(objections), "checks": [
+        {"check": c, "result": "fail" if c in failed else "pass", "checked": "(Illustrative) Checked the view."}
+        for c in CHECKS]}
+
+
+def as_critic(rig: Rig, tool_input: dict) -> Receipt:
+    """write_critique in the critic's session, then back to the predictor."""
+    rig.state.role = "critic"
+    try:
+        return rig.tools.write_critique(tool_input)
+    finally:
+        rig.state.role = "predictor"
+
+
+def answer(objection_id: str, verdict: str = "accept", evidence: Sequence[str] = ()) -> dict:
+    return {"objection": objection_id, "verdict": verdict, "reason": "(Illustrative) The critic is right.",
+            "evidence": list(evidence)}
+
+
+def ok(r: Receipt) -> Receipt:
+    assert r.status == "accepted", r
+    return r
+
+
 def decide(action: str = "BUY", tolas: int | None = 1, **kw: Any) -> dict:
     """A write_decision input."""
     return {"action": action, "reason": "(Illustrative) World strength usually reaches the local rate late."} | \
         ({"tolas": tolas} if tolas is not None else {}) | kw
+
+
+SCENARIOS = [{"price": "430000", "chance": "0.6"}, {"price": "418000", "chance": "0.4"}]
+
+
+def costed(rig: Rig, tolas: int) -> dict:
+    """remaining_move_after_costs for `tolas`, as the predictor calls it before proposing a BUY or SELL of that size."""
+    return rig.readers.remaining_move_after_costs(tolas, SCENARIOS)
+
+
+def reasoned(rig: Rig, tolas: int = 1) -> None:
+    """What comes before a draft: the fetched page, the reasoning and remaining_move_after_costs for `tolas` (none for
+    0, a HOLD)."""
+    fetched(rig.state)
+    ok(rig.tools.write_reasoning(reasoning(rig.state)))
+    if tolas:
+        costed(rig, tolas)
+
+
+def ready(rig: Rig, action: str = "BUY", tolas: int = 1) -> None:
+    """Every write before the decision, all proposing `action` `tolas`: reasoned(), the draft, a critique with no
+    objection and the final."""
+    reasoned(rig, 0 if action == "HOLD" else tolas)
+    ok(rig.tools.write_view(view(action=action, tolas=tolas)))
+    ok(as_critic(rig, critique()))
+    ok(rig.tools.write_view(view("final", action=action, tolas=tolas)))
 
 
 GOAL = "Goal: grow the paper portfolio with one well-reasoned decision a run (test goal)."
@@ -266,13 +366,13 @@ def rig(kstore: KStore, settings: Settings) -> Rig:
 
 def full_run(kstore: KStore, settings: Settings, *, run_id: str = RUN_ID, as_of: str = RUN_AT,
              decision: dict | None = None, overrides: dict | None = None) -> Rig:
-    """One whole run at `as_of`: prices seeded 10 minutes before, the brief, ask prices, reasoning, one decision
-    (default BUY 1). Returns the rig (state holds the ids)."""
+    """One whole run at `as_of`: prices seeded 10 minutes before, the brief, ask prices, then ready() and one
+    decision (default BUY 1). Returns the rig (state holds the ids)."""
     kstore.prices(shift(as_of, minutes=-10), overrides=overrides)
     rig = make_rig(kstore, settings, state=make_state(run_id=run_id, as_of=as_of))
     brief(rig)
     rig.readers.ask("prices", {})
-    assert rig.tools.write_reasoning(reasoning(rig.state)).status == "accepted"
-    r = rig.tools.write_decision(decision or decide())
-    assert r.status == "accepted", r
+    d = decision or decide()
+    ready(rig, d["action"], d.get("tolas") or 0)
+    ok(rig.tools.write_decision(d))
     return rig

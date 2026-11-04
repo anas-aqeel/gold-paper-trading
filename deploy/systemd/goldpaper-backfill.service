@@ -1,0 +1,18 @@
+[Unit]
+Description=goldpaper: once, by hand (systemctl start goldpaper-backfill): world gold and interbank dollar history
+Wants=goldpaper-writer.service network-online.target
+After=goldpaper-writer.service network-online.target
+OnFailure=goldpaper-alert@%n.service
+
+[Service]
+Type=oneshot
+User=goldpaper-collector
+Environment=GOLDPAPER_NOTIFIER=outbox
+# optional: with a gold-api key, daily world gold; without it, World Bank monthly averages
+LoadCredential=gold_api_key:/etc/goldpaper/credentials/gold_api_key
+ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli backfill
+TimeoutStartSec=15min
+SuccessExitStatus=3
+MemoryDenyWriteExecute=yes
+ReadWritePaths=/var/lib/goldpaper/locks
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

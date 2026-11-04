@@ -1,0 +1,145 @@
+"""The tool inputs of each session, built from the record schemas and producers.json."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+import pytest
+from jsonschema import Draft7Validator
+
+from goldpaper.contracts import Registries, covers
+from goldpaper.knowledge import analysis, registries as kr
+
+from kfixtures import critique, objection, view
+
+TT = "gold.pk.rwp.tt_bar.tola_24k"
+ID = "01M5Z80K90E4M2JBPP4EF0ZKYE"
+
+
+def validators(registries, session="predictor_1"):
+    return {s.name: Draft7Validator(s.input_schema) for s in kr.session_tools(registries, session)}
+
+
+def test_each_session_has_its_own_closed_tool_list(registries):
+    for session, names in kr.SESSION_TOOLS.items():
+        specs = kr.session_tools(registries, session)
+        assert tuple(s.name for s in specs) == names
+        for s in specs:
+            Draft7Validator.check_schema(s.input_schema)
+            assert s.input_schema["additionalProperties"] is False and s.description, s.name
+            assert "$ref" not in json.dumps(s.input_schema), f"{s.name}: an input stands alone"
+    assert {session: {s.name for s in kr.session_tools(registries, session) if s.kind == "write"}
+            for session in kr.SESSION_TOOLS} == {"predictor_1": {"write_reasoning", "write_view"},
+                                                 "predictor_2": {"write_view", "write_decision"},
+                                                 "critic": {"write_critique"}}
+    assert set(kr.SESSION_TOOLS["critic"]) == {*kr.READS, "write_critique"}, "no ask, no conversions"
+    ask = kr.session_tools(registries, "predictor_1")[0]
+    assert ask.name == "ask" and ask.input_schema["properties"]["producer"]["enum"] == list(kr.ASKABLE)
+    for bad in ({"producer": "critic"}, {"producer": "predictor"},
+                {"producer": "news", "as_of": "2026-10-27T13:00:00Z"}):
+        assert list(Draft7Validator(ask.input_schema).iter_errors(bad)), bad
+
+
+def test_the_view_input_is_the_judgement_the_model_writes():
+    v = Draft7Validator(kr.view_input_schema())
+    answer = {"objection": f"fnd_{ID}", "verdict": "reject", "reason": "x", "evidence": ["https://example.org/a"]}
+    for ok in (view(), view("final", answers=[answer]), view(action="HOLD"),
+               view(levels=[{"action": "SELL", "tolas": "all", "price": "419000", "reason": "x"},
+                            {"action": "BUY", "tolas": 2, "price": "425000.50", "reason": "x"}])):
+        assert not list(v.iter_errors(ok)), ok
+    d = view()["drivers"][0]
+    for bad in ({"stage": "blind"}, {"views": view()["views"][:2]}, {"drivers": []},
+                {"proposed": {"action": "BUY", "tolas": 1}}, {"long_view": {"text": "x", "evidence": []}},
+                {"views": [dict(x, chances={"up": 0.5, "flat": 0.3, "down": 0.2}) for x in view()["views"]]},
+                {"views": [dict(x, call="up") for x in view()["views"]]}, {"drivers": [dict(d, channel="gold")]},
+                {"drivers": [dict(d, rupees_per_tola=2500)]}, {"drivers": [dict(d, horizons=["years"])]},
+                {"drivers": [dict(d, evidence=["the dollar"])]},
+                {"levels": [{"action": "HOLD", "tolas": 1, "price": "1", "reason": "x"}]},
+                {"levels": [{"action": "BUY", "tolas": 1, "price": "1", "reason": "x", "board_now": "1"}]},
+                {"answers": [dict(answer, verdict="maybe")]}, {"report_id": f"rpt_{ID}"}):
+        assert list(v.iter_errors(view() | bad)), bad
+
+
+def test_the_critique_input_is_objections_and_the_checklist():
+    c = Draft7Validator(kr.critique_input_schema())
+    assert not list(c.iter_errors(critique(objection("C1", "blocking", "https://example.org/a"), objection("C9"))))
+    for bad in ({"checks": critique()["checks"][:11]}, {"objections": [objection("C13")]},
+                {"objections": [objection(severity="fatal")]}, {"objections": [objection(target="the dollar")]},
+                {"checks": [dict(x, result="ok") for x in critique()["checks"]]}, {"reviews": f"rpt_{ID}"},
+                {"prechecks": {}}):
+        assert list(c.iter_errors(critique() | bad)), bad
+
+
+def test_the_decision_input_is_judgement_only():
+    decision = Draft7Validator(kr.decision_input_schema())
+    for ok in ({"action": "HOLD", "reason": "One."}, {"action": "SELL", "tolas": 2, "reason": "One."}):
+        assert not list(decision.iter_errors(ok)), ok
+    for bad in ({"tolas": 0}, {"tolas": 1.5}, {"tolas": "2"}, {"action": "AVOID"}, {"price": "422156"},
+                {"decision_id": "dcn_x"}):
+        assert list(decision.iter_errors({"action": "BUY", "tolas": 1, "reason": "One."} | bad)), bad
+
+
+def test_the_read_tools_take_known_series_ids_and_bounded_days(registries):
+    s = validators(registries)
+    assert not list(s["price_history"].iter_errors({"series": TT, "days": 365}))
+    assert not list(s["news_history"].iter_errors({"days": 120, "query": "fed rates"}))
+    for bad in ({"days": 366}, {"days": 0}, {"days": "30"}, {"series": "gold.pk.made_up"}, {"side": "sell"}):
+        assert list(s["price_history"].iter_errors({"series": TT, "days": 30} | bad)), bad
+    for bad in ({"days": 121}, {"query": "x" * 101}, {"since": "2026-01-01"}):
+        assert list(s["news_history"].iter_errors({"days": 30} | bad)), bad
+    for name in ("move_odds", "daily_range"):
+        assert kr.session_tools(registries, "critic")[kr.READS.index(name)].input_schema["properties"]["series"][
+            "enum"] == list(analysis.SERIES)
+    odds = {"series": "parity", "days": 7, "move_pct": "-3"}
+    assert not list(s["move_odds"].iter_errors(odds)) and not list(s["daily_range"].iter_errors({"series": "world",
+                                                                                                 "days": 30}))
+    for bad in ({"move_pct": 3}, {"move_pct": "3%"}, {"series": TT}, {"days": 0}):
+        assert list(s["move_odds"].iter_errors(odds | bad)), bad
+    trip = {"tolas": 2, "scenarios": [{"price": "430000", "chance": "0.6"}, {"price": "415000", "chance": "0.4"}]}
+    assert not list(s["remaining_move_after_costs"].iter_errors(trip))
+    for bad in ({"tolas": 0}, {"scenarios": []}, {"scenarios": [{"price": 430000, "chance": "1"}]},
+                {"scenarios": [{"price": "430000", "chance": 0.6}]},
+                {"scenarios": [{"price": "430000", "chance": "1.5"}]}):
+        assert list(s["remaining_move_after_costs"].iter_errors(trip | bad)), bad
+    assert not list(s["read_news"].iter_errors({"item_id": f"nws_{ID}"}))
+    assert list(s["read_news"].iter_errors({"item_id": f"rpt_{ID}"}))
+    for ok in (f"rpt_{ID}", f"rsn_{ID}"):   # a Report, a view, a critique or the run's reasoning
+        assert not list(s["get_report"].iter_errors({"report_id": ok}))
+    assert list(s["get_report"].iter_errors({"report_id": f"fnd_{ID}"}))
+
+
+def test_the_conversion_tools_take_decimal_strings_and_known_units_only(registries):
+    s = validators(registries, "predictor_2")
+    units, money = s["convert_units"], s["convert_currency"]
+    ok = {"value": "422156.25", "from_unit": "tola", "to_unit": "10g", "kind": "price_per_unit"}
+    assert not list(units.iter_errors(ok)) and not list(money.iter_errors({"amount": "-100", "from": "USD",
+                                                                          "to": "PKR"}))
+    for bad in ({"value": 422156.25}, {"value": 422156}, {"value": "4.2e5"}, {"value": "422,156"},
+                {"from_unit": "ounce"}, {"kind": "price"}, {"rate": "1"}):
+        assert list(units.iter_errors(ok | bad)), bad
+    for bad in ({"amount": 100.5}, {"from": "EUR"}, {"rate": "300"}):
+        assert list(money.iter_errors({"amount": "100", "from": "USD", "to": "PKR"} | bad)), bad
+
+
+@pytest.mark.parametrize("mutate, name", [
+    (lambda d: d["read_tools"].append({"name": "place_order", "phase": 1, "description": "x"}), "place_order"),
+    (lambda d: d["producers"].append(dict(d["producers"][2], name="scoreboard")), "scoreboard"),
+    (lambda d: d["producers"].append(dict(d["producers"][1], name="news_agent")), None),   # an agent is never asked
+])
+def test_a_live_tool_or_askable_producer_on_no_list_fails_the_build(tmp_path, registries, mutate, name):
+    for file, data in registries.raw.items():
+        d = copy.deepcopy(data)
+        if file == "producers":
+            mutate(d)
+        (tmp_path / f"{file}.json").write_text(json.dumps(d))
+    if name is None:
+        assert kr.session_tools(Registries(tmp_path), "critic")
+        return
+    with pytest.raises(ValueError, match=name):
+        kr.session_tools(Registries(tmp_path), "predictor_1")
+
+
+def test_covers_equals_reference(reference):
+    for scope, code in [("geopolitics", "geopolitics.conflict"), ("geo", "geopolitics"), ("macro.us", "macro.global")]:
+        assert covers(scope, code) == reference.covers(scope, code)

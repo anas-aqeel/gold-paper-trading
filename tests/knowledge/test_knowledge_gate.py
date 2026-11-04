@@ -56,19 +56,20 @@ def test_gate_view_equals_the_reference_on_every_stored_record(kstore, settings,
         assert gate.record_gate(r) == reference.gate_view(r.record_type, r.body), r.record_type
 
 
-def test_answers_logged_as_the_gateway_gives_them_and_the_decision_after_the_reasoning(reference):
+def test_answers_logged_as_the_gateway_gives_them_and_the_writes_in_order(reference):
     reads = [{"tool": "get_report", "gate": later_cycle}, {"tool": "get_report", "gate": earlier_cycle},
              {"tool": "price_history"}]
     events = [{"seq": n, "type": "tool_call", "read": r, "answer": gate.gateway(r, LIVE) or "ok"}
               for n, r in enumerate(reads, 1)]
-    events += [{"seq": 4, "type": "tool_call", "write": {"tool": "write_reasoning"}},
-               {"seq": 5, "type": "tool_call", "write": {"tool": "write_decision"}}]
+    writes = [{"tool": "write_reasoning"}, {"tool": "write_view", "stage": "draft"}, {"tool": "write_critique"},
+              {"tool": "write_view", "stage": "final"}, {"tool": "write_decision"}]
+    events += [{"seq": n, "type": "report", "write": w} for n, w in enumerate(writes, 4)]
     assert reference.stage_problems(events, LIVE) == []
     assert reference.stage_problems([dict(events[0], answer="ok")], LIVE) == [
         "seq 1: answered ok, the gateway must answer NOT_AVAILABLE_AT_CUTOFF"]
-    assert reference.stage_problems([dict(events[4], seq=4), dict(events[3], seq=5)], LIVE) == \
+    assert reference.stage_problems([dict(events[7], seq=4), dict(events[3], seq=5)], LIVE) == \
         ["seq 4: decision before the reasoning"]
-    assert reference.stage_problems(events[4:], LIVE) == ["seq 5: decision before the reasoning"]
+    assert reference.stage_problems([events[3], events[7]], LIVE) == ["seq 8: decision before the draft"]
 
 
 def test_gate_views_of_stored_rows(kstore):
