@@ -52,7 +52,8 @@ def collected(env, monkeypatch):
     ran = []
 
     def fake_run(collector, ctx, writer):
-        ran.append(collector.feed_id if type(collector).__name__ == "FeedCollector" else collector.name)
+        ran.append(collector.feed_id if type(collector).__name__ in ("FeedCollector", "MacroCollector") else
+                   collector.name)
         if ran[-1] == "feed_app_business" and ctx == "boom":
             raise RuntimeError("parser crashed")
         return CollectResult(fetch_logs=(FetchLog(fetch_id="fch_1", feed_id="f", source_id="s", collector="c",
@@ -63,15 +64,17 @@ def collected(env, monkeypatch):
 
 
 APP = ["feed_app_business", "feed_app_gold_prices", "feed_app_wp_tola"]
+STAGE_2 = ["feed_dawn_business", "feed_tribune_business", "feed_ing_think", "feed_treasury_nominal",
+           "feed_treasury_real", "feed_ecb_rates", "feed_cftc_gold"]
 
 
 @pytest.mark.parametrize("what,expected", [
     ("live-gold-rate", ["live_gold_rate"]), ("sarafa", ["association_rate"]), ("gold-api", ["gold_api"]),
     ("src_brecorder", ["feed_brecorder_latest", "feed_brecorder_markets"]),   # a source: its active feeds in turn
-    ("src_app", APP), ("src_fed", ["feed_fed_monetary"]), ("src_gdelt", ["feed_gdelt"]),
-    # a run's collection: the live gold rate, world spot, the sarafa.pk card, then every active news feed
+    ("src_app", [*APP, "feed_app_interbank"]), ("src_fed", ["feed_fed_monetary"]), ("src_gdelt", ["feed_gdelt"]),
+    # a run's collection: the live gold rate, world spot, the sarafa.pk card, then every active news and macro feed
     ("all", ["live_gold_rate", "gold_api", "association_rate", "feed_brecorder_latest", "feed_brecorder_markets",
-             *APP, "feed_fed_monetary", "feed_gdelt"]),
+             *APP, "feed_fed_monetary", "feed_app_interbank", *STAGE_2, "feed_gdelt"]),
 ])
 def test_collect_wiring(collected, what, expected, settings, capsys):
     assert cli.main(["collect", what]) == 0 and collected == expected
@@ -84,7 +87,7 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert cli.main(["collect", "src_ary"]) == 3 and "not active" in capsys.readouterr().err   # a retired source
     assert collected == []
     monkeypatch.setattr(cli, "_collect_context", lambda *a: "boom")
-    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_gdelt" and len(collected) == 10
+    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_gdelt" and len(collected) == 18
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
 

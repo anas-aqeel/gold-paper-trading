@@ -22,6 +22,7 @@ from goldpaper.timeutil import parse_source_time, parse_utc, to_utc_str
 from goldpaper.types import CollectResult, NewsItem, Problem, RecordId, RunMode, UtcStr
 
 CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}encoded"
+DC_DATE = "{http://purl.org/dc/elements/1.1/}date"      # ING THINK dates its items this way, not by pubDate
 PUBDATE_IS_MODIFIED = frozenset({"src_brecorder"})
 RSS_TYPES = ("application/rss+xml", "application/xml", "text/xml", "application/atom+xml")
 KINDS = {"rss": "rss", "wp_rest": "wp_rest", "gdelt_doc": "gdelt"}
@@ -73,7 +74,8 @@ def parse_rss(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list
     edited = feed["source_id"] in PUBDATE_IS_MODIFIED
     for el in root.find("channel").findall("item"):
         link = (el.findtext("link") or "").strip() or None
-        ts, p = parse_source_time(el.findtext("pubDate"), source=feed["source_id"], field="pubDate")
+        ts, p = parse_source_time(el.findtext("pubDate") or el.findtext(DC_DATE), source=feed["source_id"],
+                                  field="pubDate")
         _add(items, problems, feed, {"link": link, "guid": (el.findtext("guid") or "").strip()},
              title=(el.findtext("title") or "").strip(), times=(p,), url=link,
              text=el.findtext(CONTENT_NS) or el.findtext("description"),

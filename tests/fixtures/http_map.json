@@ -88,6 +88,62 @@
       "headers": {
         "Content-Type": "application/json"
       }
+    },
+    {
+      "url": "https://www.dawn.com/feeds/business",
+      "file": "news/dawn-business.xml",
+      "headers": {
+        "Content-Type": "application/xml; charset=UTF-8",
+        "Last-Modified": "Thu, 05 Nov 2026 02:55:30 GMT"
+      }
+    },
+    {
+      "url": "https://tribune.com.pk/feed/business",
+      "file": "news/tribune-business.xml",
+      "headers": {
+        "Content-Type": "application/xml"
+      }
+    },
+    {
+      "url": "https://think.ing.com/rss/",
+      "file": "news/ing-think.xml",
+      "headers": {
+        "Content-Type": "text/xml; charset=utf-8"
+      }
+    },
+    {
+      "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_yield_curve&",
+      "match": "prefix",
+      "file": "macro/treasury-nominal.csv",
+      "headers": {
+        "Content-Type": "text/csv; charset=UTF-8"
+      }
+    },
+    {
+      "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_real_yield_curve&",
+      "match": "prefix",
+      "file": "macro/treasury-real.csv",
+      "headers": {
+        "Content-Type": "text/csv; charset=UTF-8"
+      }
+    },
+    {
+      "url": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml",
+      "file": "macro/ecb-hist-90d.xml",
+      "headers": {
+        "Content-Type": "text/xml",
+        "Last-Modified": "Wed, 04 Nov 2026 14:56:29 GMT"
+      }
+    },
+    {
+      "url": "https://publicreporting.cftc.gov/resource/72hh-3qpy.json",
+      "match": "prefix",
+      "file": "macro/cftc-gold.json",
+      "headers": {
+        "Content-Type": "application/json;charset=utf-8",
+        "ETag": "W/\"cftc-gold-2026-10-27\"",
+        "Last-Modified": "Fri, 30 Oct 2026 19:30:18 GMT"
+      }
     }
   ]
 }

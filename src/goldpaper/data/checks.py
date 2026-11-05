@@ -40,11 +40,12 @@ def _pct(new: Decimal, old: Decimal) -> Decimal:
 def check_observation(obs: Observation, *, world: Observation | None, fx_buy: Observation | None,
                       fx_sell: Observation | None, second_source: Observation | None, now: datetime,
                       clock_skew_seconds: float | None, rules: Rules) -> CheckVerdict:
-    """A positive value; no future source time; the clock flag; a local price within 10% of parity (world spot × the
-    dollar mid, skipped without both dollar sides); world spot verified when a second source agrees."""
+    """A positive value (a yield may be zero or negative); no future source time; the clock flag; a local price within
+    10% of parity (world spot × the dollar mid, skipped without both dollar sides); world spot verified when a second
+    source agrees."""
     flags, reasons, details = list(obs.flags), [], {}
     value = dec(obs.value)
-    suspect = value <= 0
+    suspect = value <= 0 and obs.unit != "pct"
     if suspect:
         reasons.append(f"The value {obs.value} is not a positive price.")
     if obs.source_ts and is_future(obs.source_ts, now, rules.source_future_tolerance_seconds):

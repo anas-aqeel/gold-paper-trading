@@ -410,12 +410,12 @@ class WriteTools:
                 errors.append(_fe(f"The {v['horizon']} chances sum to {total}, not 1.", f"views/{i}/chances"))
             if v["call"] != "flat" and not any(
                     x["basis"] == "fundamental" and v["horizon"] in x["horizons"]
-                    and any(h.startswith(("nws_", "http")) or shown.get(h) == "news" for h in x["evidence"])
-                    for x in d["drivers"]):
+                    and any(h.startswith(("nws_", "http")) or shown.get(h) in ("news", "macro")
+                            for h in x["evidence"]) for x in d["drivers"]):
                 errors.append(_fe(f"The {v['horizon']} view is called {v['call']}, but no fundamental driver acts on "
-                                  "it with a news item or a web page as evidence: direction rests on news, policy, "
-                                  "macro or local factors; prices and our own records only time the entry and set "
-                                  "levels.", f"views/{i}"))
+                                  "it with a news item, the macro reader or a web page as evidence: direction rests on "
+                                  "news, policy, macro or local factors; prices and our own records only time the "
+                                  "entry and set levels.", f"views/{i}"))
         errors += [_fe(f"{h[:200]} is cited, but this run did not show it: cite only ids from the brief or a tool "
                        "answer, or URLs you searched or fetched in this run.", "evidence")
                    for h in cited(body) if h not in seen]

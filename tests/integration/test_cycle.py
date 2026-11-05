@@ -118,9 +118,10 @@ def _rss_at(body: bytes, at: datetime) -> bytes:
     text = body.decode("utf-8")
 
     def keep(m: re.Match) -> str:
-        pub = re.search(r"<pubDate>([^<]+)</pubDate>", m.group(0))
-        return m.group(0) if pub is None or parsedate_to_datetime(pub.group(1)) <= at else ""
-    return re.sub(r"\s*<item>.*?</item>", keep, text, flags=re.S).encode("utf-8")
+        pub = re.search(r"<pubDate>([^<]+)</pubDate>|<dc:date>([^<]+)</dc:date>", m.group(0))
+        when = pub and (parsedate_to_datetime(pub[1]) if pub[1] else datetime.fromisoformat(pub[2]))
+        return m.group(0) if when is None or when <= at else ""
+    return re.sub(r"\s*<item[ >].*?</item>", keep, text, flags=re.S).encode("utf-8")
 
 
 def _wp_at(body: bytes, at: datetime) -> bytes:

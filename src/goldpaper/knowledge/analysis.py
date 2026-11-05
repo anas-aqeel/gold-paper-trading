@@ -1,23 +1,24 @@
-"""The analysis tools and the long view, in Decimal over the stored daily closes (the last reading of each Karachi day,
-as price_history shows them). Backfilled monthly averages count only before the first daily row; a window the stored
-history cannot measure is refused with ValueError and a plain message, which the readers pass on."""
+"""The analysis tools, the long view and the technicals Report, in Decimal over the stored daily closes (the last
+reading of each Karachi day, as price_history shows them). Backfilled monthly averages count only before the first daily
+row; a window the stored history cannot measure is refused with ValueError and a plain message, which the readers pass
+on."""
 
 from __future__ import annotations
 
 from bisect import bisect_right
 from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
-from typing import Any, Mapping, NamedTuple, Sequence
+from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 from goldpaper import units
-from goldpaper.contracts import dec
+from goldpaper.contracts import Registries, dec, problem
 from goldpaper.data.checks import FX, TT_BAR, WORLD_SERIES
 from goldpaper.data.collectors.prices import INTERBANK
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.gate import observation_gate, readable
-from goldpaper.timeutil import fmt_day, karachi_date
-from goldpaper.types import Cutoff, Observation, RunState
+from goldpaper.timeutil import Clock, fmt_day, karachi_date
+from goldpaper.types import Cutoff, Observation, PendingRecord, RunState
 
 SERIES = {"tt_bar_buy": (TT_BAR, "buy"), "tt_bar_sell": (TT_BAR, "sell"), "world": WORLD_SERIES,
           "interbank": (INTERBANK, "level"), "parity": None}
@@ -28,6 +29,9 @@ MAX_GAP_DAYS = 5        # a weekend and a holiday; a longer gap breaks a daily s
 MIN_WINDOWS = 20
 MIN_CHANGES = 5
 LONG_VIEW_DAYS = (30, 90, 365)
+UNITS = {"tt_bar_buy": "PKR/tola", "tt_bar_sell": "PKR/tola", "world": "USD/oz", "interbank": "PKR/USD",
+         "parity": "PKR/tola"}
+AVERAGE_DAYS, RSI_DAYS, RANGE_DAYS, SWING_DAYS, SWING_SIDE = (20, 50, 200), 14, 30, 91, 2
 
 
 class Point(NamedTuple):
@@ -176,3 +180,88 @@ def long_view(store: SqliteStoreReader, state: RunState) -> list[str]:
         lines.append(f"TT-bar buy premium over parity on {fmt_day(tt.day)}: {rs(tt.value - par.value)} "
                      f"({_num((tt.value - par.value) / par.value * 100, 2)}%).")
     return lines
+
+
+def average(pts: Sequence[Point], n: int) -> Decimal:
+    if len(pts) < n:
+        raise ValueError(f"The {n}-day average needs {n} daily closes; {len(pts)} are stored.")
+    return sum(p.value for p in pts[-n:]) / n
+
+
+def rsi(pts: Sequence[Point], n: int = RSI_DAYS) -> Decimal:
+    """Wilder's RSI: the first n day-to-day changes averaged, each later one smoothed in as (average × (n - 1) +
+    change) / n; 100 when nothing fell."""
+    if len(pts) <= n:
+        raise ValueError(f"RSI {n} needs {n + 1} daily closes; {len(pts)} are stored.")
+    moves = [b.value - a.value for a, b in zip(pts, pts[1:])]
+    up, down = sum(max(m, 0) for m in moves[:n]) / n, sum(max(-m, 0) for m in moves[:n]) / n
+    for m in moves[n:]:
+        up, down = (up * (n - 1) + max(m, 0)) / n, (down * (n - 1) + max(-m, 0)) / n
+    return Decimal(100) if not down else 100 - 100 / (1 + up / down)
+
+
+def swings(pts: Sequence[Point], today: date) -> tuple[list[Point], list[Point]]:
+    """The swing highs and lows of the last SWING_DAYS: a close above (below) the SWING_SIDE closes on each side."""
+    recent, k = [p for p in pts if p.day > today - timedelta(days=SWING_DAYS)], SWING_SIDE
+
+    def turns(sign: int) -> list[Point]:
+        return [p for i, p in enumerate(recent[k:len(recent) - k], k)
+                if all(sign * (p.value - q.value) > 0 for q in recent[i - k:i] + recent[i + 1:i + k + 1])]
+    return turns(1), turns(-1)
+
+
+def technicals_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
+                      request: Mapping[str, Any]) -> PendingRecord:
+    """The fixed indicator set over one SERIES' daily closes (backfilled days included, monthly averages not); an
+    indicator the history is too short for is a gap, never a guess."""
+    series = (request.get("params") or {}).get("series") or "tt_bar_buy"
+    card, c, today, unit = registries.card("technicals"), state.cutoff, karachi_date(state.cutoff.as_of), UNITS[series]
+    r, pts = rp.report_shell(card, request, state, clock), [p for p in points(store, c, series) if not p.monthly]
+    r["coverage"]["categories"] = list(card["categories"])
+    if not pts:
+        why = f"No daily close of {LABELS[series]} was stored by the cutoff."
+        r.update(status="failed", status_reason=why, summary=f"Technicals unavailable: {why}",
+                 errors=[problem("NOT_AVAILABLE_AT_CUTOFF", why, reg=registries).contract()])
+        return rp._pending(r)
+    now = pts[-1]
+    year = [p for p in pts if p.day > today - timedelta(days=365)] or [now]
+    high, (highs, lows) = max(year, key=lambda p: p.value), swings(pts, today)
+
+    def fmt(x: Decimal) -> str:
+        return rp.fmt_amount(x.quantize(Decimal(1) if unit == "PKR/tola" else Decimal("0.01"), ROUND_HALF_EVEN), unit)
+
+    def gap_to(x: Decimal) -> str:
+        return f"{_num(abs(now.value / x - 1) * 100, 2)}% {'above' if now.value >= x else 'below'}"
+
+    def ranged() -> str:
+        d = daily_range(pts, RANGE_DAYS, today)
+        return (f"{fmt(Decimal(d['average']))} ({d['average_pct']}%) a day, the largest {fmt(Decimal(d['largest']))}, "
+                f"over {d['changes']} day-to-day changes.")
+
+    def near(turns: list[Point]) -> str:
+        return ", ".join(f"{fmt(p.value)} ({fmt_day(p.day)})" for p in turns[:2]) + " (the nearest first)." \
+            if turns else f"None in the last {SWING_DAYS} days."
+
+    def add(title: str, statement: Callable[[], str]) -> None:
+        try:
+            r["findings"].append(rp.tool_finding(clock, "analysis", "technicals.world" if series == "world" else
+                                                 "technicals.local", title, statement(), c.as_of))
+        except ValueError as e:
+            r["coverage"]["gaps"].append(str(e))
+    for n in AVERAGE_DAYS:
+        add(f"{n}-day average", lambda: f"{fmt(a := average(pts, n))} over the {n} daily closes from "
+            f"{fmt_day(pts[-n].day)}; the last close is {gap_to(a)} it.")
+    add(f"RSI {RSI_DAYS}", lambda: f"{_num(rsi(pts), 1)} (Wilder's, over {len(pts)} daily closes from "
+        f"{fmt_day(pts[0].day)}).")
+    add(f"Average daily range over {RANGE_DAYS} days", ranged)
+    add("Drawdown from the 365-day high", lambda: f"The last close is {gap_to(high.value)} the high of "
+        f"{fmt(high.value)} on {fmt_day(high.day)} (stored from {fmt_day(year[0].day)}).")
+    add(f"Swing highs above the last close, last {SWING_DAYS} days",
+        lambda: near(sorted((p for p in highs if p.value > now.value), key=lambda p: p.value)))
+    add(f"Swing lows below the last close, last {SWING_DAYS} days",
+        lambda: near(sorted((p for p in lows if p.value < now.value), key=lambda p: -p.value)))
+    r.update(status="partial" if r["coverage"]["gaps"] else "complete",
+             status_reason=rp.cut("; ".join(r["coverage"]["gaps"]), 500) or None,
+             summary=f"Technicals of {LABELS[series]}: {len(r['findings'])} indicators from {len(pts)} daily closes, "
+                     f"{fmt_day(pts[0].day)} to {fmt_day(now.day)}; the last close {fmt(now.value)}.")
+    return rp._pending(r)

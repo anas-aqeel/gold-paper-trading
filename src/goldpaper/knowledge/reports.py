@@ -1,23 +1,26 @@
-"""The prices and news tool Reports and the helpers the brief, readers, write tools and ledger share. Tools give no
-opinion; 'failed' is never 'nothing found'; every row passes the gate at the cutoff."""
+"""The prices, news and macro tool Reports and the helpers the brief, readers, write tools and ledger share. Tools give
+no opinion; 'failed' is never 'nothing found'; every row passes the gate at the cutoff."""
 
 from __future__ import annotations
 
 from collections import Counter
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 from goldpaper.config import RULES, Rules
 from goldpaper.contracts import Registries, assert_valid, content_hash, covers, dec, dec_str, problem
 from goldpaper.data.checks import ASSET, FX as FX_SERIES, RAWA, SARAFA, TT_BAR as TT_SERIES, WORLD_SERIES as _W
+from goldpaper.data.collectors import macro
 from goldpaper.data.collectors.news import NEWS_FEED_KINDS
+from goldpaper.data.collectors.prices import INTERBANK
 from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.dedupe import group_stories
 from goldpaper.ids import new_id
 from goldpaper.knowledge.gate import news_gate, observation_gate, readable
-from goldpaper.timeutil import Clock, fmt_pkt, parse_utc, to_utc_str
+from goldpaper.timeutil import PKT, Clock, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import (Cutoff, FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState,
                              StoredRecord)
 
@@ -29,8 +32,19 @@ SERIES_LABELS = {
     SARAFA: "sarafa.pk Karachi card",
     WORLD_SERIES: "World spot",
     FX_SERIES: "Open-market dollar",
+    INTERBANK: "SBP interbank dollar",
+    "rates.us.yield_3m": "US 3-month Treasury yield",
+    "rates.us.yield_1y": "US 1-year Treasury yield",
+    "rates.us.yield_10y": "US 10-year Treasury yield",
+    "rates.us.real_yield_10y": "US 10-year real yield",
+    macro.DXY: "Dollar index (DXY formula, ECB rates)",
+    macro.COT: "COMEX gold managed money (CFTC)",
 }
 DISPLAY_ORDER = (TT_SERIES, WORLD_SERIES, FX_SERIES, RAWA, SARAFA)
+UNIT_FORMATS = {"pct": "{:.2f}%", "index": "{:.2f}", "contracts": "{:,.0f} contracts"}
+EVENT_CATEGORY = {"fomc": "macro.us.monetary_policy", "us_cpi": "macro.us.inflation", "us_jobs": "macro.us.labour",
+                  "sbp_mpc": "local.pk.monetary_policy", "holiday": "local.pk.market_calendar"}
+HORIZONS = (("days", 7), ("weeks", 28), ("months", 91))
 
 ArticleText = Callable[[NewsItem], "str | None"]
 
@@ -44,6 +58,8 @@ def cut(text: str | None, limit: int) -> str | None:
 
 def fmt_amount(value: Decimal | str, unit: str) -> str:
     d = Decimal(value)
+    if unit in UNIT_FORMATS:
+        return UNIT_FORMATS[unit].format(d)
     if unit == "USD/oz":
         return f"${d:,.2f}/oz"
     return f"Rs {d:,.0f}" if unit != "PKR/USD" and d == d.to_integral_value() else f"Rs {d:,.2f}"
@@ -95,9 +111,11 @@ def price_series(registries: Registries) -> list[tuple[str, str]]:
     return [(n, s) for n in names if (m := registries.metric(n)) and m.get("status") == "active" for s in m["sides"]]
 
 
-def readable_latest(store: SqliteStoreReader, state: RunState, name: str, side: str) -> Observation | None:
+def readable_latest(store: SqliteStoreReader, state: RunState, name: str, side: str,
+                    observed_by: str | None = None) -> Observation | None:
     c = state.cutoff
-    o = store.latest_observation(name, side, stored_by=c.as_of, observed_by=c.as_of, mode="live")
+    o = store.latest_observation(name, side, stored_by=c.as_of, observed_by=min(observed_by or c.as_of, c.as_of),
+                                 mode="live")
     return o if o is not None and readable(observation_gate(o), c.gate_run()) else None
 
 
@@ -154,6 +172,16 @@ def report_shell(card: Mapping[str, Any], request: Mapping[str, Any], state: Run
     }
 
 
+def tool_finding(clock: Clock, kind: str, category: str, title: str, statement: str, available_at: str,
+                 occurred_at: str | None = None) -> dict:
+    """A finding a tool's rules state, without judgement: an analysis of stored rows or a scheduled event."""
+    return {"finding_id": new_id("fnd", clock.now()), "type": kind, "category": category, "also_categories": [],
+            "title": cut(title, 160), "statement": cut(statement, 700), "occurred_at": occurred_at,
+            "published_at": None, "available_at": available_at, "valid_until": None, "entities": [], "impact": None,
+            "confidence": None, "importance": None, "assigned_by": "rules", "evidence_ids": [], "metric_ids": [],
+            "derived_from": [], "scenario_tags": [], "extensions": {}}
+
+
 def _pending(report: dict) -> PendingRecord:
     assert_valid(report, "report")
     r = report["run"]
@@ -198,6 +226,7 @@ def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
         lines.setdefault(label, []).append(f"{side_word(side)}{quote_words(quote)}")
     r["evidence"] = list(evidence.values())
     r["coverage"]["sources_ok"] = list(dict.fromkeys(e["source_id"] for e in r["evidence"]))
+    r["findings"] = [f for f in [_premium(state, store, clock)] if f]
     if not r["metrics"]:
         r.update(status="failed", status_reason="No price was readable at the cutoff.", warnings=[],
                  summary="Prices unavailable: nothing was stored by the cutoff. This is not the same as 'no change'.",
@@ -209,13 +238,31 @@ def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
     return _pending(r)
 
 
-def news_coverage(store: SqliteStoreReader, registries: Registries, cutoff: Cutoff
-                  ) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
-    """(sources_ok, sources_failed, partly_failed) at the cutoff: a source fails when all its feeds failed their last
-    fetch or were not fetched by this run's collection (from its slot on)."""
+def _premium(state: RunState, store: SqliteStoreReader, clock: Clock) -> dict | None:
+    """The TT-bar's premium over parity on the last day both have a daily close, as the long view counts it."""
+    from goldpaper.knowledge import analysis as an     # local import: analysis imports this module
+    pts = {s: an.points(store, state.cutoff, s) for s in ("tt_bar_buy", "tt_bar_sell", "parity")}
+    if not all(pts.values()) or len({p[-1].day for p in pts.values()}) > 1:
+        return None
+    par, day = pts["parity"][-1].value, pts["parity"][-1].day
+
+    def gap(side: str) -> str:
+        v = pts[f"tt_bar_{side}"][-1].value
+        return f"TT-bar {side} {fmt_rs(v)} is {fmt_rs(abs(v - par).quantize(Decimal(1)))} " \
+               f"({dec_str(abs(v - par) / par * 100, 2)}%) {'above' if v >= par else 'below'} parity"
+    return tool_finding(clock, "analysis", "local.pk.gold_market", "TT-bar premium over parity",
+                        f"{gap('buy')}; {gap('sell')}. Parity {fmt_rs(par.quantize(Decimal(1)))} on {fmt_day(day)}: "
+                        "world spot × the interbank dollar (else the open-market mid) × 0.375 tola an ounce.",
+                        state.cutoff.as_of)
+
+
+def feed_coverage(store: SqliteStoreReader, registries: Registries, cutoff: Cutoff,
+                  kinds: Sequence[str] = NEWS_FEED_KINDS) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
+    """(sources_ok, sources_failed, partly_failed) of the feeds of these kinds at the cutoff: a source fails when all
+    its feeds failed their last fetch or were not fetched by this run's collection (from its slot on)."""
     by_source: dict[str, list[tuple[str, FetchLog | None]]] = {}
     for feed in registries.active_feeds():
-        if feed["kind"] in NEWS_FEED_KINDS:
+        if feed["kind"] in kinds:
             logs = [lg for lg in store.fetch_logs(feed_id=feed["feed_id"], since=cutoff.slot, until=cutoff.as_of)
                     if lg.stored_at <= cutoff.as_of]
             last = max(logs, key=lambda lg: (lg.started_at, lg.stored_at)) if logs else None
@@ -295,7 +342,7 @@ def _news_finding(lead: NewsItem, others: Sequence[NewsItem], registries: Regist
 
 def _news_coverage_into(r: dict, store: SqliteStoreReader, registries: Registries, cutoff: Cutoff,
                         kept: bool) -> tuple:
-    ok, failed, partly = news_coverage(store, registries, cutoff)
+    ok, failed, partly = feed_coverage(store, registries, cutoff)
     names = [source_name(registries, f["source"]) for f in failed]
     r["coverage"].update(sources_ok=ok, sources_failed=failed)
     r["warnings"] += [_p("SOURCE_FAILED", msg, registries, source=s) for s, msg in partly]
@@ -348,5 +395,78 @@ def news_report(state: RunState, store: SqliteStoreReader, *, registries: Regist
     parts += ["Failed: " + ", ".join(names)] if failed else []
     r["summary"] = cut(". ".join(parts) + ".", 1500)
     r["status"] = "partial" if (failed or partly) else ("complete" if kept else "empty")
+    r["status_reason"] = cut("; ".join(r["coverage"]["gaps"] + [m for _, m in partly]), 500) or None
+    return _pending(r)
+
+
+def calendar_events(registries: Registries) -> list[dict]:
+    """calendar.json's events at their UTC time, and its holidays (from midnight in Karachi), soonest first."""
+    cal = registries.raw["calendar"]
+    out = [{"at": to_utc_str(datetime.combine(date.fromisoformat(e["date"]), time.fromisoformat(e["time"]),
+                                              ZoneInfo(e["zone"]))), "kind": e["kind"], "name": e["name"],
+            "status": e["status"]} for e in cal.get("events", [])]
+    out += [{"at": to_utc_str(datetime.combine(date.fromisoformat(h["date"]), time(0), PKT)), "kind": "holiday",
+             "name": h["name"], "status": h["status"]} for h in cal["items"]]
+    return sorted(out, key=lambda e: e["at"])
+
+
+def _moved(new: Decimal, old: Decimal, unit: str) -> str:
+    d = new - old
+    return "unchanged" if not d else ("up " if d > 0 else "down ") + fmt_amount(abs(d), unit).replace("%", " points")
+
+
+def macro_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
+                 request: Mapping[str, Any]) -> PendingRecord:
+    """The latest reading of each macro series with its change since a week before it, and the calendar's events in
+    the 91 days after the cutoff by horizon; only those in the request's categories, soonest first."""
+    card, c = registries.card("macro"), state.cutoff
+    r, now = report_shell(card, request, state, clock), parse_utc(c.as_of)
+    cats = list(request.get("categories") or [])
+
+    def asked(code: str) -> bool:
+        return not cats or any(covers(s, code) for s in cats)
+    evidence, lines = {}, []
+    for m in (registries.metric(n) for n in card["metrics"]):
+        for side in m["sides"] if asked(m["category"]) else ():
+            label, obs = series_label(m["name"], side), readable_latest(store, state, m["name"], side)
+            if obs is None:
+                r["coverage"]["gaps"].append(f"No {label} reading was stored by the cutoff.")
+                continue
+            ev = evidence.setdefault((obs.source_id, obs.fetch_id), evidence_from_observation(
+                obs, evidence_id=new_id("evd", clock.now()), registries=registries))
+            met = metric_from_observation(obs, None, metric_id=new_id("met", clock.now()),
+                                          evidence_id=ev["evidence_id"], registries=registries)
+            then = readable_latest(store, state, m["name"], side, to_utc_str(parse_utc(obs.observed_at)
+                                                                             - timedelta(days=7)))
+            new, old = dec(obs.value), then and dec(then.value)
+            if old:
+                met["change"] = {"abs": dec_str(new - old, m["scale"]), "pct": dec_str((new / old - 1) * 100),
+                                 "since": then.observed_at}
+            r["metrics"].append(met)
+            lines.append(f"{label} {fmt_amount(new, m['unit'])} ({fmt_day(karachi_date(obs.observed_at))})"
+                         + (f", {_moved(new, old, m['unit'])} since {fmt_day(karachi_date(then.observed_at))}"
+                            if old else ""))
+    counts: Counter = Counter()
+    for e in calendar_events(registries):
+        secs = int((parse_utc(e["at"]) - now).total_seconds())
+        horizon = next(((h, days) for h, days in HORIZONS if 0 < secs <= days * 86400), None)
+        if horizon and asked(EVENT_CATEGORY[e["kind"]]):
+            counts[horizon[0]] += 1
+            r["findings"].append(tool_finding(
+                clock, "scheduled", EVENT_CATEGORY[e["kind"]], e["name"], f"{fmt_pkt(e['at'])}: in the {horizon[0]} "
+                f"horizon (the next {horizon[1]} days)." + " Not yet confirmed." * (e["status"] != "active"),
+                c.as_of, occurred_at=e["at"]))
+    cap, events = request.get("max_findings") or card["default_max_findings"], len(r["findings"])
+    r["findings"], r["evidence"] = r["findings"][:cap], list(evidence.values())
+    ok, failed, partly = feed_coverage(store, registries, c, tuple(macro.KINDS))
+    r["coverage"].update(categories=cats or card["categories"], sources_ok=ok, sources_failed=failed)
+    r["warnings"] = [_p("TRUNCATED", f"Kept the first {cap} of {events} calendar events.", registries,
+                        field="findings")] * (events > cap) + [
+        _p("SOURCE_FAILED", f"{source_name(registries, f['source'])}: {f['error']}", registries, source=f["source"])
+        for f in failed] + [_p("SOURCE_FAILED", msg, registries, source=s) for s, msg in partly]
+    r["summary"] = cut("; ".join(lines) + (". " if lines else "") + "Calendar events: " + ", ".join(
+        f"{counts[h]} in the {h} ({days} days)" for h, days in HORIZONS) + ".", 1500)
+    r["status"] = "partial" if r["coverage"]["gaps"] or failed or partly else \
+        "complete" if r["metrics"] or r["findings"] else "empty"
     r["status_reason"] = cut("; ".join(r["coverage"]["gaps"] + [m for _, m in partly]), 500) or None
     return _pending(r)

@@ -37,6 +37,13 @@ def with_chances(**chances):
     return [dict(v, chances=chances) for v in view()["views"]]
 
 
+def test_the_macro_reader_is_fundamental_evidence_and_the_technicals_report_is_not(rig):
+    reasoned(rig)
+    tech = rig.readers.ask("technicals", {})["digest"]["report_id"]
+    assert "no fundamental driver acts on it" in first(rig.tools.write_view(view(evidence=[tech])))
+    ok(rig.tools.write_view(view(evidence=[rig.readers.ask("macro", {})["digest"]["report_id"]])))
+
+
 def test_a_draft_is_a_predictor_report_with_three_horizons_and_its_drivers(rig):
     d = drafted(rig)
     assert validate(d) == [] and d["opinion_stage"] == "draft" and d["as_of"] == RUN_AT
@@ -81,7 +88,7 @@ def _driver(**kw):
      "The days chances sum to 0.9, not 1."),
     (lambda st: view(views=[view()["views"][0]] * 3), "views", "views must hold one each for days, weeks and months."),
     (lambda st: view(evidence=[st.read_ids[0]]), "views/0", "The days view is called up, but no fundamental driver "
-     "acts on it with a news item or a web page as evidence"),                              # a price is not a reason
+     "acts on it with a news item, the macro reader or a web page as evidence"),         # a price is not a reason
     (lambda st: view(drivers=_driver(basis="price")), "views/0", "no fundamental driver acts on it"),
     (lambda st: view(drivers=_driver(horizons=["days"])), "views/1", "The weeks view is called up"),
     (lambda st: view(evidence=["https://example.org/never-fetched"]), "evidence",

@@ -12,6 +12,8 @@ from jsonschema import Draft7Validator
 
 from goldpaper import contracts
 from goldpaper.config import REPO_ROOT
+from goldpaper.data.collectors import macro
+from goldpaper.knowledge import reports as rp
 from goldpaper.records import write_tools as wt
 
 from kfixtures import decide, full_run
@@ -125,6 +127,20 @@ def test_registries_are_consistent(registries):
     assert all(registries.source(f["source_id"]) for f in registries.feeds)
     st = registries.stamp()
     assert set(st.versions) == set(contracts.REGISTRY_FILES) and st.hash == contracts.content_hash(registries.raw)
+
+
+def test_stage2_registry_entries(registries):
+    cats = {c["code"] for c in registries.categories}
+    macro_series = {m["name"]: m["category"] for m in registries.metrics if "category" in m}
+    assert set(macro_series) == set(registries.card("macro")["metrics"]) and set(macro_series.values()) <= cats
+    assert set(rp.EVENT_CATEGORY.values()) <= cats
+    events = {(e["kind"], e["at"][:10]): e["at"] for e in rp.calendar_events(registries)}
+    assert {k for k, _ in events} <= set(rp.EVENT_CATEGORY)
+    assert events["us_cpi", "2026-12-10"] == "2026-12-10T13:30:00Z"      # 18:30 PKT in winter...
+    assert events["us_cpi", "2027-04-13"] == "2027-04-13T12:30:00Z"      # ...17:30 PKT in summer
+    assert events["fomc", "2026-12-09"] == "2026-12-09T19:00:00Z"        # midnight PKT
+    assert {f["feed_id"] for f in registries.active_feeds() if f["kind"] in macro.KINDS} == {
+        "feed_app_interbank", "feed_treasury_nominal", "feed_treasury_real", "feed_ecb_rates", "feed_cftc_gold"}
 
 
 def test_phase1_registry_entries(registries):

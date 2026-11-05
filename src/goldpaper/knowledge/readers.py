@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
+from functools import partial
 from typing import Any, Callable, Mapping
 
 from goldpaper import units
 from goldpaper.config import RULES, Rules
-from goldpaper.contracts import Registries, problem
+from goldpaper.contracts import Registries, covers, problem
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
@@ -86,18 +87,24 @@ class Readers:
         except ValueError:
             return self._refuse("LLM_OUTPUT_INVALID", f"since {tool_input.get('since')!r} is not a real date or time; "
                                 "use YYYY-MM-DD (Karachi time) or a date-time with its zone.", field="since")
-        active = set(self.registries.active(self.registries.categories, "code"))
+        params = dict(tool_input.get("params") or {})
+        if producer == "technicals" and (params.get("series") or "tt_bar_buy") not in an.SERIES:
+            return self._refuse("LLM_OUTPUT_INVALID", f"params.series must be one of {', '.join(an.SERIES)}.",
+                                field="params")
+        active, serves = set(self.registries.active(self.registries.categories, "code")), \
+            self.registries.card(producer)["categories"]
         asked = tool_input.get("categories") or []
-        warnings = [problem("UNKNOWN_VALUE", f"Unknown category {x!r}; left out.", field="categories",
-                            reg=self.registries).contract() for x in asked if x not in active]
-        request = {"request_id": new_id("req", self.clock.now()), "requested_by": "predictor", "asset": rp.ASSET,
-                   "question": tool_input.get("question"), "categories": [x for x in asked if x in active],
+        kept = [x for x in asked if x in active and (not serves or any(covers(s, x) or covers(x, s) for s in serves))]
+        warnings = [problem("UNKNOWN_VALUE", f"Unknown category {x!r}; left out." if x not in active else
+                            f"{producer} does not cover {x!r} (it covers {', '.join(serves)}); left out.",
+                            field="categories", reg=self.registries).contract() for x in asked if x not in kept]
+        request = {"request_id": new_id("req", self.clock.now()), "requested_by": self.state.role, "asset": rp.ASSET,
+                   "question": tool_input.get("question"), "categories": kept,
                    "since": min(since, c.as_of) if since else None, "as_of": c.as_of,
-                   "max_findings": tool_input.get("max_findings"), "params": dict(tool_input.get("params") or {})}
-        common = {"registries": self.registries, "clock": self.clock, "request": request}
-        pending = (rp.prices_report(self.state, self.store, **common) if producer == "prices"
-                   else rp.news_report(self.state, self.store, article_text=self.article_text, rules=self.rules,
-                                       **common))
+                   "max_findings": tool_input.get("max_findings"), "params": params}
+        pending = {"prices": rp.prices_report, "macro": rp.macro_report, "technicals": an.technicals_report,
+                   "news": partial(rp.news_report, article_text=self.article_text, rules=self.rules)}[producer](
+            self.state, self.store, registries=self.registries, clock=self.clock, request=request)
         stored = self.writer.append_records([pending])[0]
         self.state.read_ids.append(stored.record_id)
         self.state.seen.append({"report_id": stored.record_id, "content_hash": rp.body_hash(stored),

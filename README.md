@@ -4,7 +4,7 @@ Paper-trading research for physical 24K gold in Karachi (PKR per tola).
 Paper only: nothing in it can place a real order. Research, not advice.
 
 ## How it works
-1. 12:00 and 18:00 PKT Mon–Sat, each run first collects prices (pakgold.net, livepriceofgold.com, gold-api.com, sarafa.pk) and news (Business Recorder, APP, Fed, GDELT): checked, de-duplicated, append-only.
+1. 12:00 and 18:00 PKT Mon–Sat, each run first collects prices (pakgold.net, livepriceofgold.com, gold-api.com, sarafa.pk), news (Business Recorder, APP, Dawn, The Express Tribune, ING THINK, Fed, GDELT) and macro data (US Treasury yields, ECB rates, the interbank dollar, CFTC positioning): checked, de-duplicated, append-only.
 2. Then Claude sessions (Agent SDK, your Max plan), each fresh, read them through a gated tool server; nothing stored after the cutoff is visible.
 3. The predictor sees its paper portfolio, researches as it judges best (stored prices, news and articles, base rates, web search and fetch), argues against its own case (3 to 5 scenarios, a pre-mortem) and drafts a view: chances for days, weeks and months, the drivers, levels and a proposed trade.
 4. A separate critic checks the draft (C1 to C12); a fresh predictor session answers each objection in its final view and makes one decision as it proposes: BUY n, SELL n or HOLD (whole tolas). A second round only when the rules call for it.

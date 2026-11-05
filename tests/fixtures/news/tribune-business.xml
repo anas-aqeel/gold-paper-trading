@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wfw="http://wellformedweb.org/CommentAPI/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:sy="http://purl.org/rss/1.0/modules/syndication/" xmlns:slash="http://purl.org/rss/1.0/modules/slash/" version="2.0"><channel>
+                        <title>Latest Business News and Business News Headlines | Business</title>
+                        <atom:link href="https://tribune.com.pk" rel="self" type="application/rss+xml"/>
+                        <link>https://tribune.com.pk</link>
+                        <description>The Express Tribune keeps you up to date with all the latest happenings from Pakistan and across the world!</description>
+                        <lastBuildDate>Thu, 05 Nov 26 07:46:23 +0500</lastBuildDate>
+                        <language>en-US</language>
+                        <sy:updatePeriod>hourly</sy:updatePeriod>
+                        <sy:updateFrequency>1</sy:updateFrequency>
+                        <generator>https://laravel.com/</generator><item>
+			<title>Govt slashes petrol by Rs7.06, diesel by Rs3.71 for Nov 5</title>
+			<link>https://tribune.com.pk/story/2638670/govt-slashes-petrol-by-rs706-diesel-by-rs371-for-nov-5</link>
+			<comments>https://tribune.com.pk/story/2638670/govt-slashes-petrol-by-rs706-diesel-by-rs371-for-nov-5#comments</comments>
+			<pubDate>Wed, 04 Nov 26 17:43:21 +0500</pubDate>
+			<dc:creator>
+				<![CDATA[Web Desk]]>
+			</dc:creator>
+			<category><![CDATA[Pakistan]]></category>
+			<guid isPermaLink="false">https://tribune.com.pk/?p=2638670</guid>
+			<description>
+				<![CDATA[Petrol price decreases to Rs362 per litre, while HSD will cost Rs387.81 under daily price mechanism]]>
+			</description>
+			<content:encoded>
+				<![CDATA[The federal government on Wednesday slashed the price of petrol by Rs7.06 per litre and that of high-speed diesel (HSD) by Rs3.71 per litre for November 5.
+
+According to a notification issued by the Petroleum Division, the price of petrol was fixed at Rs362 per litre, while HSD would cost Rs387.81 per litre for Thursday.]]>
+			</content:encoded>
+			<image>
+				    <img src="https://i.tribune.com.pk/media/images/fuel-r1789660033-0/fuel-r1789660033-0.jpg" class="featured_image"/>
+            </image>
+			</item>
+<item>
+			<title>Oil rises on Iran war uncertainty after Trump's Republicans face election rout</title>
+			<link>https://tribune.com.pk/story/2638585/oil-rises-on-iran-war-uncertainty-after-trumps-republicans-face-election-rout</link>
+			<comments>https://tribune.com.pk/story/2638585/oil-rises-on-iran-war-uncertainty-after-trumps-republicans-face-election-rout#comments</comments>
+			<pubDate>Wed, 04 Nov 26 06:08:51 +0500</pubDate>
+			<dc:creator>
+				<![CDATA[Reuters]]>
+			</dc:creator>
+			<category><![CDATA[Business]]></category>
+			<guid isPermaLink="false">https://tribune.com.pk/?p=2638585</guid>
+			<description>
+				<![CDATA[Brent futures rise 82 cents, or 0.8%, to $104.42 a barrel]]>
+			</description>
+			<content:encoded>
+				<![CDATA[Oil prices ​rose on Wednesday in a volatile session as investors awaited Washington&#39;s next move in the war with Iran, after Democrats captured control of the US Congress from President Donald Trump&#39;s Republicans in the&nbsp;midterm elections.
+
+Brent futures rose 82 cents, or 0.8%, to $104.42 a barrel.]]>
+			</content:encoded>
+			<image>
+				    <img src="https://i.tribune.com.pk/media/images/iol1791924456-0/iol1791924456-0.jpg" class="featured_image"/>
+            </image>
+			</item>
+</channel>
+</rss>

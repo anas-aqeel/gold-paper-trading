@@ -1,5 +1,5 @@
-"""The tool specs of each session (the predictor's sessions 1 and 2, the critic) from producers.json; the build fails
-if a live tool or askable producer is on no list."""
+"""The tool specs of each session (the predictor's sessions 1 and 2, the critic) from producers.json, with the readers
+each role may ask; the build fails if a live tool or askable producer is on no list."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Mapping
 
 from goldpaper.contracts import Registries, load_schema
-from goldpaper.knowledge import analysis as an, reports as rp
+from goldpaper.knowledge import analysis as an
 from goldpaper.units import GRAMS, KINDS
 
 READS = ("price_history", "news_history", "read_news", "get_report", "get_finding", "move_odds", "daily_range",
@@ -16,10 +16,10 @@ _PREDICTOR = ("ask", *READS, "convert_units", "convert_currency")
 SESSION_TOOLS = {   # the critic writes no view or decision; session 1 no decision; session 2 no reasoning
     "predictor_1": (*_PREDICTOR, "write_reasoning", "write_view"),
     "predictor_2": (*_PREDICTOR, "write_view", "write_decision"),
-    "critic": (*READS, "write_critique"),
+    "critic": ("ask", *READS, "write_critique"),
 }
 TOOL_NAMES = tuple(dict.fromkeys(n for names in SESSION_TOOLS.values() for n in names))
-ASKABLE = ("prices", "news")
+ASKABLE = {"predictor": ("prices", "news", "macro", "technicals"), "critic": ("macro", "technicals")}
 REPORT_SECTIONS = ("summary", "findings", "metrics", "evidence", "children")
 _ID = "[0-9A-HJKMNP-TV-Z]{26}$"
 
@@ -36,11 +36,11 @@ def _live(item: Mapping[str, Any]) -> bool:
     return item.get("status", "active") == "active"
 
 
-def askable_cards(reg: Registries) -> list[dict]:
+def askable_cards(reg: Registries, role: str) -> list[dict]:
     live = {p["name"]: p for p in reg.producers["producers"] if _live(p) and p["kind"] == "tool"}
-    if extra := sorted(set(live) - set(ASKABLE)):
-        raise ValueError(f"producers.json makes {extra} live, but the predictor may only ask {ASKABLE}")
-    return [live[n] for n in ASKABLE if n in live]
+    if extra := sorted(set(live) - {n for names in ASKABLE.values() for n in names}):
+        raise ValueError(f"producers.json makes {extra} live, but the readers to ask are {ASKABLE}")
+    return [live[n] for n in ASKABLE[role] if n in live]
 
 
 def _tool(reg: Registries, name: str) -> dict:
@@ -125,8 +125,8 @@ def decision_input_schema() -> dict:
                        "description": "Why, in one or two plain sentences a non-trader understands."})
 
 
-def _ask_spec(reg: Registries) -> ToolSpec:
-    cards = askable_cards(reg)
+def _ask_spec(reg: Registries, role: str) -> ToolSpec:
+    cards = askable_cards(reg, role)
     props = {"producer": {"type": "string", "enum": [c["name"] for c in cards]}}
     props |= load_schema("ask")["properties"]
     lines = [f"- {c['name']}: {c['description']}" + (f" Options (params): {c['params']}." if c.get("params") else "")
@@ -137,15 +137,15 @@ def _ask_spec(reg: Registries) -> ToolSpec:
                     {"type": "object", "additionalProperties": False, "required": ["producer"], "properties": props})
 
 
-def _specs(reg: Registries) -> dict[str, ToolSpec]:
+def _specs(reg: Registries, role: str) -> dict[str, ToolSpec]:
     d = {n: _tool(reg, n)["description"] for n in TOOL_NAMES if n != "ask"}
     unit, ccy = {"type": "string", "enum": list(GRAMS)}, {"type": "string", "enum": ["USD", "PKR"]}
-    series = {"type": "string", "enum": list(dict.fromkeys(n for n, _ in rp.price_series(reg)))}
+    series = {"type": "string", "enum": reg.active(reg.metrics, "name")}
     days = {"type": "integer", "minimum": 1, "maximum": 365}
     daily = {"type": "string", "enum": list(an.SERIES), "description": "; ".join(f"{k}: {v}" for k, v in
                                                                                an.LABELS.items())}
     specs = [
-        _ask_spec(reg),
+        _ask_spec(reg, role),
         ToolSpec("price_history", "read", d["price_history"] + " Returns {series, label, unit, columns, rows, note}.",
                  obj("series", "days", series=series, days=days)),
         ToolSpec("news_history", "read", d["news_history"] + " Returns {items, count}; each item's text is "
@@ -194,5 +194,5 @@ def _specs(reg: Registries) -> dict[str, ToolSpec]:
 
 def session_tools(reg: Registries, session: str) -> list[ToolSpec]:
     """The specs of one session's tools ('predictor_1', 'predictor_2' or 'critic'), in list order."""
-    specs = _specs(reg)
+    specs = _specs(reg, session.split("_")[0])
     return [specs[n] for n in SESSION_TOOLS[session]]

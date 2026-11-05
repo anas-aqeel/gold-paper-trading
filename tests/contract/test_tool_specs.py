@@ -33,12 +33,16 @@ def test_each_session_has_its_own_closed_tool_list(registries):
             for session in kr.SESSION_TOOLS} == {"predictor_1": {"write_reasoning", "write_view"},
                                                  "predictor_2": {"write_view", "write_decision"},
                                                  "critic": {"write_critique"}}
-    assert set(kr.SESSION_TOOLS["critic"]) == {*kr.READS, "write_critique"}, "no ask, no conversions"
-    ask = kr.session_tools(registries, "predictor_1")[0]
-    assert ask.name == "ask" and ask.input_schema["properties"]["producer"]["enum"] == list(kr.ASKABLE)
+    assert set(kr.SESSION_TOOLS["critic"]) == {"ask", *kr.READS, "write_critique"}, "no conversions"
+    for session, readers in (("predictor_1", ["prices", "news", "macro", "technicals"]),
+                             ("critic", ["macro", "technicals"])):
+        ask = kr.session_tools(registries, session)[0]
+        assert ask.name == "ask" and ask.input_schema["properties"]["producer"]["enum"] == readers
+        assert [r for r in kr.ASKABLE["predictor"] if f"- {r}:" in ask.description] == readers
     for bad in ({"producer": "critic"}, {"producer": "predictor"},
                 {"producer": "news", "as_of": "2026-10-27T13:00:00Z"}):
         assert list(Draft7Validator(ask.input_schema).iter_errors(bad)), bad
+    assert list(Draft7Validator(ask.input_schema).iter_errors({"producer": "prices"})), "the critic asks no prices"
 
 
 def test_the_view_input_is_the_judgement_the_model_writes():
@@ -83,14 +87,14 @@ def test_the_decision_input_is_judgement_only():
 def test_the_read_tools_take_known_series_ids_and_bounded_days(registries):
     s = validators(registries)
     assert not list(s["price_history"].iter_errors({"series": TT, "days": 365}))
+    assert not list(s["price_history"].iter_errors({"series": "rates.us.real_yield_10y", "days": 90}))
     assert not list(s["news_history"].iter_errors({"days": 120, "query": "fed rates"}))
     for bad in ({"days": 366}, {"days": 0}, {"days": "30"}, {"series": "gold.pk.made_up"}, {"side": "sell"}):
         assert list(s["price_history"].iter_errors({"series": TT, "days": 30} | bad)), bad
     for bad in ({"days": 121}, {"query": "x" * 101}, {"since": "2026-01-01"}):
         assert list(s["news_history"].iter_errors({"days": 30} | bad)), bad
     for name in ("move_odds", "daily_range"):
-        assert kr.session_tools(registries, "critic")[kr.READS.index(name)].input_schema["properties"]["series"][
-            "enum"] == list(analysis.SERIES)
+        assert validators(registries, "critic")[name].schema["properties"]["series"]["enum"] == list(analysis.SERIES)
     odds = {"series": "parity", "days": 7, "move_pct": "-3"}
     assert not list(s["move_odds"].iter_errors(odds)) and not list(s["daily_range"].iter_errors({"series": "world",
                                                                                                  "days": 30}))

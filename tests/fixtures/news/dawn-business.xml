@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/" version="2.0">
+  <channel>
+    <title>Dawn - Business</title>
+    <link>https://www.dawn.com/</link>
+    <description>Dawn</description>
+    <language>en-Us</language>
+    <copyright>Copyright 2026</copyright>
+    <pubDate>Thu, 05 Nov 2026 07:54:49 +0500</pubDate>
+    <lastBuildDate>Thu, 05 Nov 2026 07:54:49 +0500</lastBuildDate>
+    <ttl>60</ttl>
+    <item xmlns:default="http://purl.org/rss/1.0/modules/content/">
+      <title>Consumer inflation falls to 9.6pc in Oct from 10.3pc in Sept</title>
+      <link>https://www.dawn.com/news/2041620/consumer-inflation-falls-to-96pc-in-oct-from-103pc-in-sept</link>
+      <description>&lt;p&gt;ISLAMABAD: Consumer inflation eased to 9.6 per cent in October from 10.3pc a &lt;a href="https://www.dawn.com/news/2033980/consumer-inflation-eases-to-103pc-in-september-from-111pc-in-august-official-data-shows"&gt;month earlier&lt;/a&gt;, mainly due to a slight slowdown in perishable food products, the Pakistan Bureau of Statistics said on Monday.&lt;/p&gt;
+&lt;p&gt;The &lt;a href="https://www.dawn.com/news/2033980/consumer-inflation-eases-to-103pc-in-september-from-111pc-in-august-official-data-shows"&gt;slowdown&lt;/a&gt; in the inflation rate for the second consecutive month, measured by the Consumer Price Index, reversed the &lt;a href="https://www.dawn.com/news/2026747/inflation-rebounds-to-11pc-in-august"&gt;sharp increase recorded in August&lt;/a&gt;, when higher food and energy prices pushed the annual rate to 11.1pc from 9.2pc in July.&lt;/p&gt;</description>
+      <content:encoded xmlns="http://purl.org/rss/1.0/modules/content/"><![CDATA[<p>ISLAMABAD: Consumer inflation eased to 9.6 per cent in October from 10.3pc a <a href="https://www.dawn.com/news/2033980/consumer-inflation-eases-to-103pc-in-september-from-111pc-in-august-official-data-shows">month earlier</a>, mainly due to a slight slowdown in perishable food products, the Pakistan Bureau of Statistics said on Monday.</p>]]></content:encoded>
+      <category>Business</category>
+      <guid>https://www.dawn.com/news/2041620</guid>
+      <pubDate>Mon, 02 Nov 2026 17:08:35 +0500</pubDate>
+    </item>
+<item xmlns:default="http://purl.org/rss/1.0/modules/content/">
+      <title>Pakistan secures $3bn rollover from Saudi Arabia as prospects of $10bn US facility wane</title>
+      <link>https://www.dawn.com/news/2042261/pakistan-secures-3bn-rollover-from-saudi-arabia-as-prospects-of-10bn-us-facility-wane</link>
+      <description>&lt;p&gt;&lt;a href="https://www.dawn.com/news/2042213"&gt;https://www.dawn.com/news/2042213&lt;/a&gt;&lt;/p&gt;
+</description>
+      <content:encoded xmlns="http://purl.org/rss/1.0/modules/content/"><![CDATA[<p><a href="https://www.dawn.com/news/2042213">https://www.dawn.com/news/2042213</a></p>
+]]></content:encoded>
+      <category>Pakistan</category>
+      <guid>https://www.dawn.com/news/2042261</guid>
+      <pubDate>Thu, 05 Nov 2026 07:10:42 +0500</pubDate>
+    </item>
+</channel>
+</rss>

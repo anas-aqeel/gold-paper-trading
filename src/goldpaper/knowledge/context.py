@@ -16,7 +16,7 @@ from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import clock_offset
 from goldpaper.decision import ledger
 from goldpaper.knowledge import analysis, reports as rp
-from goldpaper.knowledge.registries import SESSION_TOOLS
+from goldpaper.knowledge.registries import ASKABLE, SESSION_TOOLS
 from goldpaper.records.write_tools import OBJECTION, SIGNALS, numbers_in, trade, write_stage
 from goldpaper.timeutil import fmt_pkt, parse_utc
 from goldpaper.types import Brief, DataGate, NewsItem, RunState, StoredRecord
@@ -47,11 +47,17 @@ SESSION_RULES = {
     "critic": "- Check the view against C1 to C12 and write one critique (write_critique); you write no view or "
               "decision.",
 }
+ASK_TEXT = {
+    "prices": "prices (the latest stored readings and the TT-bar's premium over parity)",
+    "news": "news (stories since the last run)",
+    "macro": "macro (US yields and the real yield, the dollar index, the interbank dollar, COMEX positioning, and "
+             "calendar events in the days, weeks and months ahead)",
+    "technicals": "technicals (averages, RSI, daily range, drawdown and swing levels of one daily series)",
+}
 TOOL_TEXT = {
-    "ask": "prices (the latest stored readings) or news (stories since the last run), with ids to cite.",
-    "price_history": "the stored daily TT-bar, world spot, dollar and sarafa card readings, up to 365 days back; "
-                     "world gold and the interbank dollar also before collection began (backfilled, marked by their "
-                     "source).",
+    "price_history": "the stored daily TT-bar, world spot, dollar, sarafa card and macro readings, up to 365 days "
+                     "back; world gold and the interbank dollar also before collection began (backfilled, marked by "
+                     "their source).",
     "news_history": "stored news items up to 120 days back, newest first, each with an excerpt; optionally matching "
                     "words.",
     "read_news": "one news item's stored article text: read the article, not only the headline.",
@@ -107,7 +113,7 @@ def data_gate(state: RunState, store: SqliteStoreReader, *, rules: Rules, regist
     if offset is not None and abs(offset) >= rules.clock_skew_alert_seconds:
         reasons.append(f"Our clock is {abs(offset):.1f} s off internet time (the limit is "
                        f"{rules.clock_skew_alert_seconds} s), so no decision is made.")
-    ok_sources = rp.news_coverage(store, registries, state.cutoff)[0]
+    ok_sources = rp.feed_coverage(store, registries, state.cutoff)[0]
     return DataGate(ok=not reasons, reasons=tuple(reasons), news_failed=not ok_sources, quotes=tuple(quotes))
 
 
@@ -123,7 +129,9 @@ def decision_line(body: Mapping[str, Any]) -> str:
 def _brief(state: RunState, session: str, who: str, minutes: int, rules: Rules, *parts: str) -> Brief:
     """Header, rules, the session's limits, the parts, its tools; logs the numbers it shows."""
     c = state.cutoff
-    tools = "\n".join(f"- {n}: {TOOL_TEXT[n]}" for n in (*SESSION_TOOLS[session], "WebSearch", "WebFetch"))
+    ask = "a reader's Report, with ids to cite: " + "; ".join(ASK_TEXT[p] for p in ASKABLE[session.split("_")[0]]) + "."
+    tools = "\n".join(f"- {n}: {ask if n == 'ask' else TOOL_TEXT[n]}"
+                      for n in (*SESSION_TOOLS[session], "WebSearch", "WebFetch"))
     text = "\n\n".join([
         f"Brief for run {c.run_id}, {who}.\nCutoff: {c.as_of} ({fmt_pkt(c.as_of)}). Nothing stored after it exists "
         f"for you.", f"{RULES}\n{SESSION_RULES[session]}\n- At most {rules.max_turns} turns and {minutes} minutes in "

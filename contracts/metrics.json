@@ -6,6 +6,12 @@
     {"name": "gold.pk.rwp.rawa.tola_24k", "unit": "PKR/tola", "sides": ["buy", "sell"], "scale": 4, "status": "active"},
     {"name": "gold.world.spot.usd_oz", "unit": "USD/oz", "sides": ["spot"], "scale": 4, "status": "active"},
     {"name": "fx.usdpkr.open_market", "unit": "PKR/USD", "sides": ["buy", "sell"], "scale": 4, "status": "active"},
-    {"name": "fx.usdpkr.interbank", "unit": "PKR/USD", "sides": ["level"], "scale": 4, "status": "active"}
+    {"name": "fx.usdpkr.interbank", "unit": "PKR/USD", "sides": ["level"], "scale": 4, "status": "active", "category": "local.pk.fx"},
+    {"name": "rates.us.yield_3m", "unit": "pct", "sides": ["level"], "scale": 2, "status": "active", "category": "markets.rates"},
+    {"name": "rates.us.yield_1y", "unit": "pct", "sides": ["level"], "scale": 2, "status": "active", "category": "markets.rates"},
+    {"name": "rates.us.yield_10y", "unit": "pct", "sides": ["level"], "scale": 2, "status": "active", "category": "markets.rates"},
+    {"name": "rates.us.real_yield_10y", "unit": "pct", "sides": ["level"], "scale": 2, "status": "active", "category": "markets.rates"},
+    {"name": "fx.usd_index.ecb", "unit": "index", "sides": ["level"], "scale": 4, "status": "active", "category": "markets.fx.usd"},
+    {"name": "positioning.comex_gold.managed_money", "unit": "contracts", "sides": ["long", "short"], "scale": 0, "status": "active", "category": "sentiment.positioning"}
   ]
 }

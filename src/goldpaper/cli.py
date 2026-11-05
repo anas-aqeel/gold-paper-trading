@@ -27,7 +27,7 @@ from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.config import Settings, load_settings, read_secret
 from goldpaper.contracts import Registries
 from goldpaper.data import backfill, db, writer as wr
-from goldpaper.data.collectors import base, news, prices
+from goldpaper.data.collectors import base, macro, news, prices
 from goldpaper.data.http import HostThrottle, urllib_transport
 from goldpaper.ids import new_id
 from goldpaper.ops import backup, health
@@ -144,7 +144,8 @@ def _collect_context(settings: Settings, clock, store):
 
 
 def _collectors(what: str) -> list[Any] | None:
-    """`all`: the live gold rate, world spot, the sarafa.pk card, then every active news feed; or one tool or source."""
+    """`all`: the live gold rate, world spot, the sarafa.pk card, then every active news and macro feed; or one tool or
+    source."""
     tools = {"live-gold-rate": prices.LiveGoldRateCollector, "gold-api": prices.GoldApiCollector,
              "sarafa": prices.SarafaCardCollector}
     if what in tools:
@@ -154,8 +155,10 @@ def _collectors(what: str) -> list[Any] | None:
         return None
     if what != "all" and not reg.source_active(what):
         return []
-    feeds = [f for f in reg.active_feeds() if what in ("all", f["source_id"]) and f["kind"] in news.NEWS_FEED_KINDS]
-    return [tools[t]() for t in PRICE_TOOLS if what == "all"] + [news.FeedCollector(f["feed_id"]) for f in feeds]
+    kinds = (*news.KINDS, *macro.KINDS)
+    feeds = [f for f in reg.active_feeds() if what in ("all", f["source_id"]) and f["kind"] in kinds]
+    return [tools[t]() for t in PRICE_TOOLS if what == "all"] + [(news.FeedCollector if f["kind"] in news.KINDS else
+                                                                  macro.MacroCollector)(f["feed_id"]) for f in feeds]
 
 
 @locked("collect-{what}")

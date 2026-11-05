@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"
+    xmlns:atom="http://www.w3.org/2005/Atom"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+    xmlns:admin="http://webns.net/mvcb/"
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:content="http://purl.org/rss/1.0/modules/content/">
+
+    <channel>
+    
+    <title><![CDATA[ING Think]]></title>
+    <atom:link href="https://think.ing.com/rss/" rel="self" type="application/rss+xml" />
+    <link>https://think.ing.com/</link>
+    <description>From Trump to trade, from Draghi to the dollar, we tell you what's happening - and is likely to happen in global markets.</description>
+		<image>
+			<title>ING Think</title>
+			<link>https://think.ing.com/</link>
+			<url>https://think.ing.com/uploads/general/newsletter_ing_think.gif</url>
+		</image>
+    <dc:language>en</dc:language>
+    <dc:rights>Copyright 2026</dc:rights>
+    <dc:date>2026-11-04T16:45:00+00:00</dc:date>
+    <admin:generatorAgent rdf:resource="https://www.terralemon.com/" />
+
+	 
+<item>
+  <title><![CDATA[National Bank of Poland holds rates despite higher 2027 inflation forecast]]></title>
+  <link>https://think.ing.com/articles/national-bank-of-poland-holds-rates-despite-higher-2027-inflation-forecast/</link>
+  <guid>https://think.ing.com/articles/national-bank-of-poland-holds-rates-despite-higher-2027-inflation-forecast/#When:16:45:00Z</guid>
+  <description><![CDATA[CENTRAL AND EASTERN EUROPE: The National Bank of Poland (NBP) kept rates unchanged in November despite a sharp upgrade to its 2027 inflation forecast. With the price shock still manifesting in energy and limited signs of second-round effects, we think the NBP can afford to wait, with any rate hikes unlikely before early 2027]]></description>
+  <dc:subject><![CDATA[Central and Eastern Europe, Poland]]></dc:subject>
+  <dc:date>2026-11-04T16:45:00+00:00</dc:date>
+</item>
+<item>
+  <title><![CDATA[Tech now accounts for two-thirds of the US trade deficit]]></title>
+  <link>https://think.ing.com/snaps/tech-now-accounts-for-two-thirds-of-the-us-trade-deficit/</link>
+  <guid>https://think.ing.com/snaps/tech-now-accounts-for-two-thirds-of-the-us-trade-deficit/#When:14:15:00Z</guid>
+  <description><![CDATA[NORTH AMERICA: There has been a lot of commentary about the contribution of tech investment to GDP growth, but with the US running a trade deficit of $64bn in September in tech products alone, out of an overall trade deficit of $105bn, we need to remember that this aspect actually subtracts from growth. Instead, it is a boon to the likes of Korea and Taiwan]]></description>
+  <dc:subject><![CDATA[North America, United States]]></dc:subject>
+  <dc:date>2026-11-04T14:15:00+00:00</dc:date>
+</item>
+</channel>
+</rss>

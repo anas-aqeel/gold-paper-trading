@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 0 Platform | Timers, locks, health, heartbeat, backups, installer | `ops/`, `cli.py`, `deploy/` |
 | 1 Data | Collectors, history backfill, data checks, news dedupe, single writer, store | `data/` |
-| 2 Tools | Readers (price and news history, article text), analysis (base rates, daily range, rupee result after costs, long view), unit and currency conversion, time gate, digest, a brief per session | `knowledge/`, `units.py` |
+| 2 Tools | Readers (prices, news, macro and calendar; price and news history, article text), analysis (base rates, daily range, rupee result after costs, long view, technicals), unit and currency conversion, time gate, digest, a brief per session | `knowledge/`, `units.py` |
 | 3 Agents | Cycle runner, a gateway per session, web log, session runner, budget governor (our own usage count), predictor and critic | `agent/`, `agent_home/<role>/` |
 | 4 Decisions and records | Write tools in their order (reasoning, draft view, critique, final view, decision), receipts, hash chain, snapshot, run log, paper ledger | `records/`, `decision/` |
 | 5 Interfaces | Messages, outbox, Gmail sender | `output/` |
@@ -44,3 +44,17 @@ every step ──▶ run log
 ```
 - Model-written text (views, critiques, news) reaches a session only as a quoted tool result, never in a brief.
 - Levels are signals in the email, never paper fills.
+
+## 5. Data sources
+Keyless, each a `feeds.json` row of an active `sources.json` source (its terms and how to cite it), read at each run's
+collection; a 401/403 pauses the source.
+
+| Source | Gives |
+| --- | --- |
+| pakgold.net, livepriceofgold.com, sarafa.pk, gold-api.com | TT-bar and Rawa prices, world spot, open-market dollar, the sarafa card |
+| Business Recorder, APP, Dawn, The Express Tribune, ING THINK, the Fed; GDELT | News |
+| U.S. Treasury yield curves | 3-month, 1-year and 10-year yields, the 10-year real yield (daily) |
+| ECB reference rates | The dollar index, computed with the DXY formula (daily) |
+| APP's interbank post | The SBP interbank dollar close (Mon–Fri) |
+| CFTC Commitments of Traders | COMEX gold managed-money longs and shorts (weekly) |
+| `contracts/calendar.json` (by hand) | FOMC, US CPI and jobs, holidays and Eid; SBP MPC dates you copy in |

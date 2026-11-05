@@ -167,10 +167,10 @@ def test_a_failed_feed_makes_news_partial_never_no_news(kstore):
 
 def test_a_news_feed_not_fetched_by_this_run_fails(kstore):
     kstore.fetches(shift(RUN_AT, minutes=-16))   # a minute before this run's collection began
-    ok, failed, _ = rp.news_coverage(kstore.reader, kstore.registries, make_state().cutoff)
+    ok, failed, _ = rp.feed_coverage(kstore.reader, kstore.registries, make_state().cutoff)
     assert ok == [] and {f["error"] for f in failed} == {"not fetched by this run"}
     kstore.fetches(SEED_AT)
-    assert len(rp.news_coverage(kstore.reader, kstore.registries, make_state().cutoff)[0]) == 4
+    assert len(rp.feed_coverage(kstore.reader, kstore.registries, make_state().cutoff)[0]) == 7
 
 
 def test_news_categories_filter_and_query_for_older_items(kstore):

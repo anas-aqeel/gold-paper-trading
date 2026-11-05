@@ -11,6 +11,10 @@ Look for what would change your view, not for everything.
   words, with excerpts). Open the items that matter with `read_news` and read the article, not only the headline.
   Then WebSearch for what we do not store: the Fed and US rates, the dollar, war and sanctions, central-bank buying,
   the rupee, the SBP and the IMF, local demand (weddings, Eid). WebFetch a page whose detail you will rely on.
+- Macro: `ask` macro for US yields and the real yield, the dollar index, the interbank dollar, COMEX positioning and
+  the calendar's events in each horizon (FOMC, US CPI and jobs, holidays, Eid); `price_history` has these series too.
+- Technicals: `ask` technicals (params series) for averages, RSI, the daily range, the drawdown and swing levels: they
+  time the entry and place levels, never set the direction.
 - Trend and base rates: the brief's long view (highs, lows, the distance below the high, parity and the premium over
   it); `price_history` (up to 365 days); `move_odds` (how often a move of a given size happened by the end of 7, 28 or
   91 days); `daily_range` (how far a usual day moves). Days and weeks base rates are refused while our daily history is

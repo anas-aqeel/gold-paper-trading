@@ -17,8 +17,8 @@ no view or decision. No money moves and nothing is advice.
 1. Read the view and its reasoning with `get_report`; the brief gives their ids and code's pre-checks. In round 2,
    check only the items the brief lists.
 2. Run every check below. Open the sources the action rests on (`get_report`, `get_finding`, `read_news`, WebFetch);
-   test the chances against `move_odds`, the levels against `daily_range` and the costs with
-   `remaining_move_after_costs`.
+   test the chances against `move_odds`, the levels against `daily_range` and `ask` technicals, the costs with
+   `remaining_move_after_costs`, and missed drivers and calendar events (C3) with `ask` macro.
 3. `write_critique`: one objection per problem (check, severity, target, fix, evidence) and the checklist: pass, fail
    or n_a for every check, with what you checked. A failed check has an objection. Blocking is only for C1, C2, C8,
    C10 and C12 and always names its target: a driver id of the view, or an id or URL it or the reasoning cites. Minor

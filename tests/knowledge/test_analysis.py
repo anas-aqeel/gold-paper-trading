@@ -146,3 +146,18 @@ def test_a_suspect_reading_stays_in_price_history_but_out_of_the_analysis(kstore
                                                               an.day_closes(kstore.reader, cutoff, tt, "buy")]
     assert [(str(p.day), p.value) for p in an.points(kstore.reader, cutoff, "tt_bar_buy")] == [
         ("2026-10-27", Decimal("420956"))]
+
+
+def test_averages_rsi_and_swings_against_hand_values():
+    pts = daily(100, *[102, 104, 106, 108, 110, 112, 114, 116, 118, 120], 119, 118, 117, 116)   # +2 ×10, -1 ×4
+    assert an.average(pts, 5) == 118 and an.average(pts, 15) == 112                 # 590 / 5, 1,680 / 15
+    # Wilder: gains 20/14, losses 4/14 → RS 5 → 100 - 100/6; then +0 and -3: 3380/2744 against 1264/2744
+    assert an.rsi(pts).quantize(Decimal("0.0001")) == Decimal("83.3333")
+    assert an.rsi(daily(*[p.value for p in pts], 116, 113)).quantize(Decimal("0.0001")) == Decimal("72.7821")
+    assert an.rsi(daily(*range(100, 116))) == 100
+    with pytest.raises(ValueError, match="The 20-day average needs 20 daily closes; 15 are stored."):
+        an.average(pts, 20)
+    with pytest.raises(ValueError, match="RSI 14 needs 15 daily closes; 14 are stored."):
+        an.rsi(pts[:14])
+    highs, lows = an.swings(daily(100, 101, 103, 102, 100, 98, 99, 101, 104, 103), START + timedelta(days=9))
+    assert [(p.day.day, p.value) for p in highs] == [(3, 103)] and [(p.day.day, p.value) for p in lows] == [(6, 98)]
