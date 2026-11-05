@@ -15,6 +15,8 @@ Look for what would change your view, not for everything.
   the calendar's events in each horizon (FOMC, US CPI and jobs, holidays, Eid); `price_history` has these series too.
 - Technicals: `ask` technicals (params series) for averages, RSI, the daily range, the drawdown and swing levels: they
   time the entry and place levels, never set the direction.
+- Price rules: `strategy_signals` (MA 50/200, volatility trend, the Dec-Jan season) says IN or OUT, the close that flips
+  each and its base rates: evidence of basis price, like technicals. `scoreboard` shows how past views scored.
 - Trend and base rates: the brief's long view (highs, lows, the distance below the high, parity and the premium over
   it); `price_history` (up to 365 days); `move_odds` (how often a move of a given size happened by the end of 7, 28 or
   91 days); `daily_range` (how far a usual day moves). Days and weeks base rates are refused while our daily history is

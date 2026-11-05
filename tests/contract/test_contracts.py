@@ -101,6 +101,23 @@ def test_the_order_of_a_runs_writes_is_the_reference_twin(reference):
         "seq 6: critique after the decision"]
 
 
+def test_the_scoring_rules_are_the_reference_twins(reference):
+    from goldpaper.decision import scoreboard as sb
+    for start, end, band in itertools.product((Decimal("420000"),), (Decimal(x) for x in ("416800", "416799",
+                                                                                          "423200", "423201")),
+                                              (Decimal("3200"), Decimal("0"))):
+        assert sb.dir3(start, end, band) == reference.dir3(start, end, band), (end, band)
+    assert [sb.dir3(Decimal(420000), Decimal(e), Decimal(3200)) for e in ("423201", "423200", "416799")] == [
+        "up", "flat", "down"]
+    for chances in ({"up": "0.5", "flat": "0.3", "down": "0.2"}, {"up": "1", "flat": "0", "down": "0"}):
+        for outcome in ("up", "flat", "down"):
+            assert sb.brier(chances, outcome) == reference.brier(chances, outcome)
+            assert sb.log_score(chances, outcome, Decimal("0.01")) == reference.log_score(chances, outcome, "0.01")
+    # 0.5² + 0.7² + 0.2² = 0.78 when it ended flat; ln 0.3; a chance of 0 scores as ln 0.01
+    assert sb.brier({"up": "0.5", "flat": "0.3", "down": "0.2"}, "flat") == Decimal("0.78")
+    assert str(sb.log_score({"up": "1", "flat": "0", "down": "0"}, "down", Decimal("0.01")))[:7] == "-4.6051"
+
+
 def test_canonical_bytes_unicode_and_order():
     a = {"b": "Rs 422,136 – ±0.5%", "a": [1, {"z": None, "y": True}]}
     assert contracts.canonical_bytes(a) == '{"a":[1,{"y":true,"z":null}],"b":"Rs 422,136 – ±0.5%"}'.encode()

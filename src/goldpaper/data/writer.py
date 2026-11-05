@@ -355,7 +355,7 @@ WRITER_ROLES: dict[str, WriterRole] = {
                             "`goldpaper source resume`)" if k == "source" and not d.get("paused") else None),
     "agent": WriterRole("agent", frozenset({"append_records", "append_run", "append_run_event", "append_state"}),
                         frozenset({"report", "reasoning", "decision", "snapshot", "receipt"}),
-                        frozenset({"budget"}),
+                        frozenset({"budget", "event"}),
                         lambda k, key, d: "the agent may stop all runs, never lift a stop (you clear it with "
                         "`goldpaper budget clear-stop`)" if (k, key) == ("budget", "stop_all") and not d.get("active")
                         else None),

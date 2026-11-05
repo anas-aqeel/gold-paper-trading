@@ -1,65 +1,51 @@
-"""cli backfill, run once: world gold history (gold-api daily averages when its key is set, else the World Bank's
-monthly averages) and APP's archive of SBP interbank dollar closes, as live observations marked extra.backfill
-('daily' or 'monthly'). Fetches go through the collectors' guards and stop at the first failure; a row is stored only
-before its series' first collected row and once per source and Karachi day, so a re-run adds only what is new."""
+"""cli backfill, run once: world gold history (gold-api daily averages when its key is set, and NBP's daily gold price
+from 2013 in dollars at NBP's own dollar rate) and the interbank dollar (APP's archive of SBP closes, then the
+Bundesbank's twice-monthly rate for older days), as live observations marked extra.backfill. Fetches go through the
+collectors' guards and stop at the first failure; a row is stored only before its series' first collected row and
+once per Karachi day (the first source to give that day wins), so a re-run adds only what is new."""
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 import re
-import xml.etree.ElementTree as ET
-import zipfile
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping
 from urllib.parse import quote, urlencode
 
-from goldpaper.contracts import dec_str, problem
+from goldpaper.contracts import dec, dec_str, problem
 from goldpaper.data import http
 from goldpaper.data.checks import WORLD_SERIES
+from goldpaper.units import GRAMS
 from goldpaper.data.collectors import news, prices
 from goldpaper.data.collectors.base import CollectContext, Fetch, fetch, refused
+from goldpaper.data.collectors.prices import INTERBANK
 from goldpaper.timeutil import karachi_date, to_utc_str
 from goldpaper.types import CollectResult, Observation, Problem, RunMode
 
-WORLD_BANK, GOLD_API, APP = "feed_world_bank_gold_monthly", "feed_gold_api_history", "feed_app_interbank"
+GOLD_API, APP = "feed_gold_api_history", "feed_app_interbank"
+NBP, BUNDESBANK = "feed_nbp_gold", "feed_bundesbank_usdpkr"
 DAYS = 365
-WORLD_BANK_MONTHS = 60          # five years of monthly averages: enough windows for a months base rate
 GOLD_API_CALLS = 3              # the year in three /history calls (its free tier allows 10 an hour)
 APP_MAX_PAGES = 10
-XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-XLSX_MAX_BYTES = 50_000_000     # unpacked
-_M = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+HISTORY_FROM = date(2013, 1, 2)   # NBP's gold prices begin here; one NBP query covers at most 367 days
+BBK_CSV = ("application/vnd.bbk.data+csv", "text/csv")
 
 
-def pink_sheet_gold(body: bytes) -> list[tuple[str, str]]:
-    """(YYYY-MM, $ an ounce) from the Pink Sheet's 'Monthly Prices' sheet, column 'Gold' in ($/troy oz), oldest first;
-    an error when the workbook is not laid out that way."""
-    book = zipfile.ZipFile(io.BytesIO(body))
-    if sum(i.file_size for i in book.infolist()) > XLSX_MAX_BYTES:
-        raise ValueError("the workbook unpacks to more than 50 MB")
+def nbp_days(body: bytes) -> dict[str, Decimal]:
+    """{YYYY-MM-DD: value} from NBP's gold prices (PLN a gram) or its table A rates of one currency (PLN a unit)."""
+    doc = json.loads(body, parse_float=Decimal)
+    rows = doc["rates"] if isinstance(doc, dict) else doc
+    return {str(date.fromisoformat(r.get("data") or r["effectiveDate"])): dec(r.get("cena") or r["mid"]) for r in rows}
 
-    def xml(name: str) -> ET.Element:
-        data = book.read(name)
-        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
-            raise ValueError(f"{name} declares a DOCTYPE or ENTITY")
-        return ET.fromstring(data)
-    words = ["".join(t.text or "" for t in si.iter(_M + "t")) for si in xml("xl/sharedStrings.xml")]
-    rid = next(s.get(_R + "id") for s in xml("xl/workbook.xml").iter(_M + "sheet") if s.get("name") == "Monthly Prices")
-    sheet = next(r.get("Target") for r in xml("xl/_rels/workbook.xml.rels") if r.get("Id") == rid)
-    rows = [{re.sub(r"\d", "", c.get("r", "")): words[int(v.text)] if c.get("t") == "s" else v.text
-             for c in row.iter(_M + "c") if (v := c.find(_M + "v")) is not None and v.text}
-            for row in xml("xl/" + sheet).iter(_M + "row")]
-    head = next(i for i, r in enumerate(rows) if "Gold" in r.values())
-    col = next(k for k, v in rows[head].items() if v == "Gold")
-    if rows[head + 1].get(col) != "($/troy oz)":
-        raise ValueError("the Gold column is not in $/troy oz")
-    return [(f"{m[1]}-{m[2]}", dec_str(Decimal(r[col]), 2)) for r in rows[head + 2:]
-            if (m := re.fullmatch(r"(\d{4})M(\d{2})", r.get("A", "")))
-            and re.fullmatch(r"[0-9.]+(E-?\d+)?", r.get(col, ""))]
+
+def bundesbank_days(body: bytes) -> list[tuple[str, str]]:
+    """(YYYY-MM-DD, rupees a dollar) from the Bundesbank's CSV; a day without a value ('.') is left out."""
+    return [(r[0], dec_str(dec(r[1]), 4)) for r in csv.reader(io.StringIO(body.decode("utf-8-sig")))
+            if len(r) > 1 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", r[0]) and r[1] != "."]
 
 
 def gold_api_days(body: bytes) -> list[tuple[str, str]]:
@@ -79,6 +65,7 @@ class Backfill:
     def __init__(self, feed_id: str, key: str | None = None):
         self.feed_id, self.key = feed_id, key
         self.pending_states: list[tuple[str, str, dict]] = []
+        self.gold: dict[str, Decimal] = {}     # NBP: the year's gold prices, until its dollar rates are read
 
     def collect(self, ctx: CollectContext) -> CollectResult:
         feed = ctx.registries.feed(self.feed_id)
@@ -88,10 +75,11 @@ class Backfill:
             send = ctx.transport
             ctx = replace(ctx, transport=lambda url, headers, timeout: send(url, {**headers, "x-api-key": self.key},
                                                                             timeout))
-        xlsx, urls, rows, logs, problems = feed["kind"] == "pink_sheet_xlsx", _urls(feed, ctx.clock.now()), [], [], []
+        csv_, urls, rows, logs, problems = feed["kind"] == "bundesbank_csv", _urls(feed, ctx.clock.now()), [], [], []
         while urls:
-            f = fetch(self, ctx, feed, urls.pop(0), expect=(XLSX,) if xlsx else ("application/json",),
-                      prefix=b"PK" if xlsx else b"[")
+            url = urls.pop(0)
+            f = fetch(self, ctx, feed, url, expect=BBK_CSV if csv_ else ("application/json",),
+                      prefix=b'"' if csv_ else b"{" if "/exchangerates/" in url else b"[")
             bad = f.resp.problem
             if bad is None:
                 try:
@@ -120,39 +108,54 @@ class Backfill:
                 raise ValueError(fatal.message)
             return prices.observations_from_app_interbank(posts, fetch_id=f.fetch_id, fetched_at=at, mode=mode,
                                                           extra={"backfill": "daily"})
-        monthly = kind == "pink_sheet_xlsx"
-        days = [(f"{m}-15", v) for m, v in pink_sheet_gold(body)[-WORLD_BANK_MONTHS:]] if monthly \
-            else gold_api_days(body)
-        return [prices._obs(WORLD_SERIES[0], "spot", v, "USD/oz", f.feed["source_id"], tool=kind,
-                            source_ts=f"{d}T07:00:00Z", fetched_at=at, fetch_id=f.fetch_id, raw={"day": d, "value": v},
-                            mode=mode, flags=[], extra={"backfill": "monthly" if monthly else "daily"})
-                for d, v in days], []
+        if kind == "nbp" and "/cenyzlota/" in f.url:
+            self.gold = nbp_days(body)
+            return [], []
+        if kind == "nbp":    # PLN a gram × grams an ounce ÷ PLN a dollar, on the days with both
+            usd = nbp_days(body)
+            days = [(d, dec_str(g * GRAMS["troy_ounce"] / usd[d], 4)) for d, g in sorted(self.gold.items()) if d in usd]
+        else:
+            days = bundesbank_days(body) if kind == "bundesbank_csv" else gold_api_days(body)
+        name, side, unit = (INTERBANK, "level", "PKR/USD") if kind == "bundesbank_csv" else (*WORLD_SERIES, "USD/oz")
+        return [prices._obs(name, side, v, unit, f.feed["source_id"], tool=kind, source_ts=f"{d}T07:00:00Z",
+                            fetched_at=at, fetch_id=f.fetch_id, raw={"day": d, "value": v}, mode=mode, flags=[],
+                            extra={"backfill": "daily"}) for d, v in days], []
 
 
 def _urls(feed: Mapping[str, Any], now: datetime) -> list[str]:
-    """The World Bank file; gold-api's year in GOLD_API_CALLS windows; APP's first page of the last DAYS."""
-    def url(params: Mapping[str, Any]) -> str:
-        return feed["url"] + "?" + urlencode(params, quote_via=quote)
+    """gold-api's year in GOLD_API_CALLS windows; APP's first page of the last DAYS; NBP's gold prices and dollar
+    rates a calendar year at a time; the Bundesbank's series from HISTORY_FROM."""
+    def url(params: Mapping[str, Any], path: str = "") -> str:
+        return feed["url"] + path + "?" + urlencode(params, quote_via=quote)
     start, step = now - timedelta(days=DAYS), timedelta(days=-(-DAYS // GOLD_API_CALLS))
     if feed["kind"] == "gold_api_history":
         return [url(feed["params"] | {"startTimestamp": int((start + i * step).timestamp()),
                                       "endTimestamp": int(min(start + (i + 1) * step, now).timestamp())})
                 for i in range(GOLD_API_CALLS)]
-    return [url(feed["params"] | {"after": to_utc_str(start)})] if feed["kind"] == "app_interbank" else [feed["url"]]
+    if feed["kind"] == "nbp":
+        spans = [(max(HISTORY_FROM, date(y, 1, 1)), min(date(y, 12, 31), now.date()))
+                 for y in range(HISTORY_FROM.year, now.year + 1)]
+        return [url(feed["params"], p.format(a=a, b=b)) for a, b in spans
+                for p in ("cenyzlota/{a}/{b}/", "exchangerates/rates/a/usd/{a}/{b}/")]
+    if feed["kind"] == "bundesbank_csv":
+        return [url(feed["params"] | {"startPeriod": HISTORY_FROM.isoformat()})]
+    return [url(feed["params"] | {"after": to_utc_str(start)})]
 
 
 def _new(ctx: CollectContext, rows: list[Observation]) -> list[Observation]:
-    """One row a source and Karachi day (the last), before the series' first collected row, not stored before."""
+    """One row a Karachi day (the last), before the series' first collected row, on a day no row is stored for."""
     if not rows:
         return []
     stored = ctx.store.select(Observation, "observation", [("name = ?", rows[0].name), ("side = ?", rows[0].side),
                                                            ("mode = ?", ctx.settings.mode)], "observed_at")
     first = next((o.observed_at for o in stored if not o.extra.get("backfill")), None)
-    seen = {(o.source_id, karachi_date(o.observed_at)) for o in stored}
-    out = {(o.source_id, karachi_date(o.observed_at)): o for o in rows}
+    seen = {karachi_date(o.observed_at) for o in stored}
+    out = {karachi_date(o.observed_at): o for o in rows}
     return [o for k, o in sorted(out.items()) if k not in seen and (first is None or o.observed_at < first)]
 
 
 def collectors(gold_api_key: str | None) -> list[Backfill]:
-    """World gold from gold-api with your key, else from the World Bank; then the interbank dollar."""
-    return [Backfill(GOLD_API, gold_api_key) if gold_api_key else Backfill(WORLD_BANK), Backfill(APP)]
+    """World gold from gold-api with your key, then NBP's from 2013; the interbank dollar from APP, then the
+    Bundesbank."""
+    return [Backfill(GOLD_API, gold_api_key)] * bool(gold_api_key) + [Backfill(NBP), Backfill(APP),
+                                                                      Backfill(BUNDESBANK)]

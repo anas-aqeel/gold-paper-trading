@@ -14,7 +14,7 @@ from goldpaper.config import Rules, Settings
 from goldpaper.contracts import Registries, bytes_hash, dec
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import clock_offset
-from goldpaper.decision import ledger
+from goldpaper.decision import events, ledger
 from goldpaper.knowledge import analysis, reports as rp
 from goldpaper.knowledge.registries import ASKABLE, SESSION_TOOLS
 from goldpaper.records.write_tools import OBJECTION, SIGNALS, numbers_in, trade, write_stage
@@ -68,6 +68,9 @@ TOOL_TEXT = {
     "daily_range": "how far a daily series moves in a usual day: a level sits at least this far from the price.",
     "remaining_move_after_costs": "for n tolas and your scenarios: the rupee result of each after packing and the "
                                   "buy-sell gap, the expected value, the worst case and the break-even.",
+    "strategy_signals": "three price rules (MA 50/200, volatility trend, the Dec-Jan season) on parity: IN or OUT, "
+                        "what flips each, base rates; basis price: they time entries and set levels, never direction.",
+    "scoreboard": "how past views scored, the critic's keep-or-drop line, levels hit and the rules' paper books.",
     "convert_units": "tola, gram, 10g, troy_ounce, kg.",
     "convert_currency": "dollars and rupees at the stored open-market dollar.",
     "write_reasoning": "your competing scenarios and pre-mortem, before the draft view.",
@@ -185,7 +188,12 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
     leads = rp.ordered_story_leads(rp.readable_news(store, state, since=since, categories=None), rules)
     news = leads[: rules.reader_news_default]
     more = [f"- and {len(leads) - len(news)} more: news_history lists them."] * (len(leads) > len(news))
+    found = state.trigger["items"] if state.trigger else [i for t in events.recent(store, c, since) for i in t["items"]]
+    head = ("This is an event run, started by the hourly check (code checks; read what each names):" if state.trigger
+            else "The hourly checks since the last run found (code checks; no event run was allowed):")
     b = _brief(state, "predictor_1", "predictor session 1", minutes or rules.predictor_1_minutes, rules,
+               *[_shown(state, [x for i in found for x in i["ids"]], [f"- {i['text']} Ids: {', '.join(i['ids'])}."
+                                                                       for i in found], head)] * bool(found),
                goal_text.strip(),
                _shown(state, shown, prices, "Prices at the cutoff:") + f"\n\nCosts: {cost}",
                "Long view (stored daily closes; their ids are citable):\n"

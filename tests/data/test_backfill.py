@@ -1,51 +1,66 @@
-"""The one-off backfill on recorded fixtures: World Bank Commodity Price Data (The Pink Sheet, CC BY 4.0) trimmed to
-its Gold column, APP's interbank posts (two closes and a gold-price post, 3 Nov 2026) and gold-api's /history in its
-documented format (Illustrative)."""
+"""The one-off backfill on recorded fixtures: NBP's gold prices and dollar rates (26 Oct to 4 Nov 2026), the
+Bundesbank's USD/PKR (25 Sep to 31 Oct 2026), APP's interbank posts (two closes and a gold-price post, 3 Nov 2026) and
+gold-api's /history in its documented format (Illustrative)."""
 from __future__ import annotations
-
-import io
-import zipfile
 
 from goldpaper import cli
 from goldpaper.data import backfill
 from goldpaper.data.collectors import news, prices
 from goldpaper.data.collectors.base import run_collector
+from goldpaper.data.http import HostThrottle
 from goldpaper.types import Observation
 
-WB_URL = ("https://thedocs.worldbank.org/en/doc/74e8be41ceb20fa0da750cda2f6b9e4e-0050012026/related/"
-          "CMO-Historical-Data-Monthly.xlsx")
+NBP_GOLD = "https://api.nbp.pl/api/cenyzlota/"
 
 
 def stored(reader, name="gold.world.spot.usd_oz"):
     return reader.select(Observation, "observation", [("name = ?", name)], "observed_at")
 
 
-def test_the_pink_sheet_gives_monthly_gold_averages(fixtures_dir):
-    months = backfill.pink_sheet_gold((fixtures_dir / "backfill" / "world-bank-monthly.xlsx").read_bytes())
-    assert (len(months), months[0], months[-1]) == (14, ("2025-09", "3668.00"), ("2026-10", "4105.00"))
+def test_nbp_gives_daily_gold_in_dollars_a_year_a_query(ctx, writer, reader, fake_transport, frozen_clock):
+    frozen_clock.set("2026-11-05T07:00:00Z")
+    r = run_collector(backfill.Backfill(backfill.NBP), ctx, writer)
+    asked = [u for u, _ in fake_transport.requests]
+    assert r.problems == () and len(asked) == 2 * 14 and asked[:2] == [
+        "https://api.nbp.pl/api/cenyzlota/2013-01-02/2013-12-31/?format=json",
+        "https://api.nbp.pl/api/exchangerates/rates/a/usd/2013-01-02/2013-12-31/?format=json"]
+    assert asked[-1].endswith("/usd/2026-01-01/2026-11-05/?format=json")
+    rows = stored(reader)
+    # PLN a gram × 31.1034768 g ÷ PLN a dollar: 507.54 × 31.1034768 ÷ 3.9293; 496.76 × 31.1034768 ÷ 3.9097
+    assert [(o.observed_at, o.value) for o in rows][::7] == [("2026-10-26T07:00:00Z", "4017.5753"),
+                                                            ("2026-11-04T07:00:00Z", "3951.9562")]
+    assert len(rows) == 8 and {(o.source_id, o.extra["backfill"]) for o in rows} == {("src_nbp", "daily")}
 
 
-def test_world_bank_rows_stop_at_the_first_collected_row_and_a_rerun_adds_nothing(ctx, writer, reader, make_obs):
-    writer.append_observations([make_obs("gold.world.spot.usd_oz", "spot", "4300.00", "2026-09-20T07:00:00Z",
+def test_rows_stop_at_the_first_collected_row_one_a_day_and_a_rerun_adds_nothing(ctx, writer, reader, make_obs,
+                                                                                  frozen_clock):
+    writer.append_observations([make_obs("gold.world.spot.usd_oz", "spot", "4000.00", "2026-10-28T09:00:00Z",
                                          mode="test")])
-    r = run_collector(backfill.Backfill(backfill.WORLD_BANK), ctx, writer)
-    assert ([f.outcome for f in r.fetch_logs], r.problems) == (["ok"], ())
-    rows = [o for o in stored(reader) if o.source_id == "src_world_bank"]
-    assert [(o.observed_at, o.value) for o in rows][-2:] == [("2026-08-15T07:00:00Z", "4411.00"),
-                                                             ("2026-09-15T07:00:00Z", "4319.00")]
-    assert len(rows) == 13 and {o.extra["backfill"] for o in rows} == {"monthly"}
-    again = run_collector(backfill.Backfill(backfill.WORLD_BANK), ctx, writer)
-    assert (again.observations, again.fetch_logs[0].items_new) == ((), 0)
+    frozen_clock.set("2026-11-05T07:00:00Z")
+    run_collector(backfill.Backfill(backfill.NBP), ctx, writer)
+    assert [(o.observed_at, o.value) for o in stored(reader) if o.source_id == "src_nbp"] == [
+        ("2026-10-26T07:00:00Z", "4017.5753"), ("2026-10-27T07:00:00Z", "3992.0402")]
+    again = run_collector(backfill.Backfill(backfill.NBP), ctx, writer)
+    assert (again.observations, sum(f.items_new for f in again.fetch_logs)) == ((), 0)
 
 
-def test_a_changed_workbook_stores_nothing_and_says_why(ctx, writer, reader, fake_transport):
-    book = io.BytesIO()
-    with zipfile.ZipFile(book, "w") as z:
-        z.writestr("xl/workbook.xml", "<workbook/>")
-    fake_transport.add(WB_URL, body=book.getvalue(), headers={"Content-Type": backfill.XLSX})
-    r = run_collector(backfill.Backfill(backfill.WORLD_BANK), ctx, writer)
-    assert r.fetch_logs[0].outcome == "bad_content" and "could not be read" in r.problems[0].message
+def test_a_changed_nbp_answer_stores_nothing_and_says_why(ctx, writer, reader, fake_transport, frozen_clock):
+    frozen_clock.set("2026-11-05T07:00:00Z")
+    fake_transport.add(NBP_GOLD, body=b'[{"date": "2026-11-04", "price": 496.76}]',
+                       headers={"Content-Type": "application/json"}, match="prefix")
+    r = run_collector(backfill.Backfill(backfill.NBP), ctx, writer)
+    assert [f.outcome for f in r.fetch_logs] == ["bad_content"] and "could not be read" in r.problems[0].message
     assert stored(reader) == []
+
+
+def test_bundesbank_fills_the_rupee_days_app_has_not(ctx, writer, reader, fake_transport, frozen_clock):
+    frozen_clock.set("2026-11-04T04:00:00Z")
+    run_collector(backfill.Backfill(backfill.APP), ctx, writer)
+    r = run_collector(backfill.Backfill(backfill.BUNDESBANK), ctx, writer)
+    assert r.problems == () and "startPeriod=2013-01-02" in fake_transport.requests[-1][0]
+    assert [(o.observed_at, o.value, o.source_id) for o in stored(reader, prices.INTERBANK)] == [
+        ("2026-09-30T07:00:00Z", "277.2500", "src_bundesbank"), ("2026-10-15T07:00:00Z", "277.1000", "src_bundesbank"),
+        ("2026-10-30T11:22:47Z", "276.75", "src_app"), ("2026-11-03T11:50:09Z", "276.71", "src_app")]
 
 
 def test_gold_api_history_sends_the_key_in_a_header_only(ctx, writer, reader, fake_transport):
@@ -87,10 +102,14 @@ def test_a_changed_app_post_fails_closed(registries):
     assert rows == [] and problems[0].code == "UNKNOWN_VALUE" and "example.org" in problems[0].message
 
 
-def test_cli_backfill_runs_world_bank_without_a_key(cli_env, monkeypatch, writer, reader, fake_transport):
+def test_cli_backfill_runs_nbp_app_and_the_bundesbank_without_a_key(cli_env, monkeypatch, writer, reader,
+                                                                    fake_transport, frozen_clock):
+    frozen_clock.set("2026-11-05T07:00:00Z")
     monkeypatch.setattr(cli, "_store", lambda s: reader)
     monkeypatch.setattr(cli, "_writer", lambda s: writer)
     monkeypatch.setattr(cli, "_transport", lambda: fake_transport)
     monkeypatch.setattr(cli, "read_secret", lambda name: None)
+    monkeypatch.setattr(cli, "HostThrottle", lambda clock, state_dir: HostThrottle(clock, sleep=lambda s: None,
+                                                                                state_dir=state_dir))
     assert cli.main(["backfill"]) == cli.OK
-    assert {o.source_id for o in stored(reader)} == {"src_world_bank"} and len(stored(reader, prices.INTERBANK)) == 2
+    assert {o.source_id for o in stored(reader)} == {"src_nbp"} and len(stored(reader, prices.INTERBANK)) == 4

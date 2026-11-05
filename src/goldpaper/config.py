@@ -73,6 +73,20 @@ class Rules:
     blocked_tool_limit: int = 3
     run_slots_pkt: tuple[str, ...] = ("12:00", "18:00")     # Mon–Sat; a failed run is retried 30 min later
     token_expiry_alert_days: tuple[int, ...] = (30, 14, 7, 1)
+    light_run_moved_pkt: str = "19:00"                      # the 18:00 run on a US CPI or jobs day (out at 18:30)
+    # The hourly check and event runs (plan §2c; decided 2 Nov): code only, a quick check by the fast model on a story
+    event_move_pct: Decimal = Decimal("2")                  # the TT-bar buy since the last run's cutoff
+    story_outlets: int = 2                                  # a breaking story: this many outlets...
+    story_check_hours: int = 2                              # ...within 2 hours...
+    story_check_overlap: Decimal = Decimal("0.5")           # ...at a looser word overlap (the quick check filters)
+    event_runs_per_day: int = 1
+    event_gap_minutes: int = 90                             # no event run this close to a scheduled one
+    event_cap_minutes: int = 52                             # no retry
+    event_session_minutes: tuple[int, int, int] = (12, 10, 10)   # session 1, the one critique, session 2
+    # Scoreboard (plan §3.8, D9)
+    log_score_floor: Decimal = Decimal("0.01")              # a chance of 0 for what happened scores as 1%
+    keep_min_pairs: int = 40                                # scored 7-day draft-final pairs before the critic's rule
+    critic_accept_pct: tuple[int, int] = (20, 80)
     # Operations
     disk_free_min_pct: int = 15
     backup_max_age_minutes: int = 46 * 60                   # one after each run: Sat 18:00 to Mon 12:00 + retry
@@ -102,6 +116,7 @@ class Settings:
     writer_socket: Path
     mode: str = "live"              # 'live' or 'test'
     model: str | None = None        # None → the runner refuses to start
+    fast_model: str | None = None   # [agent] fast_model: the hourly check's quick story check; None → no quick check
     effort: str = DEFAULT_EFFORT
     notifier: str = "outbox"        # notifier.ADAPTERS
     notify_to: str | None = None    # your inbox, one plain address; admin config only
@@ -144,6 +159,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
         writer_socket=Path(pick("GOLDPAPER_WRITER_SOCKET", paths, "writer_socket", data / "run" / "writer.sock")),
         mode=str(pick("GOLDPAPER_MODE", run, "mode", "live")),
         model=str(model) if model else None,
+        fast_model=(str(fast) if (fast := pick("GOLDPAPER_FAST_MODEL", agent, "fast_model", None)) else None),
         effort=str(pick("GOLDPAPER_EFFORT", agent, "effort", DEFAULT_EFFORT)),
         notifier=str(pick("GOLDPAPER_NOTIFIER", notif, "adapter", "outbox")),
         notify_to=None if to is None else str(to),            # TOML could hold a bare number

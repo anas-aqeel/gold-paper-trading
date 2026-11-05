@@ -11,8 +11,8 @@ from goldpaper.knowledge import analysis as an
 from goldpaper.units import GRAMS, KINDS
 
 READS = ("price_history", "news_history", "read_news", "get_report", "get_finding", "move_odds", "daily_range",
-         "remaining_move_after_costs")
-_PREDICTOR = ("ask", *READS, "convert_units", "convert_currency")
+         "remaining_move_after_costs", "strategy_signals")
+_PREDICTOR = ("ask", *READS, "scoreboard", "convert_units", "convert_currency")
 SESSION_TOOLS = {   # the critic writes no view or decision; session 1 no decision; session 2 no reasoning
     "predictor_1": (*_PREDICTOR, "write_reasoning", "write_view"),
     "predictor_2": (*_PREDICTOR, "write_view", "write_decision"),
@@ -168,6 +168,9 @@ def _specs(reg: Registries, role: str) -> dict[str, ToolSpec]:
             scenarios={"type": "array", "minItems": 1, "maxItems": 6, "items": obj(
                 "price", "chance", price=decimal("The TT-bar buy in this scenario, rupees a tola."),
                 chance=_defs()["chance"])})),
+        ToolSpec("strategy_signals", "read", d["strategy_signals"] + " Returns {series, label, last_close, "
+                 "round_trip_pct, rules, note}.", obj()),
+        ToolSpec("scoreboard", "read", d["scoreboard"] + " Returns {as_of, scored, open, unresolved, lines}.", obj()),
         ToolSpec("convert_units", "read", d["convert_units"] + " Returns {result, unit, kind}.",
                  obj("value", "from_unit", "to_unit", "kind", value=decimal("The number to convert."),
                      from_unit=unit, to_unit=unit,

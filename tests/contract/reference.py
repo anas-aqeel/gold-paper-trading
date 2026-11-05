@@ -1,7 +1,7 @@
 """Reference functions for the rules: canonical bytes and hashes, the lenient reader's view of a schema, the Digest,
-the time gate, the order of a run's writes and the latest observation. Production code gives
-the same answer for the same input and is tested against these (docs/DEV.md rule 10); tests/contract/test_contracts.py
-pins them down.
+the time gate, the order of a run's writes, the latest observation and the scoring of a view (res.view.dir3.v1).
+Production code gives the same answer for the same input and is tested against these (docs/DEV.md rule 10);
+tests/contract/test_contracts.py pins them down.
 """
 
 import copy
@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
+from decimal import Decimal
 
 STATEMENT_DIGEST_CHARS = 300
 BUILD_DIGEST_VERSION = "3.0.0"   # bump whenever build_digest's output changes
@@ -200,3 +201,22 @@ def latest_observation(observations, name, side, run, at_or_before=None):
             and (cap is None or utc(o["observed_at"] or o["stored_at"]) <= cap)]
     return max(seen, key=lambda o: (utc(o["observed_at"] or o["stored_at"]), utc(o["stored_at"]), o["observation_id"]),
                default=None)
+
+
+# ------------------------------------------------------------------ scoring a view (res.view.dir3.v1)
+
+def dir3(start, end, band):
+    """Up beyond the flat band, down beyond it, else flat (Decimals: the reference value, the end value, the band)."""
+    if end > start + band:
+        return "up"
+    return "down" if end < start - band else "flat"
+
+
+def brier(chances, outcome):
+    """The three-class Brier score of chances {up, flat, down} (decimal strings) against what happened: 0 to 2."""
+    return sum((Decimal(chances[k]) - (1 if k == outcome else 0)) ** 2 for k in ("up", "flat", "down"))
+
+
+def log_score(chances, outcome, floor):
+    """The natural log of the chance given to what happened, the chance floored at `floor`."""
+    return max(Decimal(chances[outcome]), Decimal(floor)).ln()

@@ -74,13 +74,6 @@
       }
     },
     {
-      "url": "https://thedocs.worldbank.org/en/doc/74e8be41ceb20fa0da750cda2f6b9e4e-0050012026/related/CMO-Historical-Data-Monthly.xlsx",
-      "file": "backfill/world-bank-monthly.xlsx",
-      "headers": {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-      }
-    },
-    {
       "url": "https://api.gold-api.com/history",
       "match": "prefix",
       "file": "backfill/gold-api-history.json",
@@ -143,6 +136,30 @@
         "Content-Type": "application/json;charset=utf-8",
         "ETag": "W/\"cftc-gold-2026-10-27\"",
         "Last-Modified": "Fri, 30 Oct 2026 19:30:18 GMT"
+      }
+    },
+    {
+      "url": "https://api.nbp.pl/api/cenyzlota/",
+      "match": "prefix",
+      "file": "backfill/nbp-gold.json",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "url": "https://api.nbp.pl/api/exchangerates/rates/a/usd/",
+      "match": "prefix",
+      "file": "backfill/nbp-usd.json",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "url": "https://api.statistiken.bundesbank.de/rest/data/BBEX3/D.PKR.USD.CA.AC.000",
+      "match": "prefix",
+      "file": "backfill/bundesbank-usdpkr.csv",
+      "headers": {
+        "Content-Type": "application/vnd.bbk.data+csv;version=1.0.0;charset=UTF-8"
       }
     }
   ]

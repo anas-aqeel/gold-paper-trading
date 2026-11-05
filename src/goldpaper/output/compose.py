@@ -1,4 +1,5 @@
-"""Messages in plain English: a run's decision, no decision, alerts; links are cut, except the pages the agent read."""
+"""Messages in plain English: a run's decision (an event run's marked so), no decision, alerts, the hourly check's
+event alert; links are cut, except the pages the agent read."""
 
 from __future__ import annotations
 
@@ -143,15 +144,20 @@ def _disagree(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[st
 def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | None = None,
                 views: Sequence[Mapping[str, Any]] = (), critiques: Sequence[Mapping[str, Any]] = (),
                 prices: Sequence[PriceQuote], ledger_lines: Sequence[str], slot: str, clock: Clock, held: int = 0,
-                web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = ()) -> Notification:
-    """Three plain lines first (the decision, why, what would change its mind), the trade, the final view (levels,
-    horizons, long view, where the critic and the predictor disagree), then the books and the details. views and
-    critiques: the run's, in order."""
+                web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = (), trigger: Mapping | None = None,
+                score_lines: Sequence[str] = ()) -> Notification:
+    """Three plain lines first (the decision, why, what would change its mind; an event run's marked 'Event' with its
+    trigger), the trade, the final view (levels, horizons, long view, where the critic and the predictor disagree),
+    then the books, the scores and use, and the details. views and critiques: the run's, in order."""
     d, f, n = decision, decision["fill"], decision["tolas"]
     today, tolas = karachi_date(d["as_of"]), f"{n} tola{'s' * (n != 1)}"
-    lines = [f"{_headline(d['action'], n, held)} ({_run(slot)}, paper only).", f"Why: {_one_line(d['reason'], 600)}"]
+    lines = [f"{'Event: ' * bool(trigger)}{_headline(d['action'], n, held)} ({_run(d['as_of'] if trigger else slot)}, "
+             "paper only).",
+             f"Why: {_one_line(d['reason'], 600)}"]
     if reasoning:
         lines.append(f"What would change its mind: {_one_line(reasoning['premortem']['would_reverse_if'], 300)}")
+    if trigger:
+        lines += ["", "Event run, started by the hourly check:"] + [f"- {i['text']}" for i in trigger["items"]]
     if f and d["action"] == "BUY":
         lines += ["", f"Trade: {tolas} × ({_rs(f['price'])} TT-bar sell + {_rs(f['packing_per_tola'])} packing) = "
                       f"{_rs(f['amount'])} paid."]
@@ -159,7 +165,8 @@ def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | N
         lines += ["", f"Trade: {tolas} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])} received."]
     if views:
         lines += _view(views[-1]) + _disagree(views, critiques, bool(d.get("contested")))
-    lines += _balance_sheet(ledger_lines)
+    lines += _balance_sheet(ledger_lines) + (["", "Scores and use:"] + [f"- {x}" for x in score_lines]) * bool(
+        score_lines)
     lines += ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"] + [_price_line(q, today) for q in prices]
     if reasoning:
         lines += ["", "Scenarios weighed:"] + [
@@ -177,6 +184,17 @@ def no_decision_message(*, label: str, reason: str, failed_data: Sequence[str], 
         lines += ["", "Data that failed:"] + _bullets([_one_line(f, 200) for f in failed_data], "")
     lines += _balance_sheet(ledger_lines) + ["", DISCLAIMER]
     return _notification("no_decision", lines, clock, dedupe_key=f"no_decision:{slot}")
+
+
+def event_alert(items: Sequence[Mapping[str, Any]], why_not: str | None, *, clock: Clock, key: str) -> Notification:
+    """The hourly check's new triggers (code-built text), at once; then whether an event run starts."""
+    lines = [f"Event check, {fmt_pkt(clock.now())}: {len(items)} new trigger{'s' * (len(items) != 1)}."]
+    lines += [f"- {i['text']}" for i in items] + ["", "An event run starts now; its decision follows in its own "
+                                                      "email." if why_not is None else
+                                                      f"No event run: {why_not}. The next scheduled run's brief "
+                                                      "carries the triggers."]
+    return _notification("event", lines + ["Levels are signals for you, never paper trades.", DISCLAIMER], clock,
+                         dedupe_key=key, priority="high")
 
 
 def alert_message(*, key: str, text: str, cleared: bool, clock: Clock) -> Notification:

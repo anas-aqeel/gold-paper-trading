@@ -153,10 +153,13 @@ def _own_numbers(view: Mapping[str, Any]) -> set[Decimal]:
             | {dec(lv["price"]) for lv in s["levels"]} | {Decimal(s["proposed"]["tolas"])})
 
 
-def decisions_on(store: SqliteStoreReader, as_of: str, slots: Sequence[str]) -> list[StoredRecord]:
-    """One decision per run slot (Q13), whatever the attempt."""
+def decisions_on(store: SqliteStoreReader, as_of: str, slots: Sequence[str], event: bool = False) -> list[StoredRecord]:
+    """One decision per run slot (Q13), whatever the attempt; an event run's slot is its Karachi day."""
+    if event:
+        return [d for d in store.records("decision") if d.body.get("slot") == "event"
+                and karachi_date(d.as_of) == karachi_date(as_of)]
     slot = slot_at(as_of, slots)
-    return [d for d in store.records("decision") if slot_at(d.as_of, slots) == slot]
+    return [d for d in store.records("decision") if d.body.get("slot") != "event" and slot_at(d.as_of, slots) == slot]
 
 
 def receipt(action: str, record_type: str, *, run_id: RecordId, clock: Clock, stored: StoredRecord | None = None,
@@ -206,7 +209,7 @@ def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: Recor
         "reasoning_ref": state.reasoning_id,
         "market_values": [dict(m) for m in market_values],
         "provenance": {k: provenance[k] for k in PROVENANCE_KEYS} | {"file_hashes": named_file_hashes(files)},
-    }
+    } | ({"trigger": state.trigger} if state.trigger else {})
     assert_valid(body, "snapshot")
     return PendingRecord(record_type="snapshot", record_id=snapshot_id, body=body, run=c.ref(), as_of=c.as_of,
                          links={"decision_hash": (0, "hash")})
@@ -531,7 +534,7 @@ class WriteTools:
         st, tool = self.state, "write_decision"
         action, k = tool_input["action"], sentences(tool_input["reason"])
         n = 0 if action == "HOLD" else tool_input.get("tolas")
-        if decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt):
+        if decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt, st.trigger is not None):
             return self._refuse(tool, "decision", [_fe(NEXT_TEXT[None], "action")])
         if errors := self._gate(tool, "decision"):
             return self._refuse(tool, "decision", errors)
@@ -573,7 +576,7 @@ class WriteTools:
                                   for (k, s), o in rows.items() if o is not None],
             "provenance": {k: self.provenance[k] for k in PROVENANCE_KEYS}, "snapshot_ref": ids[1], "prev_hash": None,
             "hash": PLACEHOLDER_HASH, "view_ref": view_ref, "contested": contested,
-        }
+        } | ({"slot": "event"} if st.trigger else {})
         snap = build_snapshot(st, snapshot_id=ids[1], decision_id=ids[0], decision_kind=action,
                               market_values=body["market_conditions"], provenance=body["provenance"],
                               files=agent_file_hashes(Path(self.settings.agent_home)))

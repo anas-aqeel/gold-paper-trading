@@ -29,7 +29,7 @@ from goldpaper.knowledge.reports import fmt_rs
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records import write_tools as wt
 from goldpaper.records.chain import verify_chain
-from goldpaper.timeutil import UTC, FrozenClock, parse_utc, to_utc_str
+from goldpaper.timeutil import UTC, FrozenClock, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import RunState
 from kfixtures import SCENARIOS, answer, decide, must, objection, reasoning, shift, stage_events, view
 
@@ -124,6 +124,16 @@ def _rss_at(body: bytes, at: datetime) -> bytes:
     return re.sub(r"\s*<item[ >].*?</item>", keep, text, flags=re.S).encode("utf-8")
 
 
+def _dated_at(body: bytes, at: datetime) -> bytes:
+    """NBP's JSON or the Bundesbank's CSV as it stood at `at`: days from at's day on are left out."""
+    day = karachi_date(to_utc_str(at)).isoformat()
+    if body.lstrip(b"\xef\xbb\xbf").startswith(b'"'):
+        return b"\n".join(x for x in body.split(b"\n") if not re.match(rb"\d{4}-", x) or x[:10].decode() < day)
+    doc = json.loads(body)
+    early = [r for r in (doc["rates"] if isinstance(doc, dict) else doc) if (r.get("data") or r["effectiveDate"]) < day]
+    return json.dumps({**doc, "rates": early} if isinstance(doc, dict) else early).encode("utf-8")
+
+
 def _wp_at(body: bytes, at: datetime) -> bytes:
     posts = [p for p in json.loads(body) if datetime.fromisoformat(p["date_gmt"]).replace(tzinfo=UTC) <= at]
     return json.dumps(posts).encode("utf-8")
@@ -159,8 +169,13 @@ class Day:
 
     # --- collectors (PHASE1 flow 1–5)
     def backfill(self, at: str) -> list:
-        """cli backfill without a gold-api key: the World Bank's monthly gold, then APP's interbank posts as of `at`."""
+        """cli backfill without a gold-api key: NBP's gold, APP's interbank posts and the Bundesbank's rupee as of
+        `at`."""
         self.clock.set(at)
+        for url, r in self.routes.items():
+            if "nbp.pl" in url or "bundesbank" in url:
+                self.transport.add(url, body=_dated_at((self.fixtures_dir / r["file"]).read_bytes(), parse_utc(at)),
+                                   headers=r["headers"], match="prefix")
         r = self.routes[APP_INTERBANK]
         self.transport.add(APP_INTERBANK, body=_wp_at((self.fixtures_dir / r["file"]).read_bytes(), parse_utc(at)),
                            headers=r["headers"], match="prefix")
@@ -433,10 +448,13 @@ EMAILS = [   # every run's email over the three days, in order
 
 def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     d = day
-    # ---- the one-off backfill (no gold-api key): the World Bank's monthly gold; APP's interbank posts are all later
-    wb, app = d.backfill(shift(D1_NOON, minutes=-30))
-    assert (len(wb.observations), [f.outcome for f in wb.fetch_logs + app.fetch_logs]) == (14, ["ok", "ok"])
-    assert {(o.source_id, o.extra["backfill"]) for o in wb.observations} == {("src_world_bank", "monthly")}
+    # ---- the one-off backfill (no gold-api key): NBP's gold of 26 Oct (a year a query); APP's interbank posts are
+    # all later; the Bundesbank's rupee of 30 Sep and 15 Oct
+    nbp, app, bbk = d.backfill(shift(D1_NOON, minutes=-30))
+    assert {f.outcome for f in nbp.fetch_logs + app.fetch_logs + bbk.fetch_logs} == {"ok"} and len(nbp.fetch_logs) == 28
+    assert [(o.source_id, o.observed_at, o.value) for o in nbp.observations + bbk.observations] == [
+        ("src_nbp", "2026-10-26T07:00:00Z", "4017.5753"), ("src_bundesbank", "2026-09-30T07:00:00Z", "277.2500"),
+        ("src_bundesbank", "2026-10-15T07:00:00Z", "277.1000")]
     # ---- Tue 12:00 PKT: the run's collection → writer (checks)
     d.collect(D1_NOON)
     tt = d.store.latest_observation(TT, "sell")
@@ -470,7 +488,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     assert "- C1, existence, and C2: code refused the view until" in crit and "- 1 of 1 cited URLs were opened" in crit
     assert "(Illustrative)" not in crit + two, "model-written text reaches a session only as a tool result"
     odds = next(x["answer"] for x in cycle.gateways[0].calls if x["tool"] == "move_odds")
-    assert "Only 11 windows of 91 days fit the stored monthly history (2025-09-15 to 2026-10-27)" in text_of(odds)
+    assert "Only 0 windows of 91 days fit the stored daily history (2026-10-26 to 2026-10-27)" in text_of(odds)
     st = cycle.gateways[0].state
     assert reference.stage_problems(stage_events(cycle.gateways[0].runlog), st.gate_run()) == []
     draft, final = d.reports(run, "predictor")

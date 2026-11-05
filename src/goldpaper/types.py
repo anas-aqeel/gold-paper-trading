@@ -24,12 +24,12 @@ OBS_FLAGS = (
 )
 FetchOutcome = Literal["ok", "not_modified", "http_error", "network_error", "bad_content", "source_inactive",
                        "source_paused", "rate_limited"]
-RunKind = Literal["daily", "replay", "test"]
+RunKind = Literal["daily", "event", "check", "replay", "test"]
 RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent", "no_decision_budget",
-                    "skipped_holiday", "aborted", "failed"]
+                    "skipped_holiday", "aborted", "failed", "checked", "not_due"]
 RunEventType = Literal["trigger", "context", "tool_call", "message", "report", "reasoning", "decision", "error",
                        "web", "precheck", "refusal", "session_start", "session_end", "archive"]
-NotificationKind = Literal["run", "no_decision", "alert", "alert_cleared", "test"]
+NotificationKind = Literal["run", "no_decision", "alert", "alert_cleared", "event", "test"]
 
 T = TypeVar("T")
 
@@ -307,6 +307,7 @@ class RunState:
     after_costs: set[int] = field(default_factory=set)  # tolas sizes remaining_move_after_costs answered this run
     rejected_writes: dict[str, int] = field(default_factory=dict)
     blocked_tools: int = 0
+    trigger: dict | None = None                        # an event run's trigger, code-built (brief and snapshot)
 
     def gate_run(self) -> dict:
         return self.cutoff.gate_run()

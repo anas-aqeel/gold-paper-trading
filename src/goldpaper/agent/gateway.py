@@ -156,6 +156,8 @@ class Gateway:
             "move_odds": lambda: r.move_odds(d["series"], d["days"], d["move_pct"]),
             "daily_range": lambda: r.daily_range(d["series"], d["days"]),
             "remaining_move_after_costs": lambda: r.remaining_move_after_costs(d["tolas"], d["scenarios"]),
+            "strategy_signals": r.strategy_signals,
+            "scoreboard": r.scoreboard,
             "convert_units": lambda: r.convert_units(d),
             "convert_currency": lambda: r.convert_currency(d),
             "write_reasoning": lambda: w.write_reasoning(d),

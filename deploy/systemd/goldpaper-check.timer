@@ -1,0 +1,11 @@
+[Unit]
+Description=goldpaper timer: the hourly check, 11:00 to 21:00 PKT Mon-Sat (12:00 and 18:00 are the runs themselves)
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=Mon..Sat *-*-* 11,13..17,19..21:00:00 Asia/Karachi
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=goldpaper.target

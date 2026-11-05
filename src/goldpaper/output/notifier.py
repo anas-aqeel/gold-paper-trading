@@ -253,7 +253,8 @@ GMAIL_HOST, GMAIL_PORT = "smtp.gmail.com", 465
 SMTP_TIMEOUT_SECONDS = 30.0
 APP_PASSWORD_SECRET = "gmail_app_password"
 APP_PASSWORD = re.compile(r"[A-Za-z]{16}")
-SUBJECTS = {"alert": "goldpaper ALERT", "alert_cleared": "goldpaper alert cleared", "test": "goldpaper test"}
+SUBJECTS = {"alert": "goldpaper ALERT", "alert_cleared": "goldpaper alert cleared", "event": "goldpaper EVENT",
+            "test": "goldpaper test"}
 SUBJECT_MAX_CHARS, EMAIL_MAX_CHARS = 120, 254
 EMAIL_ADDRESS = re.compile(
     r"[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")

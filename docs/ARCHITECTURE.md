@@ -11,8 +11,8 @@
 | 0 Platform | Timers, locks, health, heartbeat, backups, installer | `ops/`, `cli.py`, `deploy/` |
 | 1 Data | Collectors, history backfill, data checks, news dedupe, single writer, store | `data/` |
 | 2 Tools | Readers (prices, news, macro and calendar; price and news history, article text), analysis (base rates, daily range, rupee result after costs, long view, technicals), unit and currency conversion, time gate, digest, a brief per session | `knowledge/`, `units.py` |
-| 3 Agents | Cycle runner, a gateway per session, web log, session runner, budget governor (our own usage count), predictor and critic | `agent/`, `agent_home/<role>/` |
-| 4 Decisions and records | Write tools in their order (reasoning, draft view, critique, final view, decision), receipts, hash chain, snapshot, run log, paper ledger | `records/`, `decision/` |
+| 3 Agents | Cycle runner (scheduled and event runs), a gateway per session, web log, session runner, the quick story check, budget governor (our own usage count), predictor and critic | `agent/`, `agent_home/<role>/` |
+| 4 Decisions and records | Write tools in their order (reasoning, draft view, critique, final view, decision), receipts, hash chain, snapshot, run log, paper ledger, scoreboard, the hourly check | `records/`, `decision/` |
 | 5 Interfaces | Messages, outbox, Gmail sender | `output/` |
 | Shared | Rules and settings, contracts and registries, time, ids, types | `config.py`, `contracts.py`, `timeutil.py`, `ids.py`, `types.py` |
 
@@ -41,6 +41,9 @@ cycle runner: data gate, budget, time budget; each session fresh, its own home, 
                                                ▼
      decision + snapshot (hash chain) ──▶ paper ledger ──▶ email ──▶ encrypted backup
 every step ──▶ run log
+
+hourly check (code only) ──▶ triggers: a 2% move, a level crossed, a breaking story (quick check) ──▶ event alert
+                         └─▶ gate (1 event run a day, 3 runs, 90 min from a run) ──▶ event run: the cycle above, 1 critique
 ```
 - Model-written text (views, critiques, news) reaches a session only as a quoted tool result, never in a brief.
 - Levels are signals in the email, never paper fills.
@@ -58,3 +61,4 @@ collection; a 401/403 pauses the source.
 | APP's interbank post | The SBP interbank dollar close (Mon–Fri) |
 | CFTC Commitments of Traders | COMEX gold managed-money longs and shorts (weekly) |
 | `contracts/calendar.json` (by hand) | FOMC, US CPI and jobs, holidays and Eid; SBP MPC dates you copy in |
+| NBP, Deutsche Bundesbank (`cli backfill`, once) | World gold daily from 2013 (in dollars at NBP's rate); the older rupee rate, twice a month |

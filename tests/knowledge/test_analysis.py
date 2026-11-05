@@ -25,7 +25,7 @@ def daily(*values: int) -> list[an.Point]:
     return [an.Point(START + timedelta(days=i), Decimal(v), (f"obs_{i}",)) for i, v in enumerate(values)]
 
 
-def put(kstore, name: str, side: str, value: str, at: str, *, source: str = "src_world_bank",
+def put(kstore, name: str, side: str, value: str, at: str, *, source: str = "src_nbp",
         backfill: str | None = None) -> Observation:
     """A backfilled-style row observed at `at`, stored on 20 Oct 2026 or, if later, then (before the run's cutoff)."""
     o = Observation(observation_id=new_id("obs", parse_utc(at)), asset=None, name=name, side=side, value=value,
@@ -119,6 +119,16 @@ def test_parity_uses_a_recent_interbank_close_else_the_open_market_mid(kstore):
     par = an.points(kstore.reader, cutoff, "parity")
     assert [p.value for p in par] == [Decimal("415200"), Decimal("421548.408")]    # Friday's close, 4 days old
     assert par[-1].ids[-1] == kstore.reader.latest_observation(INTERBANK, "level").observation_id
+
+
+def test_parity_carries_a_twice_monthly_rupee_rate_up_to_16_days(kstore):
+    put(kstore, INTERBANK, "level", "277.10", "2026-10-15T07:00:00Z", source="src_bundesbank", backfill="daily")
+    for day in ("2026-10-27", "2026-10-31", "2026-11-01"):                # no open-market dollar on these days
+        put(kstore, WORLD, "spot", "4000.00", f"{day}T07:00:00Z", source="src_nbp", backfill="daily")
+    cutoff = make_state(as_of="2026-11-02T13:00:00Z").cutoff
+    # 4,000 × 0.375 × 277.10 on 27 and 31 Oct (12 and 16 days on); none on 1 Nov (17 days)
+    assert [(str(p.day), p.value) for p in an.points(kstore.reader, cutoff, "parity")] == [
+        ("2026-10-27", Decimal("415650")), ("2026-10-31", Decimal("415650"))]
 
 
 def test_long_view_lines_and_their_ids(kstore):

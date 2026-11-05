@@ -55,22 +55,25 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
 | `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds, macro feeds (Treasury yields, the dollar index from ECB rates, APP interbank, CFTC positioning), source pausing | data | Price collectors, News collector |
-| `src/goldpaper/data/backfill.py` | `cli backfill`, once: world gold (World Bank monthly, or gold-api daily with its key) and APP interbank dollar history | data | — |
+| `src/goldpaper/data/backfill.py` | `cli backfill`, once: world gold (gold-api daily with its key, NBP daily from 2013) and the interbank dollar (APP's archive, then the Bundesbank's twice-monthly rate) | data | — |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | Each session's tool specs (predictor 1 and 2, critic) from `producers.json`; the readers each role may ask | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, digest (twins of `reference.py`) | knowledge | Readers |
-| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices (with the premium over parity), news and macro (series, calendar events by horizon) Reports; `ask` (kept to the reader's categories), `price_history`, `news_history`, `read_news`, `get_report` (a Report or a reasoning), `get_finding`, `move_odds`, `daily_range`, `remaining_move_after_costs`, `convert_units`, `convert_currency` | knowledge | Readers |
+| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices (with the premium over parity), news and macro (series, calendar events by horizon) Reports; `ask` (kept to the reader's categories), `price_history`, `news_history`, `read_news`, `get_report` (a Report or a reasoning), `get_finding`, `move_odds`, `daily_range`, `remaining_move_after_costs`, `strategy_signals`, `scoreboard`, `convert_units`, `convert_currency` | knowledge | Readers |
+| `src/goldpaper/knowledge/strategy.py` | The price rules (S1 MA 50/200, S4 volatility trend, the Dec-Jan season) over parity: states, the close that flips each, base rates on non-overlapping windows | knowledge | — |
 | `src/goldpaper/knowledge/analysis.py` | Daily closes, base rates, daily range, the rupee result after costs, the long view, the technicals Report (averages, RSI, drawdown, swing levels); Decimal | knowledge | — |
 | `src/goldpaper/knowledge/context.py` | A brief per session from code-built fields (session 1: rules, goal and trading style, prices, costs, long view, portfolio, last decisions and news by id; the critic and session 2: ids, pre-checks, portfolio), cost line, data gate | knowledge | Context builder |
 | `src/goldpaper/records/*` | Write tools (`write_reasoning`, `write_view`, `write_critique`, `write_decision`) in their order, receipts, chain verify, snapshot (the web log, both agent homes' hashes), run log | knowledge | Write tools and record chain |
 | `contracts/producers.json`, `metrics.json` | Producer cards and tools, metrics | knowledge | Registries |
 | `src/goldpaper/agent/gateway.py` | One Gateway per session, its SDK MCP server named by the role (`predictor`, `critic`); the web log | agent | Readers, Guardrails |
-| `src/goldpaper/agent/cycle.py` | The run: cutoff, gate, governor, the sessions in order with their time budget, round 2 by rule, retry, email, archive | agent | Session runner and budget governor |
-| `src/goldpaper/agent/runner.py`, `fake_model.py` | One session: `SessionSpec` per role, SDK options, guardrail hook, web log hook, archive; fake model with scripted sessions per role | agent | Session runner and budget governor, Guardrails |
+| `src/goldpaper/agent/cycle.py` | The run: cutoff, gate, governor, the sessions in order with their time budget, round 2 by rule, retry, email, archive; the light run moved to 19:00 on US CPI and jobs days (`due`); event runs (one critique, no retry, their own slot) | agent | Session runner and budget governor |
+| `src/goldpaper/agent/runner.py`, `fake_model.py` | One session: `SessionSpec` per role, SDK options, guardrail hook, web log hook, archive; the quick check (one turn, no tools); fake model with scripted sessions per role | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor: runs a day, our own usage count per role and model over the week | agent | Session runner and budget governor |
 | `agent_home/predictor/`, `agent_home/critic/` | Predictor: system prompt, goal and trading style, skills `research`, `view`, `decide-trade`. Critic: system prompt with checks C1 to C12 | agent | Predictor v1 |
 | `src/goldpaper/decision/ledger.py` | Paper ledger from the decision records: cash, tolas, average cost, P&L, net worth, buy-and-hold | decision | Paper ledger |
-| `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages (levels, horizons, long view, where we disagree) | ops | Notifier |
+| `src/goldpaper/decision/scoreboard.py` | Every view scored at its horizon (Brier, log score, skill over the base rate; twins of `reference.py`), contested apart, levels hit, the critic's keep-or-drop line, the rules' benchmark | decision | — |
+| `src/goldpaper/decision/events.py` | The hourly check: a 2% move, a level crossed, a breaking story (word check, then the quick check); the event gate, the alert, the hand-over to `run event` | decision | — |
+| `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages (levels, horizons, long view, where we disagree, scores and use; an event run marked Event), the event alert | ops | Notifier |
 | `src/goldpaper/ops/*` | Health checks, the one alert `relay`, heartbeat; backup, restore test | ops | Scheduler; Logs, health and backups |
 | `src/goldpaper/cli.py`, `deploy/` | Job commands and their locks; units, templates and the shared hardening drop-in; installer, `set-secret.sh` | ops | Scheduler, Install and updates |
 | `contracts/calendar.json` | Holidays, counter hours, FOMC and US CPI and jobs dates; SBP MPC dates (copied from a browser) | you | Q1 |
@@ -140,10 +143,16 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    via `output.notifier`. The cycle queues its alerts directly; the alert rows of other parts and the health checks
    go out through `ops.health.relay`. A run that ends well starts `backup` (`OnSuccess=`).
 7. Ops: `health` (also pings the heartbeat), `verify-chain` (no new decision while not ok), `notify retry`.
+8. Hourly 11:00–21:00 PKT Mon–Sat but 12:00 and 18:00 (`goldpaper-check.service`, the agent's user): `collect hourly`
+   (its own unit), then `cli check` → `events.run_check`: the triggers, one event alert, the quick check on a story
+   candidate (counted in the weekly use); when the gate allows, the trigger goes to state `('event', 'check')` and
+   `cli run event` runs it (cap 52 min, never retried). The light run's timer fires at 18:00 and 19:00; `cli due`, the
+   collection's `ExecCondition`, lets only the one the calendar picks collect and run.
 
-**CLI wiring.** `collect all|live-gold-rate|gold-api|sarafa|SOURCE_ID` (a source: its active feeds in turn)
+**CLI wiring.** `collect all|hourly|live-gold-rate|gold-api|sarafa|SOURCE_ID` (a source: its active feeds in turn)
 → the collector plus `run_collector`, with `HostThrottle(state_dir=settings.locks_dir)`; `writer serve` →
-`WriterServer`; `run daily` → `Cycle(..., backend=SdkBackend())` (exit 75: the unit retries in 30 min); `backfill`
+`WriterServer`; `run daily|event` → `Cycle(..., backend=SdkBackend())` (exit 75: the unit retries a daily run in 30 min);
+`check` → `events.run_check`; `due`; `backfill`
 (once) → `data.backfill` collectors;
 `notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender; `health`, `backup`, `restore-test`, `verify-chain`, `prune-articles` (after each collection); admin: `token`, `source resume`, `budget`.
 

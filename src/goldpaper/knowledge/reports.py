@@ -20,7 +20,7 @@ from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.dedupe import group_stories
 from goldpaper.ids import new_id
 from goldpaper.knowledge.gate import news_gate, observation_gate, readable
-from goldpaper.timeutil import PKT, Clock, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
+from goldpaper.timeutil import PKT, Clock, fmt_day, fmt_pkt, karachi_date, parse_utc, pkt_at, to_pkt, to_utc_str
 from goldpaper.types import (Cutoff, FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState,
                              StoredRecord)
 
@@ -408,6 +408,17 @@ def calendar_events(registries: Registries) -> list[dict]:
     out += [{"at": to_utc_str(datetime.combine(date.fromisoformat(h["date"]), time(0), PKT)), "kind": "holiday",
              "name": h["name"], "status": h["status"]} for h in cal["items"]]
     return sorted(out, key=lambda e: e["at"])
+
+
+def run_start(slot: str, registries: Registries, rules: Rules) -> str:
+    """When a run slot starts: the light (last) slot moves to light_run_moved_pkt when a US CPI or jobs release falls
+    between the two (18:30 PKT from November to March)."""
+    k = to_pkt(slot)
+    if f"{k:%H:%M}" != rules.run_slots_pkt[-1]:
+        return slot
+    moved = to_utc_str(pkt_at(k.date(), rules.light_run_moved_pkt))
+    return moved if any(e["kind"] in ("us_cpi", "us_jobs") and slot <= e["at"] < moved
+                        for e in calendar_events(registries)) else slot
 
 
 def _moved(new: Decimal, old: Decimal, unit: str) -> str:

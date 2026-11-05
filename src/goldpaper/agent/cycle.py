@@ -1,6 +1,8 @@
-"""The cycle runner (plan §3.5, Phase 2 shape): one run per slot (Mon–Sat 12:00 and 18:00 PKT; the unit collects
-first). Code fixes the cutoff, runs the checks and the governor, then the sessions, each a fresh one that is never
-resumed: predictor session 1 (research, reasoning, draft) → the critic → predictor session 2 (answers, final view,
+"""The cycle runner (plan §3.5, Phase 2 shape): one run per slot (Mon–Sat 12:00 and 18:00 PKT, the 18:00 one at 19:00
+on a winter US CPI or jobs day; the unit collects first), and an event run (kind 'event': its trigger from the hourly
+check, one critique, its own time cap, its own slot, no retry). Code fixes the cutoff, runs the checks and the
+governor, then the sessions, each a fresh one that is never resumed: predictor session 1 (research, reasoning,
+draft) → the critic → predictor session 2 (answers, final view,
 decision); round 2 (the critic again, then a fresh predictor session) only when the final calls for it. Each session
 gets its part of the time budget; round 2 goes first when time runs short, in degrade mode or when its critic writes
 nothing (a fresh predictor session then writes the final again): open blocking objections are then struck and open
@@ -28,7 +30,7 @@ from goldpaper.config import Settings
 from goldpaper.contracts import Registries, bytes_hash, content_hash
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter, prune_article_texts
-from goldpaper.decision import ledger
+from goldpaper.decision import ledger, scoreboard
 from goldpaper.ids import new_id
 from goldpaper.knowledge import context
 from goldpaper.knowledge import reports as rp
@@ -46,6 +48,17 @@ NO_DECISION = {"no_decision_data": "data", "no_decision_budget": "usage budget",
 AFTER = {"predictor_1": "critic", "critic": "predictor_2"}           # predictor_2 → the critic only for round 2
 DONE = {"predictor_1": ("critique",), "critic": ("final",), "predictor_2": (None, "critique")}   # next_stage after it
 MISSING = {"predictor_1": "its draft view", "critic": "a critique", "predictor_2": "a decision"}
+FIRST_START_MINUTES = 30   # a first attempt starts within this of its slot; a later one is never a late start
+
+
+def due(store: SqliteStoreReader, registries: Registries, rules: Any, now: datetime) -> bool:
+    """Whether `run daily` starts an attempt now (its collection runs only then): the slot has started (the light
+    one maybe moved to 19:00) and it is its first half hour, or its first attempt failed (the retry)."""
+    slot = rp.run_start(slot_at(now, rules.run_slots_pkt), registries, rules)
+    mine = [r for r in store.runs(since=slot) if r.kind == "daily" and r.scheduled_for == slot]
+    if to_utc_str(now) < slot or not mine:
+        return slot <= to_utc_str(now) <= to_utc_str(parse_utc(slot) + timedelta(minutes=FIRST_START_MINUTES))
+    return mine[-1].status in ("failed", "started") and mine[-1].attempt == 1
 
 
 class Cycle:
@@ -53,21 +66,33 @@ class Cycle:
     def __init__(self, *, settings: Settings, clock: Clock, backend: ModelBackend, environ: Mapping[str, str],
                  store: SqliteStoreReader, writer: StoreWriter, registries: Registries, calendar: MarketCalendar,
                  notifier: Any, governor: BudgetGovernor, sleep: Callable[[float], None] | None = None,
-                 euid: int | None = None):
+                 euid: int | None = None, kind: str = "daily", trigger: dict | None = None):
         self.settings, self.rules, self.clock, self.backend = settings, settings.rules, clock, backend
         self.environ, self.store, self.writer, self.registries = dict(environ), store, writer, registries
         self.calendar, self.notifier, self.governor = calendar, notifier, governor
-        self.sleep, self.euid = sleep or time.sleep, euid
+        self.sleep, self.euid, self.kind, self.trigger = sleep or time.sleep, euid, kind, trigger
         self.specs: list[SessionSpec] = []       # the attempt's sessions, in order
         self.gateways: list[Gateway] = []
 
     def run(self) -> Run:
         """Runs left 'started' are closed first; a slot with a run returns it, unless its attempt 1 failed with no
-        decision (then attempt 2 runs); a holiday is skipped."""
-        slot = slot_at(self.clock.now(), self.rules.run_slots_pkt)
+        decision (then attempt 2 runs); a holiday is skipped; the light run waits for its moved time. An event run
+        starts once, its slot from its collection on."""
+        now = self.clock.now()
+        if self.kind == "event":
+            self.writer.append_state("event", "check", {**(self.store.state("event", "check") or {}), "pending": None})
+            return self._attempt(to_utc_str(now - timedelta(minutes=self.rules.collect_minutes)), 1)
+        slot = rp.run_start(slot_at(now, self.rules.run_slots_pkt), self.registries, self.rules)
+        if to_utc_str(now) < slot:      # the 18:00 timer on a moved day: the 19:00 one runs it
+            return replace(self._new_run(slot, 1, now), status="not_due", reason=(
+                f"The light run moves to {fmt_pkt(slot)} for a US release at 18:30 PKT."))
         runs = [r if r.status != "started" else self._recover_stuck(r) for r in self._recent_runs(slot)]
         attempt = 1
-        if mine := [r for r in runs if r.scheduled_for == slot]:
+        if not (mine := [r for r in runs if r.scheduled_for == slot and r.kind == "daily"]) and \
+                now > parse_utc(slot) + timedelta(minutes=FIRST_START_MINUTES):   # the 19:00 timer on a normal day
+            return replace(self._new_run(slot, 1, now), status="not_due", reason=(
+                f"No run started at {fmt_pkt(slot)}; a late first start is skipped, never backdated."))
+        if mine:
             last = mine[-1]
             if last.status != "failed" or last.attempt > 1 or decisions_on(self.store, slot, self.rules.run_slots_pkt):
                 return last     # a stored decision is never followed by a session (Q13)
@@ -86,8 +111,8 @@ class Cycle:
     def _recover_stuck(self, run: Run) -> Run:
         shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
         log = self._log_of(run.run_id)
-        if done := [d for d in decisions_on(self.store, run.scheduled_for, self.rules.run_slots_pkt)
-                    if d.run.root_run_id == run.root_run_id]:
+        if done := [d for d in decisions_on(self.store, run.scheduled_for, self.rules.run_slots_pkt,
+                                             run.kind == "event") if d.run.root_run_id == run.root_run_id]:
             self._run_message(log, RunState(cutoff=self._cutoff(run), decision_id=done[-1].record_id), None)
             return self._finish(run, "decided", "The decision was stored; the runner stopped before its wrap-up "
                                                 "(process ended), so the message was sent late.")
@@ -99,12 +124,13 @@ class Cycle:
         return self._finish(run, "failed", text)
 
     def _recent_runs(self, slot: str) -> list[Run]:
-        runs = [r for r in self.store.runs(since=to_utc_str(parse_utc(slot) - timedelta(days=3))) if r.kind == "daily"]
+        runs = [r for r in self.store.runs(since=to_utc_str(parse_utc(slot) - timedelta(days=3)))
+                if r.kind in ("daily", "event")]
         return sorted(runs, key=lambda r: (r.scheduled_for, r.attempt, r.started_at or r.scheduled_for))
 
     def _new_run(self, slot: str, attempt: int, now: datetime) -> Run:
         run_id = new_id("run", now)
-        return Run(run_id=run_id, root_run_id=run_id, mode=self.settings.mode, kind="daily", scheduled_for=slot,
+        return Run(run_id=run_id, root_run_id=run_id, mode=self.settings.mode, kind=self.kind, scheduled_for=slot,
                    as_of=to_utc_str(now), started_at=to_utc_str(now), status="started", attempt=attempt,
                    registry_stamp=self.registries.stamp())
 
@@ -132,7 +158,7 @@ class Cycle:
         self._settle_cutoff(run.as_of)
         log = RunLog(run_id=run.run_id, writer=self.writer, clock=self.clock)
         log.log("trigger", "runner", data={"slot": slot, "attempt": attempt, "cutoff": run.as_of})
-        state, checked = RunState(cutoff=self._cutoff(run)), None
+        state, checked = RunState(cutoff=self._cutoff(run), trigger=self.trigger), None
         self.specs, self.gateways = [], []
         try:
             checked = self._prechecks(run, log, state)
@@ -199,15 +225,17 @@ class Cycle:
 
     def _sessions(self, run: Run, attempt: int, log: RunLog, state: RunState, gate: DataGate,
                   budget: BudgetDecision) -> Run:
-        r = self.rules
-        deadline = parse_utc(run.as_of) + timedelta(minutes=r.cycle_cap_minutes - r.collect_minutes)
-        state.critique_cap = 1 if budget.degrade else MAX_CRITIQUES
+        r, event = self.rules, self.kind == "event"
+        cap = r.event_cap_minutes if event else r.cycle_cap_minutes
+        deadline = parse_utc(run.as_of) + timedelta(minutes=cap - r.collect_minutes)
+        state.critique_cap = 1 if budget.degrade or event else MAX_CRITIQUES
         self.governor.record_start(run.run_id, attempt)
         session = "predictor_1"
-        part = {"predictor_1": r.predictor_1_minutes, "critic": r.critic_minutes, "predictor_2": r.predictor_2_minutes}
+        part = dict(zip(("predictor_1", "critic", "predictor_2"), r.event_session_minutes if event else
+                        (r.predictor_1_minutes, r.critic_minutes, r.predictor_2_minutes)))
         while session:
             n = len(self.specs) + 1
-            if n == 3 and self._left(deadline) < r.predictor_2_minutes + r.round2_left_minutes:
+            if n == 3 and self._left(deadline) < part["predictor_2"] + r.round2_left_minutes:
                 state.critique_cap = 1    # no time for round 2: it is cut first
             minutes = max(1, min(r.round2_minutes // 2 if n > 3 else part[session], self._left(deadline)))
             result, verdict = self._session(run, log, state, session, n, minutes)
@@ -223,7 +251,7 @@ class Cycle:
         shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
         prune_article_texts(self.settings.packs_dir, clock=self.clock, days=r.article_text_days, pattern="*")
         status, reason = self._outcome(state, session, result, verdict)
-        retry = status == "failed" and attempt == 1     # the unit starts attempt 2 30 min later (exit 75)
+        retry = status == "failed" and attempt == 1 and not event   # the unit starts attempt 2 30 min later (75)
         reason += " No retry is left for this run." if status == "failed" and not retry else ""
         if status == "decided":
             self._run_message(log, state, gate)
@@ -358,6 +386,16 @@ class Cycle:
         except Exception as exc:
             log.log("error", "notifier", data={"error": type(exc).__name__})
 
+    def _scores(self, state: RunState) -> list[str]:
+        """Weekly use and the scoreboard's lines; a broken scoreboard never stops the message."""
+        pct = self.governor.weekly_utilization_pct()
+        use = [f"Weekly Claude use: {pct:.0f}% of the budget." if pct is not None else
+               "Weekly Claude use: no budget or reading yet."]
+        try:
+            return use + scoreboard.compute(self.store, state.cutoff, self.rules, self.calendar)["lines"]
+        except Exception:
+            return use + ["Scores: not available (the scoreboard could not be read)."]
+
     def _ledger(self, state: RunState) -> list[str]:
         try:
             return ledger.lines(state, self.store, self.rules)
@@ -380,7 +418,8 @@ class Cycle:
             return compose.run_message(decision=decision, reasoning=reasoning, views=views,
                                        critiques=[b for b in mine if b["producer"]["name"] == "critic"],
                                        prices=list(quotes), ledger_lines=self._ledger(state), slot=state.cutoff.slot,
-                                       clock=self.clock, held=held, web=snap["web"], news=items)
+                                       clock=self.clock, held=held, web=snap["web"], news=items,
+                                       trigger=state.trigger, score_lines=self._scores(state))
         self._send(log, make)
 
     def _no_decision_message(self, log: RunLog, state: RunState, status: str, reason: str, failed: list[str]) -> None:

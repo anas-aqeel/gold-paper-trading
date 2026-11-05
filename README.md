@@ -9,7 +9,8 @@ Paper only: nothing in it can place a real order. Research, not advice.
 3. The predictor sees its paper portfolio, researches as it judges best (stored prices, news and articles, base rates, web search and fetch), argues against its own case (3 to 5 scenarios, a pre-mortem) and drafts a view: chances for days, weeks and months, the drivers, levels and a proposed trade.
 4. A separate critic checks the draft (C1 to C12); a fresh predictor session answers each objection in its final view and makes one decision as it proposes: BUY n, SELL n or HOLD (whole tolas). A second round only when the rules call for it.
 5. Code fills the decision at the stored TT-bar prices and stores it write-once with a snapshot of what it saw; the paper ledger (Rs 1,000,000 to start) is recomputed from these records.
-6. After each run you get an email: three plain lines (the decision, why, what would change its mind), the trade, the levels, the horizons, the long view, where the critic and the predictor disagree, the balance sheet against buy-and-hold, the reasoning and the sources read.
+6. Hourly in between, code checks for a 2% move, a level crossed or a breaking story (the fast model confirms a story): an alert at once, and at most one event run a day.
+7. After each run you get an email: three plain lines (the decision, why, what would change its mind), the trade, the levels, the horizons, the long view, where the critic and the predictor disagree, the balance sheet against buy-and-hold, the reasoning and the sources read.
 
 ## Layout
 | Path | Contents |

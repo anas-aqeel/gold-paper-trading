@@ -118,7 +118,7 @@ class KStore:
     # --- news
     def news(self, title: str, *, source_id: str = "src_brecorder", categories: Sequence[str] = ("gold",),
              stored_at: str = "2026-10-27T10:50:00Z", published_at: str | None = "same",
-             text: str | None = None) -> NewsItem:
+             text: str | None = None, url: str | None = None) -> NewsItem:
         text_ref = text_sha = None
         if text is not None:
             text_ref, text_sha = stage_article_text(self.articles_dir, text)
@@ -126,7 +126,7 @@ class KStore:
         item = NewsItem(item_id=new_id("nws", parse_utc(stored_at)), source_id=source_id,
                         feed_id=FEED_OF[source_id], fixed_id=fid, version=1,
                         fingerprint=fingerprint(title, text), title=title,
-                        url=f"https://example.org/illustrative/{fid}",
+                        url=url or f"https://example.org/illustrative/{fid}",
                         published_at=shift(stored_at, minutes=-9) if published_at == "same" else published_at,
                         modified_at=None, fetched_at=stored_at, available_at=stored_at, text_ref=text_ref,
                         text_sha256=text_sha, categories=tuple(categories), keywords_version="1.0",

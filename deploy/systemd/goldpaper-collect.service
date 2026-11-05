@@ -8,6 +8,8 @@ OnFailure=goldpaper-alert@%n.service
 Type=oneshot
 User=goldpaper-collector
 Environment=GOLDPAPER_NOTIFIER=outbox
+# only when the run starts an attempt now (the 19:00 timer on a normal day, the 18:00 one on a moved day: skipped)
+ExecCondition=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli due
 # article text older than 90 days goes after each collection (Q6)
 ExecStartPost=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli prune-articles
 ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli collect all

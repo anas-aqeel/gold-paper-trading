@@ -15,6 +15,7 @@ from goldpaper.ops import health
 from goldpaper.cli import JobBusy, job_lock
 from goldpaper.output.notifier import NotConfigured, Outbox, OutboxNotifier
 from goldpaper.records.chain import ChainVerdict
+from goldpaper.timeutil import to_utc_str
 from goldpaper.types import CollectResult, FetchLog, Run
 
 
@@ -75,6 +76,9 @@ STAGE_2 = ["feed_dawn_business", "feed_tribune_business", "feed_ing_think", "fee
     # a run's collection: the live gold rate, world spot, the sarafa.pk card, then every active news and macro feed
     ("all", ["live_gold_rate", "gold_api", "association_rate", "feed_brecorder_latest", "feed_brecorder_markets",
              *APP, "feed_fed_monetary", "feed_app_interbank", *STAGE_2, "feed_gdelt"]),
+    # the hourly check's: the live gold rate, world spot, the RSS feeds and one GDELT request
+    ("hourly", ["live_gold_rate", "gold_api", "feed_brecorder_latest", "feed_brecorder_markets", "feed_app_business",
+                "feed_app_gold_prices", "feed_fed_monetary", *STAGE_2[:3], "feed_gdelt"]),
 ])
 def test_collect_wiring(collected, what, expected, settings, capsys):
     assert cli.main(["collect", what]) == 0 and collected == expected
@@ -100,7 +104,8 @@ class FakeRunner:
 
     def run(self):
         status, attempt = os.environ["FAKE_RUN_STATUS"].split(":")
-        return Run(run_id="run_1", root_run_id="run_1", mode="live", kind="daily", scheduled_for="2026-10-27T13:00:00Z",
+        return Run(run_id="run_1", root_run_id="run_1", mode="live", kind=FakeRunner.made["kind"],
+                   scheduled_for="2026-10-27T13:00:00Z",
                    status=status, attempt=int(attempt), reason=None if status == "decided" else "because")
 
 
@@ -117,6 +122,22 @@ def test_run_wiring_and_exit_codes(env, monkeypatch, capsys, status, code):
     assert isinstance(kw["backend"], runner.SdkBackend) and isinstance(kw["notifier"], OutboxNotifier)
     assert kw["store"] is env.store and kw["writer"] is env.writer and kw["clock"] is env.clock
     assert kw["governor"].weekly_budget == env.settings.weekly_budget
+
+
+def test_run_event_needs_a_fresh_trigger_and_is_never_retried(env, monkeypatch, capsys):
+    from goldpaper.agent import cycle
+    monkeypatch.setattr(cycle, "Cycle", FakeRunner)
+    assert cli.main(["run", "event"]) == cli.SKIPPED and "no fresh trigger" in capsys.readouterr().err
+    env.writer.append_state("event", "check", {"pending": {"at": to_utc_str(env.clock.now()), "items": []}})
+    monkeypatch.setenv("FAKE_RUN_STATUS", "failed:1")
+    assert cli.main(["run", "event"]) == cli.FAILED and FakeRunner.made["kind"] == "event"
+
+
+def test_due_tells_the_collection_whether_a_run_starts_now(env, frozen_clock):
+    frozen_clock.set("2026-10-27T13:00:00Z")                            # Tue 18:00 PKT
+    assert cli.main(["due"]) == cli.OK
+    frozen_clock.set("2026-10-27T14:00:00Z")                            # 19:00 PKT, no US release: idle
+    assert cli.main(["due"]) == cli.FAILED
 
 
 def test_notify_list_retry_and_unit_failed(env, capsys):

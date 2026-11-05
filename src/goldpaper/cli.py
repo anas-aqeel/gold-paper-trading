@@ -12,6 +12,7 @@ import logging
 import os
 import pwd
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -29,7 +30,9 @@ from goldpaper.contracts import Registries
 from goldpaper.data import backfill, db, writer as wr
 from goldpaper.data.collectors import base, macro, news, prices
 from goldpaper.data.http import HostThrottle, urllib_transport
+from goldpaper.decision import events
 from goldpaper.ids import new_id
+from goldpaper.knowledge import reports as rp
 from goldpaper.ops import backup, health
 from goldpaper.output import notifier as nt
 from goldpaper.output.compose import alert_message
@@ -42,7 +45,7 @@ PRICE_TOOLS = ("live-gold-rate", "gold-api", "sarafa")   # `collect all` order: 
 WRITER_USER_ROLES = {"goldpaper-collector": "collector", "goldpaper-agent": "agent", "goldpaper-sender": "sender",
                      "goldpaper-writer": "admin"}
 RUN_EXIT = {"decided": OK, "no_decision_data": OK, "no_decision_agent": OK, "skipped_holiday": SKIPPED,
-            "no_decision_budget": SKIPPED}
+            "no_decision_budget": SKIPPED, "not_due": SKIPPED}
 UNIT_NAME = re.compile(r"^[A-Za-z0-9@._:-]{1,200}$")
 NOTIFY_TEST_POLL_SECONDS = 2
 JOB_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
@@ -144,13 +147,16 @@ def _collect_context(settings: Settings, clock, store):
 
 
 def _collectors(what: str) -> list[Any] | None:
-    """`all`: the live gold rate, world spot, the sarafa.pk card, then every active news and macro feed; or one tool or
-    source."""
+    """`all`: the live gold rate, world spot, the sarafa.pk card, then every active news and macro feed; `hourly` (the
+    check): the live gold rate, world spot, the RSS feeds and one GDELT request; or one tool or source."""
     tools = {"live-gold-rate": prices.LiveGoldRateCollector, "gold-api": prices.GoldApiCollector,
              "sarafa": prices.SarafaCardCollector}
     if what in tools:
         return [tools[what]()]
     reg = Registries()
+    if what == "hourly":
+        return [tools[t]() for t in PRICE_TOOLS[:2]] + [news.FeedCollector(f["feed_id"]) for f in reg.active_feeds()
+                                                        if f["kind"] in ("rss", "gdelt_doc")]
     if what != "all" and not reg.source(what):
         return None
     if what != "all" and not reg.source_active(what):
@@ -247,14 +253,52 @@ def cmd_prune_articles(args: argparse.Namespace, settings: Settings) -> int:
 
 @locked("run")
 def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
+    """daily: the cycle of the current slot; event: the event run the hourly check just allowed (none: skipped)."""
     clock, store, writer = _clock(), _store(settings), _writer(settings)
+    trigger = events.pending(store, clock.now()) if args.kind == "event" else None
+    if args.kind == "event" and trigger is None:
+        say("No event run: the hourly check handed over no fresh trigger.")
+        return SKIPPED
     run = cycle.Cycle(
         settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store, writer=writer,
         registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
-        governor=_governor(settings, store, writer, clock)).run()
+        governor=_governor(settings, store, writer, clock), kind=args.kind, trigger=trigger).run()
     emit({"run_id": run.run_id, "kind": run.kind, "status": run.status, "reason": run.reason, "attempt": run.attempt})
     say(f"Run {run.run_id}: {run.status}" + (f" ({run.reason})" if run.reason else ""))
-    return RETRY if (run.status, run.attempt) == ("failed", 1) else RUN_EXIT.get(run.status, FAILED)
+    return RETRY if (run.status, run.attempt, run.kind) == ("failed", 1, "daily") else RUN_EXIT.get(run.status, FAILED)
+
+
+def cmd_due(args: argparse.Namespace, settings: Settings) -> int:
+    """The collection's ExecCondition: 0 when `run daily` starts an attempt now, else 1 (the unit is skipped)."""
+    return OK if cycle.due(_store(settings), Registries(), settings.rules, _clock().now()) else FAILED
+
+
+@locked("check")
+def cmd_check(args: argparse.Namespace, settings: Settings) -> int:
+    """Hourly, code only: the triggers since the last run, an alert at once, and the event run's trigger when the gate
+    allows one (`run event` runs it next); a story candidate gets one quick check by the fast model."""
+    clock, store, writer = _clock(), _store(settings), _writer(settings)
+    try:
+        with job_lock("run", settings.locks_dir):
+            busy = False
+    except JobBusy:
+        busy = True
+
+    def ask(prompt: str) -> Any:
+        cfg = Path(settings.data_dir) / "agent" / f"check-{new_id('run', clock.now())}"
+        try:
+            return runner.quick_answer(prompt, model=str(settings.fast_model), environ=os.environ, config_dir=cfg)
+        finally:
+            shutil.rmtree(cfg, ignore_errors=True)
+    out = events.run_check(store=store, writer=writer, notifier=_outbox(settings, clock),
+                           governor=_governor(settings, store, writer, clock), calendar=_calendar(),
+                           registries=Registries(), rules=settings.rules, clock=clock, ask=ask,
+                           fast_model=settings.fast_model, article_text=rp.article_text_loader(settings.articles_dir),
+                           busy=busy)
+    emit(out)
+    say(f"Check: {len(out['triggers'])} new triggers, {len(out['stories'])} stories quick-checked; " + (
+        "an event run follows." if out["event_run"] else f"no event run ({out['why_not'] or 'nothing new'})."))
+    return OK
 
 
 def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
@@ -498,7 +542,9 @@ def cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
 
 
 COMMANDS: dict[str, Command] = {
-    "collect": cmd_collect, "writer": cmd_writer, "init-db": cmd_init_db, "run": cmd_run, "notify": cmd_notify,
+    "collect": cmd_collect, "writer": cmd_writer, "init-db": cmd_init_db, "run": cmd_run, "check": cmd_check,
+    "due": cmd_due,
+    "notify": cmd_notify,
     "notify-test": cmd_notify_test,
     "health": cmd_health, "backup": cmd_backup, "restore-test": cmd_restore_test,
     "verify-chain": cmd_verify_chain, "prune-articles": cmd_prune_articles, "token": cmd_token, "source": cmd_source,
@@ -509,12 +555,14 @@ COMMANDS: dict[str, Command] = {
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="goldpaper", description="Gold paper-trading research system (paper only).")
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("collect", help="all a run reads, one price tool, or one source's news feeds").add_argument(
-        "what", metavar="all|" + "|".join(PRICE_TOOLS) + "|SOURCE_ID")
+    sub.add_parser("collect", help="all a run reads, the hourly check's, one price tool, or one source's feeds"
+                   ).add_argument("what", metavar="all|hourly|" + "|".join(PRICE_TOOLS) + "|SOURCE_ID")
     sub.add_parser("writer", help="the single store writer").add_argument("action", choices=["serve"])
     sub.add_parser("init-db", help="create or migrate the store")
-    sub.add_parser("run", help="the cycle of the current slot: predictor, critic, decision").add_argument(
-        "kind", choices=["daily"])
+    sub.add_parser("run", help="the cycle of the current slot, or the event run the check allowed").add_argument(
+        "kind", choices=["daily", "event"])
+    sub.add_parser("check", help="hourly, code only: moves, level crosses, breaking stories; alerts, event gate")
+    sub.add_parser("due", help="exit 0 when a daily run starts now (the collection's condition), else 1")
     n = sub.add_parser("notify", help="the notifier queue")
     n.add_argument("action", choices=["retry", "list", "unit-failed", "skip"])
     n.add_argument("unit", nargs="?", metavar="UNIT_OR_NAME", help="the failed unit, or the message to skip")

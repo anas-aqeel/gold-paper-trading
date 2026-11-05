@@ -26,6 +26,7 @@ LABELS = {"tt_bar_buy": "TT-bar buy (what you get), Rs a tola", "tt_bar_sell": "
           "packing), Rs a tola", "world": "World gold, $ an ounce", "interbank": "SBP interbank dollar, Rs",
           "parity": "Parity (world gold × the interbank dollar, else the open-market mid, × 0.375), Rs a tola"}
 MAX_GAP_DAYS = 5        # a weekend and a holiday; a longer gap breaks a daily stretch
+FX_CARRY_DAYS = 16      # the Bundesbank's twice-monthly rupee rate, carried forward (never interpolated)
 MIN_WINDOWS = 20
 MIN_CHANGES = 5
 LONG_VIEW_DAYS = (30, 90, 365)
@@ -57,7 +58,7 @@ def day_closes(store: SqliteStoreReader, cutoff: Cutoff, name: str, side: str, s
 
 def points(store: SqliteStoreReader, cutoff: Cutoff, series: str) -> list[Point]:
     """A SERIES name's daily closes, suspect readings left out; parity uses the latest interbank close by that day
-    (at most MAX_GAP_DAYS old), else that day's open-market mid."""
+    (at most MAX_GAP_DAYS old), else that day's open-market mid, else an interbank close at most FX_CARRY_DAYS old."""
     if series != "parity":
         return [Point(d, dec(o.value), (o.observation_id,), o.extra.get("backfill") == "monthly")
                 for d, o in day_closes(store, cutoff, *SERIES[series], usable=True)]
@@ -68,7 +69,9 @@ def points(store: SqliteStoreReader, cutoff: Cutoff, series: str) -> list[Point]
     out, days = [], [p.day for p in bank]
     for w in points(store, cutoff, "world"):
         i = bisect_right(days, w.day)
-        if fx := bank[i - 1] if i and (w.day - bank[i - 1].day).days <= MAX_GAP_DAYS else mid.get(w.day):
+        age = (w.day - bank[i - 1].day).days if i else FX_CARRY_DAYS + 1
+        if fx := bank[i - 1] if age <= MAX_GAP_DAYS else mid.get(w.day) or (bank[i - 1] if age <= FX_CARRY_DAYS
+                                                                             else None):
             out.append(Point(w.day, units.parity(w.value, fx.value), w.ids + fx.ids, w.monthly))
     return out
 

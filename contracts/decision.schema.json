@@ -67,7 +67,8 @@
     "prev_hash": { "$ref": "#/definitions/sha256_or_null", "description": "Hash of the record before it in the chain." },
     "hash": { "$ref": "#/definitions/sha256", "description": "SHA-256(prev_hash ‖ canonical bytes of this record without hash) (reference.chain_hash). Equals its Receipt's hash." },
     "view_ref": { "type": "string", "pattern": "^rpt_[0-9A-HJKMNP-TV-Z]{26}$", "description": "The final view it matches (its proposed action and tolas)." },
-    "contested": { "type": "boolean", "description": "A major objection of the run's critiques was rejected, not accepted." }
+    "contested": { "type": "boolean", "description": "A major objection of the run's critiques was rejected, not accepted." },
+    "slot": { "const": "event", "description": "An event run's decision: one a Karachi day, beside the 12:00 and 18:00 slots. Absent for a scheduled run." }
   },
   "definitions": {
     "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },

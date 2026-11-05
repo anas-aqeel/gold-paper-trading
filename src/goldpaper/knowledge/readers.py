@@ -12,14 +12,15 @@ from typing import Any, Callable, Mapping
 
 from goldpaper import units
 from goldpaper.config import RULES, Rules
-from goldpaper.contracts import Registries, covers, problem
+from goldpaper.contracts import Registries, covers, dec, problem
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
-from goldpaper.knowledge import analysis as an, reports as rp
+from goldpaper.decision import scoreboard
+from goldpaper.knowledge import analysis as an, reports as rp, strategy
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 from goldpaper.knowledge.gate import NOT_AVAILABLE, gateway, news_gate, record_gate
-from goldpaper.timeutil import PKT, Clock, fmt_pkt, karachi_date, parse_utc, to_utc_str
+from goldpaper.timeutil import PKT, Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import NewsItem, Observation, RunState, StoredRecord
 
 NEVER = "9999-12-31T23:59:59Z"
@@ -31,6 +32,9 @@ PROBLEM_TEXT = {
 NEWS_HISTORY_MAX = 100
 NEWS_EXCERPT_CHARS, NEWS_TEXT_CHARS = 300, 6000
 PRICE_COLUMNS = ("date", "side", "value", "status", "source", "read_at", "observation_id")
+RULES_NOTE = ("Context only, never a decision: price rules are evidence of basis 'price'; they time entries and set "
+              "levels but cannot carry a direction alone. Parity, not the TT-bar. Each window counts once (no "
+              "overlap); a share from few windows means little.")
 
 
 def model_time(value: str | None) -> str | None:
@@ -226,6 +230,28 @@ class Readers:
         st.read_ids.extend([buy.observation_id, sell.observation_id])
         st.after_costs.add(tolas)
         return out | {"ids": [buy.observation_id, sell.observation_id]}
+
+    def strategy_signals(self) -> dict:
+        """The three price rules over parity's daily closes at the cutoff (knowledge.strategy), with the round trip
+        at the stored TT-bar prices as the bar a window must beat."""
+        self.last_reads = []
+        self._check({"tool": "strategy_signals", "record_type": "observation", "series": "parity"})
+        buy, sell = (rp.readable_latest(self.store, self.state, rp.TT_SERIES, s) for s in ("buy", "sell"))
+        pts = [p for p in an.points(self.store, self.state.cutoff, "parity") if not p.monthly]
+        if not (buy and sell and pts):
+            return self._refuse(NOT_AVAILABLE, "The rules need the TT-bar buy and sell and parity's daily closes "
+                                               "stored by the cutoff.")
+        each = dec(sell.value) + self.rules.packing_per_tola_pkr
+        cost = (each - dec(buy.value)) / each
+        return {"series": "parity", "label": an.LABELS["parity"], "last_close": {
+            "date": str(pts[-1].day), "value": an._num(pts[-1].value)}, "round_trip_pct": an._num(cost * 100, 2),
+            "rules": strategy.signals(pts, cost), "note": RULES_NOTE}
+
+    def scoreboard(self) -> dict:
+        self.last_reads = []
+        self._check({"tool": "scoreboard", "record_type": "report"})
+        return scoreboard.compute(self.store, self.state.cutoff, self.rules,
+                                  MarketCalendar.from_registry(self.registries.root))
 
     # --- convert_units and convert_currency
     def convert_units(self, d: Mapping[str, Any]) -> dict:
