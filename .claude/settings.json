@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git clone --depth 1 https://github.com/QuantConnect/Lean /home/user/eval/lean/Lean)",
+      "Bash(bash /home/user/eval/lean/dotnet-install.sh *)",
+      "Bash(/home/user/eval/lean/dotnet/dotnet restore /home/user/eval/lean/Lean/*)",
+      "Bash(/home/user/eval/lean/dotnet/dotnet build /home/user/eval/lean/Lean/*)",
+      "Bash(/home/user/eval/lean/dotnet/dotnet run --project /home/user/eval/lean/Lean/*)",
+      "Bash(git clone --depth 1 https://github.com/shiyu-coder/Kronos /home/user/eval/kronos/Kronos)",
+      "Bash(python3 -m venv /home/user/eval/kronos/venv)",
+      "Bash(/home/user/eval/kronos/venv/bin/pip install *)",
+      "Bash(/home/user/eval/kronos/venv/bin/python /home/user/eval/kronos/*)"
+    ]
+  }
+}
