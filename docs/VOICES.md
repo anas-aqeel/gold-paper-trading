@@ -102,3 +102,10 @@ Every dated statement becomes one record with these fields:
 - source URL
 
 When the horizon passes, the agent checks the record against the actual LBMA or spot price, or the rupee close, and marks it hit or miss with its error. Each voice builds a rolling hit rate and average error, and that score sets its weight. LBMA analysts start from their multi-year LBMA error. New voices start near zero. Known perma-bulls are tagged, so a bullish call from them counts for little. Prediction-market odds are stored as probabilities and scored the same way (Brier score). The LBMA quartile rule applies only after the direction is judged right. Sources without dated calls (Chandler, Brooks, the Kitco interviews, Business Recorder quotes) feed only a daily mood count, the share of bullish, bearish and neutral voices. That count can confirm or contradict a decision but never triggers a trade on its own.
+
+## 6. Retest from the VPS (7 Nov, one fetch each)
+- Reachable from the VPS: Goldman Sachs article (403 here), ING gold tag page, LBMA survey, Kalshi KXGOLDD, Saxo RSS,
+  CPM Substack, Zeal, Marc to Market, Robin Brooks, ING RSS, investinglive, Business Recorder bullion, Dawn business.
+- Blocked from the VPS too (stay out): StoneX, MKS PAMP, Lyn Alden, McClellan (403 / Cloudflare / Akamai).
+- Open: Polymarket gamma API and Kalshi KXFED gave a TLS reset once (KXGOLDD worked minutes later); the YouTube
+  channel RSS test used a dead channel id (404); Profit's feed answered 308 (follow its target once).
