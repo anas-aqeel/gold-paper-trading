@@ -12,8 +12,11 @@ Hands-on tests, each re-checked by a second agent. Paper only; no accounts. Cost
 | freqtrade | No | Matches only after 5 workarounds; its defaults change the rule (weekend prices) |
 | Kronos (candlestick model), on real candles | No edge yet | Gold ETF and US stock candles (5-minute, and 3 years daily): at best level with "price stays the same"; 20 days ahead on daily candles it misses twice as far (AAPL). A gold daily-candle test needs a data source |
 
-Not yet tested at full potential: freqtrade on crypto, vectorbt and nautilus_trader on intraday stop/target and many
-assets, LEAN's Python framework (proposal pending the owner's go).
+Full-potential round on the VPS (7 Nov), each on its own job, re-checked:
+| freqtrade on BTC/ETH 5-minute candles, 2 years, 0.1% fee | Excellent crypto toolkit, no edge | 3 of 4 ready-made strategies lost 49-71% (holding: -0.2%); tuned on year 1 +13%, unseen year 2 +0.1%; FreqAI too few trades; keyless paper trading on live prices works. Not for gold |
+| vectorbt: stops/targets inside daily candles, 300-stock portfolio, walk-forward sweep (2.85M backtests) | Correct and fast; best strategy lab if we need scale | Fills match an independent check to 14 decimals; 200-day rule 6.5% a year vs 13.6% holding (smaller falls); tuned versions lost to holding |
+| nautilus_trader: intraday bracket orders on GLD/SPY, PAXG order book | Correct, realistic; no edge | Opening-range rule +0.016% a trade, within noise; order-book signal smaller than fees |
+| LEAN Python framework; Kronos on 21 years of GLD daily candles (Yahoo works from the VPS) | Not run: blocked by Auto mode | Need the owner's approval to run them; GLD daily data is ready |
 
 Lesson so far: chart rules and price models alone have not beaten holding after costs; an edge must come from
 information (news, geopolitics, macro, local), as the system is designed.
