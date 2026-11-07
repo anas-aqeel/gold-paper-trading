@@ -13,6 +13,7 @@ import os
 import pwd
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -316,10 +317,21 @@ def cmd_notify(args: argparse.Namespace, settings: Settings) -> int:
     return _locked("notify", settings, lambda: _notify_retry(settings, outbox, clock))
 
 
+def _unit_state(unit: str) -> str:
+    try:
+        return subprocess.run(["systemctl", "show", "-p", "SubState", "--value", unit], capture_output=True,
+                              text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):   # no systemd here: alert as before
+        return ""
+
+
 def _notify_unit_failed(unit: str, settings: Settings, clock: Any) -> int:
     if not UNIT_NAME.match(unit):
         say("notify unit-failed needs a systemd unit name.")
         return NOT_BUILT
+    if _unit_state(unit) == "auto-restart":   # a retry follows (any systemd version): its own failure alerts
+        say(f"{unit} failed and restarts soon; no alert yet.")
+        return OK
     res = _outbox(settings, clock).send(alert_message(
         key=f"unit-failed:{unit}:{karachi_date(clock.now()).isoformat()}", clock=clock, cleared=False,
         text=f"The job {unit} failed. Its log: journalctl -u {unit}"))

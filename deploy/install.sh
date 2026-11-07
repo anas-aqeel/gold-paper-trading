@@ -4,7 +4,7 @@
 #   sudo deploy/install.sh                       install, or update to, the reviewed tag checked out here
 #   sudo deploy/install.sh --check               only the checks before installing (nothing is changed)
 #
-# From a checkout of a reviewed, tagged release on the VPS (Ubuntu 24.04): a read-only, root-owned release under
+# From a checkout of a reviewed, tagged release on the VPS (Ubuntu 22.04 or 24.04): a read-only, root-owned release under
 # /opt/goldpaper/releases/<tag> with hash-locked packages, service users, folders, systemd units; the tests run as
 # 'nobody'; it STOPS AT THE FIRST FAILURE and cleans up once, leaving the running release as it was. An update also
 # refuses during a run, stops the timers, backs up, verifies the chain, switches, migrates the store forward only,

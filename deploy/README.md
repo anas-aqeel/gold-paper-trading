@@ -1,6 +1,6 @@
 # deploy
 
-Runs goldpaper on an Ubuntu 24.04 VPS with systemd. Nothing here holds a secret, an email address or a model name.
+Runs goldpaper on an Ubuntu 22.04 or 24.04 VPS with systemd. Nothing here holds a secret, an email address or a model name.
 
 ## Install and update
 1. `sudo apt install python3.12 python3.12-venv git age`; clone with a read-only deploy key; check out the reviewed tag.

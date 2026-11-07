@@ -1,4 +1,4 @@
-# OnFailure= handler of every unit: one alert per unit per day.
+# OnFailure= handler of every unit: one alert per unit per day, none while a retry is pending (auto-restart).
 [Unit]
 Description=goldpaper: alert: %i failed
 

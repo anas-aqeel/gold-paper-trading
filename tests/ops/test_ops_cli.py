@@ -140,6 +140,13 @@ def test_due_tells_the_collection_whether_a_run_starts_now(env, frozen_clock):
     assert cli.main(["due"]) == cli.FAILED
 
 
+def test_no_unit_failed_alert_while_its_retry_is_pending(env, monkeypatch):
+    monkeypatch.setattr(cli, "_unit_state", lambda unit: "auto-restart")
+    assert cli.main(["notify", "unit-failed", "goldpaper-run@daily.service"]) == 0 and _queued(env.settings) == []
+    monkeypatch.setattr(cli, "_unit_state", lambda unit: "failed")
+    assert cli.main(["notify", "unit-failed", "goldpaper-run@daily.service"]) == 0 and len(_queued(env.settings)) == 1
+
+
 def test_notify_list_retry_and_unit_failed(env, capsys):
     assert cli.main(["notify", "unit-failed", "goldpaper-backup.service"]) == 0
     assert cli.main(["notify", "unit-failed", "goldpaper-backup.service"]) == 0   # once a day
