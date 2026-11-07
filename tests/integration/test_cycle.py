@@ -19,13 +19,13 @@ from goldpaper.agent.fake_model import FakeCycle, FakeModel, FakeStep
 from goldpaper.config import EXAMPLE_MODEL_ID
 from goldpaper.contracts import bytes_hash
 from goldpaper.data import backfill
-from goldpaper.data.collectors import news, prices, voices
+from goldpaper.data.collectors import news, prices
 from goldpaper.data.collectors.base import CollectContext, run_collector
 from goldpaper.data.db import connect_rw
 from goldpaper.data.http import HostThrottle
 from goldpaper.data.writer import LocalWriter
 from goldpaper.decision import ledger
-from goldpaper.knowledge.reports import fmt_rs
+from goldpaper.knowledge.reports import fmt_rs, news_feed
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records import write_tools as wt
 from goldpaper.records.chain import verify_chain
@@ -230,8 +230,7 @@ class Day:
         if down_hosts:
             self.news_down(down_hosts)
         return [run_collector(news.FeedCollector(f["feed_id"]), self.ctx, self.writer)
-                for f in self.registries.active_feeds()
-                if f["kind"] in ("rss", "wp_rest", "gdelt_doc") and not voices.is_voice(f)]
+                for f in self.registries.active_feeds() if news_feed(f)]
 
     def collect(self, slot: str, *, down: bool = False, down_hosts: Sequence[str] = (), **prices: Any) -> list:
         """`collect all` at the start of the run of `slot`: the live gold rate, world spot, the sarafa.pk card, news."""

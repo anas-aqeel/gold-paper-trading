@@ -248,7 +248,7 @@ def cmd_prune_articles(args: argparse.Namespace, settings: Settings) -> int:
     try:
         with job_lock("prune-articles", settings.locks_dir):
             n = wr.prune_article_texts(settings.articles_dir, clock=clock, days=days)
-            for f in (f for f in Registries().active_feeds() if "text_days" in f):
+            for f in (f for f in Registries().feeds if "text_days" in f):     # paused or retired too
                 before = to_utc_str(clock.now() - timedelta(days=f["text_days"]))
                 for i in _store(settings).select(NewsItem, "news_item", [("feed_id = ?", f["feed_id"]),
                                                  ("first_stored_at < ?", before)], "item_id"):

@@ -55,7 +55,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/data/db.py`, `writer.py` | Schema and triggers, row mapper and read repository; single writer, its socket roles, alert rows (`alert_state`) | data | Store |
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
-| `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds (RSS, Atom, Zeal's essay list; the voices' text feeds by category), macro feeds (Treasury yields, the dollar index from ECB rates, APP interbank, CFTC positioning), voices (Kalshi and Polymarket odds, the LBMA survey), source pausing | data | Price collectors, News collector |
+| `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds (RSS, Atom, Zeal's essay list; the voices' text feeds by category), macro feeds (Treasury yields, the dollar index from ECB rates, APP interbank, CFTC positioning), voices (Kalshi odds, the LBMA survey), source pausing | data | Price collectors, News collector |
 | `src/goldpaper/data/backfill.py` | `cli backfill`, once: world gold (gold-api daily with its key, NBP daily from 2013) and the interbank dollar (APP's archive, then the Bundesbank's twice-monthly rate) | data | — |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | Each session's tool specs (predictor 1 and 2, critic) from `producers.json`; the readers each role may ask | knowledge | Registries, Readers |

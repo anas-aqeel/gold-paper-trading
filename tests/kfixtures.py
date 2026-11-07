@@ -13,9 +13,12 @@ from typing import Any, Callable, Sequence
 import pytest
 
 from goldpaper.config import EXAMPLE_MODEL_ID, RULES, Settings
-from goldpaper.contracts import Registries, bytes_hash
+from goldpaper.contracts import Registries, bytes_hash, validate
+from goldpaper.data.collectors import macro, news, voices
+from goldpaper.data.collectors.base import CollectContext, run_collector
 from goldpaper.data.db import SqliteStoreReader, connect_rw
 from goldpaper.data.dedupe import fingerprint
+from goldpaper.data.http import HostThrottle
 from goldpaper.data.writer import LocalWriter, stage_article_text
 from goldpaper.ids import new_id
 from goldpaper.knowledge.context import build_brief
@@ -224,6 +227,26 @@ def make_rig(kstore: KStore, settings: Settings, *, state: RunState | None = Non
     tools = WriteTools(state=st, store=kstore.reader, writer=kstore.writer, registries=kstore.registries, rules=RULES,
                        settings=settings, clock=clk, provenance=prov, runlog=runlog)
     return Rig(state=st, store=kstore, readers=readers, tools=tools, runlog=runlog, clock=clk)
+
+
+def collect_feeds(kstore: KStore, settings: Settings, transport: Any, feeds: Sequence[str]) -> None:
+    """The feeds collected from the fixtures at the store's clock, each by its kind's collector."""
+    ctx = CollectContext(settings=replace(settings, mode="live", articles_dir=kstore.articles_dir),
+                         registries=kstore.registries, clock=kstore.clock, transport=transport, store=kstore.reader,
+                         throttle=HostThrottle(kstore.clock, sleep=lambda s: None, state_dir=settings.locks_dir))
+    for f in feeds:
+        kind = kstore.registries.feed(f)["kind"]
+        collector = (voices.VoicesCollector if kind in voices.KINDS else macro.MacroCollector if kind in macro.KINDS
+                     else news.FeedCollector)(f)
+        assert run_collector(collector, ctx, kstore.writer).problems == (), f
+
+
+def ask(rig: Rig, producer: str, **tool_input: Any) -> tuple[dict, dict]:
+    """ask's answer and its stored Report, valid and requested by the rig's role."""
+    out = rig.readers.ask(producer, tool_input)
+    body = rig.store.reader.record(out["digest"]["report_id"]).body
+    assert validate(body, "report") == [] and body["request"]["requested_by"] == rig.state.role
+    return out, body
 
 
 def reasoning(state: RunState, *, directions: Sequence[str] = ("up", "down", "flat"), **scenario: Any) -> dict:

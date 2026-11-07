@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from datetime import date, timedelta
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 from goldpaper import units
@@ -33,7 +33,7 @@ LONG_VIEW_DAYS = (30, 90, 365)
 UNITS = {"tt_bar_buy": "PKR/tola", "tt_bar_sell": "PKR/tola", "world": "USD/oz", "interbank": "PKR/USD",
          "parity": "PKR/tola"}
 AVERAGE_DAYS, RSI_DAYS, RANGE_DAYS, SWING_DAYS, SWING_SIDE = (20, 50, 200), 14, 30, 91, 2
-HORIZONS, Z95 = (7, 28, 91), Decimal("1.96")
+Z95 = Decimal("1.96")
 BRACKET_NOTE = ("Daily closes only: a touch within a day is missed. Every stored day starts a window, so the 95% "
                 "ranges count the stretch's days / horizon days as the sample, as move_odds' independent windows. "
                 "Rupees a tola after costs from entry: the target and the stop at their levels, neither at its average "
@@ -138,18 +138,20 @@ def daily_range(pts: Sequence[Point], days: int, today: date) -> dict:
             "largest": _num(max(moves), 2)}
 
 
-def _first_hits(pts: Sequence[Point], days: int, up: Decimal, down: Decimal) -> tuple[Sequence[Point], list, list]:
-    """From each daily close with `days` stored after it: True (False) when a close by then is first at or above up
-    (at or below down) times it; else neither, kept as its move to the last close by then."""
+def _first_hits(pts: Sequence[Point], days: int, now: Decimal, up: Decimal, down: Decimal
+                ) -> tuple[Sequence[Point], list, list]:
+    """From each daily close with `days` stored after it: True (False) when a close by then is first at or above up /
+    now (at or below down / now) times it, compared cross-multiplied so a close at the level counts; else neither, kept
+    as its move to the last close by then."""
     run, hits, ends = _stretch([p for p in pts if not p.monthly], days), [], []
     for i, p in enumerate(run):
         if (end := p.day + timedelta(days=days)) > run[-1].day:
             break
         j, hi, lo = i + 1, p.value * up, p.value * down
-        while j < len(run) and run[j].day <= end and lo < run[j].value < hi:
+        while j < len(run) and run[j].day <= end and lo < run[j].value * now < hi:
             j += 1
         if j < len(run) and run[j].day <= end:
-            hits.append(run[j].value >= hi)
+            hits.append(run[j].value * now >= hi)
         else:
             ends.append(run[j - 1].value / p.value - 1)
     return run, hits, ends
@@ -166,7 +168,7 @@ def _wilson(k: int, n: int, m: Decimal) -> dict:
 def bracket_odds(series: Mapping[str, Sequence[Point]], *, now: Decimal, target: Any, stop: Any,
                  entry: Decimal) -> dict:
     """If we buy (or hold) now at `entry` a tola, with a target above and a stop below `now` on the TT-bar buy: over
-    HORIZONS days from each stored day, which close came first, one at the target's distance up or one at the stop's
+    7, 28 and 91 days from each stored day, which close came first, one at the target's distance up or one at the stop's
     down, or neither. Each series in turn (the TT-bar buy, then parity) until one has MIN_WINDOWS windows per day of
     horizon; a horizon none has is a refused row."""
     target, stop = dec(target), dec(stop)
@@ -174,15 +176,15 @@ def bracket_odds(series: Mapping[str, Sequence[Point]], *, now: Decimal, target:
         raise ValueError(f"The stop (Rs {stop}) must be below the TT-bar buy now (Rs {now}) and the target "
                          f"(Rs {target}) above it.")
     rows = []
-    for days in HORIZONS:
+    for _, days in rp.HORIZONS:
         short = []
         for name, pts in series.items():
-            run, hits, ends = _first_hits(pts, days, target / now, stop / now)
+            run, hits, ends = _first_hits(pts, days, now, target, stop)
             n, t = len(hits) + len(ends), sum(hits)
             m = Decimal((run[-1].day - run[0].day).days if run else 0) / days
             move = sum(ends) / len(ends) if ends else Decimal(0)
             if m < MIN_WINDOWS:
-                short.append(f"{name} {_num(m, 1)}")
+                short.append(f"{name} {m.quantize(Decimal('0.1'), ROUND_FLOOR)}")
                 continue
             rows.append({"days": days, "series": name, "from": run[0].day.isoformat(), "to": run[-1].day.isoformat(),
                          "windows": n, "effective_windows": _num(m, 1), "target_first": _wilson(t, n, m),

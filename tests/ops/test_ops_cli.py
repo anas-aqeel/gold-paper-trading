@@ -54,8 +54,8 @@ def collected(env, monkeypatch):
     ran = []
 
     def fake_run(collector, ctx, writer):
-        ran.append(collector.feed_id if type(collector).__name__ in ("FeedCollector", "MacroCollector",
-                                                                     "VoicesCollector") else collector.name)
+        ran.append(collector.feed_id if isinstance(collector, (cli.news.FeedCollector, cli.macro.MacroCollector))
+                   else collector.name)
         if ran[-1] == "feed_app_business" and ctx == "boom":
             raise RuntimeError("parser crashed")
         return CollectResult(fetch_logs=(FetchLog(fetch_id="fch_1", feed_id="f", source_id="s", collector="c",
@@ -69,8 +69,7 @@ APP = ["feed_app_business", "feed_app_gold_prices", "feed_app_wp_tola"]
 STAGE_2 = ["feed_dawn_business", "feed_tribune_business", "feed_ing_think", "feed_treasury_nominal",
            "feed_treasury_real", "feed_ecb_rates", "feed_cftc_gold"]
 VOICES = ["feed_saxo_hansen", "feed_cpm_substack", "feed_marc_to_market", "feed_robin_brooks", "feed_zeal_essays",
-          "feed_kitco_podcast", "feed_kalshi_gold", "feed_kalshi_fed", "feed_polymarket_gold",
-          "feed_lbma_survey"]
+          "feed_kitco_podcast", "feed_kalshi_gold", "feed_kalshi_fed", "feed_lbma_survey"]
 
 
 @pytest.mark.parametrize("what,expected", [
@@ -97,7 +96,7 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert cli.main(["collect", "src_ary"]) == 3 and "not active" in capsys.readouterr().err   # a retired source
     assert collected == []
     monkeypatch.setattr(cli, "_collect_context", lambda *a: "boom")
-    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 28
+    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 27
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
 
@@ -227,8 +226,11 @@ def test_token_budget_and_articles(env, capsys):
         assert cli.main(["prune-articles"]) == 0                       # another collector prunes: not a failure
 
 
-def test_kitco_text_goes_after_30_days(env):
-    """PLAN §3.6: Kitco's text is kept 30 days (its feed's text_days), any other feed's 90."""
+@pytest.mark.parametrize("retired", [False, True])
+def test_kitco_text_goes_after_30_days(env, monkeypatch, retired):
+    """PLAN §3.6: Kitco's text is kept 30 days (its feed's text_days), any other feed's 90; a retired feed's too."""
+    if retired:
+        monkeypatch.setattr(cli.Registries, "active_feeds", lambda self, kind=None: [])
     items = [env.k.news(f"{src} {days}", source_id=src, text=f"{src} {days} days", stored_at=to_utc_str(
         env.clock.now() - timedelta(days=days))) for src, days in (("src_kitco", 31), ("src_kitco", 29),
                                                                     ("src_brecorder", 31))]

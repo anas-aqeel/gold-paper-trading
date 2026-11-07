@@ -2,19 +2,14 @@
 2026) and hand-made daily closes; the time gate and category scoping of ask."""
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pytest
 
-from goldpaper.contracts import validate
 from goldpaper.data.collectors import macro
-from goldpaper.data.collectors.base import CollectContext, run_collector
-from goldpaper.data.http import HostThrottle
 from goldpaper.ids import new_id
 from goldpaper.timeutil import parse_utc
 from goldpaper.types import Observation
 
-from kfixtures import RUN_AT, make_rig, make_state, shift
+from kfixtures import RUN_AT, ask, collect_feeds, make_rig, make_state, shift
 
 CUTOFF = "2026-11-05T13:00:00Z"            # 18:00 PKT, Thu 5 Nov 2026
 MACRO_FEEDS = ("feed_treasury_nominal", "feed_treasury_real", "feed_ecb_rates", "feed_cftc_gold", "feed_app_interbank")
@@ -24,19 +19,8 @@ TT = "gold.pk.rwp.tt_bar.tola_24k"
 def collected(kstore, settings, fake_transport, at=shift(CUTOFF, minutes=-10)):
     """Every macro feed collected from the fixtures at `at`, then a rig for the 5 Nov 18:00 run."""
     kstore.at(at)
-    ctx = CollectContext(settings=replace(settings, mode="live"), registries=kstore.registries, clock=kstore.clock,
-                         transport=fake_transport, store=kstore.reader,
-                         throttle=HostThrottle(kstore.clock, sleep=lambda s: None, state_dir=settings.locks_dir))
-    for feed_id in MACRO_FEEDS:
-        assert run_collector(macro.MacroCollector(feed_id), ctx, kstore.writer).problems == (), feed_id
+    collect_feeds(kstore, settings, fake_transport, MACRO_FEEDS)
     return make_rig(kstore, settings, state=make_state(as_of=CUTOFF))
-
-
-def ask(rig, producer, **tool_input):
-    out = rig.readers.ask(producer, tool_input)
-    body = rig.store.reader.record(out["digest"]["report_id"]).body
-    assert validate(body, "report") == [] and body["request"]["requested_by"] == rig.state.role
-    return out, body
 
 
 def test_macro_gives_each_series_with_its_week_and_the_calendar_by_horizon(kstore, settings, fake_transport):

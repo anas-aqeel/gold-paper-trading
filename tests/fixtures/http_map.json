@@ -225,13 +225,6 @@
       }
     },
     {
-      "url": "https://gamma-api.polymarket.com/events?closed=false&tag_slug=gold",
-      "file": "voices/polymarket-gold.json",
-      "headers": {
-        "Content-Type": "application/json"
-      }
-    },
-    {
       "url": "https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts",
       "file": "voices/lbma-analysts-forecasts.html",
       "headers": {

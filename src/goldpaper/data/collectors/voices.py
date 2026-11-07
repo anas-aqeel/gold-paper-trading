@@ -1,27 +1,25 @@
 """Voices as numbers, through the macro collector's guards: Kalshi's "above X" ladders (gold's daily close, the Fed's
-decisions), Polymarket's gold "hit" markets and the LBMA forecast survey (each analyst's average, high and low for the
-year, and their means). A chance is the middle of a two-sided quote at most 10 points wide; a body that does not parse
-stores nothing. Odds are stored at every fetch; a survey row once per analyst and page date. VOICES tags the text feeds
-whose items only the voices reader serves."""
+decisions) and the LBMA forecast survey (each analyst's average, high and low for the year, and their means). A chance
+is the middle of a two-sided quote at most 10 points wide; a body that does not parse stores nothing. Odds are stored
+at every fetch; a survey row once per analyst and page date. VOICES tags the text feeds whose items only the voices
+reader serves."""
 
 from __future__ import annotations
 
 import html
 import json
 import re
-from datetime import datetime
 from decimal import Decimal
 from typing import Any, Mapping
 
 from goldpaper.contracts import dec, dec_str
 from goldpaper.data.collectors import macro, prices
 from goldpaper.data.collectors.base import CollectContext, Fetch
-from goldpaper.timeutil import parse_source_time, to_utc_str
+from goldpaper.timeutil import parse_source_time
 from goldpaper.types import Observation
 
 VOICES = "sentiment.voices"
 MAX_SPREAD = Decimal("0.10")
-HIT = re.compile(r"\((HIGH|LOW)\) \$([\d,]+(?:\.\d+)?)")
 ANALYST = re.compile(r'leading-tight text-16">([^<]+)</p>\s*<p class="text-11">([^<]*)</p>.*?Range</p>\s*'
                      r'<p class="font-medium text-22">\$([\d,.]+)\s*-\s*\$([\d,.]+)</p>.*?Average</p>\s*'
                      r'<p class="font-medium text-22">\$([\d,.]+)</p>', re.S)
@@ -39,7 +37,10 @@ def _price(bid: Any, ask: Any) -> Decimal | None:
 
 
 def _utc(text: str) -> str:
-    return to_utc_str(datetime.fromisoformat(text.replace("Z", "+00:00")))
+    when, why = parse_source_time(text)
+    if when is None:
+        raise ValueError(why.message)
+    return when
 
 
 def kalshi_rows(body: bytes, feed: Mapping[str, Any]) -> list[Row]:
@@ -55,19 +56,6 @@ def kalshi_rows(body: bytes, feed: Mapping[str, Any]) -> list[Row]:
             for m, p in priced if m["close_time"] == settle]
 
 
-def polymarket_rows(body: bytes, feed: Mapping[str, Any]) -> list[Row]:
-    """Each open "hit (HIGH) $X" or "(LOW) $X" market: the chance gold touches X before its event ends."""
-    rows = [(hit[1].lower(), dec_str(p, 4), None, {"market": str(m["id"]), "question": m["question"],
-                                                   "strike": hit[2].replace(",", ""), "settles_at": _utc(e["endDate"]),
-                                                   "bid": str(m["bestBid"]), "ask": str(m["bestAsk"])})
-            for e in json.loads(body, parse_float=Decimal) for m in e.get("markets") or ()
-            if not m.get("closed") and (hit := HIT.search(m.get("question") or ""))
-            and (p := _price(m.get("bestBid"), m.get("bestAsk"))) is not None]
-    if not rows:
-        raise ValueError("no open gold market has a price")
-    return rows
-
-
 def _found(pattern: str, text: str, what: str) -> re.Match:
     if m := re.search(pattern, text, re.S):
         return m
@@ -80,9 +68,7 @@ def lbma_rows(body: bytes, feed: Mapping[str, Any]) -> list[Row]:
     gold = _found(r"x-show=\"selectedPanel == 'gold'\"(.*?)x-show=\"selectedPanel == 'silver'\"", page,
                   "gold forecasts")[1]
     year = _found(r"forecast-survey-(\d{4})/", page, "survey year")[1]
-    when, why = parse_source_time(_found(r'"dateModified":"([^"]+)"', page, "date")[1])
-    if when is None:
-        raise ValueError(why.message)
+    when = _utc(_found(r'"dateModified":"([^"]+)"', page, "date")[1])
     analysts = [(html.unescape(n).strip(), html.unescape(f).strip(), *(dec(v.replace(",", "")) for v in (lo, hi, av)))
                 for n, f, lo, hi, av in ANALYST.findall(gold)]
     if not analysts:
@@ -94,9 +80,8 @@ def lbma_rows(body: bytes, feed: Mapping[str, Any]) -> list[Row]:
                                                                                 ("low", low))]
 
 
-KINDS = {"kalshi_json": (("application/json",), b"{"), "polymarket_json": (("application/json",), b"["),
-         "lbma_html": (("text/html",), b"<")}
-PARSERS = {"kalshi_json": kalshi_rows, "polymarket_json": polymarket_rows, "lbma_html": lbma_rows}
+KINDS = {"kalshi_json": (("application/json",), b"{"), "lbma_html": (("text/html",), b"<")}
+PARSERS = {"kalshi_json": kalshi_rows, "lbma_html": lbma_rows}
 
 
 class VoicesCollector(macro.MacroCollector):

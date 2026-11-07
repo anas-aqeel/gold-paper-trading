@@ -230,7 +230,8 @@ class Readers:
                                   now=dec(buy.value), target=target, stop=stop,
                                   entry=dec(entry) if entry else dec(sell.value) + self.rules.packing_per_tola_pkr)
         except ValueError as e:
-            return self._refuse("LLM_OUTPUT_INVALID", str(e), field="stop")
+            field = "target" if dec(target) <= dec(buy.value) else "stop"
+            return self._refuse("LLM_OUTPUT_INVALID", str(e), field=field)
         if all("refused" in h for h in out["horizons"]):
             return self._refuse(NOT_AVAILABLE, " ".join(h["refused"] for h in out["horizons"]))
         st.read_ids.extend([buy.observation_id, sell.observation_id])

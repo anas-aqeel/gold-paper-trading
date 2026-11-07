@@ -57,7 +57,7 @@ collection; a 401/403 pauses the source.
 | pakgold.net, livepriceofgold.com, sarafa.pk, gold-api.com | TT-bar and Rawa prices, world spot, open-market dollar, the sarafa card |
 | Business Recorder, APP, Dawn, The Express Tribune, the Fed; GDELT | News |
 | Saxo (Ole Hansen), CPM Group, Marc to Market, Robin Brooks, ING THINK, Zeal LLC, Kitco NEWS podcast | Voices' notes, read only by the voices reader |
-| Kalshi, Polymarket | Prediction-market odds: gold's next daily close and the Fed's next decision (ladders), gold touching a level by a date |
+| Kalshi | Prediction-market odds: gold's next daily close and the Fed's next decision (ladders) |
 | LBMA forecast survey (yearly page) | Each analyst's average, high and low for the year, and their mean |
 | U.S. Treasury yield curves | 3-month, 1-year and 10-year yields, the 10-year real yield (daily) |
 | ECB reference rates | The dollar index, computed with the DXY formula (daily) |

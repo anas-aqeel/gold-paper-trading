@@ -153,6 +153,11 @@ def test_a_voices_note_is_no_reason_alone(kstore, settings):
     reasoned(rig)
     rig.readers.read_news(note.item_id)
     assert "no fundamental driver acts on it" in first(rig.tools.write_view(view(evidence=[note.item_id])))
+    # nor its page, any page of a voice or an odds source, fetched on the web
+    for url in (note.url, "https://www.kitco.com/news/article/2026-10-27/illustrative",
+                "https://kalshi.com/markets/kxgoldd"):
+        fetched(rig.state, url)
+        assert "no fundamental driver acts on it" in first(rig.tools.write_view(view(evidence=[url]))), url
     ok(rig.tools.write_view(view(evidence=[note.item_id, WEB_URL])))          # beside a reason it may be cited
 
 

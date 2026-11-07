@@ -272,9 +272,11 @@ class FeedCollector:
         for r in reads:
             resp = r.f.resp
             problems += r.problems
+            kept_from = feed.get("text_days") and to_utc_str(parse_utc(resp.fetched_at)
+                                                             - timedelta(days=feed["text_days"]))
             for raw in r.raws:
                 problems += raw.problems
-                if raw.text:
+                if raw.text and not (kept_from and (raw.published_at or "") < kept_from):   # a pruned text stays out
                     stage_article_text(ctx.settings.articles_dir, normalise_text(raw.text))
                 news.append(to_news_item(raw, feed, fetch_id=r.f.fetch_id, fetched_at=resp.fetched_at,
                                          registries=ctx.registries, mode=ctx.settings.mode))

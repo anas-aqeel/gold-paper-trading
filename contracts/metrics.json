@@ -14,7 +14,6 @@
     {"name": "fx.usd_index.ecb", "unit": "index", "sides": ["level"], "scale": 4, "status": "active", "category": "markets.fx.usd"},
     {"name": "positioning.comex_gold.managed_money", "unit": "contracts", "sides": ["long", "short"], "scale": 0, "status": "active", "category": "sentiment.positioning"},
     {"name": "odds.gold.kalshi", "unit": "prob", "sides": ["above"], "scale": 4, "status": "active", "category": "sentiment.prediction_markets"},
-    {"name": "odds.gold.polymarket", "unit": "prob", "sides": ["high", "low"], "scale": 4, "status": "active", "category": "sentiment.prediction_markets"},
     {"name": "odds.fed.kalshi", "unit": "prob", "sides": ["above"], "scale": 4, "status": "active", "category": "sentiment.prediction_markets"},
     {"name": "forecast.gold.lbma", "unit": "USD/oz", "sides": ["average", "high", "low"], "scale": 2, "status": "active", "category": "sentiment.analysts"}
   ]

@@ -285,7 +285,8 @@ this shape.
   or barred, never evaded); stooq, LBMA prices, TradingView, X, Reddit, StockTwits; EIA Brent (§1);
   youtube-transcript-api (its fix for blocks is rotating proxies, which is evasion).
 - **Stored:** numbers as observations; text as news items (evidence kind `transcript` or `post`). YouTube and Kitco
-  text kept 30 days outside the store and backups; forwarded posts 90 days, like articles (Q6).
+  text kept 30 days outside the store and backups (a run archive keeps what its agent read); forwarded posts 90 days,
+  like articles (Q6).
 - **Tests:** each parser on a recorded fixture; the dollar index against a hand value (30 Oct ≈ 101.85); a changed APP
   post fails closed; the 30-day prune; a 403 pauses.
 

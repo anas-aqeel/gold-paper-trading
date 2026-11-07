@@ -13,10 +13,11 @@ from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from goldpaper.config import ROLES, Rules, Settings
 from goldpaper.contracts import Registries, assert_valid, bytes_hash, content_hash, dec, dec_str
-from goldpaper.data.collectors.voices import VOICES
+from goldpaper.data.collectors.voices import VOICES, is_voice
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.decision import ledger
@@ -59,6 +60,10 @@ _CLAIM = re.compile(rf"(?<![\w.,])(Rs\.?\s*|PKR\s*|\$\s*|USD\s*)?({_NUMBER})(\s*
 
 def _fe(message: str, field: str | None) -> Problem:
     return Problem(code=INVALID, message=message, field=field, level="error")
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").removeprefix("www.")
 
 
 def sentences(text: str) -> int:
@@ -409,8 +414,11 @@ class WriteTools:
         seen = self._seen(shown)
         errors = [] if sorted(v["horizon"] for v in d["views"]) == sorted(HORIZON_DAYS) else [
             _fe("views must hold one each for days, weeks and months.", "views")]
-        voice = {h for x in d["drivers"] for h in x["evidence"] if h.startswith("nws_") and any(
-            VOICES in i.categories for i in self.store.select(NewsItem, "news_item", [("item_id = ?", h)], "version"))}
+        hosts = {_host(u) for f in self.registries.feeds if is_voice(f)     # a voice's or an odds source's pages
+                 for u in (f["url"], self.registries.source(f["source_id"])["url"])}
+        voice = {h for x in d["drivers"] for h in x["evidence"] if (h.startswith("http") and _host(h) in hosts) or (
+            h.startswith(("nws_", "http")) and any(VOICES in i.categories for i in self.store.select(
+                NewsItem, "news_item", [("url = ?" if h.startswith("http") else "item_id = ?", h)], "version")))}
         for i, v in enumerate(body["views"]):
             if (total := sum(dec(x) for x in v["chances"].values())) != 1:
                 errors.append(_fe(f"The {v['horizon']} chances sum to {total}, not 1.", f"views/{i}/chances"))

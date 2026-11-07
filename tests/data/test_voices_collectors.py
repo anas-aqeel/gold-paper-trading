@@ -1,6 +1,6 @@
 """The voices' collectors on fixtures recorded on 7 Nov 2026 (trimmed): the text voices through the news collector (RSS,
 Blogger's Atom, Zeal's essay list) and the odds and the survey through the voices collector (Kalshi's gold and Fed
-ladders, Polymarket's gold events, the LBMA forecast survey)."""
+ladders, the LBMA forecast survey)."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -54,6 +54,14 @@ def test_text_voices_are_news_items_of_the_voices_category(ctx, writer, feed_id,
     assert all(i.categories[0] == voices.VOICES for i in r.news), "the feed's own category comes first"
 
 
+def test_kitco_text_older_than_its_30_days_is_not_written_again(ctx, writer, frozen_clock, settings):
+    """The feed lists every episode: one published more than 30 days ago (4 Nov, 18:00 UTC) gets no text file, so a
+    pruned text stays pruned."""
+    frozen_clock.set("2026-12-05T07:00:00Z")
+    new, old = collect("feed_kitco_podcast", ctx, writer).news
+    assert [(settings.articles_dir / i.text_ref).is_file() for i in (new, old)] == [True, False]
+
+
 def test_saxo_keeps_only_ole_hansen_and_zeal_reads_latin_1(registries):
     saxo = registries.feed("feed_saxo_hansen")
     item = (b'<rss version="2.0" xmlns:a10="http://www.w3.org/2005/Atom"><channel><item><guid>%s</guid><title>'
@@ -91,15 +99,6 @@ def test_kalshi_keeps_the_nearest_settlement_with_a_two_sided_price(ctx, writer,
 ])
 def test_a_chance_is_the_middle_of_a_tight_two_sided_quote(bid, ask, price):
     assert voices._price(bid, ask) == price
-
-
-def test_polymarket_keeps_open_priced_hit_markets(ctx, writer):
-    r = collect("feed_polymarket_gold", ctx, writer)
-    assert r.problems == () and [(o.side, o.extra["strike"], o.value, o.extra["settles_at"]) for o in r.observations] \
-        == [("low", "3500", "0.0850", "2027-01-01T04:59:00Z"), ("high", "5000", "0.0615", "2027-01-01T04:59:00Z"),
-            ("high", "4500", "0.1060", "2026-12-01T04:59:59Z"), ("low", "3600", "0.0850", "2026-12-01T04:59:59Z")]
-    # left out: no bid ($4,500 by December), wide ($4,200 and $3,800), closed ($4,100), not a level (up or down,
-    # alchemy)
 
 
 def test_the_lbma_survey_once_per_analyst_and_page_date(ctx, writer, reader):

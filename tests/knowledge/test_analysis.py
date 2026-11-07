@@ -119,6 +119,19 @@ def test_bracket_odds_refuses_crossed_levels_and_needs_20_independent_windows():
     assert "refused" in flat[1] and "refused" in an.bracket_odds(
         {"tt_bar_buy": weekdays[:-1]}, now=Decimal(400000), target="420000", stop="380000",
         entry=Decimal(400000))["horizons"][0]
+    near = an.bracket_odds({"tt_bar_buy": daily(*[100] * 560)}, now=Decimal(400000), target="420000", stop="380000",
+                           entry=Decimal(400000))["horizons"][1]
+    assert near["refused"].startswith("28 days: too little daily history, tt_bar_buy 19.9 effective windows"), \
+        "559 days / 28 = 19.96, rounded down: never 20.0 on a refusal"
+
+
+def test_bracket_odds_counts_a_close_exactly_at_the_target():
+    # the level 420,956 × 432,000 / 420,956 as a 28-digit ratio is 432,000.0…01: compared cross-multiplied, a close of
+    # 432,000 reaches it; 115 of 134 windows meet one within 7 days, the 19 starting on one do not
+    pts = daily(*[432000 if i % 7 == 6 else 420956 for i in range(141)])
+    week = an.bracket_odds({"tt_bar_buy": pts}, now=Decimal(420956), target="432000", stop="400000",
+                           entry=Decimal(424156))["horizons"][0]
+    assert (week["windows"], week["target_first"]["share"], week["stop_first"]["share"]) == (134, "0.86", "0.00")
 
 
 def test_the_bracket_odds_tool_uses_parity_while_the_tt_bar_history_is_short(kstore, settings):
@@ -143,6 +156,8 @@ def test_the_bracket_odds_tool_uses_parity_while_the_tt_bar_history_is_short(kst
     assert held["expected_pkr_per_tola"] == "2141"            # 0.4 × 21,000 − 0.2 × 21,000 − 0.4 × 5,147.06
     (p,) = rig.readers.bracket_odds("399000", "441000")["problems"]
     assert p["code"] == "LLM_OUTPUT_INVALID" and p["message"].startswith("The stop (Rs 441000) must be below")
+    assert [rig.readers.bracket_odds(t, s)["problems"][0]["field"] for t, s in (
+        ("399000", "441000"), ("420000", "399000"), ("441000", "420000"))] == ["target", "target", "stop"]
 
 
 def test_remaining_move_after_costs_in_rupees():
