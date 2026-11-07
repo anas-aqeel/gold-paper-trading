@@ -19,7 +19,8 @@ Full-potential round on the VPS (7 Nov), each tool on its own job, re-checked:
 | freqtrade on BTC/ETH 5-minute candles, 2 years, 0.1% fee | Excellent crypto toolkit, no edge | 3 of 4 ready-made strategies lost 49-71% (holding: -0.2%); tuned on year 1 +13%, unseen year 2 +0.1%; FreqAI too few trades; keyless paper trading on live prices works. Not for gold |
 | vectorbt: stops/targets inside daily candles, 300-stock portfolio, walk-forward sweep (2.85M backtests) | Correct and fast; best strategy lab if we need scale | Fills match an independent check to 14 decimals; 200-day rule 6.5% a year vs 13.6% holding (smaller falls); tuned versions lost to holding |
 | nautilus_trader: intraday bracket orders on GLD/SPY, PAXG order book | Correct, realistic; no edge | Opening-range rule +0.016% a trade, within noise; order-book signal smaller than fees |
-| LEAN Python framework; Kronos on 21 years of GLD daily candles (Yahoo works from the VPS) | Not run: blocked by Auto mode | Need the owner's approval to run them; GLD daily data is ready |
+| LEAN Python and Algorithm Framework (ARM, 21-year daily test in 15-25 s, 550 MB) | Correct; a cross-check only, not for gold | Examples match all 28 published statistics. Framework trend rule (50 > 200-day, 4 stocks, 2000-21): 9.9% a year vs SPY 6.8% (edge not proven), but -8.4% a year vs holding the same 4 stocks. Tuned settings did worse than the default on unseen years. Pitfalls: default setup trades tiny amounts daily (double fees); real data needs a QC account |
+| Kronos on 21 years of GLD daily candles | Pending (owner approved) | Runs after the Scrapling test |
 
 Lesson so far: chart rules and price models alone have not beaten holding after costs; an edge must come from
 information (news, geopolitics, macro, local), as the system is designed.
