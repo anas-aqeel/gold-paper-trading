@@ -15,7 +15,7 @@ a late decision moves every later date):
 | --- | --- |
 | Weeks 1–2 (9 Nov) | Stage 0: Phase 1 live and measured; Stage 1 built meanwhile |
 | Week 3 (23 Nov) | Stage 1: the view (days, weeks, months, levels), the critic loop, base rates, long view |
-| Week 5 (7 Dec) | Stage 2: macro, rupee and voices data and readers |
+| Week 5 (7 Dec) | Stage two: macro, rupee and voices data and readers |
 | Week 6 (14 Dec) | Stage 3: scoreboard, event and level runs. Phase 2 complete by ~28 Dec |
 | Week 8 (28 Dec) | Gate G: go or no-go for specialists, on usage and scores |
 | Week 9 (4 Jan 2027) | Stage 4: news (geopolitics) and market-voices specialists |
@@ -41,7 +41,7 @@ a late decision moves every later date):
 **Where this plan departs from the architecture map, and why:**
 - **Critic loop added (your demand).** One model checking its own work without new input does not improve it (Huang
   2024); a fresh reader with its own tools does.
-- **No blind view:** you removed it on 1 Nov (Q12). Specialists are position-blind; the critic checks position bias.
+- **No first-pass view without the portfolio:** you removed it on 1 Nov (Q12). Specialists are never shown the portfolio; the critic checks position bias.
 - **Levels replace entry, target and stop:** signals and alerts, never automatic paper fills.
 - **Event runs capped by your rule:** hourly checks are code only; at most 3 model runs a day, at most 1 an event run.
 - **Only the daily review asks every specialist;** 18:00 is a light run.
@@ -52,7 +52,7 @@ a late decision moves every later date):
 - **The orchestrator stays proactive:** it keeps web search and fetch (Q17, D19), and its follow-up questions are
   answered before it drafts.
 - **Deferred:** chart images and candlestick patterns (until technicals shows a need); `store_as_of`, `open_items` and
-  lessons (Phase 4, with the memory analyst); the 1-in-10 blind audit (until 40 scored Reports per specialist); the
+  lessons (Phase 4, with the memory analyst); the 1-in-10 audit run without the memory block (until 40 scored Reports per specialist); the
   phone dashboard (until you ask; the email carries the same); crypto mood (a keyless index exists, but it has little
   bearing on PKR gold; agents may cite it).
 - **Dropped:** wake-ups the agent asks for (they would add runs beyond 3 a day; the level watch and calendar shift
@@ -170,7 +170,7 @@ this shape.
   rupees and percent; derived parity (world gold × interbank USD/PKR × 0.375 tola per ounce) and today's premium over
   it. TT-bar history before our collection exists only as cited news.
 - **Backfill, one-off (`cli backfill`, D7):** world gold daily history from gold-api (3 `/history` calls for a year);
-  interbank USD/PKR from the APP archive (source already active; Stage 2's collector reuses the parser). Keyless
+  interbank USD/PKR from the APP archive (source already active; Stage two's collector reuses the parser). Keyless
   fallback: World Bank monthly gold (CC BY 4.0), so only months base rates exist; days and weeks refuse until our own
   history is long enough, and C4 marks them n/a.
 - **Tests:** each tool against hand-computed Decimal values; refusals on short history; round-trip cost equals the
@@ -257,7 +257,7 @@ this shape.
   call; a failed specialist still lets the cycle finish; caps, degrade mode and the cut order; retry rules; the usage
   count with no `RateLimitEvent` at all; the Agent/Task deny and never-resume tests kept.
 
-### 3.6 Data sources and collectors (Stage 2)
+### 3.6 Data sources and collectors (Stage two)
 - **Built:** `data/collectors/macro.py`, `voices.py`, an Atom branch in `news.py`, and the inbox reader if approved.
   Each endpoint gets a `feeds.json` row, each source a `sources.json` row (terms, citation text), each series a
   `metrics.json` name. Values are Decimal strings; a failed parse stores nothing; a 401/403 pauses the source.
@@ -284,7 +284,7 @@ this shape.
 - **Tests:** each parser on a recorded fixture; the dollar index against a hand value (30 Oct ≈ 101.85); a changed APP
   post fails closed; the 30-day prune; a 403 pauses.
 
-### 3.7 Readers (Stage 2)
+### 3.7 Readers (Stage two)
 - **Built** in `knowledge/readers.py` and `reports.py`, same Request → Report contract as `prices` and `news`:
   `ask(producer=macro)` (latest series, calendar events in each horizon); `ask(producer=voices)` (voice items since the
   last run, no judgement); `ask(producer=technicals)` (a fixed indicator Report: 20/50/200-day averages, RSI 14, daily
@@ -374,7 +374,7 @@ News and voices come first: you asked above all for news, geopolitics and what t
   (D19); writes `write_reasoning`, `write_view`, `write_decision`.
 - **Loses,** as each specialist arrives, the readers for its categories, so no question has two readers. Its skill
   says: inside a specialist's categories, ask first; use the web to check a cited source or fill a gap no one owns.
-- **How it hears every point of view:** four position-blind, all-things-considered views plus technicals' levels;
+- **How it hears every point of view:** four all-things-considered views from specialists never shown the portfolio plus technicals' levels;
   code's disagreement map; the voices digest with track records and a mandatory voices table in its view; up to 2
   follow-up asks before its draft; the critic's C5 and C9.
 - **Tests:** registry test that it holds no reader for an owned category; brief contents (code-built fields only); ask
