@@ -1,0 +1,91 @@
+# Brief for the next session (handover, 7 Nov 2026)
+
+Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVALUATIONS.md (tool tests) and docs/DEV.md.
+
+## 1. What the owner is building, and why
+- A private, **paper-only** research system for **physical 24K gold in Pakistan**: TT-bar price in PKR per tola
+  (Rawalpindi/Islamabad board via pakgold.net; Karachi sarafa card as context). Paper account starts at Rs 1,000,000;
+  decisions BUY n / SELL n / HOLD in whole 1-tola bars; BUY at TT-bar sell + Rs 2,000 packing, SELL at TT-bar buy
+  (round trip about Rs 3,200 a tola, 0.75-0.78%).
+- His dream is an agent that trades like a thoughtful analyst, "**not another bot in the market**": proactive (it picks
+  its own tools), reads news and geopolitics, the Fed and the dollar, the rupee and local demand, and later **market
+  voices** (what popular traders say); it **reasons back and forth** with a critic; analysis is deep, precise,
+  sourced ("authentic, no speculation"). Possibly a B2B signal service one day.
+- Ultimate architecture (5 phases, his artifact "Gold Paper-Trading Architecture"): P1 one agent; P2 more data,
+  analysis tools, events, ledger, scoreboard; P3 five specialists (news/geopolitics, market voices, technicals, macro,
+  local) under an orchestrator; P4 persistent threads, cross-questioning, memory analyst; P5 decision model "Jev",
+  knowledge graph, trust weights, replay harness.
+
+## 2. How he trades (the agent must follow this)
+- No fixed holding period: about one trade a day, 3-4 a week when signals are strong; hold for weeks or months when
+  the long view supports it. Weigh **days, weeks and months** separately.
+- Decide on **rupee asymmetry after costs** (small chance of -Rs 5-10k against a big chance of +Rs 20-30k = buy).
+- **Never sell just because of a quick rise**; remember the long view (e.g. fell from Rs 560k, now Rs 440k: room to
+  recover). Cash is not neutral (the benchmark is buy-and-hold).
+- He wants **price levels he can act on himself** ("above Rs X: buy", "below Rs Y: sell, take cash").
+- For gold, technical tools must look at **daily candles**, not minutes or hours.
+
+## 3. How he wants us to work
+- Claude is the **orchestrator**: sub-agents build (a builder agent), test (evaluators) and check (skeptics); Claude
+  relays his feedback and reports results in short, plain English. Restate your understanding before big changes and
+  **ask before launching builds or large workflows**. Replies executive and precise; he reacts strongly to padding,
+  wrong assumptions and work he did not ask for.
+- **Use what already exists in the market**: test outside tools hands-on, at their full potential, on the job they
+  were built for; never dismiss without running them ("never directly say it won't work").
+- Rules that bite (all in CLAUDE.md): paper only; prices only from feeds with source and time; no accounts or paid
+  services until he has seen repo, licence and cost; never evade a block (401/403/429: stop and report); Max plan
+  only (OAuth token, never an API key); no secrets, emails or model ids in the repo; minimal code; Decimal money; UTC;
+  /ponytail-review before each commit; commit trailers as in the session instructions.
+- The GitHub account `cedarmark` exists only for Claude (full access is fine there).
+
+## 4. Where the system is (main)
+- **Phase 1** (built, never run live): collectors (pakgold TT-bar, Rawa, open-market USD; gold-api world spot;
+  sarafa.pk; Business Recorder, APP, Fed RSS; GDELT), append-only SQLite store with one writer, write-once hash-chained
+  records, MCP gateway, paper ledger, Gmail notifier (from the AI's account to his inbox; addresses only in the VPS
+  admin config), systemd deploy for Ubuntu 24.04.
+- **Stage 1**: view with chances for days/weeks/months, drivers with rupee effect and sources, at least one price level,
+  trade sized with `remaining_move_after_costs`; **critic loop** (separate session, checks C1-C12, at most 2 rounds,
+  strike rule, "contested" tag); cycle runner; own usage budget; `read_news`; analysis tools; long view; backfill.
+- **Stage two**: US Treasury yields, ECB-based dollar index, APP interbank USD/PKR, CFTC positioning, Dawn/Tribune/ING
+  RSS, event calendar, macro and technicals readers, premium over parity.
+- **Stage 3**: hourly code-only checks (2% move, level cross, breaking story by word check then a quick fast-model
+  check), event runs (max 1 a day, 3 runs a day in all), 19:00 light run on US CPI/jobs days, scoreboard,
+  `strategy_signals` and rule benchmark, NBP/Bundesbank daily history backfill.
+- 895 tests pass (on x86 in the cloud). Branches: `main` (current), `phase-1` (old Phase 1 code), `stage-1..3`
+  (merged), `design-history`.
+- **Next by the plan**: Stage 0 = run live on the VPS (~20 runs over 2 weeks, measure usage, memory, failures), then
+  Gate G, then Stage 4 (news and voices specialists), Stage 5, Stage 6.
+
+## 5. Decisions
+- In force: levels are signals, never automatic fills; critic on the top model; hourly checks with the quick AI
+  check; event runs; strategy tool; market voices **deferred until he lists the sources** (YouTube channels, his
+  WhatsApp channel, others).
+- Waiting on him: `[agent] fast_model` in the admin config; run `cli backfill` once on the VPS; SBP policy-meeting
+  dates by hand; Eid dates after moon sighting; `bracket_odds` tool (recommended yes); "go" for the full-potential tool
+  round (below); a daily gold-candle data source if Kronos is still wanted.
+
+## 6. Tools tested (details in docs/EVALUATIONS.md)
+- Strategy-from-Claude + 10-year backtest + refine (gold): process works; no rule beat holding after costs; refining
+  overfits. Kept as `strategy_signals` and a benchmark.
+- day-trader-skill (his GitHub share), on US stocks as designed: workflow safe and works; setups lose after costs over
+  16 years; 7 pre-registered refinements failed out of sample.
+- Instagram @safucryptoo (his share): blocked by Instagram from servers (and from a headless browser, HTTP 429 before
+  login); needs Claude in Chrome on his own computer or pasted captions.
+- backtesting.py, vectorbt, nautilus_trader, LEAN: each reproduced our gold backtest exactly (LEAN after leaving Auto
+  mode). freqtrade only after workarounds.
+- Kronos (candlestick foundation model): first test wrongly fed flat single-price candles (owner was right to object);
+  on real candles (gold ETFs GLD/IAU 5-minute, US stocks 5-minute and 3 years daily) no reliable edge; 20 days ahead it
+  misses 2-3x more than "price stays the same".
+- **Not yet at full potential**: freqtrade on crypto candles with paper trading; vectorbt stops/targets and many
+  assets; nautilus_trader intraday and order books; LEAN's Python framework and fee/fill models. A round is proposed.
+- Lesson: test each tool on its own job and on the timeframe the owner trades; chart rules alone have not beaten
+  holding after costs, so the edge must come from information.
+
+## 7. Why the VPS
+- The cloud session was temporary, blocked by several sites (Yahoo, Instagram, Stooq) and by Auto-mode safety checks
+  on outside code, and could not keep long runs (2-hour limit) or run the live system.
+- The VPS: Oracle Cloud, **ARM (aarch64), Ubuntu 22.04** (the installer targets 24.04: check before installing; he
+  said not to upgrade the OS yet), 2 CPUs, 11 GB RAM, 150 GB free, SSH over Tailscale only (ssh.service waits for
+  tailscaled). It also runs Docker (caddy on 80/443, code-server on 8080) and "hermes" services: do not disturb them.
+- Setup checks: Python 3.12 from deadsnakes; `requirements-dev.txt` (the hash lock is x86 only); confirm the
+  claude-agent-sdk wheel and its bundled CLI 2.1.316 work on ARM (the runner refuses any other CLI version).
