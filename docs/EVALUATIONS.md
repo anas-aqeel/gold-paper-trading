@@ -14,6 +14,8 @@ Hands-on tests, each re-checked by a second agent. Paper only; no accounts. Cost
 
 Full-potential round on the VPS (7 Nov), each tool on its own job, re-checked:
 
+| Scrapling 0.5.1, every feature on 16 real sites (no block bypassed; 7 Nov) | Same reach as ours, no fetcher worth adopting | Plain requests already read 15 of 16 sites; impersonation and the stealth browser added nothing but cost (browser 1.2-3.4 GB, 3-300x slower); adaptive parsing returned a wrong price in 24 of 24 redesigns (never "nothing"); MCP server and Agent Skill default to disguise and Cloudflare solving. Worth reusing: Kitco's public JSON (one plain GET) and per-site selectors for full article text (ING, APP). One-day listen test scored 8 Nov |
+
 | Tested | Verdict | Key result |
 |---|---|---|
 | freqtrade on BTC/ETH 5-minute candles, 2 years, 0.1% fee | Excellent crypto toolkit, no edge | 3 of 4 ready-made strategies lost 49-71% (holding: -0.2%); tuned on year 1 +13%, unseen year 2 +0.1%; FreqAI too few trades; keyless paper trading on live prices works. Not for gold |
