@@ -89,3 +89,15 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   tailscaled). It also runs Docker (caddy on 80/443, code-server on 8080) and "hermes" services: do not disturb them.
 - Setup checks: Python 3.12 from deadsnakes; `requirements-dev.txt` (the hash lock is x86 only); confirm the
   claude-agent-sdk wheel and its bundled CLI 2.1.316 work on ARM (the runner refuses any other CLI version).
+
+## 8. Team: two Claude sessions (the owner can talk to either)
+- **Lead (cloud session "System planning and research")**: owns development (src, tests, contracts, agent_home,
+  docs) and is the only one that merges into `main`; writes a test brief for each tool or idea the owner shares;
+  reviews results; keeps this brief, the plan and docs/EVALUATIONS.md current; reports to the owner.
+- **Lab and ops (VPS session)**: runs everything that needs the real machine: hands-on tool tests at full potential
+  (in `/home/ubuntu/eval/<tool>`, one heavy job at a time, each re-checked by a second agent), Stage 0 install and
+  live runs (the owner types every secret himself), logs and monitoring, ARM and Ubuntu 22.04 checks. Code changes it
+  needs go to a branch `vps/<topic>` for the lead to review and merge.
+- **Sync**: messages between the two sessions; both `git pull` before starting work. A request that belongs to the
+  other session is passed on, not done twice. Results of a test go to its REPORT.md on the VPS and, as a verdict,
+  into docs/EVALUATIONS.md through a branch.
