@@ -20,7 +20,7 @@ import time
 import traceback
 from collections import Counter
 from contextlib import closing, contextmanager, nullcontext
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
@@ -29,7 +29,7 @@ from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.config import Settings, load_settings, read_secret
 from goldpaper.contracts import Registries
 from goldpaper.data import backfill, db, writer as wr
-from goldpaper.data.collectors import base, macro, news, prices
+from goldpaper.data.collectors import base, macro, news, prices, voices
 from goldpaper.data.http import HostThrottle, urllib_transport
 from goldpaper.decision import events
 from goldpaper.ids import new_id
@@ -39,7 +39,7 @@ from goldpaper.output import notifier as nt
 from goldpaper.output.compose import alert_message
 from goldpaper.records import chain
 from goldpaper.timeutil import MarketCalendar, SystemClock, fmt_pkt, karachi_date, to_utc_str
-from goldpaper.types import Notification
+from goldpaper.types import NewsItem, Notification
 
 OK, FAILED, NOT_BUILT, SKIPPED, RETRY = 0, 1, 2, 3, 75
 PRICE_TOOLS = ("live-gold-rate", "gold-api", "sarafa")   # `collect all` order: gold-api second verifies world spot
@@ -148,8 +148,9 @@ def _collect_context(settings: Settings, clock, store):
 
 
 def _collectors(what: str) -> list[Any] | None:
-    """`all`: the live gold rate, world spot, the sarafa.pk card, then every active news and macro feed; `hourly` (the
-    check): the live gold rate, world spot, the RSS feeds and one GDELT request; or one tool or source."""
+    """`all`: the live gold rate, world spot, the sarafa.pk card, then every active news, macro and voices feed;
+    `hourly` (the check): the live gold rate, world spot, the news RSS feeds and one GDELT request; or one tool or
+    source."""
     tools = {"live-gold-rate": prices.LiveGoldRateCollector, "gold-api": prices.GoldApiCollector,
              "sarafa": prices.SarafaCardCollector}
     if what in tools:
@@ -157,15 +158,15 @@ def _collectors(what: str) -> list[Any] | None:
     reg = Registries()
     if what == "hourly":
         return [tools[t]() for t in PRICE_TOOLS[:2]] + [news.FeedCollector(f["feed_id"]) for f in reg.active_feeds()
-                                                        if f["kind"] in ("rss", "gdelt_doc")]
+                                                        if f["kind"] in ("rss", "gdelt_doc") and not voices.is_voice(f)]
     if what != "all" and not reg.source(what):
         return None
     if what != "all" and not reg.source_active(what):
         return []
-    kinds = (*news.KINDS, *macro.KINDS)
+    kinds = {**dict.fromkeys(news.KINDS, news.FeedCollector), **dict.fromkeys(macro.KINDS, macro.MacroCollector),
+             **dict.fromkeys(voices.KINDS, voices.VoicesCollector)}
     feeds = [f for f in reg.active_feeds() if what in ("all", f["source_id"]) and f["kind"] in kinds]
-    return [tools[t]() for t in PRICE_TOOLS if what == "all"] + [(news.FeedCollector if f["kind"] in news.KINDS else
-                                                                  macro.MacroCollector)(f["feed_id"]) for f in feeds]
+    return [tools[t]() for t in PRICE_TOOLS if what == "all"] + [kinds[f["kind"]](f["feed_id"]) for f in feeds]
 
 
 @locked("collect-{what}")
@@ -241,11 +242,19 @@ def cmd_backfill(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def cmd_prune_articles(args: argparse.Namespace, settings: Settings) -> int:
-    """After every news collection: article text older than 90 days goes (Q6)."""
-    days = settings.rules.article_text_days
+    """After every news collection: article text older than 90 days goes (Q6), a feed's after its text_days (Kitco's
+    30, PLAN §3.6)."""
+    days, clock = settings.rules.article_text_days, _clock()
     try:
         with job_lock("prune-articles", settings.locks_dir):
-            n = wr.prune_article_texts(settings.articles_dir, clock=_clock(), days=days)
+            n = wr.prune_article_texts(settings.articles_dir, clock=clock, days=days)
+            for f in (f for f in Registries().active_feeds() if "text_days" in f):
+                before = to_utc_str(clock.now() - timedelta(days=f["text_days"]))
+                for i in _store(settings).select(NewsItem, "news_item", [("feed_id = ?", f["feed_id"]),
+                                                 ("first_stored_at < ?", before)], "item_id"):
+                    if i.text_ref and (path := settings.articles_dir / i.text_ref).is_file():
+                        path.unlink()
+                        n += 1
     except JobBusy:
         return OK
     say(f"Removed {n} article text files older than {days} days.")

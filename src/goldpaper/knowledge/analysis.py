@@ -33,6 +33,12 @@ LONG_VIEW_DAYS = (30, 90, 365)
 UNITS = {"tt_bar_buy": "PKR/tola", "tt_bar_sell": "PKR/tola", "world": "USD/oz", "interbank": "PKR/USD",
          "parity": "PKR/tola"}
 AVERAGE_DAYS, RSI_DAYS, RANGE_DAYS, SWING_DAYS, SWING_SIDE = (20, 50, 200), 14, 30, 91, 2
+HORIZONS, Z95 = (7, 28, 91), Decimal("1.96")
+BRACKET_NOTE = ("Daily closes only: a touch within a day is missed. Every stored day starts a window, so the 95% "
+                "ranges count the stretch's days / horizon days as the sample, as move_odds' independent windows. "
+                "Rupees a tola after costs from entry: the target and the stop at their levels, neither at its average "
+                "end move. Where the TT-bar buy's own daily history is too short, parity stands in: its moves, not the "
+                "TT-bar's premium.")
 
 
 class Point(NamedTuple):
@@ -84,15 +90,19 @@ def _num(x: Decimal, places: int = 0) -> str:
     return str(x.quantize(Decimal(1).scaleb(-places), ROUND_HALF_EVEN))
 
 
+def _stretch(pts: Sequence[Point], days: int) -> Sequence[Point]:
+    """The latest stretch with no gap over max(5, days / 2) days."""
+    i = len(pts) - 1
+    while i > 0 and (pts[i].day - pts[i - 1].day).days <= max(MAX_GAP_DAYS, days // 2):
+        i -= 1
+    return pts[i:]
+
+
 def move_odds(pts: Sequence[Point], days: int, move_pct: Any) -> dict:
     """Base rates over every window of `days` in the latest stretch with no gap over max(5, days / 2) days, each from
     a point to the point nearest `days` later (never itself): the share that rose by at least |move_pct|% (up), fell
     by at least |move_pct|% (down) or neither (flat: unchanged too); `share` is the one move_pct's sign asks for."""
-    band, gap = abs(dec(move_pct)) / 100, max(MAX_GAP_DAYS, days // 2)
-    i = len(pts) - 1
-    while i > 0 and (pts[i].day - pts[i - 1].day).days <= gap:
-        i -= 1
-    run, moves, j = pts[i:], [], 0
+    band, run, moves, j = abs(dec(move_pct)) / 100, _stretch(pts, days), [], 0
     for n, p in enumerate(run):
         if (end := p.day + timedelta(days=days)) > run[-1].day:
             break
@@ -126,6 +136,67 @@ def daily_range(pts: Sequence[Point], days: int, today: date) -> dict:
             "to": pairs[-1][1].day.isoformat(), "average": _num(sum(moves) / n, 2),
             "average_pct": _num(sum(abs(b.value / a.value - 1) for a, b in pairs) * 100 / n, 2),
             "largest": _num(max(moves), 2)}
+
+
+def _first_hits(pts: Sequence[Point], days: int, up: Decimal, down: Decimal) -> tuple[Sequence[Point], list, list]:
+    """From each daily close with `days` stored after it: True (False) when a close by then is first at or above up
+    (at or below down) times it; else neither, kept as its move to the last close by then."""
+    run, hits, ends = _stretch([p for p in pts if not p.monthly], days), [], []
+    for i, p in enumerate(run):
+        if (end := p.day + timedelta(days=days)) > run[-1].day:
+            break
+        j, hi, lo = i + 1, p.value * up, p.value * down
+        while j < len(run) and run[j].day <= end and lo < run[j].value < hi:
+            j += 1
+        if j < len(run) and run[j].day <= end:
+            hits.append(run[j].value >= hi)
+        else:
+            ends.append(run[j - 1].value / p.value - 1)
+    return run, hits, ends
+
+
+def _wilson(k: int, n: int, m: Decimal) -> dict:
+    """k of n windows as a share, with its 95% Wilson range on m effective windows."""
+    p, q = Decimal(k) / n, Z95 * Z95 / m
+    mid, half = (p + q / 2) / (1 + q), (q * p * (1 - p) + q * q / 4).sqrt() / (1 + q)
+    return {"share": _share(k, n), "low": _num(max(mid - half, Decimal(0)), 2),
+            "high": _num(min(mid + half, Decimal(1)), 2)}
+
+
+def bracket_odds(series: Mapping[str, Sequence[Point]], *, now: Decimal, target: Any, stop: Any,
+                 entry: Decimal) -> dict:
+    """If we buy (or hold) now at `entry` a tola, with a target above and a stop below `now` on the TT-bar buy: over
+    HORIZONS days from each stored day, which close came first, one at the target's distance up or one at the stop's
+    down, or neither. Each series in turn (the TT-bar buy, then parity) until one has MIN_WINDOWS windows per day of
+    horizon; a horizon none has is a refused row."""
+    target, stop = dec(target), dec(stop)
+    if not stop < now < target:
+        raise ValueError(f"The stop (Rs {stop}) must be below the TT-bar buy now (Rs {now}) and the target "
+                         f"(Rs {target}) above it.")
+    rows = []
+    for days in HORIZONS:
+        short = []
+        for name, pts in series.items():
+            run, hits, ends = _first_hits(pts, days, target / now, stop / now)
+            n, t = len(hits) + len(ends), sum(hits)
+            m = Decimal((run[-1].day - run[0].day).days if run else 0) / days
+            move = sum(ends) / len(ends) if ends else Decimal(0)
+            if m < MIN_WINDOWS:
+                short.append(f"{name} {_num(m, 1)}")
+                continue
+            rows.append({"days": days, "series": name, "from": run[0].day.isoformat(), "to": run[-1].day.isoformat(),
+                         "windows": n, "effective_windows": _num(m, 1), "target_first": _wilson(t, n, m),
+                         "stop_first": _wilson(len(hits) - t, n, m), "neither": _wilson(len(ends), n, m),
+                         "neither_average_move_pct": _num(move * 100, 2) if ends else None,
+                         "expected_pkr_per_tola": _num((t * (target - entry) + (len(hits) - t) * (stop - entry)
+                                                        + len(ends) * (now * (1 + move) - entry)) / n)})
+            break
+        else:
+            rows.append({"days": days, "refused": f"{days} days: too little daily history, {' and '.join(short)} "
+                                                  f"effective windows (the stretch's days / {days}); at least "
+                                                  f"{MIN_WINDOWS} are needed."})
+    return {"tt_bar_buy_now": str(now), "target": str(target), "stop": str(stop), "entry": str(entry),
+            "horizons": rows, "note": BRACKET_NOTE}
 
 
 def after_costs(tolas: int, scenarios: Sequence[Mapping[str, Any]], *, tt_sell: Any, tt_buy: Any,

@@ -80,8 +80,9 @@ PARSERS = {"treasury_csv": treasury_rows, "ecb_xml": ecb_rows, "cftc_json": cftc
 
 def feed_url(feed: Mapping[str, Any], now: datetime) -> str:
     """Treasury's CSV is the year's as of a week ago: a new year's file is empty until its first trading day's close,
-    so December's file is read until the 8th of January. APP's answer holds the last week's posts."""
-    year = str((now - timedelta(days=7)).year)
+    so December's file is read until the 8th of January (a feed's year_lag_days changes the week). APP's answer holds
+    the last week's posts."""
+    year = str((now - timedelta(days=int(feed.get("year_lag_days", 7)))).year)
     params = {k: v.replace("{year}", year) for k, v in feed["params"].items()}
     if feed["kind"] == "app_interbank":
         params["after"] = to_utc_str(now - timedelta(days=APP_DAYS))
@@ -90,7 +91,7 @@ def feed_url(feed: Mapping[str, Any], now: datetime) -> str:
 
 class MacroCollector:
     """One macro feed through the collectors' guards; a conditional GET where the source sends validators."""
-    name = "macro"
+    name, kinds = "macro", KINDS
 
     def __init__(self, feed_id: str):
         self.feed_id = feed_id
@@ -103,7 +104,8 @@ class MacroCollector:
             return no
         last = ctx.store.last_good_fetch(self.feed_id)
         cond = http.Conditional(last.etag, last.last_modified) if last else None
-        f = fetch(self, ctx, feed, url, expect=KINDS[feed["kind"]][0], prefix=KINDS[feed["kind"]][1], conditional=cond)
+        f = fetch(self, ctx, feed, url, expect=self.kinds[feed["kind"]][0], prefix=self.kinds[feed["kind"]][1],
+                  conditional=cond)
         rows, problems, bad = [], [], f.resp.problem
         if f.resp.body is not None:
             try:
@@ -115,7 +117,7 @@ class MacroCollector:
         log = f.log(outcome="bad_content" if bad and not f.resp.problem else http.outcome_of(f.resp), problem=bad,
                     etag=http.header(f.resp.headers, "ETag") or old.etag,
                     last_modified=http.header(f.resp.headers, "Last-Modified") or old.last_modified)
-        return CollectResult(observations=tuple(_new(ctx, rows)), fetch_logs=(log,),
+        return CollectResult(observations=tuple(self._new(ctx, rows)), fetch_logs=(log,),
                              problems=tuple([bad] if bad else problems))
 
     def _rows(self, f: Fetch, ctx: CollectContext) -> tuple[list[Observation], list]:
@@ -130,10 +132,9 @@ class MacroCollector:
                             raw={"day": day, "value": value, **extra}, mode=mode, flags=[], extra=extra)
                 for name, side, day, value, extra in PARSERS[feed["kind"]](body, feed)], []
 
-
-def _new(ctx: CollectContext, rows: list[Observation]) -> list[Observation]:
-    """The rows of a series, side and Karachi day not stored before (a source's later revision is not taken)."""
-    seen = {(o.name, o.side, karachi_date(o.observed_at)) for name in {r.name for r in rows}
-            for o in ctx.store.select(Observation, "observation", [("name = ?", name), ("mode = ?", ctx.settings.mode)],
-                                      "observed_at")}
-    return [o for o in rows if (o.name, o.side, karachi_date(o.observed_at)) not in seen]
+    def _new(self, ctx: CollectContext, rows: list[Observation]) -> list[Observation]:
+        """The rows of a series, side and Karachi day not stored before (a source's later revision is not taken)."""
+        seen = {(o.name, o.side, karachi_date(o.observed_at)) for name in {r.name for r in rows} for o in
+                ctx.store.select(Observation, "observation", [("name = ?", name), ("mode = ?", ctx.settings.mode)],
+                                 "observed_at")}
+        return [o for o in rows if (o.name, o.side, karachi_date(o.observed_at)) not in seen]

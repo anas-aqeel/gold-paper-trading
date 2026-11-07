@@ -1,6 +1,8 @@
-"""News collectors: RSS (conditional GET), APP's WordPress REST API and GDELT. APP and GDELT are asked since the last
-good fetch minus 30 min; an RSS feed shows only its latest items (Business Recorder's: today's). GDELT is asked once a run; a full answer keeps its newest maxrecords. XML with a DOCTYPE or
-ENTITY is refused. Business Recorder's pubDate is its last edit: stored as modified_at."""
+"""News collectors: RSS and Atom (conditional GET), APP's WordPress REST API, GDELT and Zeal's essay list. APP and
+GDELT are asked since the last good fetch minus 30 min; an RSS feed shows only its latest items (Business Recorder's:
+today's). GDELT is asked once a run; a full answer keeps its newest maxrecords. XML with a DOCTYPE or ENTITY is refused.
+Business Recorder's pubDate is its last edit: stored as modified_at. A feed's own categories (the voices') tag each of
+its items; its authors, when listed, are the only ones kept."""
 
 from __future__ import annotations
 
@@ -10,7 +12,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Mapping
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urljoin
 
 from goldpaper.contracts import Registries, bytes_hash, problem, registries as default_registries
 from goldpaper.data import http
@@ -23,10 +25,11 @@ from goldpaper.types import CollectResult, NewsItem, Problem, RecordId, RunMode,
 
 CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}encoded"
 DC_DATE = "{http://purl.org/dc/elements/1.1/}date"      # ING THINK dates its items this way, not by pubDate
+ATOM = "{http://www.w3.org/2005/Atom}"                   # Marc to Market's feed; Saxo's item authors
 PUBDATE_IS_MODIFIED = frozenset({"src_brecorder"})
 RSS_TYPES = ("application/rss+xml", "application/xml", "text/xml", "application/atom+xml")
-KINDS = {"rss": "rss", "wp_rest": "wp_rest", "gdelt_doc": "gdelt"}
-NEWS_FEED_KINDS = tuple(KINDS)
+ZEAL_ESSAY = re.compile(r'<a href="(\d{4}/\w+\.htm)">([^<]+)</a>(?:(?!<a ).){0,300}?#999999">'
+                        r'(\d{1,2})\.(\d{1,2})\.(\d{2})<', re.S)
 GDELT_LANGUAGES = {"english": "en", "urdu": "ur"}
 CURSOR_KIND = "cursor"
 MAX_REQUESTS_PER_COLLECT = 8                 # WordPress pages, each through the host throttle
@@ -68,19 +71,41 @@ def parse_rss(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list
         root = ET.fromstring(body)
     except ET.ParseError as e:
         return [], _failed(feed, f"The feed is not valid XML: {e}.")
-    if root.tag != "rss" or root.find("channel") is None:
-        return [], _failed(feed, "The body is not an RSS 2.0 feed.")
+    if root.tag == ATOM + "feed":       # (title, link, guid, text, time, author)
+        entries = [(e.findtext(ATOM + "title"), next((a.get("href") for a in e.findall(ATOM + "link")
+                                                      if a.get("rel", "alternate") == "alternate"), None),
+                    e.findtext(ATOM + "id"), e.findtext(ATOM + "content") or e.findtext(ATOM + "summary"),
+                    e.findtext(ATOM + "published") or e.findtext(ATOM + "updated"), None)
+                   for e in root.findall(ATOM + "entry")]
+    elif root.tag == "rss" and root.find("channel") is not None:
+        entries = [(el.findtext("title"), el.findtext("link"), el.findtext("guid"),
+                    el.findtext(CONTENT_NS) or el.findtext("description"),
+                    el.findtext("pubDate") or el.findtext(DC_DATE), el.findtext(f"{ATOM}author/{ATOM}name"))
+                   for el in root.find("channel").findall("item")]
+    else:
+        return [], _failed(feed, "The body is not an RSS 2.0 or Atom feed.")
     items, problems = [], []
     edited = feed["source_id"] in PUBDATE_IS_MODIFIED
-    for el in root.find("channel").findall("item"):
-        link = (el.findtext("link") or "").strip() or None
-        ts, p = parse_source_time(el.findtext("pubDate") or el.findtext(DC_DATE), source=feed["source_id"],
-                                  field="pubDate")
-        _add(items, problems, feed, {"link": link, "guid": (el.findtext("guid") or "").strip()},
-             title=(el.findtext("title") or "").strip(), times=(p,), url=link,
-             text=el.findtext(CONTENT_NS) or el.findtext("description"),
-             published_at=None if edited else ts, modified_at=ts if edited else None)
+    for title, link, guid, text, when, author in entries:
+        if feed.get("authors") and (author or "").strip() not in feed["authors"]:
+            continue
+        link = (link or "").strip() or None
+        ts, p = parse_source_time(when, source=feed["source_id"], field="pubDate")
+        _add(items, problems, feed, {"link": link, "guid": (guid or "").strip()}, title=(title or "").strip(),
+             times=(p,), url=link, text=text, published_at=None if edited else ts, modified_at=ts if edited else None)
     return items, problems
+
+
+def parse_zeal(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list[Problem]]:
+    """Zeal's home page (Latin-1): its latest essays' links, titles and m.d.yy dates, each stamped at noon Karachi time
+    (07:00 UTC), as the macro sources' days are."""
+    items, problems = [], []
+    for href, title, m, d, y in ZEAL_ESSAY.findall(body.decode("latin-1")):
+        url, (ts, p) = urljoin(feed["url"], href), parse_source_time(f"20{y}-{int(m):02}-{int(d):02}T07:00:00Z",
+                                                                     source=feed["source_id"], field="date")
+        _add(items, problems, feed, {"link": url}, title=normalise_text(title), times=(p,), url=url, text=None,
+             published_at=ts, modified_at=None)
+    return (items, problems) if items else ([], _failed(feed, "No dated essay was found on the page."))
 
 
 def _wp_time(post: Mapping[str, Any], key: str, feed: Mapping[str, Any]) -> tuple[str | None, Problem | None]:
@@ -132,6 +157,14 @@ def parse_gdelt(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], li
     return items, problems
 
 
+KINDS = {  # kind: (the FetchLog's collector, content types, how the body starts, parser)
+    "rss": ("rss", RSS_TYPES, b"<", parse_rss), "wp_rest": ("wp_rest", ("application/json",), b"[", parse_wp_rest),
+    "gdelt_doc": ("gdelt", ("application/json",), b"{", parse_gdelt),
+    "zeal_html": ("html", ("text/html",), b"<", parse_zeal)}
+NEWS_FEED_KINDS = tuple(KINDS)
+CONDITIONAL_KINDS = ("rss", "zeal_html")      # read whole, with the last validators; the others by time window
+
+
 def to_news_item(raw: RawItem, feed: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
                  registries: Registries, mode: RunMode = "live") -> NewsItem:
     text, title = normalise_text(raw.text), normalise_text(raw.title)
@@ -141,7 +174,8 @@ def to_news_item(raw: RawItem, feed: Mapping[str, Any], *, fetch_id: RecordId, f
         fixed_id=raw.fixed_id, version=1, fingerprint=fingerprint(raw.title, raw.text), title=title, url=raw.url,
         published_at=raw.published_at, modified_at=raw.modified_at, fetched_at=fetched_at, available_at=fetched_at,
         language=raw.language, text_ref=article_text_ref(sha) if sha else None, text_sha256=sha,
-        categories=tag(title, text, registries), keywords_version=str(registries.raw["categories"]["version"]),
+        categories=tuple(dict.fromkeys((*feed.get("categories", ()), *tag(title, text, registries)))),
+        keywords_version=str(registries.raw["categories"]["version"]),
         fetch_id=fetch_id, mode=mode)
 
 
@@ -172,7 +206,7 @@ class _Read:
 class FeedCollector:
     def __init__(self, feed_id: str):
         self.feed_id = feed_id
-        self.name = KINDS.get((default_registries().feed(feed_id) or {}).get("kind", ""), "feed")
+        self.name = KINDS.get((default_registries().feed(feed_id) or {}).get("kind", ""), ("feed",))[0]
         self.pending_states: list[tuple[str, str, dict]] = []
 
     def collect(self, ctx: CollectContext) -> CollectResult:
@@ -182,7 +216,7 @@ class FeedCollector:
         kind, last = feed["kind"], ctx.store.last_good_fetch(self.feed_id)
         cursor = ctx.store.state(CURSOR_KIND, self.feed_id) or {}
         since = None
-        if kind != "rss":
+        if kind not in CONDITIONAL_KINDS:
             overlap = int(feed["params"].get("overlap_minutes") or rules.news_overlap_minutes)
             since = now - timedelta(hours=rules.first_run_news_hours) if last is None else \
                 parse_utc(last.started_at) - timedelta(minutes=overlap)
@@ -193,7 +227,7 @@ class FeedCollector:
             return no
         interval = max(float(feed["min_interval_seconds"]),
                        float(rules.gdelt_min_interval_seconds) if kind == "gdelt_doc" else 0)
-        conditional = http.Conditional(last.etag, last.last_modified) if kind == "rss" and last else None
+        conditional = http.Conditional(last.etag, last.last_modified) if kind in CONDITIONAL_KINDS and last else None
         reads, uncovered = (self._wp(ctx, feed, since, now, interval) if kind == "wp_rest" else
                             ([self._read(ctx, feed, url, interval, conditional)], []))
         if since is not None and uncovered and any(r.usable for r in reads):   # last-good moved: keep what it missed
@@ -207,12 +241,10 @@ class FeedCollector:
     def _read(self, ctx: CollectContext, feed: Mapping[str, Any], url: str, interval: float,
               conditional: http.Conditional | None = None) -> _Read:
         kind = feed["kind"]
-        r = _Read(fetch(self, ctx, feed, url, expect=RSS_TYPES if kind == "rss" else ("application/json",),
-                        prefix={"rss": b"<", "wp_rest": b"["}.get(kind, b"{"), interval=interval,
-                        conditional=conditional))
+        _, expect, prefix, parse = KINDS[kind]
+        r = _Read(fetch(self, ctx, feed, url, expect=expect, prefix=prefix, interval=interval, conditional=conditional))
         if r.f.resp.body is not None:
-            r.raws, found = {"rss": parse_rss, "wp_rest": parse_wp_rest, "gdelt_doc": parse_gdelt}[kind](
-                r.f.resp.body, feed)
+            r.raws, found = parse(r.f.resp.body, feed)
             r.fatal = next((p for p in found if p.field == "body"), None)
             r.problems = [p for p in found if p.field != "body"]
             if kind == "gdelt_doc" and len(r.raws) + sum(p.field == "item" for p in r.problems) >= \

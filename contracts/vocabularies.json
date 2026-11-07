@@ -4,5 +4,5 @@
     {"value": "gold.pk.24k"}
   ],
   "evidence_kinds": ["article", "video", "post", "data_feed", "official", "report", "transcript", "tool_output", "other"],
-  "units": ["PKR/tola", "PKR/10g", "USD/oz", "PKR/USD", "pct", "index", "contracts"]
+  "units": ["PKR/tola", "PKR/10g", "USD/oz", "PKR/USD", "pct", "index", "contracts", "prob"]
 }

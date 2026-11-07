@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Analysts forecasts | LBMA</title>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts#webpage","url":"https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts","name":"Analysts forecasts","isPartOf":{"@type":"WebSite","@id":"https://www.lbma.org.uk/#website","name":"LBMA","url":"https://www.lbma.org.uk/"},"inLanguage":"en-GB","primaryImageOfPage":{"@type":"ImageObject","url":"https://cdn.lbma.org.uk/pageheader/Forecast-survey/forecast-inner-page-header.jpg"},"breadcrumb":{"@id":"https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts#breadcrumb"},"dateModified":"2026-01-20T12:49:34+00:00"},{"@type":"BreadcrumbList","@id":"https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://www.lbma.org.uk/"},{"@type":"ListItem","position":2,"name":"2026","item":"https://www.lbma.org.uk/forecast-survey-2026"},{"@type":"ListItem","position":3,"name":"Analysts forecasts","item":"https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts"}]}]}</script>
+</head>
+<body>
+<div id="forecastsurvey" x-data="{selectedPanel:'gold'}">
+<button :class="selectedPanel == 'gold' ? 'text-blue bg-white' : 'text-white bg-blue'" @click="selectedPanel = 'gold'" class="flex items-center px-3 py-2 mr-2 font-medium rounded-t-sm sm:mr-6">
+<div class="hidden w-5 mr-2 sm:block">
+</div>
+Gold
+</button>
+<button :class="selectedPanel == 'silver' ? 'text-blue bg-white' : 'text-white bg-blue'" @click="selectedPanel = 'silver'" class="flex items-center px-3 py-2 mr-2 font-medium rounded-t-sm sm:mr-6">
+<div class="hidden w-5 mr-2 sm:block">
+</div>
+Silver
+</button>
+<div x-show="selectedPanel == 'gold'" class="relative mb-24">
+<div class="items-center w-full grid-cols-12 md:grid sticky top-[87px] z-10 bg-white">
+<div class="col-span-3"></div>
+<div class="relative flex justify-between col-span-9 pt-48 mb-5 md:pt-24">
+<div class="absolute top-0 right-0 gap-5 md:flex">
+<p class="font-medium text-18 text-orange">&mdash; Analysts' average forecast</p>
+<p class="font-medium text-18 text-green">&mdash; Average price 2025</p>
+<p class="font-medium text-18">&mdash; Current price</p>
+</div>
+</div>
+</div>
+<div x-data="{ open: false, popup: false }" class="">
+<!-- Trigger -->
+<button x-on:click="open = true" x-on:mouseover="popup = true" x-on:mouseout="popup = false" type="button" class="items-center w-full grid-cols-12 pt-5 mb-1 text-left md:grid md:pt-0"> <div class="flex col-span-3">
+<div class="flex-shrink-0 mr-3">
+</div>
+<div class="pr-2">
+<p class="font-medium leading-tight text-16">Robin Bhar</p>
+<p class="text-11">Robin Bhar Metals Consulting</p>
+</div>
+</div>
+<div class="h-full col-span-9 pt-3 md:pt-0">
+<div class="relative h-full bg-yellow-lightest">
+<div class="absolute top-0 left-0 flex justify-between w-full h-full">
+</div>
+<div class="flex h-full border-l-2 border-r-2 border-yellow bg-yellow-light" style="margin-left:2.5%;margin-right:60%">&nbsp;</div>
+<div class="absolute top-0 flex h-full border-l-2 border-orange bg-yellow-light" style="left:15%;"></div>
+<div class="absolute inset-0 js-price-axis-gold" data-barstart="2.5" data-first="3400" data-last="7400" data-avg="600" data-difference="4000"></div>
+<div class="absolute inset-0 js-avg-axis-gold" data-barstart="2.5" data-first="3400" data-last="7400" data-avg="600" data-difference="4000"></div>
+<div x-show="popup==true" class="absolute right-0 top-auto z-50 hidden px-4 pt-2 pb-4 bg-white shadow-lg bottom-full text-16 md:block" style="">
+<table class="w-full mb-5">
+<tr>
+<th class="pr-5 font-normal text-orange">Analysts average forecast</th>
+<td class="text-right">$4,000</td>
+</tr>
+<tr>
+<th class="pr-5 font-normal">Analyst range</th>
+<td class="text-right">$3,500
+- $5,000</td>
+</tr>
+<tr>
+<th class="pr-5 font-normal">Current price</span></th>
+<td class="text-right"><span class="js-currentpricegold-value"></span></td>
+</tr>
+</table>
+<span class="flex justify-center px-4 py-2 font-medium text-white uppercase transition-all duration-200 rounded-sm shadow-md cursor-pointer select-none aria-hidden text-13 bg-blue hover:bg-blue-hover group-hover:bg-blue-hover">
+Read analysts forecast
+</span>
+<div class="absolute left-0 flex justify-center w-full" style="bottom:-12px">
+</div>
+</div>
+</div>
+</div>
+</button>
+<!-- Modal -->
+<div
+x-show="open" style="display: none" x-on:keydown.escape.prevent.stop="open = false" role="dialog" aria-modal="true" x-id="['modal-title']" :aria-labelledby="$id('modal-title')" class="fixed inset-0 z-50 overflow-y-auto">
+<!-- Overlay -->
+<div x-show="open" x-transition.opacity class="fixed inset-0 bg-black bg-opacity-50"></div>
+<!-- Panel -->
+<div x-show="open" x-transition x-on:click="open = false" class="relative flex items-center justify-center min-h-screen p-4">
+<div x-on:click.stop x-trap.noscroll.inert="open" class="relative w-full max-w-2xl p-12 overflow-y-auto bg-white">
+<div class="flex items-center justify-between pb-6 mb-6 border-b border-black">
+<div class="flex items-center">
+<p class="ml-3 font-medium text-16">Gold
+forecast</p>
+</div>
+<div class="flex items-center">
+<a class="cursor-pointer select-none rounded-sm px-4 py-2 uppercase shadow-md inline-flex font-medium text-13 text-white bg-black hover:bg-black-hover group-hover:bg-black-hover transition-all duration-200" href="https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts/robin-bhar">
+Read all metal forecasts
+</a>
+<button aria-label="Close" type="button" x-on:click="open = false" class="ml-2">
+</button>
+</div>
+</div>
+<div class="flex items-center mb-8">
+<div>
+<p class="font-medium text-16">Robin Bhar</p>
+<p class="text-11">Robin Bhar Metals Consulting</p>
+</div>
+</div>
+<div class="flex gap-10 mb-8">
+<div class="mb-6 md:mb-0">
+<p class="uppercase text-13">Range</p>
+<p class="font-medium text-22">$3,500
+- $5,000</p>
+</div>
+<div>
+<p class="uppercase text-13">Average</p>
+<p class="font-medium text-22">$4,000</p>
+</div>
+</div>
+<div class="wysiwyg text-19">A perfect storm of factors is providing a strong tailwind to gold prices. Economic and heightened political uncertainty, including concerns about Fed …</div>
+</div>
+</div>
+</div>
+</div>
+<div x-data="{ open: false, popup: false }" class="">
+<!-- Trigger -->
+<button x-on:click="open = true" x-on:mouseover="popup = true" x-on:mouseout="popup = false" type="button" class="items-center w-full grid-cols-12 pt-5 mb-1 text-left md:grid md:pt-0"> <div class="flex col-span-3">
+<div class="flex-shrink-0 mr-3">
+</div>
+<div class="pr-2">
+<p class="font-medium leading-tight text-16">Bart Melek</p>
+<p class="text-11">TD Securities</p>
+</div>
+</div>
+<div class="h-full col-span-9 pt-3 md:pt-0">
+<div class="relative h-full bg-yellow-lightest">
+<div class="absolute top-0 left-0 flex justify-between w-full h-full">
+</div>
+<div class="flex h-full border-l-2 border-r-2 border-yellow bg-yellow-light" style="margin-left:13%;margin-right:65.625%">&nbsp;</div>
+<div class="absolute top-0 flex h-full border-l-2 border-orange bg-yellow-light" style="left:20.325%;"></div>
+<div class="absolute inset-0 js-price-axis-gold" data-barstart="13" data-first="3400" data-last="7400" data-avg="813" data-difference="4000"></div>
+<div class="absolute inset-0 js-avg-axis-gold" data-barstart="13" data-first="3400" data-last="7400" data-avg="813" data-difference="4000"></div>
+<div x-show="popup==true" class="absolute right-0 top-auto z-50 hidden px-4 pt-2 pb-4 bg-white shadow-lg bottom-full text-16 md:block" style="">
+<table class="w-full mb-5">
+<tr>
+<th class="pr-5 font-normal text-orange">Analysts average forecast</th>
+<td class="text-right">$4,213</td>
+</tr>
+<tr>
+<th class="pr-5 font-normal">Analyst range</th>
+<td class="text-right">$3,920
+- $4,775</td>
+</tr>
+<tr>
+<th class="pr-5 font-normal">Current price</span></th>
+<td class="text-right"><span class="js-currentpricegold-value"></span></td>
+</tr>
+</table>
+<span class="flex justify-center px-4 py-2 font-medium text-white uppercase transition-all duration-200 rounded-sm shadow-md cursor-pointer select-none aria-hidden text-13 bg-blue hover:bg-blue-hover group-hover:bg-blue-hover">
+Read analysts forecast
+</span>
+<div class="absolute left-0 flex justify-center w-full" style="bottom:-12px">
+</div>
+</div>
+</div>
+</div>
+</button>
+<!-- Modal -->
+<div
+x-show="open" style="display: none" x-on:keydown.escape.prevent.stop="open = false" role="dialog" aria-modal="true" x-id="['modal-title']" :aria-labelledby="$id('modal-title')" class="fixed inset-0 z-50 overflow-y-auto">
+<!-- Overlay -->
+<div x-show="open" x-transition.opacity class="fixed inset-0 bg-black bg-opacity-50"></div>
+<!-- Panel -->
+<div x-show="open" x-transition x-on:click="open = false" class="relative flex items-center justify-center min-h-screen p-4">
+<div x-on:click.stop x-trap.noscroll.inert="open" class="relative w-full max-w-2xl p-12 overflow-y-auto bg-white">
+<div class="flex items-center justify-between pb-6 mb-6 border-b border-black">
+<div class="flex items-center">
+<p class="ml-3 font-medium text-16">Gold
+forecast</p>
+</div>
+<div class="flex items-center">
+<a class="cursor-pointer select-none rounded-sm px-4 py-2 uppercase shadow-md inline-flex font-medium text-13 text-white bg-black hover:bg-black-hover group-hover:bg-black-hover transition-all duration-200" href="https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts/bart-melek">
+Read all metal forecasts
+</a>
+<button aria-label="Close" type="button" x-on:click="open = false" class="ml-2">
+</button>
+</div>
+</div>
+<div class="flex items-center mb-8">
+<div>
+<p class="font-medium text-16">Bart Melek</p>
+<p class="text-11">TD Securities</p>
+</div>
+</div>
+<div class="flex gap-10 mb-8">
+<div class="mb-6 md:mb-0">
+<p class="uppercase text-13">Range</p>
+<p class="font-medium text-22">$3,920
+- $4,775</p>
+</div>
+<div>
+<p class="uppercase text-13">Average</p>
+<p class="font-medium text-22">$4,213</p>
+</div>
+</div>
+<div class="wysiwyg text-19">We expect relatively range-bound markets in 2026, with upside risk in the early part of the year. The Fed-driven cost of carry reductions and balance sheet …</div>
+</div>
+</div>
+</div>
+</div>
+<div x-data="{ open: false, popup: false }" class="">
+<!-- Trigger -->
+<button x-on:click="open = true" x-on:mouseover="popup = true" x-on:mouseout="popup = false" type="button" class="items-center w-full grid-cols-12 pt-5 mb-1 text-left md:grid md:pt-0"> <div class="flex col-span-3">
+<div class="flex-shrink-0 mr-3">
+</div>
+<div class="pr-2">
+<p class="font-medium leading-tight text-16">Bernard Dahdah</p>
+<p class="text-11">Natixis</p>
+</div>
+</div>
+<div class="h-full col-span-9 pt-3 md:pt-0">
+<div class="relative h-full bg-yellow-lightest">
+<div class="absolute top-0 left-0 flex justify-between w-full h-full">
+</div>
+<div class="flex h-full border-l-2 border-r-2 border-yellow bg-yellow-light" style="margin-left:7.5%;margin-right:61.25%">&nbsp;</div>
+<div class="absolute top-0 flex h-full border-l-2 border-orange bg-yellow-light" style="left:21.25%;"></div>
+<div class="absolute inset-0 js-price-axis-gold" data-barstart="7.5" data-first="3400" data-last="7400" data-avg="850" data-difference="4000"></div>
+<div class="absolute inset-0 js-avg-axis-gold" data-barstart="7.5" data-first="3400" data-last="7400" data-avg="850" data-difference="4000"></div>
+<div x-show="popup==true" class="absolute right-0 top-auto z-50 hidden px-4 pt-2 pb-4 bg-white shadow-lg bottom-full text-16 md:block" style="">
+<table class="w-full mb-5">
+<tr>
+<th class="pr-5 font-normal text-orange">Analysts average forecast</th>
+<td class="text-right">$4,250</td>
+</tr>
+<tr>
+<th class="pr-5 font-normal">Analyst range</th>
+<td class="text-right">$3,700
+- $4,950</td>
+</tr>
+<tr>
+<th class="pr-5 font-normal">Current price</span></th>
+<td class="text-right"><span class="js-currentpricegold-value"></span></td>
+</tr>
+</table>
+<span class="flex justify-center px-4 py-2 font-medium text-white uppercase transition-all duration-200 rounded-sm shadow-md cursor-pointer select-none aria-hidden text-13 bg-blue hover:bg-blue-hover group-hover:bg-blue-hover">
+Read analysts forecast
+</span>
+<div class="absolute left-0 flex justify-center w-full" style="bottom:-12px">
+</div>
+</div>
+</div>
+</div>
+</button>
+<!-- Modal -->
+<div
+x-show="open" style="display: none" x-on:keydown.escape.prevent.stop="open = false" role="dialog" aria-modal="true" x-id="['modal-title']" :aria-labelledby="$id('modal-title')" class="fixed inset-0 z-50 overflow-y-auto">
+<!-- Overlay -->
+<div x-show="open" x-transition.opacity class="fixed inset-0 bg-black bg-opacity-50"></div>
+<!-- Panel -->
+<div x-show="open" x-transition x-on:click="open = false" class="relative flex items-center justify-center min-h-screen p-4">
+<div x-on:click.stop x-trap.noscroll.inert="open" class="relative w-full max-w-2xl p-12 overflow-y-auto bg-white">
+<div class="flex items-center justify-between pb-6 mb-6 border-b border-black">
+<div class="flex items-center">
+<p class="ml-3 font-medium text-16">Gold
+forecast</p>
+</div>
+<div class="flex items-center">
+<a class="cursor-pointer select-none rounded-sm px-4 py-2 uppercase shadow-md inline-flex font-medium text-13 text-white bg-black hover:bg-black-hover group-hover:bg-black-hover transition-all duration-200" href="https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts/bernard-dahdah">
+Read all metal forecasts
+</a>
+<button aria-label="Close" type="button" x-on:click="open = false" class="ml-2">
+</button>
+</div>
+</div>
+<div class="flex items-center mb-8">
+<div>
+<p class="font-medium text-16">Bernard Dahdah</p>
+<p class="text-11">Natixis</p>
+</div>
+</div>
+<div class="flex gap-10 mb-8">
+<div class="mb-6 md:mb-0">
+<p class="uppercase text-13">Range</p>
+<p class="font-medium text-22">$3,700
+- $4,950</p>
+</div>
+<div>
+<p class="uppercase text-13">Average</p>
+<p class="font-medium text-22">$4,250</p>
+</div>
+</div>
+<div class="wysiwyg text-19">Our outlook is that 2026 will be a year of price consolidation rather than an extension of 2025. The dedollarisation and geopolitical theme will remain …</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div x-show="selectedPanel == 'silver'" class="relative mb-24">
+<div class="items-center w-full grid-cols-12 md:grid sticky top-[87px] z-10 bg-white">
+<div class="col-span-3"></div>
+<div class="relative flex justify-between col-span-9 pt-48 mb-5 md:pt-24">
+<div class="absolute top-0 right-0 gap-5 md:flex">
+<p class="font-medium text-18 text-orange">&mdash; Analysts' average forecast</p>
+<p class="font-medium text-18 text-green">&mdash; Average price 2025</p>
+<p class="font-medium text-18">&mdash; Current price</p>
+</div>
+</div>
+</div>
+<div x-data="{ open: false, popup: false }" class="">
+<!-- Trigger -->
+<button x-on:click="open = true" x-on:mouseover="popup = true" x-on:mouseout="popup = false" type="button" class="items-center w-full grid-cols-12 pt-5 mb-1 text-left md:grid md:pt-0"> <div class="flex col-span-3">
+<div class="flex-shrink-0 mr-3">
+</div>
+<div class="pr-2">
+<p class="font-medium leading-tight text-16">Bart Melek</p>
+<p class="text-11">TD Securities</p>
+</div>
+</div>
+<div class="h-full col-span-9 pt-3 md:pt-0">
+<div class="relative h-full bg-yellow-lightest">
+<div class="absolute top-0 left-0 flex justify-between w-full h-full">
+</div>
+<div class="flex h-full border-l-2 border-r-2 border-yellow bg-yellow-light" style="margin-left:8.5714285714286%;margin-right:60%">&nbsp;</div>
+<div class="absolute top-0 flex h-full border-l-2 border-orange bg-yellow-light" style="left:10.178571428571%;"></div>
+<div class="absolute inset-0 js-price-axis-silver" data-first="30" data-last="170" data-difference="140"></div>
+<div class="absolute inset-0 js-avg-axis-silver" data-first="30" data-last="170" data-difference="140"></div>
+<div x-show="popup==true" class="absolute right-0 top-auto z-50 hidden px-4 pt-2 pb-4 bg-white shadow-lg bottom-full text-16 md:block" style="">
+<table class="w-full mb-5">
+<tr>
+<th class="pr-5 font-normal text-orange">Analysts average forecast</th>
+<td class="text-right">$44.25</td>
+</tr>
+<tr>
+<th class="pr-5 font-normal">Analyst range</th>
+<td class="text-right">$42
+- $86</td>
+</tr>
+<tr>
+<th class="pr-5 font-normal">Current price</span></th>
+<td class="text-right"><span class="js-currentpricesilver-value"></span></td>
+</tr>
+</table>
+<span class="flex justify-center px-4 py-2 font-medium text-white uppercase transition-all duration-200 rounded-sm shadow-md cursor-pointer select-none aria-hidden text-13 bg-blue hover:bg-blue-hover group-hover:bg-blue-hover">
+Read analysts forecast
+</span>
+<div class="absolute left-0 flex justify-center w-full" style="bottom:-12px">
+</div>
+</div>
+</div>
+</div>
+</button>
+<!-- Modal -->
+<div
+x-show="open" style="display: none" x-on:keydown.escape.prevent.stop="open = false" role="dialog" aria-modal="true" x-id="['modal-title']" :aria-labelledby="$id('modal-title')" class="fixed inset-0 z-50 overflow-y-auto">
+<!-- Overlay -->
+<div x-show="open" x-transition.opacity class="fixed inset-0 bg-black bg-opacity-50"></div>
+<!-- Panel -->
+<div x-show="open" x-transition x-on:click="open = false" class="relative flex items-center justify-center min-h-screen p-4">
+<div x-on:click.stop x-trap.noscroll.inert="open" class="relative w-full max-w-2xl p-12 overflow-y-auto bg-white">
+<div class="flex items-center justify-between pb-6 mb-6 border-b border-black">
+<div class="flex items-center">
+<p class="ml-3 font-medium text-16">Silver
+forecast</p>
+</div>
+<div class="flex items-center">
+<a class="cursor-pointer select-none rounded-sm px-4 py-2 uppercase shadow-md inline-flex font-medium text-13 text-white bg-black hover:bg-black-hover group-hover:bg-black-hover transition-all duration-200" href="https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts/bart-melek">
+Read all metal forecasts
+</a>
+<button aria-label="Close" type="button" x-on:click="open = false" class="ml-2">
+</button>
+</div>
+</div>
+<div class="flex items-center mb-8">
+<div>
+<p class="font-medium text-16">Bart Melek</p>
+<p class="text-11">TD Securities</p>
+</div>
+</div>
+<div class="flex gap-10 mb-8">
+<div class="mb-6 md:mb-0">
+<p class="uppercase text-13">Range</p>
+<p class="font-medium text-22">$42
+- $86</p>
+</div>
+<div>
+<p class="uppercase text-13">Average</p>
+<p class="font-medium text-22">$44.25</p>
+</div>
+</div>
+<div class="wysiwyg text-19">The combination of strong ETF silver and call option purchases, still historically modest and relatively illiquid LBMA inventories, along with the need to …</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>

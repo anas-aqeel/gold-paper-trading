@@ -10,7 +10,9 @@ description: Choose and size the trade the view proposes - BUY n or SELL n whole
 2. Run `remaining_move_after_costs` for the exact tolas you propose, with scenarios from your view for the horizon
    you trade on (days for a trade this week, months for a hold): the TT-bar buy at its end and its chance. It gives
    the rupee result of each, the expected value, the worst case and the break-even. A view proposing BUY or SELL n is
-   refused until this run has it for n tolas: if you change the size, run it again.
+   refused until this run has it for n tolas: if you change the size, run it again. Check each level with
+   `bracket_odds` before giving it: if we buy now, the target and stop you would sell at; if we hold, your SELL levels,
+   with entry the TT-bar buy now.
 3. Choose:
    - BUY n: the expected value after costs is clearly positive and you accept the worst case; n x (TT-bar sell +
      Rs 2,000) fits your cash;

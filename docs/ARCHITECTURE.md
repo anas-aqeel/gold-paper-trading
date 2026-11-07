@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 0 Platform | Timers, locks, health, heartbeat, backups, installer | `ops/`, `cli.py`, `deploy/` |
 | 1 Data | Collectors, history backfill, data checks, news dedupe, single writer, store | `data/` |
-| 2 Tools | Readers (prices, news, macro and calendar; price and news history, article text), analysis (base rates, daily range, rupee result after costs, long view, technicals), unit and currency conversion, time gate, digest, a brief per session | `knowledge/`, `units.py` |
+| 2 Tools | Readers (prices, news, macro and calendar, voices; price and news history, article text), analysis (base rates, daily range, rupee result after costs, long view, technicals), unit and currency conversion, time gate, digest, a brief per session | `knowledge/`, `units.py` |
 | 3 Agents | Cycle runner (scheduled and event runs), a gateway per session, web log, session runner, the quick story check, budget governor (our own usage count), predictor and critic | `agent/`, `agent_home/<role>/` |
 | 4 Decisions and records | Write tools in their order (reasoning, draft view, critique, final view, decision), receipts, hash chain, snapshot, run log, paper ledger, scoreboard, the hourly check | `records/`, `decision/` |
 | 5 Interfaces | Messages, outbox, Gmail sender | `output/` |
@@ -55,7 +55,10 @@ collection; a 401/403 pauses the source.
 | Source | Gives |
 | --- | --- |
 | pakgold.net, livepriceofgold.com, sarafa.pk, gold-api.com | TT-bar and Rawa prices, world spot, open-market dollar, the sarafa card |
-| Business Recorder, APP, Dawn, The Express Tribune, ING THINK, the Fed; GDELT | News |
+| Business Recorder, APP, Dawn, The Express Tribune, the Fed; GDELT | News |
+| Saxo (Ole Hansen), CPM Group, Marc to Market, Robin Brooks, ING THINK, Zeal LLC, Kitco NEWS podcast | Voices' notes, read only by the voices reader |
+| Kalshi, Polymarket | Prediction-market odds: gold's next daily close and the Fed's next decision (ladders), gold touching a level by a date |
+| LBMA forecast survey (yearly page) | Each analyst's average, high and low for the year, and their mean |
 | U.S. Treasury yield curves | 3-month, 1-year and 10-year yields, the 10-year real yield (daily) |
 | ECB reference rates | The dollar index, computed with the DXY formula (daily) |
 | APP's interbank post | The SBP interbank dollar close (Mon–Fri) |

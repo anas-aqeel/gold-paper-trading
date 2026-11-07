@@ -34,8 +34,8 @@ def test_each_session_has_its_own_closed_tool_list(registries):
                                                  "predictor_2": {"write_view", "write_decision"},
                                                  "critic": {"write_critique"}}
     assert set(kr.SESSION_TOOLS["critic"]) == {"ask", *kr.READS, "write_critique"}, "no conversions"
-    for session, readers in (("predictor_1", ["prices", "news", "macro", "technicals"]),
-                             ("critic", ["macro", "technicals"])):
+    for session, readers in (("predictor_1", ["prices", "news", "macro", "technicals", "voices"]),
+                             ("critic", ["macro", "technicals", "voices"])):
         ask = kr.session_tools(registries, session)[0]
         assert ask.name == "ask" and ask.input_schema["properties"]["producer"]["enum"] == readers
         assert [r for r in kr.ASKABLE["predictor"] if f"- {r}:" in ask.description] == readers
@@ -100,6 +100,12 @@ def test_the_read_tools_take_known_series_ids_and_bounded_days(registries):
                                                                                                  "days": 30}))
     for bad in ({"move_pct": 3}, {"move_pct": "3%"}, {"series": TT}, {"days": 0}):
         assert list(s["move_odds"].iter_errors(odds | bad)), bad
+    bracket = {"target": "441000", "stop": "399000"}
+    assert not list(s["bracket_odds"].iter_errors(bracket)) and not list(s["bracket_odds"].iter_errors(
+        bracket | {"entry": "420000.50"}))
+    for bad in ({"target": 441000}, {"stop": "Rs 399,000"}, {"entry": None}, {"tolas": 1}):
+        assert list(s["bracket_odds"].iter_errors(bracket | bad)), bad
+    assert list(s["bracket_odds"].iter_errors({"target": "441000"}))
     trip = {"tolas": 2, "scenarios": [{"price": "430000", "chance": "0.6"}, {"price": "415000", "chance": "0.4"}]}
     assert not list(s["remaining_move_after_costs"].iter_errors(trip))
     for bad in ({"tolas": 0}, {"scenarios": []}, {"scenarios": [{"price": 430000, "chance": "1"}]},

@@ -193,6 +193,9 @@ def test_analysis_tools_read_the_stored_history_as_of_the_cutoff(rig, reference)
     (p,) = rig.readers.move_odds("tt_bar_buy", 7, "0.76")["problems"]
     assert p["code"] == "NOT_AVAILABLE_AT_CUTOFF" and p["message"].startswith("Only 0 windows of 7 days fit")
     assert rig.readers.daily_range("parity", 14)["problems"][0]["message"].startswith("Only 0 day-to-day changes")
+    (p,) = rig.readers.bracket_odds("430000", "410000")["problems"]
+    assert p["code"] == "NOT_AVAILABLE_AT_CUTOFF" and "91 days" in p["message"] and p["message"].startswith(
+        "7 days: too little daily history, tt_bar_buy 0.0 and parity 0.0 effective windows")
     out = rig.readers.remaining_move_after_costs(1, [{"price": "430000", "chance": "1"}])
     assert (out["tt_bar_sell"], out["tt_bar_buy"], out["round_trip_per_tola"], out["if_bought_now"]["worst_pkr"]) == \
         ("422156", "420956", "3200", "5844")

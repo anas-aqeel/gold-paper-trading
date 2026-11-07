@@ -28,7 +28,10 @@ Try to prove your own case wrong, then write what survives.
 - levels (1 to 4, at least one in every view): the prices at which the owner should act, never trades. In cash give
   BUY levels, on the TT-bar sell (what you pay, plus packing); holding, give SELL levels, on the TT-bar buy (what you
   get). Each has its action (BUY n, SELL n or SELL all) and its reason, at least one `daily_range` away from the price
-  now.
+  now. `bracket_odds` checks a target above and a stop below the TT-bar buy now (which close came first within days,
+  weeks and months, and the rupees a tola after costs): holding, run it on your SELL levels, entry the TT-bar buy now,
+  never the average cost; in cash, on the target and stop a proposed BUY would sell at, named in its asymmetry line.
+  BUY levels rest on `daily_range` and `move_odds`.
 - proposed: the trade (`decide-trade`) and its asymmetry in one line, from `remaining_move_after_costs` run in this
   run for the exact tolas you propose. A BUY or SELL without it is refused; a HOLD needs none.
 - long_view: one cited line: how far below the high, the room to recover.

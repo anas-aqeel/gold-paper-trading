@@ -58,11 +58,11 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 
 ## 5. Decisions
 - In force: levels are signals, never automatic fills; critic on the top model; hourly checks with the quick AI
-  check; event runs; strategy tool; market voices **deferred until he lists the sources** (YouTube channels, his
-  WhatsApp channel, others).
+  check; event runs; strategy tool; `bracket_odds`; market voices: shortlist in docs/VOICES.md approved and collected
+  (7 Nov), Kitco used during private testing only.
 - Waiting on him: `[agent] fast_model` in the admin config; run `cli backfill` once on the VPS; SBP policy-meeting
-  dates by hand; Eid dates after moon sighting; `bracket_odds` tool (recommended yes); "go" for the full-potential tool
-  round (below); a daily gold-candle data source if Kronos is still wanted.
+  dates by hand; Eid dates after moon sighting; approval to run LEAN's Python framework and Kronos on GLD daily candles
+  on the VPS (blocked by Auto mode).
 
 ## 6. Tools tested (details in docs/EVALUATIONS.md)
 - Strategy-from-Claude + 10-year backtest + refine (gold): process works; no rule beat holding after costs; refining
@@ -76,8 +76,9 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - Kronos (candlestick foundation model): first test wrongly fed flat single-price candles (owner was right to object);
   on real candles (gold ETFs GLD/IAU 5-minute, US stocks 5-minute and 3 years daily) no reliable edge; 20 days ahead it
   misses 2-3x more than "price stays the same".
-- **Not yet at full potential**: freqtrade on crypto candles with paper trading; vectorbt stops/targets and many
-  assets; nautilus_trader intraday and order books; LEAN's Python framework and fee/fill models. A round is proposed.
+- Full-potential round (VPS, 7 Nov): freqtrade on crypto, vectorbt (stops/targets, 300 stocks), nautilus_trader
+  (intraday brackets, order book): each correct, none with an edge after costs. LEAN Python and Kronos on GLD daily
+  candles wait for the owner's approval.
 - Lesson: test each tool on its own job and on the timeframe the owner trades; chart rules alone have not beaten
   holding after costs, so the edge must come from information.
 

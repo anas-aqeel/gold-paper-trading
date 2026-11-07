@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -53,8 +54,8 @@ def collected(env, monkeypatch):
     ran = []
 
     def fake_run(collector, ctx, writer):
-        ran.append(collector.feed_id if type(collector).__name__ in ("FeedCollector", "MacroCollector") else
-                   collector.name)
+        ran.append(collector.feed_id if type(collector).__name__ in ("FeedCollector", "MacroCollector",
+                                                                     "VoicesCollector") else collector.name)
         if ran[-1] == "feed_app_business" and ctx == "boom":
             raise RuntimeError("parser crashed")
         return CollectResult(fetch_logs=(FetchLog(fetch_id="fch_1", feed_id="f", source_id="s", collector="c",
@@ -67,18 +68,23 @@ def collected(env, monkeypatch):
 APP = ["feed_app_business", "feed_app_gold_prices", "feed_app_wp_tola"]
 STAGE_2 = ["feed_dawn_business", "feed_tribune_business", "feed_ing_think", "feed_treasury_nominal",
            "feed_treasury_real", "feed_ecb_rates", "feed_cftc_gold"]
+VOICES = ["feed_saxo_hansen", "feed_cpm_substack", "feed_marc_to_market", "feed_robin_brooks", "feed_zeal_essays",
+          "feed_kitco_podcast", "feed_kalshi_gold", "feed_kalshi_fed", "feed_polymarket_gold",
+          "feed_lbma_survey"]
 
 
 @pytest.mark.parametrize("what,expected", [
     ("live-gold-rate", ["live_gold_rate"]), ("sarafa", ["association_rate"]), ("gold-api", ["gold_api"]),
     ("src_brecorder", ["feed_brecorder_latest", "feed_brecorder_markets"]),   # a source: its active feeds in turn
     ("src_app", [*APP, "feed_app_interbank"]), ("src_fed", ["feed_fed_monetary"]), ("src_gdelt", ["feed_gdelt"]),
-    # a run's collection: the live gold rate, world spot, the sarafa.pk card, then every active news and macro feed
+    # a run's collection: the live gold rate, world spot, the sarafa.pk card, then every active news, macro and
+    # voices feed
     ("all", ["live_gold_rate", "gold_api", "association_rate", "feed_brecorder_latest", "feed_brecorder_markets",
-             *APP, "feed_fed_monetary", "feed_app_interbank", *STAGE_2, "feed_gdelt"]),
-    # the hourly check's: the live gold rate, world spot, the RSS feeds and one GDELT request
+             *APP, "feed_fed_monetary", "feed_app_interbank", *STAGE_2, "feed_gdelt", *VOICES]),
+    ("src_kalshi", ["feed_kalshi_gold", "feed_kalshi_fed"]),
+    # the hourly check's: the live gold rate, world spot, the news RSS feeds (no voices) and one GDELT request
     ("hourly", ["live_gold_rate", "gold_api", "feed_brecorder_latest", "feed_brecorder_markets", "feed_app_business",
-                "feed_app_gold_prices", "feed_fed_monetary", *STAGE_2[:3], "feed_gdelt"]),
+                "feed_app_gold_prices", "feed_fed_monetary", *STAGE_2[:2], "feed_gdelt"]),
 ])
 def test_collect_wiring(collected, what, expected, settings, capsys):
     assert cli.main(["collect", what]) == 0 and collected == expected
@@ -91,7 +97,7 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert cli.main(["collect", "src_ary"]) == 3 and "not active" in capsys.readouterr().err   # a retired source
     assert collected == []
     monkeypatch.setattr(cli, "_collect_context", lambda *a: "boom")
-    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_gdelt" and len(collected) == 18
+    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 28
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
 
@@ -219,6 +225,18 @@ def test_token_budget_and_articles(env, capsys):
     assert cli.main(["prune-articles"]) == 0 and not (d / "old.txt").exists() and (d / "new.txt").exists()
     with job_lock("prune-articles", env.settings.locks_dir):
         assert cli.main(["prune-articles"]) == 0                       # another collector prunes: not a failure
+
+
+def test_kitco_text_goes_after_30_days(env):
+    """PLAN §3.6: Kitco's text is kept 30 days (its feed's text_days), any other feed's 90."""
+    items = [env.k.news(f"{src} {days}", source_id=src, text=f"{src} {days} days", stored_at=to_utc_str(
+        env.clock.now() - timedelta(days=days))) for src, days in (("src_kitco", 31), ("src_kitco", 29),
+                                                                    ("src_brecorder", 31))]
+    for i in items:
+        (env.settings.articles_dir / i.text_ref).parent.mkdir(exist_ok=True)
+        shutil.copy(env.k.articles_dir / i.text_ref, env.settings.articles_dir / i.text_ref)
+    assert cli.main(["prune-articles"]) == 0
+    assert [(env.settings.articles_dir / i.text_ref).is_file() for i in items] == [False, True, True]
 
 
 def test_writer_serve_wiring(env, monkeypatch):

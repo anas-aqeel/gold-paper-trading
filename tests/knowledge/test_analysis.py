@@ -15,10 +15,11 @@ from goldpaper.knowledge.context import cost_line
 from goldpaper.timeutil import parse_utc
 from goldpaper.types import Observation
 
-from kfixtures import RUN_AT, make_state, shift
+from kfixtures import RUN_AT, make_rig, make_state, shift
 
 WORLD = "gold.world.spot.usd_oz"
 START = date(2026, 9, 1)
+PATTERN = [100] * 5 + [110] + [100] * 3 + [90] + [102] * 10       # one 20-day period
 
 
 def daily(*values: int) -> list[an.Point]:
@@ -75,6 +76,73 @@ def test_daily_range_is_the_average_day_to_day_move():
     assert (out["changes"], out["average"], out["average_pct"], out["largest"]) == (5, "2.00", "1.96", "4.00")
     with pytest.raises(ValueError, match="Only 4 day-to-day changes"):
         an.daily_range(pts[:5], 30, START + timedelta(days=5))
+
+
+def test_bracket_odds_counts_which_close_comes_first_with_ranges_on_effective_windows():
+    pts = daily(*(PATTERN * 9)[:167])                  # 160 windows of 7 days: 8 whole periods
+    # The target +5% and the stop -5% of each start, over the next 7 days' closes. Targets: days 0-4 (110 on day 5),
+    # 9 (90, then 102) and 18-19 (102, then 110 on day 25). Stops: days 5-8 (110, then 100; 100, then 90). Neither:
+    # days 10-17, ending flat (10-12) or at 100 from 102 (13-17): on average 5 × -2/102 / 8 = -1.23%.
+    out = an.bracket_odds({"tt_bar_buy": pts, "parity": []}, now=Decimal(400000), target="420000", stop="380000",
+                          entry=Decimal(403200))
+    week, month, quarter = out["horizons"]
+    assert (week["series"], week["windows"], week["effective_windows"], week["neither_average_move_pct"]) == (
+        "tt_bar_buy", 160, "23.7", "-1.23")
+    # Wilson on 166 days / 7 = 23.71 windows: q = 1.96² / 23.71 = 0.162; 0.40 → (0.40 + q/2 ± √(0.24 q + q²/4)) /
+    # (1 + q) = 0.23 to 0.60; on all 160 windows it would be 0.33 to 0.48
+    assert [week[k] for k in ("target_first", "stop_first", "neither")] == [
+        {"share": "0.40", "low": "0.23", "high": "0.60"}, {"share": "0.20", "low": "0.09", "high": "0.40"},
+        {"share": "0.40", "low": "0.23", "high": "0.60"}]
+    # 0.4 × (420,000 − 403,200) + 0.2 × (380,000 − 403,200) + 0.4 × (400,000 × (1 − 5/408) − 403,200) = −1,160.78
+    assert week["expected_pkr_per_tola"] == "-1161"
+    assert month == {"days": 28, "refused": "28 days: too little daily history, tt_bar_buy 5.9 and parity 0.0 "
+                                            "effective windows (the stretch's days / 28); at least 20 are needed."}
+    assert quarter["refused"].startswith("91 days: too little daily history, tt_bar_buy 1.8 and parity 0.0")
+    assert out["note"].startswith("Daily closes only: a touch within a day is missed.")
+    short = an.bracket_odds({"tt_bar_buy": pts[:140], "parity": pts}, now=Decimal(400000), target="420000",
+                            stop="380000", entry=Decimal(403200))["horizons"][0]
+    assert short == week | {"series": "parity"}, "139 days of TT-bar are 19.9 windows of 7 days: parity stands in"
+
+
+def test_bracket_odds_refuses_crossed_levels_and_needs_20_independent_windows():
+    for target, stop in (("380000", "420000"), ("400000", "380000"), ("420000", "400000")):
+        with pytest.raises(ValueError, match=r"The stop \(Rs \d+\) must be below the TT-bar buy now \(Rs 400000\)"):
+            an.bracket_odds({}, now=Decimal(400000), target=target, stop=stop, entry=Decimal(403200))
+    weekdays = [p for p in daily(*[100] * 141) if p.day.weekday() < 5]      # 101 closes, 1 Sep 2026 to 19 Jan 2027
+    flat = an.bracket_odds({"tt_bar_buy": weekdays}, now=Decimal(400000), target="420000", stop="380000",
+                           entry=Decimal(400000))["horizons"]
+    # 140 days / 7 = 20 windows, as move_odds counts them, though only 96 weekdays start one; Wilson for 0 of 20: up
+    # to 2 × (q/2) / (1 + q) = 0.16, q = 1.96² / 20
+    assert (flat[0]["windows"], flat[0]["effective_windows"]) == (96, "20.0")
+    assert (flat[0]["target_first"], flat[0]["neither"], flat[0]["expected_pkr_per_tola"]) == (
+        {"share": "0.00", "low": "0.00", "high": "0.16"}, {"share": "1.00", "low": "0.84", "high": "1.00"}, "0")
+    assert "refused" in flat[1] and "refused" in an.bracket_odds(
+        {"tt_bar_buy": weekdays[:-1]}, now=Decimal(400000), target="420000", stop="380000",
+        entry=Decimal(400000))["horizons"][0]
+
+
+def test_the_bracket_odds_tool_uses_parity_while_the_tt_bar_history_is_short(kstore, settings):
+    first, tt = date(2026, 10, 26) - timedelta(days=166), "gold.pk.rwp.tt_bar.tola_24k"
+    for i in range(167):                 # parity = world × 280 × 0.375 = world × 105: 4,000 → Rs 420,000
+        at = f"{first + timedelta(days=i)}T07:00:00Z"
+        if i % 15 == 0:                  # a twice-monthly rupee rate, carried up to 16 days
+            put(kstore, INTERBANK, "level", "280.00", at, source="src_bundesbank", backfill="daily")
+        put(kstore, WORLD, "spot", str(40 * PATTERN[i % 20]), at)
+    buy = kstore.obs(tt, "buy", "420000", shift(RUN_AT, minutes=-10))
+    sell = kstore.obs(tt, "sell", "421200", shift(RUN_AT, minutes=-10))
+    rig = make_rig(kstore, settings)
+    out = rig.gateway_for("critic").dispatch("bracket_odds", {"target": "441000", "stop": "399000"})
+    week = out["horizons"][0]
+    assert (out["tt_bar_buy_now"], out["entry"], out["ids"]) == ("420000", "423200", [buy.observation_id,
+                                                                                       sell.observation_id])
+    assert (week["series"], week["windows"], week["target_first"]["share"], week["stop_first"]["share"]) == (
+        "parity", 160, "0.40", "0.20")
+    # 0.4 × 17,800 − 0.2 × 24,200 + 0.4 × (420,000 × (1 − 5/408) − 423,200) = −1,058.82
+    assert week["expected_pkr_per_tola"] == "-1059" and rig.state.read_ids == out["ids"]
+    held = rig.readers.bracket_odds("441000", "399000", "420000")["horizons"][0]    # if we hold instead of selling
+    assert held["expected_pkr_per_tola"] == "2141"            # 0.4 × 21,000 − 0.2 × 21,000 − 0.4 × 5,147.06
+    (p,) = rig.readers.bracket_odds("399000", "441000")["problems"]
+    assert p["code"] == "LLM_OUTPUT_INVALID" and p["message"].startswith("The stop (Rs 441000) must be below")
 
 
 def test_remaining_move_after_costs_in_rupees():

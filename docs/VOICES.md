@@ -1,5 +1,9 @@
 # Market voices for gold (research, 7 Nov 2026; the owner approves the list before any collector is built)
 
+Status: shortlist approved and Kitco used in private testing (7 Nov 2026); collectors built (the Reuters poll, BMI and
+Mamsa are found by search; Kitco text kept 30 days; Polymarket dropped, see §6); call scoring comes with the voices
+specialist.
+
 **Prediction-market odds (a voice, not our `bracket_odds` tool).** Kalshi and Polymarket sell contracts that pay $1 if gold settles inside a price band (the "bracket") or above a set price. The contract's price, between 0 and 1, is the crowd's probability for that outcome. You get a bracket's odds by subtracting neighbouring "above $X" prices. Today on Kalshi, for the 9 Nov close, "above $4,075" trades at about 0.525 and "above $4,155" at about 0.10, so $4,075–4,155 has about a 42% chance. Real money is at stake and every contract settles, so the odds are honest and can be scored. The gold markets are small, though (Polymarket monthly markets trade $5–18k), so they count as one input, not the answer.
 
 ## 1. Summary
@@ -107,5 +111,6 @@ When the horizon passes, the agent checks the record against the actual LBMA or 
 - Reachable from the VPS: Goldman Sachs article (403 here), ING gold tag page, LBMA survey, Kalshi KXGOLDD, Saxo RSS,
   CPM Substack, Zeal, Marc to Market, Robin Brooks, ING RSS, investinglive, Business Recorder bullion, Dawn business.
 - Blocked from the VPS too (stay out): StoneX, MKS PAMP, Lyn Alden, McClellan (403 / Cloudflare / Akamai).
-- Open: Polymarket gamma API and Kalshi KXFED gave a TLS reset once (KXGOLDD worked minutes later); the YouTube
-  channel RSS test used a dead channel id (404); Profit's feed answered 308 (follow its target once).
+- Retried 08:15 UTC: Kalshi KXFED works (ticker confirmed). Polymarket's gamma API reset the connection again, so it
+  is not collected. YouTube channel RSS answered 404 on a known channel and Profit has no feed (/feed is a 404 page):
+  both out.

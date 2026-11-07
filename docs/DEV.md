@@ -36,7 +36,8 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
   Each session 1 reads an article, the analysis tools, a simulated web search and fetch; every email and the final
   books are checked. Then a run with pakgold down, and news feeds down then partial.
 - The page readers' samples were read on 27 Oct 2026; `retime` shifts every timestamp in a copy of a sample by the same
-  amount. The macro, Dawn, Tribune and ING fixtures were recorded on 5 Nov 2026, trimmed.
+  amount. The macro, Dawn, Tribune and ING fixtures were recorded on 5 Nov 2026, the voices fixtures on 7 Nov 2026,
+  trimmed.
 - Never run a file in `src/goldpaper/` as a script: `types.py` would shadow the standard library. Use `python -m goldpaper.<module>`.
 
 ## 3. Module map
@@ -54,14 +55,14 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/data/db.py`, `writer.py` | Schema and triggers, row mapper and read repository; single writer, its socket roles, alert rows (`alert_state`) | data | Store |
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
-| `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds, macro feeds (Treasury yields, the dollar index from ECB rates, APP interbank, CFTC positioning), source pausing | data | Price collectors, News collector |
+| `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds (RSS, Atom, Zeal's essay list; the voices' text feeds by category), macro feeds (Treasury yields, the dollar index from ECB rates, APP interbank, CFTC positioning), voices (Kalshi and Polymarket odds, the LBMA survey), source pausing | data | Price collectors, News collector |
 | `src/goldpaper/data/backfill.py` | `cli backfill`, once: world gold (gold-api daily with its key, NBP daily from 2013) and the interbank dollar (APP's archive, then the Bundesbank's twice-monthly rate) | data | — |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | Each session's tool specs (predictor 1 and 2, critic) from `producers.json`; the readers each role may ask | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, digest (twins of `reference.py`) | knowledge | Readers |
-| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices (with the premium over parity), news and macro (series, calendar events by horizon) Reports; `ask` (kept to the reader's categories), `price_history`, `news_history`, `read_news`, `get_report` (a Report or a reasoning), `get_finding`, `move_odds`, `daily_range`, `remaining_move_after_costs`, `strategy_signals`, `scoreboard`, `convert_units`, `convert_currency` | knowledge | Readers |
+| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices (with the premium over parity), news, macro (series, calendar events by horizon) and voices (notes with bias, odds as bands, the LBMA consensus) Reports; `ask` (kept to the reader's categories), `price_history`, `news_history`, `read_news`, `get_report` (a Report or a reasoning), `get_finding`, `move_odds`, `daily_range`, `bracket_odds`, `remaining_move_after_costs`, `strategy_signals`, `scoreboard`, `convert_units`, `convert_currency` | knowledge | Readers |
 | `src/goldpaper/knowledge/strategy.py` | The price rules (S1 MA 50/200, S4 volatility trend, the Dec-Jan season) over parity: states, the close that flips each, base rates on non-overlapping windows | knowledge | — |
-| `src/goldpaper/knowledge/analysis.py` | Daily closes, base rates, daily range, the rupee result after costs, the long view, the technicals Report (averages, RSI, drawdown, swing levels); Decimal | knowledge | — |
+| `src/goldpaper/knowledge/analysis.py` | Daily closes, base rates, daily range, bracket odds (target or stop first), the rupee result after costs, the long view, the technicals Report (averages, RSI, drawdown, swing levels); Decimal | knowledge | — |
 | `src/goldpaper/knowledge/context.py` | A brief per session from code-built fields (session 1: rules, goal and trading style, prices, costs, long view, portfolio, last decisions and news by id; the critic and session 2: ids, pre-checks, portfolio), cost line, data gate | knowledge | Context builder |
 | `src/goldpaper/records/*` | Write tools (`write_reasoning`, `write_view`, `write_critique`, `write_decision`) in their order, receipts, chain verify, snapshot (the web log, both agent homes' hashes), run log | knowledge | Write tools and record chain |
 | `contracts/producers.json`, `metrics.json` | Producer cards and tools, metrics | knowledge | Registries |

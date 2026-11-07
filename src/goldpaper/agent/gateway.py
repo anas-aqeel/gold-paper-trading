@@ -155,6 +155,7 @@ class Gateway:
             "get_finding": lambda: r.get_finding(d["finding_id"]),
             "move_odds": lambda: r.move_odds(d["series"], d["days"], d["move_pct"]),
             "daily_range": lambda: r.daily_range(d["series"], d["days"]),
+            "bracket_odds": lambda: r.bracket_odds(d["target"], d["stop"], d.get("entry")),
             "remaining_move_after_costs": lambda: r.remaining_move_after_costs(d["tolas"], d["scenarios"]),
             "strategy_signals": r.strategy_signals,
             "scoreboard": r.scoreboard,

@@ -161,6 +161,82 @@
       "headers": {
         "Content-Type": "application/vnd.bbk.data+csv;version=1.0.0;charset=UTF-8"
       }
+    },
+    {
+      "url": "https://www.home.saxo/insights/content-hub/rss/articles",
+      "file": "voices/saxo-insights.xml",
+      "headers": {
+        "Content-Type": "text/xml; charset=utf-8"
+      }
+    },
+    {
+      "url": "https://cpmgroup.substack.com/feed",
+      "file": "voices/cpm-substack.xml",
+      "headers": {
+        "Content-Type": "application/xml; charset=utf-8",
+        "ETag": "W/\"60f0b-sliAa9BuUDmqmmgERUgM9Y33T0E\""
+      }
+    },
+    {
+      "url": "https://www.marctomarket.com/feeds/posts/default",
+      "file": "voices/marc-to-market.xml",
+      "headers": {
+        "Content-Type": "application/atom+xml; charset=UTF-8",
+        "Last-Modified": "Fri, 06 Nov 2026 21:02:41 GMT"
+      }
+    },
+    {
+      "url": "https://robinjbrooks.substack.com/feed",
+      "file": "voices/robin-brooks.xml",
+      "headers": {
+        "Content-Type": "application/xml; charset=utf-8",
+        "ETag": "W/\"46e07-aB4uIcKASD/GtGzzMDp9FQXtbmM\""
+      }
+    },
+    {
+      "url": "https://www.zealllc.com/",
+      "file": "voices/zeal-home.html",
+      "headers": {
+        "Content-Type": "text/html",
+        "Last-Modified": "Fri, 06 Nov 2026 16:00:37 GMT"
+      }
+    },
+    {
+      "url": "https://rss.buzzsprout.com/2542243.rss",
+      "file": "voices/kitco-podcast.xml",
+      "headers": {
+        "Content-Type": "text/xml; charset=utf-8",
+        "ETag": "\"d03e5bb1bbb92c81b3ffc6876339f00a\"",
+        "Last-Modified": "Fri, 06 Nov 2026 16:28:32 GMT"
+      }
+    },
+    {
+      "url": "https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=KXGOLDD&status=open&limit=1000",
+      "file": "voices/kalshi-gold.json",
+      "headers": {
+        "Content-Type": "application/json"
+      }
+    },
+    {
+      "url": "https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=KXFED&status=open&limit=1000",
+      "file": "voices/kalshi-fed.json",
+      "headers": {
+        "Content-Type": "application/json"
+      }
+    },
+    {
+      "url": "https://gamma-api.polymarket.com/events?closed=false&tag_slug=gold",
+      "file": "voices/polymarket-gold.json",
+      "headers": {
+        "Content-Type": "application/json"
+      }
+    },
+    {
+      "url": "https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts",
+      "file": "voices/lbma-analysts-forecasts.html",
+      "headers": {
+        "Content-Type": "text/html"
+      }
     }
   ]
 }

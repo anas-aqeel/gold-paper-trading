@@ -11,7 +11,7 @@ from goldpaper.knowledge import analysis as an
 from goldpaper.units import GRAMS, KINDS
 
 READS = ("price_history", "news_history", "read_news", "get_report", "get_finding", "move_odds", "daily_range",
-         "remaining_move_after_costs", "strategy_signals")
+         "bracket_odds", "remaining_move_after_costs", "strategy_signals")
 _PREDICTOR = ("ask", *READS, "scoreboard", "convert_units", "convert_currency")
 SESSION_TOOLS = {   # the critic writes no view or decision; session 1 no decision; session 2 no reasoning
     "predictor_1": (*_PREDICTOR, "write_reasoning", "write_view"),
@@ -19,7 +19,8 @@ SESSION_TOOLS = {   # the critic writes no view or decision; session 1 no decisi
     "critic": ("ask", *READS, "write_critique"),
 }
 TOOL_NAMES = tuple(dict.fromkeys(n for names in SESSION_TOOLS.values() for n in names))
-ASKABLE = {"predictor": ("prices", "news", "macro", "technicals"), "critic": ("macro", "technicals")}
+ASKABLE = {"predictor": ("prices", "news", "macro", "technicals", "voices"),
+           "critic": ("macro", "technicals", "voices")}
 REPORT_SECTIONS = ("summary", "findings", "metrics", "evidence", "children")
 _ID = "[0-9A-HJKMNP-TV-Z]{26}$"
 
@@ -140,7 +141,8 @@ def _ask_spec(reg: Registries, role: str) -> ToolSpec:
 def _specs(reg: Registries, role: str) -> dict[str, ToolSpec]:
     d = {n: _tool(reg, n)["description"] for n in TOOL_NAMES if n != "ask"}
     unit, ccy = {"type": "string", "enum": list(GRAMS)}, {"type": "string", "enum": ["USD", "PKR"]}
-    series = {"type": "string", "enum": reg.active(reg.metrics, "name")}
+    series = {"type": "string", "enum": [n for n in reg.active(reg.metrics, "name")    # odds and forecasts: ask voices
+                                         if n not in reg.card("voices")["metrics"]]}
     days = {"type": "integer", "minimum": 1, "maximum": 365}
     daily = {"type": "string", "enum": list(an.SERIES), "description": "; ".join(f"{k}: {v}" for k, v in
                                                                                an.LABELS.items())}
@@ -163,6 +165,12 @@ def _specs(reg: Registries, role: str) -> dict[str, ToolSpec]:
             "series", "days", "move_pct", series=daily, days=days,
             move_pct=decimal("The move in percent: 3 for a rise of 3% or more, -3 for a fall of 3% or more."))),
         ToolSpec("daily_range", "read", d["daily_range"], obj("series", "days", series=daily, days=days)),
+        ToolSpec("bracket_odds", "read", d["bracket_odds"], obj(
+            "target", "stop", target=decimal("The target: a TT-bar buy above today's, rupees a tola."),
+            stop=decimal("The stop: a TT-bar buy below today's, rupees a tola."),
+            entry=decimal("Optional: the cost a tola the rupees count from. Default: the TT-bar sell now plus Rs "
+                          "2,000 packing (if we buy now). For a holding: the TT-bar buy now (if we hold instead of "
+                          "selling now), never the average cost."))),
         ToolSpec("remaining_move_after_costs", "read", d["remaining_move_after_costs"], obj(
             "tolas", "scenarios", tolas={"type": "integer", "minimum": 1, "maximum": 1000},
             scenarios={"type": "array", "minItems": 1, "maxItems": 6, "items": obj(

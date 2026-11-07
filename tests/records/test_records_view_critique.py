@@ -8,7 +8,7 @@ from goldpaper.contracts import validate
 from goldpaper.records import write_tools as wt
 
 from kfixtures import (RUN_AT, SEED_AT, WEB_URL, answer, as_critic, brief, costed, critique, decide, fetched,
-                       level, make_rig, objection, ok, reasoned, shift, stage_events, view)
+                       level, make_rig, objection, ok, reasoned, seeded_rig, shift, stage_events, view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 FED = "https://example.org/illustrative/fed-holds"
@@ -144,6 +144,16 @@ def test_a_prices_report_or_our_own_record_is_no_reason_but_a_flat_call_needs_no
     ok(rig.tools.write_view(view(evidence=[rpt], views=with_chances(up="0.2", flat="0.6", down="0.2"))))
     ok(as_critic(rig, critique()))
     ok(rig.tools.write_view(view("final", evidence=[news])))                    # a news item is a reason
+
+
+def test_a_voices_note_is_no_reason_alone(kstore, settings):
+    note = kstore.news("(Illustrative) A guest sees gold at $5,000", source_id="src_kitco",
+                       categories=("sentiment.voices",))
+    rig = seeded_rig(kstore, settings)
+    reasoned(rig)
+    rig.readers.read_news(note.item_id)
+    assert "no fundamental driver acts on it" in first(rig.tools.write_view(view(evidence=[note.item_id])))
+    ok(rig.tools.write_view(view(evidence=[note.item_id, WEB_URL])))          # beside a reason it may be cited
 
 
 def test_numbers_in_the_text_come_from_the_run():

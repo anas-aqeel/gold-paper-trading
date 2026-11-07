@@ -1,5 +1,5 @@
-"""The prices, news and macro tool Reports and the helpers the brief, readers, write tools and ledger share. Tools give
-no opinion; 'failed' is never 'nothing found'; every row passes the gate at the cutoff."""
+"""The prices, news, macro and voices tool Reports and the helpers the brief, readers, write tools and ledger share.
+Tools give no opinion; 'failed' is never 'nothing found'; every row passes the gate at the cutoff."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from goldpaper.data.checks import ASSET, FX as FX_SERIES, RAWA, SARAFA, TT_BAR a
 from goldpaper.data.collectors import macro
 from goldpaper.data.collectors.news import NEWS_FEED_KINDS
 from goldpaper.data.collectors.prices import INTERBANK
+from goldpaper.data.collectors.voices import VOICES, is_voice
 from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.dedupe import group_stories
 from goldpaper.ids import new_id
@@ -45,6 +46,15 @@ UNIT_FORMATS = {"pct": "{:.2f}%", "index": "{:.2f}", "contracts": "{:,.0f} contr
 EVENT_CATEGORY = {"fomc": "macro.us.monetary_policy", "us_cpi": "macro.us.inflation", "us_jobs": "macro.us.labour",
                   "sbp_mpc": "local.pk.monetary_policy", "holiday": "local.pk.market_calendar"}
 HORIZONS = (("days", 7), ("weeks", 28), ("months", 91))
+VOICE_DAYS, VOICE_ITEMS, ODDS_DAYS, SURVEY_DAYS = 14, 3, 7, 400
+LADDER_AT = tuple(Decimal(q) for q in ("0.9", "0.75", "0.5", "0.25", "0.1"))
+LADDERS = {  # an "above X" series: (title, what settles when, strike format)
+    "odds.gold.kalshi": ("Kalshi: gold's next close in bands", "gold's close (world price, $ an ounce) at {}",
+                         lambda x: f"${x:,.0f}"),
+    "odds.fed.kalshi": ("Kalshi: the Fed's next decision in bands", "the Fed's upper rate bound after its next "
+                        "meeting (settles {})", lambda x: f"{x:.2f}%")}
+TOUCH = {"high": "up to", "low": "down to"}
+VOICES_NOTE = "Voices are opinions: weigh each by its record and bias, never act on one alone."
 
 ArticleText = Callable[[NewsItem], "str | None"]
 
@@ -256,13 +266,18 @@ def _premium(state: RunState, store: SqliteStoreReader, clock: Clock) -> dict | 
                         state.cutoff.as_of)
 
 
+def news_feed(feed: Mapping[str, Any]) -> bool:
+    return feed["kind"] in NEWS_FEED_KINDS and not is_voice(feed)
+
+
 def feed_coverage(store: SqliteStoreReader, registries: Registries, cutoff: Cutoff,
-                  kinds: Sequence[str] = NEWS_FEED_KINDS) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
-    """(sources_ok, sources_failed, partly_failed) of the feeds of these kinds at the cutoff: a source fails when all
-    its feeds failed their last fetch or were not fetched by this run's collection (from its slot on)."""
+                  keep: Callable[[Mapping[str, Any]], bool] = news_feed
+                  ) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
+    """(sources_ok, sources_failed, partly_failed) of the feeds kept at the cutoff: a source fails when all its feeds
+    failed their last fetch or were not fetched by this run's collection (from its slot on)."""
     by_source: dict[str, list[tuple[str, FetchLog | None]]] = {}
     for feed in registries.active_feeds():
-        if feed["kind"] in kinds:
+        if keep(feed):
             logs = [lg for lg in store.fetch_logs(feed_id=feed["feed_id"], since=cutoff.slot, until=cutoff.as_of)
                     if lg.stored_at <= cutoff.as_of]
             last = max(logs, key=lambda lg: (lg.started_at, lg.stored_at)) if logs else None
@@ -289,11 +304,13 @@ def default_news_since(store: SqliteStoreReader, as_of: str, rules: Rules) -> st
 
 
 def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | None, categories: Sequence[str] | None,
-                  query: str | None = None, limit: int = 200) -> list[NewsItem]:
+                  query: str | None = None, limit: int = 200, voices: bool = False) -> list[NewsItem]:
+    """The voices' items only for their own reader (voices=True), every other item only for the others."""
     c = state.cutoff
     items = (store.news_search(query, stored_by=c.as_of, since=since, limit=limit) if query else
              store.news_first_stored_between(since, c.as_of, mode="live"))
-    return [i for i in items if i.categories and readable(news_gate(i), c.gate_run())
+    return [i for i in items if i.categories and (VOICES in i.categories) == voices
+            and readable(news_gate(i), c.gate_run())
             and (not categories or any(covers(s, cat) for s in categories for cat in i.categories))]
 
 
@@ -469,7 +486,7 @@ def macro_report(state: RunState, store: SqliteStoreReader, *, registries: Regis
                 c.as_of, occurred_at=e["at"]))
     cap, events = request.get("max_findings") or card["default_max_findings"], len(r["findings"])
     r["findings"], r["evidence"] = r["findings"][:cap], list(evidence.values())
-    ok, failed, partly = feed_coverage(store, registries, c, tuple(macro.KINDS))
+    ok, failed, partly = feed_coverage(store, registries, c, lambda f: f["kind"] in macro.KINDS)
     r["coverage"].update(categories=cats or card["categories"], sources_ok=ok, sources_failed=failed)
     r["warnings"] = [_p("TRUNCATED", f"Kept the first {cap} of {events} calendar events.", registries,
                         field="findings")] * (events > cap) + [
@@ -480,4 +497,136 @@ def macro_report(state: RunState, store: SqliteStoreReader, *, registries: Regis
     r["status"] = "partial" if r["coverage"]["gaps"] or failed or partly else \
         "complete" if r["metrics"] or r["findings"] else "empty"
     r["status_reason"] = cut("; ".join(r["coverage"]["gaps"] + [m for _, m in partly]), 500) or None
+    return _pending(r)
+
+
+
+def ladder_bands(rungs: Sequence[tuple[Decimal, Decimal]]) -> list[tuple[Decimal | None, Decimal | None, Decimal]]:
+    """An "above X" ladder (strike, chance) as bands (low, high, chance): cut at the strikes nearest the 90, 75, 50, 25
+    and 10% chances, skipping one whose chance does not fall; each band's chance is the difference of its ends', so the
+    bands add up to 1."""
+    cuts: list[tuple[Decimal | None, Decimal]] = [(None, Decimal(1))]
+    for r in sorted({min(sorted(rungs), key=lambda r: abs(r[1] - q)) for q in LADDER_AT}):
+        if r[1] < cuts[-1][1]:
+            cuts.append(r)
+    cuts.append((None, Decimal(0)))
+    return [(a[0], b[0], a[1] - b[1]) for a, b in zip(cuts, cuts[1:])]
+
+
+def _last_rows(store: SqliteStoreReader, state: RunState, name: str, days: int, by: str = "fetch_id"
+               ) -> list[Observation]:
+    """The rows of a series' last fetch (by fetch_id) or page date (by observed_at) stored by the cutoff, within
+    `days`."""
+    c = state.cutoff
+    rows = [o for o in store.select(Observation, "observation", [
+        ("name = ?", name), ("mode = ?", "live"), ("stored_at <= ?", c.as_of),
+        ("observed_at >= ?", to_utc_str(parse_utc(c.as_of) - timedelta(days=days)))], "observed_at, stored_at")
+        if readable(observation_gate(o), c.gate_run())]
+    return [o for o in rows if getattr(o, by) == getattr(rows[-1], by)]
+
+
+def _band(low: Decimal | None, high: Decimal | None, fmt: Callable[[Decimal], str]) -> str:
+    return f"at most {fmt(high)}" if low is None else f"above {fmt(low)}" if high is None else \
+        f"{fmt(low)} to {fmt(high)}"
+
+
+def _odds(store: SqliteStoreReader, state: RunState) -> list[tuple[str, str, Observation]]:
+    """(title, statement, a row) for Kalshi's ladders as bands and Polymarket's touch chances by end date: the last
+    fetch's markets not settled or ended by the cutoff."""
+    def live(name: str) -> list[Observation]:
+        return [o for o in _last_rows(store, state, name, ODDS_DAYS) if o.extra["settles_at"] > state.cutoff.as_of]
+    out = []
+    for name, (title, what, fmt) in LADDERS.items():
+        if rows := live(name):
+            bands = ladder_bands([(dec(o.extra["strike"]), dec(o.value)) for o in rows])
+            out.append((title, f"Kalshi, {what.format(fmt_pkt(rows[0].extra['settles_at']))} (read "
+                        f"{fmt_pkt(rows[0].observed_at)}, {len(rows)} strikes): " + "; ".join(
+                            f"{_band(lo, hi, fmt)}: {fmt_pct(p)}" for lo, hi, p in bands) + ". Each band is the "
+                        "difference of two 'above' chances (the middle of bid and ask).", rows[0]))
+    if rows := live("odds.gold.polymarket"):
+        ends: dict[str, list[str]] = {}
+        for o in sorted(rows, key=lambda o: (o.extra["settles_at"], o.side, dec(o.extra["strike"]))):
+            ends.setdefault(o.extra["settles_at"], []).append(f"{TOUCH[o.side]} ${dec(o.extra['strike']):,.0f}: "
+                                                              f"{fmt_pct(o.value)}")
+        out.append(("Polymarket: chances gold touches a level", "Polymarket, the chance gold trades at a level before "
+                    f"the market ends (read {fmt_pkt(rows[0].observed_at)}): " + "; ".join(
+                        f"by {fmt_pkt(end)}: {', '.join(xs)}" for end, xs in ends.items()) + ".", rows[0]))
+    return out
+
+
+def _survey(store: SqliteStoreReader, state: RunState) -> list[tuple[str, str, Observation]]:
+    """The LBMA survey's consensus, and the analysts whose average is closest to the year's world average so far."""
+    from goldpaper.knowledge import analysis as an     # local import: analysis imports this module
+    rows = _last_rows(store, state, "forecast.gold.lbma", SURVEY_DAYS, by="observed_at")
+    if not rows:
+        return []
+    year, avg = rows[0].extra["year"], {o.extra["analyst"]: dec(o.value) for o in rows if o.side == "average"}
+    mean = {o.side: dec(o.value) for o in rows if o.extra["analyst"] == "LBMA consensus"}
+    firm = {o.extra["analyst"]: o.extra["firm"] for o in rows}
+    named = sorted((v, a) for a, v in avg.items() if a != "LBMA consensus")
+    out = [(f"LBMA survey {year}: the consensus", f"The mean of {len(named)} analysts' forecasts for gold's {year} "
+            f"average (survey of {fmt_day(karachi_date(rows[0].observed_at))}): {fmt_amount(mean['average'], 'USD/oz')}"
+            f", low {fmt_amount(mean['low'], 'USD/oz')}, high {fmt_amount(mean['high'], 'USD/oz')}; their averages "
+            f"run from {fmt_amount(named[0][0], 'USD/oz')} ({named[0][1]}) to {fmt_amount(named[-1][0], 'USD/oz')} "
+            f"({named[-1][1]}). Scored on the year's average price.", rows[0])]
+    days = [p for p in an.points(store, state.cutoff, "world") if str(p.day.year) == year and not p.monthly]
+    if days:
+        so_far = sum(p.value for p in days) / len(days)
+
+        def off(v: Decimal) -> str:
+            return f"{dec_str(abs(v / so_far - 1) * 100, 1)}% off"
+        best = sorted(named, key=lambda x: abs(x[0] - so_far))[:3]
+        out.append((f"LBMA survey {year}: the closest analysts so far", f"World gold averaged "
+                    f"{fmt_amount(so_far, 'USD/oz')} over {len(days)} stored days of {year} to "
+                    f"{fmt_day(days[-1].day)} (world spot, not the LBMA price). Closest averages: " + "; ".join(
+                        f"{a} ({firm[a]}) {fmt_amount(v, 'USD/oz')}, {off(v)}" for v, a in best)
+                    + f". The consensus is {off(mean['average'])}.", rows[0]))
+    return out
+
+
+def voices_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
+                  request: Mapping[str, Any], article_text: ArticleText | None = None) -> PendingRecord:
+    """The odds and the survey first, then each voice's newest notes (first stored since the request's since, else in
+    the last VOICE_DAYS), one of every voice before the second of any; only the request's categories."""
+    card, c = registries.card("voices"), state.cutoff
+    r, cats = report_shell(card, request, state, clock), list(request.get("categories") or [])
+
+    def asked(code: str) -> bool:
+        return not cats or any(covers(s, code) or covers(code, s) for s in cats)
+    for title, statement, o in (_odds(store, state) if asked("sentiment.prediction_markets") else []) + (
+            _survey(store, state) if asked("sentiment.analysts") else []):
+        ev = evidence_from_observation(o, evidence_id=new_id("evd", clock.now()), registries=registries)
+        f = tool_finding(clock, "sentiment", registries.metric(o.name)["category"], title, statement, o.available_at)
+        r["findings"].append(f | {"evidence_ids": [ev["evidence_id"]]})
+        r["evidence"].append(ev)
+    since = request.get("since") or to_utc_str(parse_utc(c.as_of) - timedelta(days=VOICE_DAYS))
+    by_voice: dict[str, list[NewsItem]] = {}
+    for i in sorted(readable_news(store, state, since=since, categories=None, voices=True) if asked(VOICES) else [],
+                    key=lambda i: i.published_at or i.first_stored_at, reverse=True):
+        by_voice.setdefault(i.source_id, []).append(i)
+    picks = sorted(((n, i) for items in by_voice.values() for n, i in enumerate(items[:VOICE_ITEMS])),
+                   key=lambda x: x[0])
+    for _, i in picks:
+        text, src = article_text(i) if article_text else None, registries.source(i.source_id) or {}
+        ev = evidence_from_news(i, evidence_id=new_id("evd", clock.now()), registries=registries, text=text)
+        f = tool_finding(clock, "sentiment", VOICES, i.title, f"{src.get('name')} (bias: {src.get('bias')}), "
+                         f"{fmt_pkt(i.published_at or i.first_stored_at)}: {text or i.title}", i.fetched_at)
+        r["findings"].append(f | {"published_at": i.published_at, "evidence_ids": [ev["evidence_id"]]})
+        r["evidence"].append(ev)
+    cap, found = request.get("max_findings") or card["default_max_findings"], len(r["findings"])
+    r["findings"] = r["findings"][:cap]
+    ok, failed, partly = feed_coverage(store, registries, c, is_voice)
+    r["coverage"].update(categories=cats or card["categories"], sources_ok=ok, sources_failed=failed)
+    r["warnings"] = [_p("TRUNCATED", f"Kept the first {cap} of {found} findings.", registries, field="findings")] * (
+        found > cap) + [_p("SOURCE_FAILED", f"{source_name(registries, f['source'])}: {f['error']}", registries,
+                           source=f["source"]) for f in failed] + [
+        _p("SOURCE_FAILED", msg, registries, source=s) for s, msg in partly]
+    r["summary"] = cut(f"{len(picks)} notes from {len(by_voice)} voices since {fmt_pkt(since)}; "
+                       f"{found - len(picks)} odds and survey findings. {VOICES_NOTE}", 1500)
+    r["status"] = "partial" if failed or partly else "complete" if r["findings"] else "empty"
+    r["status_reason"] = cut("; ".join(m for _, m in partly), 500) or None
+    if failed and not ok and not r["findings"]:
+        r.update(status="failed", status_reason="No voices source could be read.", warnings=[], errors=[_p(
+            "ALL_SOURCES_FAILED", "Every voices source failed; see coverage.sources_failed. This is not the same as "
+            "'nothing said'.", registries)])
     return _pending(r)

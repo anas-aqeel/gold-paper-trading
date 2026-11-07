@@ -51,7 +51,7 @@ def test_parse_rss(fixtures_dir, registries):
     (b'\xef\xbb\xbf<?xml version="1.0"?>\n<!-- <![CDATA[ --><!DOCTYPE rss [<!ENTITY x "y">]><rss><channel/></rss>',
      "body"),                                                          # after a BOM and a comment: still a DTD
     (b"<rss><channel><item><title>broken</title></channel>", "body"),
-    (b'<feed xmlns="http://www.w3.org/2005/Atom"></feed>', "body"),
+    (b'<html><body><p>Not a feed</p></body></html>', "body"),
     (b'<rss version="2.0"><channel><item><title>No number</title><link>https://www.brecorder.com/markets</link></item>'
      b'</channel></rss>', "item"),                                     # an item without an id is skipped
 ])

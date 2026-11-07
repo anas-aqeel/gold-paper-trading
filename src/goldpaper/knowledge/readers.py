@@ -107,7 +107,8 @@ class Readers:
                    "since": min(since, c.as_of) if since else None, "as_of": c.as_of,
                    "max_findings": tool_input.get("max_findings"), "params": params}
         pending = {"prices": rp.prices_report, "macro": rp.macro_report, "technicals": an.technicals_report,
-                   "news": partial(rp.news_report, article_text=self.article_text, rules=self.rules)}[producer](
+                   "news": partial(rp.news_report, article_text=self.article_text, rules=self.rules),
+                   "voices": partial(rp.voices_report, article_text=self.article_text)}[producer](
             self.state, self.store, registries=self.registries, clock=self.clock, request=request)
         stored = self.writer.append_records([pending])[0]
         self.state.read_ids.append(stored.record_id)
@@ -215,6 +216,25 @@ class Readers:
 
     def daily_range(self, series: str, days: int) -> dict:
         return self._analysis(an.daily_range, series, days, karachi_date(self.state.cutoff.as_of))
+
+    def bracket_odds(self, target: str, stop: str, entry: str | None = None) -> dict:
+        """From the TT-bar buy stored by the cutoff; entry by default its sell plus packing."""
+        self.last_reads = []
+        self._check({"tool": "bracket_odds", "record_type": "observation", "series": "tt_bar_buy"})
+        st = self.state
+        buy, sell = (rp.readable_latest(self.store, st, rp.TT_SERIES, s) for s in ("buy", "sell"))
+        if buy is None or sell is None:
+            return self._refuse(NOT_AVAILABLE, "No TT-bar buy and sell were stored by the cutoff.")
+        try:
+            out = an.bracket_odds({s: an.points(self.store, st.cutoff, s) for s in ("tt_bar_buy", "parity")},
+                                  now=dec(buy.value), target=target, stop=stop,
+                                  entry=dec(entry) if entry else dec(sell.value) + self.rules.packing_per_tola_pkr)
+        except ValueError as e:
+            return self._refuse("LLM_OUTPUT_INVALID", str(e), field="stop")
+        if all("refused" in h for h in out["horizons"]):
+            return self._refuse(NOT_AVAILABLE, " ".join(h["refused"] for h in out["horizons"]))
+        st.read_ids.extend([buy.observation_id, sell.observation_id])
+        return out | {"ids": [buy.observation_id, sell.observation_id]}
 
     def remaining_move_after_costs(self, tolas: int, scenarios: list) -> dict:
         """At the TT-bar buy and sell stored by the cutoff."""

@@ -13,6 +13,10 @@ Look for what would change your view, not for everything.
   the rupee, the SBP and the IMF, local demand (weddings, Eid). WebFetch a page whose detail you will rely on.
 - Macro: `ask` macro for US yields and the real yield, the dollar index, the interbank dollar, COMEX positioning and
   the calendar's events in each horizon (FOMC, US CPI and jobs, holidays, Eid); `price_history` has these series too.
+- Voices and odds: `ask` voices for named forecasters' latest notes (each with its bias), the prediction markets'
+  chances for gold levels and the Fed, and the LBMA consensus: opinions, weighed by record, never a reason alone.
+  `get_report` it for the notes its digest omits. WebSearch what no feed carries: the latest Reuters quarterly gold
+  poll, and BMI's and Faisal Mamsa's (Tresmark) rupee forecasts.
 - Technicals: `ask` technicals (params series) for averages, RSI, the daily range, the drawdown and swing levels: they
   time the entry and place levels, never set the direction.
 - Price rules: `strategy_signals` (MA 50/200, volatility trend, the Dec-Jan season) says IN or OUT, the close that flips

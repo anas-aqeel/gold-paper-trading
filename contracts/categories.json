@@ -52,6 +52,7 @@
     {"code": "sentiment.analysts", "label": "Bank and institutional analysts", "status": "active"},
     {"code": "sentiment.prediction_markets", "label": "Prediction markets", "status": "active"},
     {"code": "sentiment.positioning", "label": "Positioning", "status": "active"},
+    {"code": "sentiment.voices", "label": "Market voices' notes and interviews", "status": "active"},
     {"code": "technicals", "label": "Charts and patterns", "status": "active"},
     {"code": "technicals.world", "label": "World gold chart", "status": "active"},
     {"code": "technicals.local", "label": "Local rate chart", "status": "active"},

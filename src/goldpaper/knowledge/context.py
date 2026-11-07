@@ -53,6 +53,8 @@ ASK_TEXT = {
     "macro": "macro (US yields and the real yield, the dollar index, the interbank dollar, COMEX positioning, and "
              "calendar events in the days, weeks and months ahead)",
     "technicals": "technicals (averages, RSI, daily range, drawdown and swing levels of one daily series)",
+    "voices": "voices (named forecasters' latest notes with their bias, prediction-market odds on gold and the Fed as "
+              "bands, the LBMA consensus; opinions, weighed by record, never a reason alone)",
 }
 TOOL_TEXT = {
     "price_history": "the stored daily TT-bar, world spot, dollar, sarafa card and macro readings, up to 365 days "
@@ -66,6 +68,9 @@ TOOL_TEXT = {
     "move_odds": "base rates: the share of past windows of a number of days in which a daily series moved by a given "
                  "percent.",
     "daily_range": "how far a daily series moves in a usual day: a level sits at least this far from the price.",
+    "bracket_odds": "if we buy now (or hold) with a target above and a stop below on the TT-bar buy: which close came "
+                    "first within 7, 28 and 91 days in past windows, with 95% ranges and the rupees a tola after "
+                    "costs. Check each level with it before giving it.",
     "remaining_move_after_costs": "for n tolas and your scenarios: the rupee result of each after packing and the "
                                   "buy-sell gap, the expected value, the worst case and the break-even.",
     "strategy_signals": "three price rules (MA 50/200, volatility trend, the Dec-Jan season) on parity: IN or OUT, "

@@ -1,0 +1,115 @@
+{
+ "cursor": "",
+ "markets": [
+  {
+   "ticker": "KXGOLDD-26NOV0917-T4205",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 4205 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 4205,
+   "yes_bid_dollars": "0.0200",
+   "yes_ask_dollars": "0.0500",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  },
+  {
+   "ticker": "KXGOLDD-26NOV0917-T4155",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 4155 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 4155,
+   "yes_bid_dollars": "0.0800",
+   "yes_ask_dollars": "0.1200",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  },
+  {
+   "ticker": "KXGOLDD-26NOV0917-T4125",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 4125 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 4125,
+   "yes_bid_dollars": "0.1900",
+   "yes_ask_dollars": "0.2300",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  },
+  {
+   "ticker": "KXGOLDD-26NOV0917-T4105",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 4105 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 4105,
+   "yes_bid_dollars": "0.3000",
+   "yes_ask_dollars": "0.3200",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  },
+  {
+   "ticker": "KXGOLDD-26NOV0917-T4085",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 4085 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 4085,
+   "yes_bid_dollars": "0.4600",
+   "yes_ask_dollars": "0.4700",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  },
+  {
+   "ticker": "KXGOLDD-26NOV0917-T4075",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 4075 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 4075,
+   "yes_bid_dollars": "0.5100",
+   "yes_ask_dollars": "0.5400",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  },
+  {
+   "ticker": "KXGOLDD-26NOV0917-T4065",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 4065 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 4065,
+   "yes_bid_dollars": "0.5800",
+   "yes_ask_dollars": "0.6000",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  },
+  {
+   "ticker": "KXGOLDD-26NOV0917-T4045",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 4045 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 4045,
+   "yes_bid_dollars": "0.7000",
+   "yes_ask_dollars": "0.7100",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  },
+  {
+   "ticker": "KXGOLDD-26NOV0917-T4005",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 4005 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 4005,
+   "yes_bid_dollars": "0.8700",
+   "yes_ask_dollars": "0.8800",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  },
+  {
+   "ticker": "KXGOLDD-26NOV0917-T3955",
+   "event_ticker": "KXGOLDD-26NOV0917",
+   "title": "Will the gold close price be above 3955 USD/t.oz on November 09, 2026 at 5:00 PM EST?",
+   "strike_type": "greater",
+   "floor_strike": 3955,
+   "yes_bid_dollars": "0.9300",
+   "yes_ask_dollars": "0.9600",
+   "close_time": "2026-11-09T22:00:00Z",
+   "status": "active"
+  }
+ ]
+}

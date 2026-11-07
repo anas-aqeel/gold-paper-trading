@@ -36,7 +36,7 @@ a late decision moves every later date):
   read. Web fetch returns a summary, not the page, so a quote there can't be checked.
 - **Positioning, not a voice:** CFTC COT (speculators' longs and shorts).
 - **Not heard:** creators' spoken words without the Gemini route (titles only); X, TradingView, Reddit, StockTwits;
-  WhatsApp channels you don't forward; Kitco podcasts unless Kitco agrees.
+  WhatsApp channels you don't forward.
 
 **Where this plan departs from the architecture map, and why:**
 - **Critic loop added (your demand).** One model checking its own work without new input does not improve it (Huang
@@ -163,6 +163,10 @@ this shape.
   Phase 3 by technicals and the critic, and by the orchestrator for `remaining_move_after_costs` only.
   - `move_odds(series, days, move)`: base rates ("TT-bar parity rose 3%+ within 7 days in 22% of windows");
   - `daily_range(series, days)`: the average daily range, for level spacing and C4;
+  - `bracket_odds(target, stop, entry?)`: if we buy now (or hold) with a target above and a stop below on the TT-bar
+    buy, which close came first within 7, 28 and 91 days, with 95% ranges on the stretch's days / horizon days and
+    the rupees a tola after costs; the TT-bar buy's own history, else parity as a proxy. The SELL levels, and a
+    proposed BUY's target and stop, are checked with it (C4, C8);
   - `remaining_move_after_costs(tolas, scenarios[{price, chance}])`: rupee profit or loss per scenario after Rs 2,000
     packing and the buy-sell gap (≈ Rs 3,200 a round trip), expected value, worst case, break-even. Your asymmetry rule
     in code ("small chance of −Rs 5–10k against a big chance of +Rs 20–30k: buy").
@@ -188,9 +192,9 @@ this shape.
 ### 3.4 Critic loop (Stage 1; your demand)
 - **Does:** an independent reviewer critiques the draft and sends feedback back to the main agent, which must answer.
 - **Built:** its own session, gateway (role `critic`) and `agent_home/critic/` (CLAUDE.md, checklist). Tools:
-  `get_report`, `get_finding`, `price_history`, `news_history`, `move_odds`, `daily_range`, the indicator Report (Stage
-  2), WebSearch/WebFetch (logged), `write_critique`. No view or decision tools, never a transcript. Top model by
-  default.
+  `get_report`, `get_finding`, `price_history`, `news_history`, `move_odds`, `daily_range`, `bracket_odds`, the
+  indicator Report (Stage two), WebSearch/WebFetch (logged), `write_critique`. No view or decision tools, never
+  a transcript. Top model by default.
 - **Output:** a Report from `critic`. Findings of type `objection` carry `critic/objection@1` (check, severity, target
   finding id, fix). A Report-level `critic/checklist@1` gives pass, fail or n/a per check and what was checked, so a
   check with no objection still shows its work.
@@ -200,7 +204,7 @@ this shape.
 | C1 | A source that doesn't say what the draft claims. It opens each source the action rests on, including those behind any specialist finding the draft cites; a web URL only against web fetch's summary | blocking |
 | C2 | A number from neither a tool nor the store; wrong cost or asymmetry arithmetic | blocking |
 | C3 | Missed drivers (fixed list): Fed and real yields, dollar, war and sanctions, central-bank buying, PKR/SBP/IMF, local premium, Eid and wedding demand, calendar events in the horizon, market voices | major |
-| C4 | Overconfidence against `move_odds` base rates; levels tighter than the daily range | major |
+| C4 | Overconfidence against `move_odds` base rates and each level's `bracket_odds`; levels tighter than the daily range | major |
 | C5 | Dissent unanswered (a specialist or tracked voice) | major |
 | C6 | Greedy selling: SELL after a short rise while months is still up | major |
 | C7 | Long view ignored: horizons not separated, or the action contradicts the weighting | major |
@@ -273,9 +277,10 @@ this shape.
 
 - **Calendar (`contracts/calendar.json`, by hand, fields only added):** FOMC, US CPI and jobs, SBP MPC, holidays, Eid.
   It drives the 19:00 shift and the pass picker. The SBP site blocks automation, so you copy MPC dates from a browser.
-- **Need your approval:** SPDR GLD (terms bar redistribution); Kitco podcast transcripts (terms ban robots and
-  storing); YouTube channel RSS and the Gemini route (D11); WhatsApp posts you forward to the system's Gmail, read by a
-  stdlib IMAP reader (a second app password; lifts "only the sender reaches Gmail").
+- **Kitco:** used in private testing (owner, 7 Nov 2026); Kitco's written permission before going public.
+- **Need your approval:** SPDR GLD (terms bar redistribution); YouTube channel RSS and the Gemini route (D11);
+  WhatsApp posts you forward to the system's Gmail, read by a stdlib IMAP reader (a second app password; lifts "only
+  the sender reaches Gmail").
 - **Skipped:** FRED (key, and terms bar caching; primary sources cover it); CME FedWatch, BLS and the SBP site (blocked
   or barred, never evaded); stooq, LBMA prices, TradingView, X, Reddit, StockTwits; EIA Brent (§1);
   youtube-transcript-api (its fix for blocks is rotating proxies, which is evasion).

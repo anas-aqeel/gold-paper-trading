@@ -16,6 +16,7 @@ from typing import Any, Mapping, Sequence
 
 from goldpaper.config import ROLES, Rules, Settings
 from goldpaper.contracts import Registries, assert_valid, bytes_hash, content_hash, dec, dec_str
+from goldpaper.data.collectors.voices import VOICES
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.decision import ledger
@@ -23,8 +24,8 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis, reports as rp
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import Clock, karachi_date, parse_utc, slot_at, to_utc_str
-from goldpaper.types import (Observation, PendingRecord, Problem, Receipt, RecordId, RunRef, RunState, StoredRecord,
-                             to_dict)
+from goldpaper.types import (NewsItem, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef, RunState,
+                             StoredRecord, to_dict)
 
 INVALID = "LLM_OUTPUT_INVALID"
 MARKET_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES, "spot"), (rp.FX_SERIES, "buy"),
@@ -408,17 +409,19 @@ class WriteTools:
         seen = self._seen(shown)
         errors = [] if sorted(v["horizon"] for v in d["views"]) == sorted(HORIZON_DAYS) else [
             _fe("views must hold one each for days, weeks and months.", "views")]
+        voice = {h for x in d["drivers"] for h in x["evidence"] if h.startswith("nws_") and any(
+            VOICES in i.categories for i in self.store.select(NewsItem, "news_item", [("item_id = ?", h)], "version"))}
         for i, v in enumerate(body["views"]):
             if (total := sum(dec(x) for x in v["chances"].values())) != 1:
                 errors.append(_fe(f"The {v['horizon']} chances sum to {total}, not 1.", f"views/{i}/chances"))
             if v["call"] != "flat" and not any(
                     x["basis"] == "fundamental" and v["horizon"] in x["horizons"]
-                    and any(h.startswith(("nws_", "http")) or shown.get(h) in ("news", "macro")
+                    and any((h.startswith(("nws_", "http")) and h not in voice) or shown.get(h) in ("news", "macro")
                             for h in x["evidence"]) for x in d["drivers"]):
                 errors.append(_fe(f"The {v['horizon']} view is called {v['call']}, but no fundamental driver acts on "
                                   "it with a news item, the macro reader or a web page as evidence: direction rests on "
-                                  "news, policy, macro or local factors; prices and our own records only time the "
-                                  "entry and set levels.", f"views/{i}"))
+                                  "news, policy, macro or local factors; prices, voices' notes and our own records "
+                                  "only time the entry and set levels.", f"views/{i}"))
         errors += [_fe(f"{h[:200]} is cited, but this run did not show it: cite only ids from the brief or a tool "
                        "answer, or URLs you searched or fetched in this run.", "evidence")
                    for h in cited(body) if h not in seen]

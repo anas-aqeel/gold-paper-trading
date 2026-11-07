@@ -148,8 +148,9 @@ def test_registries_are_consistent(registries):
 
 def test_stage2_registry_entries(registries):
     cats = {c["code"] for c in registries.categories}
-    macro_series = {m["name"]: m["category"] for m in registries.metrics if "category" in m}
-    assert set(macro_series) == set(registries.card("macro")["metrics"]) and set(macro_series.values()) <= cats
+    series = {m["name"]: m["category"] for m in registries.metrics if "category" in m}
+    assert set(series) == {*registries.card("macro")["metrics"], *registries.card("voices")["metrics"]}
+    assert set(series.values()) <= cats
     assert set(rp.EVENT_CATEGORY.values()) <= cats
     events = {(e["kind"], e["at"][:10]): e["at"] for e in rp.calendar_events(registries)}
     assert {k for k, _ in events} <= set(rp.EVENT_CATEGORY)
