@@ -1,0 +1,609 @@
+# Phases 2 and 3: approved build plan (Stages 1–3 built; Stage 4 next)
+
+Paper only. Research, not advice. Money in Decimal, times in UTC (shown in PKT). Every claim cites a stored id or a URL
+read in the run.
+
+## 1. Answer first
+
+**Yes to building now; no to switching it all on at once.** Each stage is built while the one before it runs live;
+only switching it on waits for the measurements and the gate before it.
+
+**Earliest timeline** (week 1 = Phase 1's first live week on the VPS, at the earliest Mon 9 Nov 2026; a failed gate or
+a late decision moves every later date):
+
+| From | Switched on |
+| --- | --- |
+| Weeks 1–2 (9 Nov) | Stage 0: Phase 1 live and measured; Stage 1 built meanwhile |
+| Week 3 (23 Nov) | Stage 1: the view (days, weeks, months, levels), the critic loop, base rates, long view |
+| Week 5 (7 Dec) | Stage 2: macro, rupee and voices data and readers |
+| Week 6 (14 Dec) | Stage 3: scoreboard, event and level runs. Phase 2 complete by ~28 Dec |
+| Week 8 (28 Dec) | Gate G: go or no-go for specialists, on usage and scores |
+| Week 9 (4 Jan 2027) | Stage 4: news (geopolitics) and market-voices specialists |
+| Week 11 (18 Jan) | Stage 5: macro, local, technicals; the predictor becomes the orchestrator. Phase 3 live |
+| Week 15 (15 Feb) | Stage 6: forecaster track records, tool requests, open cases |
+
+**Why not at once:**
+- No measured live usage yet: the sandbox runs behind the 1 Nov live-run fixes used a hand-played model (usage 0).
+  Phase 3 needs about 4–10× Phase 1's weekly model time on your Max plan (§8).
+- Five agents are not proven to beat one agent with a good critic. Each addition has a keep-or-drop rule (§3.8).
+- The SDK reports plan usage only when a limit's state changes, so our own usage count comes first (§3.5).
+
+**Who will be heard (market voices), with the recommended defaults:**
+- **Heard and scored** (text stored by our code): Reuters polls and bank targets in collected news (Business Recorder,
+  APP, Dawn, Tribune); APSGJA and sarafa statements in that news; ING notes (after its terms); WhatsApp posts you
+  forward; YouTube creators on your watch-list if you approve the Gemini route (D11).
+- **Heard for mood only, not scored:** Kitco articles, Investing.com authors, the LBMA survey and other pages the agents
+  read. Web fetch returns a summary, not the page, so a quote there can't be checked.
+- **Positioning, not a voice:** CFTC COT (speculators' longs and shorts).
+- **Not heard:** creators' spoken words without the Gemini route (titles only); X, TradingView, Reddit, StockTwits;
+  WhatsApp channels you don't forward; Kitco podcasts unless Kitco agrees.
+
+**Where this plan departs from the architecture map, and why:**
+- **Critic loop added (your demand).** One model checking its own work without new input does not improve it (Huang
+  2024); a fresh reader with its own tools does.
+- **No blind view:** you removed it on 1 Nov (Q12). Specialists are position-blind; the critic checks position bias.
+- **Levels replace entry, target and stop:** signals and alerts, never automatic paper fills.
+- **Event runs capped by your rule:** hourly checks are code only; at most 3 model runs a day, at most 1 an event run.
+- **Only the daily review asks every specialist;** 18:00 is a light run.
+- **Scoreboard in Phase 2:** without scores nobody can tell whether the critic or a specialist helps.
+- **Specialists and the critic are separate sessions started by code, not SDK subagents.** Code guarantees the fixed
+  question, the shared cutoff and that every specialist answers; each has its own tools, records and usage line. Phase
+  1's Agent/Task deny and never-resume rules stay.
+- **The orchestrator stays proactive:** it keeps web search and fetch (Q17, D19), and its follow-up questions are
+  answered before it drafts.
+- **Deferred:** chart images and candlestick patterns (until technicals shows a need); `store_as_of`, `open_items` and
+  lessons (Phase 4, with the memory analyst); the 1-in-10 blind audit (until 40 scored Reports per specialist); the
+  phone dashboard (until you ask; the email carries the same); crypto mood (a keyless index exists, but it has little
+  bearing on PKR gold; agents may cite it).
+- **Dropped:** wake-ups the agent asks for (they would add runs beyond 3 a day; the level watch and calendar shift
+  cover them); Brent (weekly, up to 8 days late; oil reaches macro and local through cited news).
+- **Central-bank buying** comes from cited news (WGC notes, PBoC reserve releases); WGC data needs registration. The
+  paper ledger, which the map puts in Phase 2, is already built.
+
+## 2. The run, end to end
+
+### 2a. Full review, 12:00 PKT Mon–Sat (Phase 3)
+1. **Timer → `cli run review`.** Collects prices, news, macro and voices; the writer checks, dedupes and appends.
+   Stored: observations, news items, fetch log.
+2. **Cycle runner (code).** Fixes the cutoff T and a root run id; runs the data gate. The governor checks fewer than 3
+   runs today (retries don't count), weekly use under budget by our count and the CLI's, and the five-hour window below
+   50% (§3.5). Stored: run log events.
+3. **Pass picker (code), per specialist.** Deep if a watch test tripped, the last deep pass is 7+ days old, 3 minor or 1
+   major change has built up, a high-impact calendar event is within 2 days, or it is the first run; else surface.
+4. **Five specialist sessions, at most 2 at a time (D18).** Each gets the fixed template, the cutoff and its
+   categories, uses its own gateway, calls `write_report` once, and sees no Report from this cycle (§4). Stored: 5
+   write-once Reports with views per horizon and a continuity block. A failed session yields a `failed` Report; the
+   cycle goes on.
+5. **Code builds the orchestrator's brief, from code-built facts only** (hash in the snapshot): prices and the trigger;
+   each specialist's Report id, pass, cutoff and status; the **disagreement map** from structured fields (per horizon:
+   each view's chances, opposing pairs at 0.6 or above, the trimmed mean of the four all-things-considered views);
+   long-view numbers; the portfolio; the last 5 decisions (action, tolas, time, id); the scoreboard line; open cases
+   (Stage 6). Digests are read with `get_report` and arrive as quoted tool results, never in the brief.
+6. **Orchestrator (`predictor`), session 1.** Reads digests, drills into Reports by id, searches the web where needed
+   (D19). May call `ask(producer, question)` up to 2 times: each blocks while the runner runs that specialist's deep
+   pass (≤15 min) and returns the new Report's digest, so the answers shape the draft. Then `write_reasoning` (3–5
+   scenarios, a pre-mortem) and `write_view(stage=draft)`. Stored: Requests, follow-up Reports, reasoning, draft view.
+7. **Critic, fresh session.** Reads by id the draft, reasoning, this cycle's Reports, the portfolio and the brief's
+   facts; never a transcript. Runs C1–C12 (§3.4) and calls `write_critique`. Stored: the critique (a Report).
+8. **Orchestrator, session 2 (fresh, never resumed).** Its prompt holds ids only ("Draft rpt_…, reasoning rsn_… and
+   critique rpt_… are ready; read them with get_report"). It answers each blocking or major objection (accept, or
+   reject with reason and evidence), then calls `write_view(stage=final)` and `write_decision`. Stored: the final view
+   with its answers; the decision and snapshot in one chained batch.
+9. **Round 2** only if a blocking objection was rejected or the action or size changed in step 8: the critic checks
+   those items only, then orchestrator session 3. At most 2 critiques.
+10. **Code** fills the decision at the TT-bar prices stored by T, recomputes ledger and scoreboard, sends one email,
+    archives the run and backs it up. Email around 13:10, by 13:45 at the latest (time budget §3.5; D15).
+
+**Phase 2 shape:** no specialists, so steps 3–4 and the asks drop out, and step 5 loses only the disagreement map. In
+session 1 the predictor researches with readers, analysis tools and web search and fetch. Both scheduled runs take
+this shape.
+
+### 2b. Light run, 18:00 PKT
+- Same collection, cutoff and gate. A specialist runs a surface pass only if its watch test tripped or new story groups
+  arrived in its categories (usually 0–2); the others' latest Reports are reused, each showing its own cutoff.
+- Session 1 (no asks), critique, session 2; round 2 by rule if time remains.
+- US CPI and jobs come out at 18:30 PKT from November to March (17:30 in summer): on those days `calendar.json` moves
+  the light run to 19:00. FOMC (23:00 or 00:00 PKT) is picked up by the next 12:00 review.
+
+### 2c. Event run
+1. **Hourly check (`cli check`), 11:00–21:00 PKT Mon–Sat, code only:** prices, RSS and one GDELT request. It looks for
+   a **sharp move** (TT-bar buy moved 2%+ since the last run's cutoff, ≈ Rs 8,800 at Rs 440,000); a **level cross**
+   (the last final view's buy or sell level, on its named board price); a **breaking story**, in two steps (owner's
+   decision, 2 Nov):
+   - **Word check (code):** headlines tagged by the keyword lists in `geopolitics.conflict`, `geopolitics.sanctions`,
+     `macro.us.monetary_policy`, `local.pk.fx`, `local.pk.monetary_policy` or `local.pk.trade_policy`, grouped as one
+     story (looser 50% word overlap, since the AI check filters), seen at 2+ outlets within 2 h → a candidate. No
+     candidate, no AI call.
+   - **Quick AI check (only on a candidate):** one fast-model call, no tools, one turn. Input: the candidate's headlines,
+     outlets, times and first lines (quoted, never instructions). Output, fixed schema checked by code: breaking yes/no,
+     the story in one line, how many outlets, matters for gold high/medium/low, why in one line. Alert only on yes and
+     medium or high. Logged; counts toward the usage budget, not toward the 3 runs a day. A failed or invalid answer
+     means no alert (the next scheduled run still sees the news).
+2. **Gate (code):** no event run yet today and fewer than 3 runs; no run or pending retry holds the lock; the next
+   scheduled run more than 90 min away; weekly use below the degrade level. Otherwise an alert email only, and the next
+   scheduled brief carries the trigger. A level cross always alerts, once per crossing.
+3. **Event run (`cli run event`):** the trigger goes into brief and snapshot. The registry finds the owning specialists
+   by category (a price move: local; technicals adds levels) for deep passes; then session 1 (no asks), one critique,
+   session 2, and a decision in the `event` slot. Email marked "Event". Cap 52 min, no retry. Phase 2: predictor and
+   critic only.
+4. **Built (Stage 3):** `decision/events.py` and `goldpaper-check.timer`. Stored: trigger events in the run log, one
+   alert per crossing. Tests: each trigger on fixtures, each gate rule, one alert per crossing, the 19:00 shift.
+
+### 2d. A failed run
+- One retry, 30 min later (Phase 1's rule), only if it can finish before the next scheduled run; none for event runs.
+- Same slot: it doesn't count toward 3 runs a day; its sessions count toward the weekly budget.
+- It collects afresh with a new cutoff, reuses attempt 1's finished specialist Reports (each showing its own cutoff),
+  and re-runs only the failed specialists plus every orchestrator and critic session.
+
+## 3. Components
+
+### 3.1 The view: the decision output (Stage 1)
+- **Does:** turns "BUY/SELL/HOLD n" into a call you can act on and that can be scored.
+- **Built:** `write_view(stage=draft|final)` in `records/write_tools.py`. The view is a **Report** from `predictor`
+  (the one contract) with recovered 1.2 fields added, never renamed:
+  - `views` for days (7 calendar days), weeks (28) and months (91): chances of up, flat, down summing to 1 (flat band =
+    the Rs 3,200 round trip on the TT-bar buy), drivers, counterpoints, what would change it;
+  - each driver: channel (world $ gold, USD/PKR or local premium), basis (fundamental, positioning or price), rupee
+    effect a tola, the horizons it acts on, evidence; plus `opinion_stage`.
+- **Extension `predictor/signals@1`:** levels on named board prices (a buy level on the TT-bar sell, what you pay plus
+  Rs 2,000 packing; a sell level on the TT-bar buy, what you get), each with its action ("BUY 2", "SELL all, take
+  cash"), reason and the other board price now; `proposed` (action, tolas); `long_view` (one cited line); `voices` (one
+  row per specialist or tracked voice: stance, horizon, evidence, agree or disagree, why); `answers` (final only).
+- **Code checks (refusal, then 2 resends):** chances sum to 1; each level on the right side of its board price, at least
+  one average daily range away; every number from a tool output id, the asymmetry from `remaining_move_after_costs`;
+  each horizon not called flat has a driver of basis `fundamental` whose evidence is not a price series or a technicals
+  Report; evidence seen in this run; in Phase 3, a voices row for every specialist opposing at 0.6+; the final view
+  answers every open blocking or major objection and cites no struck finding (§3.4).
+- **Decision record unchanged:** `write_decision` must match the final `proposed`.
+- **Tests:** each refusal; draft-then-final order; a decision differing from `proposed` refused; reference twins for the
+  scoring rules.
+
+### 3.2 Analysis tools and the long view (Stage 1)
+- **Built:** `knowledge/analysis.py`, stdlib Decimal over `price_history`. Called by the predictor and the critic; in
+  Phase 3 by technicals and the critic, and by the orchestrator for `remaining_move_after_costs` only.
+  - `move_odds(series, days, move)`: base rates ("TT-bar parity rose 3%+ within 7 days in 22% of windows");
+  - `daily_range(series, days)`: the average daily range, for level spacing and C4;
+  - `remaining_move_after_costs(tolas, scenarios[{price, chance}])`: rupee profit or loss per scenario after Rs 2,000
+    packing and the buy-sell gap (≈ Rs 3,200 a round trip), expected value, worst case, break-even. Your asymmetry rule
+    in code ("small chance of −Rs 5–10k against a big chance of +Rs 20–30k: buy").
+- **Long-view facts (in the brief):** highs and lows over 30, 90 and 365 days with dates; distance from the high in
+  rupees and percent; derived parity (world gold × interbank USD/PKR × 0.375 tola per ounce) and today's premium over
+  it. TT-bar history before our collection exists only as cited news.
+- **Backfill, one-off (`cli backfill`, D7):** world gold daily history from gold-api (3 `/history` calls for a year);
+  interbank USD/PKR from the APP archive (source already active; Stage 2's collector reuses the parser). Keyless
+  fallback: World Bank monthly gold (CC BY 4.0), so only months base rates exist; days and weeks refuse until our own
+  history is long enough, and C4 marks them n/a.
+- **Tests:** each tool against hand-computed Decimal values; refusals on short history; round-trip cost equals the
+  ledger's cost line; backfill parsers on recorded fixtures.
+
+### 3.3 Your trading rules, in the predictor's skills (Stage 1)
+`agent_home/predictor/`: `challenge-premises` folds into a new `view` skill; `decide-trade` is rewritten.
+- Weigh days, weeks and months separately. Each driver: what it moves (world $ gold, USD/PKR or local premium), by how
+  many rupees a tola, over which horizon, on what evidence. Direction rests on news, geopolitics, macro, local and
+  voices; price and indicators only time the entry and set levels.
+- Trade when the rupee asymmetry after costs favours it: 2–3 trades a week is fine when signals are good; hold for
+  months when the long view supports it. Never sell just because of a quick rise while months is still up.
+- Keep the long view (how far below the high, the room to recover). Levels on named board prices. Every claim sourced.
+
+### 3.4 Critic loop (Stage 1; your demand)
+- **Does:** an independent reviewer critiques the draft and sends feedback back to the main agent, which must answer.
+- **Built:** its own session, gateway (role `critic`) and `agent_home/critic/` (CLAUDE.md, checklist). Tools:
+  `get_report`, `get_finding`, `price_history`, `news_history`, `move_odds`, `daily_range`, the indicator Report (Stage
+  2), WebSearch/WebFetch (logged), `write_critique`. No view or decision tools, never a transcript. Top model by
+  default.
+- **Output:** a Report from `critic`. Findings of type `objection` carry `critic/objection@1` (check, severity, target
+  finding id, fix). A Report-level `critic/checklist@1` gives pass, fail or n/a per check and what was checked, so a
+  check with no objection still shows its work.
+
+| Check | Looks for | Severity |
+| --- | --- | --- |
+| C1 | A source that doesn't say what the draft claims. It opens each source the action rests on, including those behind any specialist finding the draft cites; a web URL only against web fetch's summary | blocking |
+| C2 | A number from neither a tool nor the store; wrong cost or asymmetry arithmetic | blocking |
+| C3 | Missed drivers (fixed list): Fed and real yields, dollar, war and sanctions, central-bank buying, PKR/SBP/IMF, local premium, Eid and wedding demand, calendar events in the horizon, market voices | major |
+| C4 | Overconfidence against `move_odds` base rates; levels tighter than the daily range | major |
+| C5 | Dissent unanswered (a specialist or tracked voice) | major |
+| C6 | Greedy selling: SELL after a short rise while months is still up | major |
+| C7 | Long view ignored: horizons not separated, or the action contradicts the weighting | major |
+| C8 | Expected move doesn't beat costs; rupee risk and reward missing | major; blocking if arithmetic is wrong |
+| C9 | The trade not taken: the strongest evidenced case for the opposite action | answer required |
+| C10 | Stale or duplicate news counted as new; a page's instruction followed | blocking if an injection |
+| C11 | Position bias: argued from the average cost or holding, not from evidence | major |
+| C12 | Direction resting only on price or indicators; a driver with no channel, rupee size or timing | blocking |
+
+- **Rules:** code runs C1's existence check and C2 before the critic starts. Minor items are logged only. **Strike
+  rule:** at the cap, a blocking objection still open strikes its target finding id, and `write_view(final)` and
+  `write_decision` are refused while the final view's evidence cites it. An unresolved major objection leaves the
+  decision standing, tagged **contested**. Rounds and debate: D4.
+- **Monitored:** objection acceptance rate, action flips after critique, draft-against-final scores (§3.8).
+- **Tests:** fake-model runs with 1 and 2 rounds; the round-2 rule, cap, strike and contested tag; attacks (the critic
+  can't write a view or decision; an injected cited page is flagged; an injected page that reaches an objection arrives
+  in session 2 only as a quoted tool result).
+
+### 3.5 Cycle runner and budget governor (Stages 1, 3, 4)
+- **`agent/cycle.py` (new):** run kinds `review`, `light`, `event`; pass picker; specialists in parallel
+  (`asyncio.gather`, semaphore of 2); blocking asks; critic rounds; time budget; retries (§2d).
+- **`agent/runner.py`** keeps per-session mechanics (preflight, startup check, deny-by-default hook, web log, archive).
+  Every session is a fresh one-shot `query()`, never resumed; no multi-turn session is needed.
+- **`agent/gateway.py`** gains async dispatch for `ask`: it starts a specialist session and waits up to its cap. The
+  CLI's MCP tool-call timeout must allow 15 min (smoke test in Stage 4). Fallback: session 1 ends after queuing its
+  asks, the runner answers them, and a fresh session drafts.
+
+**Time budget, minutes** (≤2 sessions in parallel; unit timeout = cap + 10):
+
+| Part of the cycle | Full review | Light | Event | Phase 2 run |
+| --- | --- | --- | --- | --- |
+| Collect and gate | 5 | 5 | 5 | 5 |
+| Specialists | 35 | 8 | 15 | — |
+| Orchestrator session 1, asks included | 25 | 15 | 12 | 25 |
+| Critic, round 1 | 12 | 12 | 10 | 12 |
+| Session 2 and decision (always reserved) | 12 | 10 | 10 | 12 |
+| Round 2, only if 20 min remain | 16 | 16 | — | 16 |
+| **Cap** / typical | **105** / ~70 | **66** / ~45 | **52** / ~45 | **70** / ~50 |
+
+- **Cut first when time runs short:** (1) round 2: open blocking items are struck, majors tagged contested; (2) asks:
+  the tool answers "no time left"; (3) waiting specialists run surface passes, and one not started by minute 40 is
+  skipped, its last Report reused with its own cutoff.
+- **Memory:** `OOMPolicy=continue`, so a session killed for memory fails alone and the cycle goes on.
+- **Governor (`agent/budget.py`):**
+  - counts runs (≤3 a day, ≤1 event; retries not counted) and sessions (≤12 a run);
+  - **our own usage count is the main limit:** `ResultMessage` usage and `model_usage`, summed per role and model over
+    the rolling week, against a weekly budget per model in admin config (D8). The CLI's readings (`RateLimitEvent`,
+    sent only when a limit's state changes, utilization optional) count when present; the higher figure wins;
+  - before the specialist phase: the latest five-hour reading (≤5 h old) below 50% and our own five-hour sum under its
+    cap, otherwise degrade;
+  - degrade at 60% of the weekly budget (no deep passes, no asks, 1 critique, no event runs); skip at 80% (Q9);
+  - after an `allowed_warning` mid-cycle, no new specialist or ask session starts; one critique and session 2 still run.
+- **Tests:** fake model per role; one cutoff for all specialists (root run id); a template with no position or open
+  call; a failed specialist still lets the cycle finish; caps, degrade mode and the cut order; retry rules; the usage
+  count with no `RateLimitEvent` at all; the Agent/Task deny and never-resume tests kept.
+
+### 3.6 Data sources and collectors (Stage 2)
+- **Built:** `data/collectors/macro.py`, `voices.py`, an Atom branch in `news.py`, and the inbox reader if approved.
+  Each endpoint gets a `feeds.json` row, each source a `sources.json` row (terms, citation text), each series a
+  `metrics.json` name. Values are Decimal strings; a failed parse stores nothing; a 401/403 pauses the source.
+
+| Keyless source (recommended now) | Gives | When |
+| --- | --- | --- |
+| US Treasury yield-curve CSVs (nominal and real) | Bills (rate path), 10y, 10y real (main macro driver of gold) | Daily |
+| ECB reference rates | Derived "dollar index (DXY formula, ECB rates)" | Daily ~20:00 PKT |
+| APP interbank post (APP already active) | SBP interbank and open-market USD/PKR, fixed pattern | Mon–Fri ~16:20 PKT |
+| CFTC Commitments of Traders, COMEX gold | Managed-money longs and shorts | Weekly |
+| Dawn and Tribune business RSS | Local news and voices | Each run |
+| ING THINK RSS (after reading its terms) | A bank's commodities notes | Each run |
+
+- **Calendar (`contracts/calendar.json`, by hand, fields only added):** FOMC, US CPI and jobs, SBP MPC, holidays, Eid.
+  It drives the 19:00 shift and the pass picker. The SBP site blocks automation, so you copy MPC dates from a browser.
+- **Need your approval:** SPDR GLD (terms bar redistribution); Kitco podcast transcripts (terms ban robots and
+  storing); YouTube channel RSS and the Gemini route (D11); WhatsApp posts you forward to the system's Gmail, read by a
+  stdlib IMAP reader (a second app password; lifts "only the sender reaches Gmail").
+- **Skipped:** FRED (key, and terms bar caching; primary sources cover it); CME FedWatch, BLS and the SBP site (blocked
+  or barred, never evaded); stooq, LBMA prices, TradingView, X, Reddit, StockTwits; EIA Brent (§1);
+  youtube-transcript-api (its fix for blocks is rotating proxies, which is evasion).
+- **Stored:** numbers as observations; text as news items (evidence kind `transcript` or `post`). YouTube and Kitco
+  text kept 30 days outside the store and backups; forwarded posts 90 days, like articles (Q6).
+- **Tests:** each parser on a recorded fixture; the dollar index against a hand value (30 Oct ≈ 101.85); a changed APP
+  post fails closed; the 30-day prune; a 403 pauses.
+
+### 3.7 Readers (Stage 2)
+- **Built** in `knowledge/readers.py` and `reports.py`, same Request → Report contract as `prices` and `news`:
+  `ask(producer=macro)` (latest series, calendar events in each horizon); `ask(producer=voices)` (voice items since the
+  last run, no judgement); `ask(producer=technicals)` (a fixed indicator Report: 20/50/200-day averages, RSI 14, daily
+  range, drawdown from the high, nearest swing highs and lows as level candidates); `prices` adds the premium over
+  parity.
+- **Called by** the predictor and the critic in Phase 2; in Phase 3 each moves to the specialist owning its categories.
+- **Tests:** each Report on fixtures; the time gate; category scoping.
+
+### 3.8 Scoreboard and keep-or-drop rules (Stage 3; voices in Stage 6)
+- **Built:** `decision/scoreboard.py`, recovered; code only, folded from records at each cutoff like the ledger. It
+  scores every view stored since Stage 1, so nothing is lost by building it in Stage 3.
+- **Scores:** every view (draft and final; predictor and specialists) at its horizon by Brier and log score under the
+  recovered `res.view.dir3.v1` rule and frozen band, and as skill over the `move_odds` base rate; signals (which level
+  was hit first, and when); net worth against buy-and-hold; contested decisions kept apart.
+- **Keep-or-drop rules (D9):**
+  - **Critic:** after 40+ scored pairs of 7-day draft and final views (~5 weeks), keep it if the final's mean Brier is
+    no worse than the draft's and 20–80% of objections are accepted; otherwise rewrite it once, then retire it.
+  - **Each specialist:** after 40+ scored 7-day views, rewrite or retire one with no skill over the base rate
+    (technicals: judged on level hits).
+  - **Phase 3 as a whole:** the orchestrator's final views must match the Phase 2 predictor's skill and beat the
+    specialists' trimmed-mean baseline; otherwise fall back to the Phase 2 shape.
+  - 40 pairs detect only large differences. Weeks and months scores arrive after 28 and 91 days, so early rules use
+    days.
+- **Gate G (before Stage 4, D16):** the critic's keep rule met, or the critic rewritten; 40+ scored 7-day final views
+  as the Phase 2 baseline; Phase 2's measured weekly use × 2.5 under 60% of the weekly budget; no chain or gate failure
+  in Stage 3. The gate report comes by email.
+- **Track records (Stage 6):** each scorable `voice/call@1` (§3.10) is scored at `resolve_by` on direction (dead band),
+  target reached and level error, per forecaster and horizon; nothing counts until n ≥ 5.
+- **Read by:** the predictor's `scoreboard` tool and the email.
+- **Tests:** hand-scored fixtures; a reference twin per scoring rule (rule 10); no score before the horizon ends.
+
+### 3.9 Specialist frame (Stage 4)
+- **Producer card (`producers.json`):** kind `agent`; owned categories; tools; model per pass (surface fast, deep top).
+- **Home and gateway:** `agent_home/<name>/` with CLAUDE.md and one skill; its own MCP server name, so every call is
+  attributed. The registry builds its tool list, lifting the `PREDICTOR_TOOLS`/`ASKABLE`/`phase ≤ 1` locks.
+- **Fixed template:** "As of the cutoff: your all-things-considered chances for the TT-bar price over days, weeks and
+  months, from your domain's evidence (chances, size, evidence); what changed since your last Report; who disagrees and
+  why; up to 5 things to watch." Technicals answers with levels, volatility, base rates and a price-only view.
+- **Sees (§4):** shared price facts, long-view numbers, the calendar, its own categories' sources, and earlier
+  specialist Reports with their cutoffs. It never sees this cycle's Reports or the portfolio, contacts no one, and
+  writes no decision.
+- **`write_report`:** the model writes views, findings (with impact) and watch items; code fills ids, times, prices,
+  `builds_on`, the pass and its reason. Evidence must have been seen in this run.
+- **Continuity block:** the recovered 1.1 `continuity` field; its `watch_test`s are data (series, measure, op,
+  threshold) that code evaluates at each check.
+- **One owner per category:** a contract test checks that every leaf code has exactly one active owner; parent tags with
+  split children (`gold`, `markets`) go to news; when a category moves to a specialist, the predictor's reader stops
+  serving it.
+- **Tests:** ownership; each pass-picker reason; watch tests; `builds_on` pinned by hash; the same template for all;
+  attacks (no decision tool; no tool off its card; an injected page that reaches a finding arrives at the orchestrator
+  only as a quoted tool result).
+
+### 3.10 The five specialists (Stage 4: news, voices; Stage 5: macro, local, technicals)
+News and voices come first: you asked above all for news, geopolitics and what traders say.
+
+| Specialist | Owns | Tools besides prices, price_history, get_report/get_finding | Leans on |
+| --- | --- | --- | --- |
+| `news` (the tool becomes an agent) | `geopolitics.*`, `markets.equities.*`, `markets.crypto`, `markets.risk_sentiment`, `other`, split parent tags | own-category news since the last review, web | days, weeks |
+| `voices` | `sentiment.*` | voices reader, COT, forecasters registry, `track_record` (Stage 6), web | all |
+| `macro` | `macro.*`, `markets.fx.*`, `markets.rates`, `markets.commodities`, `gold.flows.*`, `gold.demand`, `gold.supply` | macro reader, calendar, own-category news, web | weeks, months |
+| `local` | `local.*` | interbank and open-market USD/PKR, premium over parity, calendar (Eid, holidays, weddings), local news, web | days, weeks |
+| `technicals` | `technicals.*`, `gold.world` | analysis set, `move_odds`, `daily_range`; no web | days, weeks |
+
+- **News:** breaking events, the channel each moves and its likely duration (feeds open cases in Stage 6).
+- **Voices** extracts calls as `voice/call@1` findings: who (`forecasters.json`, which you approve) and when (`said_at`,
+  never the run time); the claim plus a verbatim excerpt; target, invalidation and conditions ("above $X → up");
+  `resolve_by`; `price_at_claim`, stamped by code. A call is **scorable** only when our collectors or the inbox stored
+  its text: at write time code checks that the excerpt is an exact substring of it and that each level appears in it. A
+  call read only through web fetch is marked `unscorable`: it counts for mood, not for track records.
+- **Voices digest:** consensus (Reuters poll, LBMA survey), the bank range, creators' mood, local voices (APSGJA,
+  sarafa), positioning (COT), and the strongest bull and bear with their records. Whether creators' extremes are
+  contrarian is tested on our own scores, never assumed.
+- **Macro:** real yields, the dollar, the Fed path (bills against the target range), central-bank buying (cited news),
+  calendar risk per horizon.
+- **Local:** rupee outlook (interbank, open market, SBP, IMF), local premium or discount over parity, Eid and wedding
+  demand, import and tax rules.
+- **Technicals:** trend per horizon, volatility, base rates and level candidates the orchestrator turns into signals;
+  its price-only view is scored on its own and kept out of the baseline.
+- **Tests:** per specialist, a fake-model run on fixtures yields a valid Report in its own categories only; the voices
+  extraction and substring rules.
+
+### 3.11 Orchestrator, formerly the predictor (Stages 4–5)
+- **Keeps the name `predictor`,** so its track record never resets.
+- **Tools:** exact facts (`prices`, `price_history`, `get_report`, `get_finding`, `convert_units`,
+  `convert_currency`); `ask` (blocking, ≤2, ≤15 min each, a question of ≤300 characters; code refuses one that names
+  the tolas held or the average cost); `scoreboard`; its own `remaining_move_after_costs`; WebSearch/WebFetch, logged
+  (D19); writes `write_reasoning`, `write_view`, `write_decision`.
+- **Loses,** as each specialist arrives, the readers for its categories, so no question has two readers. Its skill
+  says: inside a specialist's categories, ask first; use the web to check a cited source or fill a gap no one owns.
+- **How it hears every point of view:** four position-blind, all-things-considered views plus technicals' levels;
+  code's disagreement map; the voices digest with track records and a mandatory voices table in its view; up to 2
+  follow-up asks before its draft; the critic's C5 and C9.
+- **Tests:** registry test that it holds no reader for an owned category; brief contents (code-built fields only); ask
+  limits and order; integration full, light and event runs.
+
+### 3.12 Open cases, Idea 7 (Stage 6)
+- **Recovered as designed:** the `case` and `case_event` schemas, the Report's `case_actions`, the reference functions.
+- **Rules:** only the owning specialist opens or updates a case, only on a deep pass, at most 5 open at once. Code
+  stamps the TT-bar and world price at open and a deadline 1–24 sessions away that never moves. The specialist gives
+  2–4 scenarios; code computes the expected move and the move so far, closes the case at its deadline and scores it.
+  The orchestrator sees cases as facts; `remaining_move_after_costs` gives the move left after costs. Labels like
+  GEO-17 appear only in emails.
+- **Tests:** the recovered twins and contract checks (deadline fixed, one owner, cap of 5, scoring).
+
+### 3.13 Tool requests (Stage 6)
+- Agents have no shell or files. A specialist asks for a tool with a finding of the new type `tool_request` (name,
+  purpose, inputs, outputs, test cases from stored data). The email lists new requests; you approve; a developer builds
+  the tool with tests into a reviewed release, and only then does it join the specialist's card.
+
+### 3.14 Ledger and email
+- **Ledger:** unchanged except a new `event` slot in `decisions_on`. Level crosses never fill.
+- **Email (`output/compose.py`):**
+  1. The three lines, as today.
+  2. Levels on their board prices: "TT-bar sell (you pay) above Rs X: rise confirmed, buy n. TT-bar buy (you get) below
+     Rs Y: sell, take cash", with the rupee distance to each and the other board price now.
+  3. Horizons, "days ↓ 55% · weeks ↑ 60% · months ↑ 70%", each with its main driver.
+  4. The long view, and the asymmetry for this size.
+  5. **Points of view:** each specialist, and the top voices for and against.
+  6. **Where we disagree** (at most 3), with the contested tag when it applies.
+  7. Weekly use, scores, forecasters and tool requests to approve, sources.
+
+  Event and level alerts go out at once. The phone page is deferred until you ask.
+- **Tests:** compose fixtures per section; each level alert sent once.
+
+## 4. Relationship map
+
+```
+ timers: 12:00 review · 18:00 light (19:00 winter CPI/jobs days)     hourly check 11:00–21:00 (code only)
+            │                                                              │
+ collectors ─▶ writer ─▶ STORE (append-only) ◀──── event detector + level watch ─▶ alert email
+                            │  read-only, time gate                        │ (≤1 event run/day, ≤3 runs/day)
+                            ▼                                              ▼
+              CYCLE RUNNER (code: cutoff, gate, budget, pass picker, time budget, rounds, retry)
+        ┌────────────┬────────────┬──────┴──────┬────────────┐
+        ▼            ▼            ▼             ▼            ▼        P3: separate sessions, ≤2 at a time,
+      news        voices        macro         local     technicals    fixed template, same cutoff
+        └── own gateway ─▶ readers · analysis · web (logged) ─▶ write_report ─▶ Report
+                            │
+        code: ids, statuses, disagreement map, long view (no model text) ─▶ brief (hashed)
+                            ▼
+     PREDICTOR / orchestrator, session 1: get_report · web · ask ≤2 (blocks; runner runs a deep pass)
+                                          write_reasoning · write_view(draft)
+                            ▼
+     CRITIC, fresh session, own tools ─▶ write_critique (Report)
+                            ▼
+     PREDICTOR, session 2, fresh, prompt = ids only (session 3 only by rule)
+                                          answers · write_view(final) · write_decision
+                            ▼
+     decision + snapshot (hash chain) ─▶ ledger ─▶ scoreboard ─▶ email ─▶ backup
+```
+
+**Who sees what:**
+
+| Session | Portfolio | This cycle's other Reports | Earlier specialist Reports | Draft, critique | Transcripts | Web |
+| --- | --- | --- | --- | --- | --- | --- |
+| Specialist | never | never | yes, with their cutoffs | never | never | yes (technicals: no) |
+| Orchestrator, session 1 | yes (Q12) | yes, by id | yes | — | never | yes, logged (D19) |
+| Critic | yes (for C6, C11) | yes, by id | yes | draft and reasoning, by id | never | yes, logged |
+| Orchestrator, session 2 | yes | yes, by id | yes | both, by id | never | yes, logged (D19) |
+
+- **Untrusted text:** prompts and briefs hold only code-built fields (Decimal, enums, ids). Model-written text (digests,
+  findings, objections) arrives only as tool results, treated as quoted material, as news is today.
+- **One contract:** every producer is asked with a Request (`ask.schema.json`) and answers with a Report
+  (`report.schema.json`): Phase 2 tools, Phase 3 specialists, the predictor's view and the critic's critique. Other
+  records: `reasoning`, `decision`, `snapshot`, `receipt` (Phase 1, unchanged); `case`, `case_event` (Stage 6).
+- **Who starts what:** only code starts sessions; agents call only their own gateway. Nothing contacts a real person,
+  and nothing can place an order.
+
+## 5. What changes in today's code
+
+**Recovered from git, not redesigned:** `git show 88459d2^:contracts/report/1.2/report.schema.json`,
+`…/registry/extensions.json`, `forecasters.json`, `resolution_rules.json`, `case/1.0`, `case_event/1.0`;
+`8d8dee9^:src/goldpaper/decision/scoreboard.py`.
+
+**Changed:**
+
+| File | Change |
+| --- | --- |
+| `config.py` | Runs per day 3, event runs 1 (replacing `sessions_per_day`); sessions per run 12; per-role turns and time; phase budgets; parallel cap 2; critique and ask caps 2; event thresholds and hours; weekly budget per model; degrade 60% |
+| `types.py` | RunKind adds `review\|light\|event\|specialist\|critic`; RunState gains `role` and `trigger` |
+| `knowledge/registries.py` | Tool lists per card; ownership map; Phase 1 locks dropped |
+| `knowledge/readers.py`, `reports.py` | Macro, voices and indicator Reports; category scoping per role; `ask` to an agent |
+| `knowledge/context.py` | A brief per role from code-built fields only; the last decisions' reasons move behind their ids |
+| `records/write_tools.py` | `write_view`, `write_critique`, `write_report` (one write path; checks for board-price levels, fundamental driver, excerpt substring, strike rule); `event` slot |
+| `agent/gateway.py` | One Gateway per role, its MCP server named by role; async dispatch for the blocking `ask` |
+| `agent/runner.py` | A SessionSpec per role; the MCP tool timeout for `ask`; never-resume kept |
+| `agent/budget.py` | Runs, sessions per run, our own usage count per role and model, five-hour check, degrade, `allowed_warning` stop |
+| `agent/fake_model.py` | Scripted sessions per role |
+| `data/collectors/news.py`, `prices` | Atom feeds; the APP interbank parser |
+| `output/compose.py`, `cli.py` | New email sections; `run review\|light\|event`, `check`, `backfill` |
+| `contracts/` | `report.schema.json` gains recovered `views`, `opinion_stage`, `continuity` (and `case_actions` in Stage 6), all optional (Q19); `snapshot.schema.json` gains `trigger`; rows added to `producers`, `feeds`, `sources`, `metrics`, `calendar`; finding types `objection`, `tool_request`; new refusal codes |
+| `deploy/` | `run@` MemoryMax from measurement, TimeoutStartSec = cap + 10 min, `OOMPolicy=continue`; a timer per run kind (light fires at 18:00 and 19:00, the calendar picks one) |
+| `agent_home/` | One folder per role; today's files move to `predictor/`; skills become `view` and `decide-trade`; `research` stays until Stage 5 |
+| Docs | `ARCHITECTURE.md`, the `DEV.md` §3 map; `PHASE2.md` and `PHASE3.md` as each phase starts |
+
+**New:** `agent/cycle.py`, `knowledge/analysis.py`, `decision/scoreboard.py`, `decision/events.py`;
+`data/collectors/macro.py`, `voices.py`; `contracts/extensions.json`, `forecasters.json`, `resolution_rules.json`
+(recovered) and, in Stage 6, `case.schema.json`, `case_event.schema.json`; `agent_home/critic/` and five specialist
+homes; `deploy/systemd/goldpaper-check.{service,timer}`, plus `goldpaper-inbox.*` if forwarding is approved. Tests:
+`tests/agent/test_cycle.py`, `tests/knowledge/test_analysis.py`, `tests/decision/test_scoreboard.py`, `test_events.py`,
+`tests/data/test_macro_collectors.py`, `test_voices_collectors.py`; a fixture per source; contract tests for ownership
+and extensions; injection tests for both model-text paths; integration days for review, light and event runs.
+
+**Deleted:** `DailyRunner` (into the cycle); the hard-coded `PREDICTOR_TOOLS`, `ASKABLE` and phase lock;
+`challenge-premises` (into `view`); in Stage 5, the `research` skill and the predictor's readers for owned categories;
+the one-tool-set and one-gateway tests (rewritten); PHASE1.md's Q13 "no targets, stops or horizon".
+
+**Kept:** the Agent/Task deny and never-resume tests, the reference twins, the single-implementation interfaces.
+
+## 6. Build stages
+Each stage is built while the one before it runs live, ships with its tests green (pytest, fixtures, fake model), and
+is switched on only when the stage before it is done.
+
+| Stage | Ships | Your decisions | Done when |
+| --- | --- | --- | --- |
+| 0 | Phase 1 live; usage (and which rate-limit readings arrive), time, memory, source failures measured; honest UA | D1, D2 | ~20 live runs, no chain, gate or delivery failure |
+| 1 | View, analysis tools, long view and backfill, critic, rounds, fresh session 2, own usage count, email lines | D3–D9 | Every run has draft, critique and final; refusal and injection tests green; 2 live weeks within budget |
+| 2 | Collectors, calendar, readers, indicator Report | D10, D11 | Each source fetched once from the VPS; readers match hand values; 1 live week |
+| 3 | Scoreboard (every view since Stage 1), hourly check, event and level runs, 19:00 shift, degrade mode | D12–D15 | An event day passes integration; caps hold for 2 live weeks |
+| G | Gate report by email | D16 | §3.8's gate conditions met |
+| 4 | Specialist frame; news and voices; parallel runs; blocking `ask`; voice-call extraction | D17–D20 | Memory and use per review measured; ownership test green; 2 live weeks within budget |
+| 5 | Macro, local, technicals; the predictor becomes the orchestrator | — | Full, light and event runs live 2 weeks within budget |
+| 6 | Forecaster track records, tool requests, open cases | D21 | First voice calls scored; cases pass the twins; Phase 3 keep rule checked |
+
+## 7. Your decisions D1–D21 (recommended default first)
+1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.
+2. **Page-reader user agent:** the live-gold-rate reader sends `Mozilla/5.0 GoldMarketReader/3.0`
+   (live_gold_rate.py:21). Switch it to the honest agent (config.py:99); resume the source only if the site accepts it.
+3. **Levels and horizons (changes Q13):** yes. Buy levels on the TT-bar sell, sell levels on the TT-bar buy; signals and
+   alerts, never automatic fills.
+4. **Critic, rounds and debate:** you get draft → critique → answers → final, round 2 only by rule, at most 2 critiques;
+   in Phase 3 also five independent views, the disagreement map and up to 2 follow-up asks before the draft. Left out:
+   open bull-against-bear debate, because agents in debate flip right answers under peer pressure (Wynn 2025), debate
+   doesn't reliably beat independent answers (Smit 2024), and aggregating independent views gives most of the gain
+   (Choi 2025). Phase 4 adds cross-questioning, where the orchestrator goes back to a specialist in its own thread.
+   Default: as described, critic on the top model.
+5. **Contested trades:** flagged, not size-capped, scored separately.
+6. **Where Phase 2+ formats live:** `contracts/`, add-only (changes CLAUDE.md's "Phase 1 records only").
+7. **World gold history:** a gold-api free key, which you create and enter on the VPS (10 requests an hour; the backfill
+   needs 3). Fallback: World Bank monthly data; days and weeks base rates wait for our own history.
+8. **Usage budget:** a weekly budget per model in admin config, by default half your plan's weekly allowance, calibrated
+   in Stage 0 from the readings that arrive (or your `/usage` page if none do). Degrade at 60%, skip at 80% (Q9), by our
+   count or the CLI's total, whichever is higher. Weekly use in each email. If a full Phase 3 review doesn't fit, hold
+   full reviews 3 days a week.
+9. **Keep-or-drop rules and Gate G (§3.8):** yes.
+10. **Keyless sources:** Treasury, ECB, APP interbank, CFTC, Dawn, Tribune, ING (after its terms); calendars by hand;
+    Brent dropped.
+11. **Voices: deferred (2 Nov).** You choose the forums, communities, pages and channels later; the voices sources
+    and the voices specialist wait for your list. The options below are reference only.
+    - forward WhatsApp posts to the AI's Gmail: yes (second app password, IMAP reader, guardrail change); send the
+      channel's invite link;
+    - YouTube: channel RSS for titles from your watch-list (grey), plus a trial of the **Gemini YouTube-URL route** on
+      up to 10 channels once you've read its terms. Free during the preview (8 h of video a day); needs your Google AI
+      key; a second model provider. The video URL and our prompt go to Google, and on the free tier Google may use them
+      to improve its products. Its output is a machine transcript, stored and labelled as one. Without it, creators are
+      heard only by title and through what you forward;
+    - send your watch-list of channels (Urdu and English); Kitco podcast transcripts: ask Kitco or skip; skip GLD, X,
+      Reddit, StockTwits and TradingView.
+12. **Events against "twice a day, max 3":** hourly code-only checks 11:00–21:00 Mon–Sat; at most 1 event run and 3 runs
+    a day; otherwise an alert only. On winter US CPI and jobs days the light run moves from 18:00 to 19:00.
+13. **Event thresholds (decided 2 Nov):** a 2% TT-bar move since the last cutoff; a level cross; a breaking story by
+    word check first (listed categories, 2+ outlets within 2 h), then a quick fast-model AI check that must say
+    breaking and matters for gold (medium or high).
+14. **Level cross:** an alert, plus an event run if allowed; no automatic paper fill.
+15. **Review start:** 12:00 as now: Phase 2 email around 12:50 (by 13:10), Phase 3 around 13:10 (by 13:45). Option:
+    start at 11:15 and each email lands 45 min earlier.
+16. **Gate G:** you decide go or no-go on the gate report.
+17. **Models (admin config):** surface passes on the fast model; deep passes, the orchestrator and the critic on the top
+    model.
+18. **VPS limits:** run unit memory from measurement and timeout = cap + 10 min; at most 2 specialists in parallel; a
+    session killed for memory fails alone (`OOMPolicy=continue`).
+19. **Orchestrator web search in Phase 3:** keep logged WebSearch and WebFetch (Q17 stands).
+    - For: it can check a source a specialist cites and look up what no one owns, so it stays proactive.
+    - Against: a second route into a specialist's categories, and more usage. Its skill says ask first there; the web
+      log shows how it uses the web.
+    - Option: remove both. It then checks specialist claims only through stored findings and the critic's C1.
+20. **Forecasters:** you approve the first entries (LBMA survey analysts, Reuters poll, Goldman Sachs, JPMorgan, UBS,
+    ING, APSGJA, your channels). A voice counts only after 5 scored calls.
+21. **Open cases:** build in Stage 6 after 4 weeks of live specialists; otherwise defer to Phase 4.
+
+**Your ongoing tasks:**
+- **Calendar:** US CPI and jobs dates once a year; FOMC once a year, checked after each of its 8 meetings; SBP MPC dates
+  from a browser when SBP announces them. **Holidays:** confirm each Eid after the moon sighting (2 a year).
+- **Voices:** forward useful WhatsApp posts when you see them; approve or reject proposed forecasters (in the email).
+- **Tool requests** (Stage 6): approve or reject them as the email lists them.
+- **Keys, once each:** gold-api; Gemini and a second Gmail app password if approved. Renew the Claude login token when
+  alerted (Q11).
+- **Each stage, about every 2 weeks until February:** its decisions, the gate report, the release review (Q18).
+- **Weekly:** glance at the usage and score lines in the email.
+
+## 8. Risks and limits
+- **Usage on Max:** estimates, not measurements. It shares your weekly window with your own use, hence the fast model,
+  our own usage count, degrade mode and Stage 0 measurements.
+
+| Setup | Sessions a run | Model time a run | Model-hours a week |
+| --- | --- | --- | --- |
+| Phase 1 (today) | 1 | 8–15 min | 2–3 |
+| Phase 2 | 3–5 | 25–45 min | 5–9 |
+| Phase 3 full review | 9–12 | 75–120 min (70–105 wall clock, 2 in parallel) | 12–20 with light and event runs |
+
+  Anthropic's dated guidance (Aug 2025) put Max 5x at 15–35 Opus-hours a week, so an all-top-model Phase 3 could use
+  most of it.
+- **Run time:** a full review takes about 70 min (cap 105), a light or event run about 45. Prices move between the
+  cutoff and your email: paper fills use cutoff prices; your real trades use the counter's price at the time.
+- **VPS memory:** up to 3 CLI processes at once (the orchestrator waiting on 2 asks). Measure before raising
+  parallelism.
+- **Quality is unproven:** no study shows multi-agent setups and critics beating one agent at forecasting over long
+  periods (FINSABER: LLM edges fade over 20 years). Track records take months: months views score after 91 days,
+  voices after 5 calls each, and 40 scored pairs detect only large effects. Everything is judged by the keep-or-drop
+  rules.
+- **Data terms:** Kitco, YouTube, SPDR and Investing.com limit storing. Hourly reads raise our load on the price pages
+  5×. robots.txt is unchecked in private testing (your decision); permission comes before going public. A 401/403
+  pauses a source, and nothing is evaded.
+- **Replay gaps:** web fetch returns a summary and the web log keeps only its hash, so a web quote can't be checked
+  word for word; voice text expires at 30 days (the checked excerpt stays); TT-bar history before our collection exists
+  only as cited news, so the long view uses derived parity.
+- **Unverifiable offline (each gets a live smoke test in its stage):** the CLI's MCP tool timeout for a 15-min blocking
+  `ask`; which rate-limit readings a Max login actually sends; concurrency limits on a Max login; each new source from
+  the VPS's IP, and the APP post format; real Report sizes; the quality of Gemini transcripts.
+- **Model behaviour:** sycophancy either way between critic and drafter (monitored); specialists sticking to their last
+  view (audited once track records exist); hindsight in voice extraction (`price_at_claim` stamped by code, no later
+  prices shown); injected instructions, confined to quoted tool results and tested on both paths.
