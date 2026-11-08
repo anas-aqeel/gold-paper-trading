@@ -448,13 +448,13 @@ EMAILS = [   # every run's email over the three days, in order
 
 def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     d = day
-    # ---- the one-off backfill (no gold-api key): NBP's gold of 26 Oct (a year a query); APP's interbank posts are
-    # all later; the Bundesbank's rupee of 30 Sep and 15 Oct
+    # ---- the one-off backfill (no gold-api key): NBP's price of 26 Oct is 23 Oct's market, which the fixture lacks, and
+    # 26 Oct's market waits for NBP's price of 27 Oct, so NBP gives nothing yet (a year a query); APP's interbank posts
+    # are all later; the Bundesbank's rupee of 30 Sep and 15 Oct
     nbp, app, bbk = d.backfill(shift(D1_NOON, minutes=-30))
     assert {f.outcome for f in nbp.fetch_logs + app.fetch_logs + bbk.fetch_logs} == {"ok"} and len(nbp.fetch_logs) == 28
     assert [(o.source_id, o.observed_at, o.value) for o in nbp.observations + bbk.observations] == [
-        ("src_nbp", "2026-10-26T07:00:00Z", "4017.5753"), ("src_bundesbank", "2026-09-30T07:00:00Z", "277.2500"),
-        ("src_bundesbank", "2026-10-15T07:00:00Z", "277.1000")]
+        ("src_bundesbank", "2026-09-30T07:00:00Z", "277.2500"), ("src_bundesbank", "2026-10-15T07:00:00Z", "277.1000")]
     # ---- Tue 12:00 PKT: the run's collection → writer (checks)
     d.collect(D1_NOON)
     tt = d.store.latest_observation(TT, "sell")
@@ -488,7 +488,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     assert "- C1, existence, and C2: code refused the view until" in crit and "- 1 of 1 cited URLs were opened" in crit
     assert "(Illustrative)" not in crit + two, "model-written text reaches a session only as a tool result"
     odds = next(x["answer"] for x in cycle.gateways[0].calls if x["tool"] == "move_odds")
-    assert "Only 0 windows of 91 days fit the stored daily history (2026-10-26 to 2026-10-27)" in text_of(odds)
+    assert "Only 0 windows of 91 days fit the stored daily history (2026-10-27 to 2026-10-27)" in text_of(odds)
     st = cycle.gateways[0].state
     assert reference.stage_problems(stage_events(cycle.gateways[0].runlog), st.gate_run()) == []
     draft, final = d.reports(run, "predictor")

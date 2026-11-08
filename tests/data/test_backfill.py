@@ -26,10 +26,26 @@ def test_nbp_gives_daily_gold_in_dollars_a_year_a_query(ctx, writer, reader, fak
         "https://api.nbp.pl/api/exchangerates/rates/a/usd/2013-01-02/2013-12-31/?format=json"]
     assert asked[-1].endswith("/usd/2026-01-01/2026-11-05/?format=json")
     rows = stored(reader)
-    # PLN a gram × 31.1034768 g ÷ PLN a dollar: 507.54 × 31.1034768 ÷ 3.9293; 496.76 × 31.1034768 ÷ 3.9097
-    assert [(o.observed_at, o.value) for o in rows][::7] == [("2026-10-26T07:00:00Z", "4017.5753"),
-                                                            ("2026-11-04T07:00:00Z", "3951.9562")]
-    assert len(rows) == 8 and {(o.source_id, o.extra["backfill"]) for o in rows} == {("src_nbp", "daily")}
+    # NBP's price of day d is the business day before (p): PLN a gram (d) × 31.1034768 g ÷ PLN a dollar (p), dated p:
+    # 27 Oct's 507.51 × 31.1034768 ÷ 26 Oct's 3.9293; 4 Nov's 496.76 × 31.1034768 ÷ 3 Nov's 3.9526; 4 Nov's market waits
+    assert [(o.observed_at, o.value) for o in rows][::6] == [("2026-10-26T07:00:00Z", "4017.3378"),
+                                                            ("2026-11-03T07:00:00Z", "3909.0632")]
+    assert len(rows) == 7 and {(o.source_id, o.extra["backfill"]) for o in rows} == {("src_nbp", "daily")}
+
+
+def test_a_years_last_market_day_is_priced_by_the_next_years_first_nbp_price(ctx, writer, reader, fake_transport,
+                                                                            frozen_clock):
+    frozen_clock.set("2014-01-03T07:00:00Z")
+    json_ = {"Content-Type": "application/json"}
+    for span, day, pln, usd in (("2013-01-02/2013-12-31", "2013-12-31", "320.00", "3.0"),
+                                ("2014-01-01/2014-01-03", "2014-01-02", "421.00", "3.1")):
+        fake_transport.add(f"{NBP_GOLD}{span}/?format=json", headers=json_,
+                           body=f'[{{"data": "{day}", "cena": {pln}}}]'.encode())
+        fake_transport.add(f"https://api.nbp.pl/api/exchangerates/rates/a/usd/{span}/?format=json", headers=json_,
+                           body=f'{{"rates": [{{"effectiveDate": "{day}", "mid": {usd}}}]}}'.encode())
+    run_collector(backfill.Backfill(backfill.NBP), ctx, writer)
+    # 2 Jan 2014's 421.00 PLN a gram × 31.1034768 ÷ 31 Dec 2013's 3.0 = 4364.85458, dated 31 Dec; 2 Jan's market waits
+    assert [(o.observed_at, o.value) for o in stored(reader)] == [("2013-12-31T07:00:00Z", "4364.8546")]
 
 
 def test_rows_stop_at_the_first_collected_row_one_a_day_and_a_rerun_adds_nothing(ctx, writer, reader, make_obs,
@@ -39,7 +55,7 @@ def test_rows_stop_at_the_first_collected_row_one_a_day_and_a_rerun_adds_nothing
     frozen_clock.set("2026-11-05T07:00:00Z")
     run_collector(backfill.Backfill(backfill.NBP), ctx, writer)
     assert [(o.observed_at, o.value) for o in stored(reader) if o.source_id == "src_nbp"] == [
-        ("2026-10-26T07:00:00Z", "4017.5753"), ("2026-10-27T07:00:00Z", "3992.0402")]
+        ("2026-10-26T07:00:00Z", "4017.3378"), ("2026-10-27T07:00:00Z", "4002.4233")]
     again = run_collector(backfill.Backfill(backfill.NBP), ctx, writer)
     assert (again.observations, sum(f.items_new for f in again.fetch_logs)) == ((), 0)
 

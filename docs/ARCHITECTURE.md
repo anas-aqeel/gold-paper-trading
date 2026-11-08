@@ -64,4 +64,4 @@ collection; a 401/403 pauses the source.
 | APP's interbank post | The SBP interbank dollar close (Mon–Fri) |
 | CFTC Commitments of Traders | COMEX gold managed-money longs and shorts (weekly) |
 | `contracts/calendar.json` (by hand) | FOMC, US CPI and jobs, holidays and Eid; SBP MPC dates you copy in |
-| NBP, Deutsche Bundesbank (`cli backfill`, once) | World gold daily from 2013 (in dollars at NBP's rate); the older rupee rate, twice a month |
+| NBP, Deutsche Bundesbank (`cli backfill`, once) | World gold daily from 2013 (in dollars at NBP's rate, dated the market day it prices: the business day before); the older rupee rate, twice a month |

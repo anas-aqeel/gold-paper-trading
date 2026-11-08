@@ -1,6 +1,7 @@
 """cli backfill, run once: world gold history (gold-api daily averages when its key is set, and NBP's daily gold price
-from 2013 in dollars at NBP's own dollar rate) and the interbank dollar (APP's archive of SBP closes, then the
-Bundesbank's twice-monthly rate for older days), as live observations marked extra.backfill. Fetches go through the
+from 2013 in dollars at NBP's own dollar rate, dated the business day before: the market it prices) and the interbank
+dollar (APP's archive of SBP closes, then the Bundesbank's twice-monthly rate for older days), as live observations
+marked extra.backfill. Fetches go through the
 collectors' guards and stop at the first failure; a row is stored only before its series' first collected row and
 once per Karachi day (the first source to give that day wins), so a re-run adds only what is new."""
 
@@ -65,7 +66,8 @@ class Backfill:
     def __init__(self, feed_id: str, key: str | None = None):
         self.feed_id, self.key = feed_id, key
         self.pending_states: list[tuple[str, str, dict]] = []
-        self.gold: dict[str, Decimal] = {}     # NBP: the year's gold prices, until its dollar rates are read
+        self.gold: dict[str, Decimal] = {}     # NBP: gold prices and dollar rates not yet paired (the last day waits
+        self.usd: dict[str, Decimal] = {}      # for the next year's first price)
 
     def collect(self, ctx: CollectContext) -> CollectResult:
         feed = ctx.registries.feed(self.feed_id)
@@ -109,11 +111,15 @@ class Backfill:
             return prices.observations_from_app_interbank(posts, fetch_id=f.fetch_id, fetched_at=at, mode=mode,
                                                           extra={"backfill": "daily"})
         if kind == "nbp" and "/cenyzlota/" in f.url:
-            self.gold = nbp_days(body)
+            self.gold |= nbp_days(body)
             return [], []
-        if kind == "nbp":    # PLN a gram × grams an ounce ÷ PLN a dollar, on the days with both
-            usd = nbp_days(body)
-            days = [(d, dec_str(g * GRAMS["troy_ounce"] / usd[d], 4)) for d, g in sorted(self.gold.items()) if d in usd]
+        if kind == "nbp":    # day d's price is business day p's market: PLN a gram (d) × grams an ounce ÷ PLN a dollar (p)
+            self.usd |= nbp_days(body)
+            ds = sorted(self.gold)
+            days = [(p, dec_str(self.gold[d] * GRAMS["troy_ounce"] / self.usd[p], 4)) for p, d in zip(ds, ds[1:])
+                    if p in self.usd]
+            self.gold = {d: self.gold[d] for d in ds[-1:]}
+            self.usd = {d: self.usd[d] for d in ds[-1:] if d in self.usd}
         else:
             days = bundesbank_days(body) if kind == "bundesbank_csv" else gold_api_days(body)
         name, side, unit = (INTERBANK, "level", "PKR/USD") if kind == "bundesbank_csv" else (*WORLD_SERIES, "USD/oz")
