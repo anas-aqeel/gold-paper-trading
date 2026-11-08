@@ -63,6 +63,19 @@ def test_prices_partial_failed_and_only_rows_stored_by_the_cutoff(kstore):
     assert metric(r, TT, "sell")["value"] == "422156.0000", "a row stored after the cutoff is not available"
 
 
+def test_kitcos_quote_is_a_check_beside_world_spot(kstore):
+    """One line, when this run's collection read both Kitco's quote and world spot (which stays the world readings',
+    never Kitco's)."""
+    kstore.prices()                                                       # world spot (livepriceofgold) at 12:56
+    kstore.obs(rp.KITCO_SPOT, "spot", "4071.10", shift(RUN_AT, minutes=-4))
+    line = ("Kitco check: $4,071.10/oz (read 27 Oct 2026, 17:56 PKT), +0.24% vs world spot $4,061.16/oz (read 27 Oct "
+            "2026, 17:56 PKT).")
+    r = prices(kstore)
+    assert line in r["summary"] and rp.KITCO_SPOT not in {m["name"] for m in r["metrics"]}
+    assert metric(r, rp.WORLD_SERIES)["value"] == "4061.1600"
+    assert rp.kitco_check(kstore.reader, make_state(slot=shift(RUN_AT, minutes=-3))) is None, "read before the run"
+
+
 def test_a_reading_from_before_this_runs_collection_is_failed_and_market_closed_is_a_flag(kstore):
     kstore.prices(shift(RUN_AT, minutes=-40), world_at=shift(RUN_AT, minutes=-2))   # the collection began at -15
     r = prices(kstore)

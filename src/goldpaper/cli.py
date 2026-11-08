@@ -148,9 +148,9 @@ def _collect_context(settings: Settings, clock, store):
 
 
 def _collectors(what: str) -> list[Any] | None:
-    """`all`: the live gold rate, world spot, the sarafa.pk card, then every active news, macro and voices feed;
-    `hourly` (the check): the live gold rate, world spot, the news RSS feeds and one GDELT request; or one tool or
-    source."""
+    """`all`: the live gold rate, world spot, the sarafa.pk card, then Kitco's gold quote and every active news, macro
+    and voices feed; `hourly` (the check): the live gold rate, world spot and the news feeds (one GDELT request); or
+    one tool or source."""
     tools = {"live-gold-rate": prices.LiveGoldRateCollector, "gold-api": prices.GoldApiCollector,
              "sarafa": prices.SarafaCardCollector}
     if what in tools:
@@ -158,13 +158,14 @@ def _collectors(what: str) -> list[Any] | None:
     reg = Registries()
     if what == "hourly":
         return [tools[t]() for t in PRICE_TOOLS[:2]] + [news.FeedCollector(f["feed_id"]) for f in reg.active_feeds()
-                                                        if f["kind"] in ("rss", "gdelt_doc") and not voices.is_voice(f)]
+                                                        if rp.news_feed(f)]
     if what != "all" and not reg.source(what):
         return None
     if what != "all" and not reg.source_active(what):
         return []
     kinds = {**dict.fromkeys(news.KINDS, news.FeedCollector), **dict.fromkeys(macro.KINDS, macro.MacroCollector),
-             **dict.fromkeys(voices.KINDS, voices.VoicesCollector)}
+             **dict.fromkeys(voices.KINDS, voices.VoicesCollector),
+             **dict.fromkeys(voices.KitcoSpotCollector.kinds, voices.KitcoSpotCollector)}
     feeds = [f for f in reg.active_feeds() if what in ("all", f["source_id"]) and f["kind"] in kinds]
     return [tools[t]() for t in PRICE_TOOLS if what == "all"] + [kinds[f["kind"]](f["feed_id"]) for f in feeds]
 

@@ -41,6 +41,7 @@ SOURCE_OF = {
     "gold.pk.rwp.rawa.tola_24k": ("src_pakgold", "live_gold_rate"),
     "fx.usdpkr.open_market": ("src_pakgold", "live_gold_rate"),
     "gold.world.spot.usd_oz": ("src_livepriceofgold", "live_gold_rate"),
+    "gold.world.spot.usd_oz.kitco": ("src_kitco", "kitco_spot"),
     "gold.pk.khi.sarafa_card.tola_24k": ("src_sarafa_pk", "association_rate"),
 }
 SAMPLE = {  # 27 Oct 2026 (the page readers' sample outputs)

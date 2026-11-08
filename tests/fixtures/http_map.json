@@ -19,18 +19,11 @@
       }
     },
     {
-      "url": "https://www.app.com.pk/tag/gold-prices/feed/",
-      "file": "news/app-gold-prices.xml",
+      "url": "https://www.app.com.pk/wp-json/wp/v2/posts?categories=3",
+      "match": "prefix",
+      "file": "news/app-wp-business.json",
       "headers": {
-        "Content-Type": "application/rss+xml; charset=UTF-8",
-        "ETag": "\"app-gold-1\""
-      }
-    },
-    {
-      "url": "https://www.app.com.pk/business/feed/",
-      "file": "news/app-business.xml",
-      "headers": {
-        "Content-Type": "application/rss+xml; charset=UTF-8"
+        "Content-Type": "application/json; charset=UTF-8"
       }
     },
     {
@@ -43,7 +36,15 @@
       }
     },
     {
-      "url": "https://www.app.com.pk/wp-json/wp/v2/posts",
+      "url": "https://www.app.com.pk/wp-json/wp/v2/posts?tags=29503",
+      "match": "prefix",
+      "file": "news/app-wp-tola.json",
+      "headers": {
+        "Content-Type": "application/json; charset=UTF-8"
+      }
+    },
+    {
+      "url": "https://www.app.com.pk/wp-json/wp/v2/posts?search=tola",
       "match": "prefix",
       "file": "news/app-wp-tola.json",
       "headers": {
@@ -102,6 +103,22 @@
       "file": "news/ing-think.xml",
       "headers": {
         "Content-Type": "text/xml; charset=utf-8"
+      }
+    },
+    {
+      "url": "https://think.ing.com/articles/",
+      "match": "prefix",
+      "file": "voices/ing-article.html",
+      "headers": {
+        "Content-Type": "text/html; charset=UTF-8"
+      }
+    },
+    {
+      "url": "https://think.ing.com/snaps/",
+      "match": "prefix",
+      "file": "voices/ing-article.html",
+      "headers": {
+        "Content-Type": "text/html; charset=UTF-8"
       }
     },
     {
@@ -208,6 +225,30 @@
         "Content-Type": "text/xml; charset=utf-8",
         "ETag": "\"d03e5bb1bbb92c81b3ffc6876339f00a\"",
         "Last-Modified": "Fri, 06 Nov 2026 16:28:32 GMT"
+      }
+    },
+    {
+      "url": "https://www.kitco.com/news",
+      "file": "voices/kitco-news.html",
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "ETag": "W/\"c5vmdjmaqm4ysf\""
+      }
+    },
+    {
+      "url": "https://www.kitco.com/_next/data/-Q4aBKto1rNqRTzLpAOLL/",
+      "match": "prefix",
+      "file": "voices/kitco-article.json",
+      "headers": {
+        "Content-Type": "application/json"
+      }
+    },
+    {
+      "url": "https://www.kitco.com/price/precious-metals",
+      "file": "voices/kitco-precious-metals.html",
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "ETag": "W/\"qvsnzsn9044icp\""
       }
     },
     {

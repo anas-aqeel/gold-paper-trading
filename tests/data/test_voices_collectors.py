@@ -1,6 +1,7 @@
-"""The voices' collectors on fixtures recorded on 7 Nov 2026 (trimmed): the text voices through the news collector (RSS,
-Blogger's Atom, Zeal's essay list) and the odds and the survey through the voices collector (Kalshi's gold and Fed
-ladders, the LBMA forecast survey)."""
+"""The voices' collectors on fixtures recorded on 7 Nov 2026, Kitco's and ING's article pages on 8 Nov (trimmed): the
+text voices through the news collector (RSS, Blogger's Atom, Zeal's essay list, Kitco's news page; ING's and Kitco's
+new items read on their own page), the odds and the survey through the voices collector (Kalshi's gold and Fed ladders,
+the LBMA forecast survey), and Kitco's gold quote."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -10,11 +11,20 @@ import pytest
 
 from goldpaper.data.collectors import macro, news, voices
 from goldpaper.data.collectors.base import run_collector
-from goldpaper.types import Observation
+from goldpaper.data.db import read_article
+from goldpaper.data.dedupe import normalise_text
+from goldpaper.types import NewsItem, Observation
 
 NOW = "2026-11-07T07:00:00Z"        # 12:00 PKT, Sat 7 Nov 2026
 KALSHI = "https://api.elections.kalshi.com/trade-api/v2/markets?series_ticker=KXGOLDD&status=open&limit=1000"
 LBMA = "https://www.lbma.org.uk/forecast-survey-2026/analysts-forecasts"
+KITCO, BUILD = "https://www.kitco.com/news", "-Q4aBKto1rNqRTzLpAOLL"
+ROUTE = f"https://www.kitco.com/_next/data/{BUILD}/"
+KITCO_PATHS = ["/news/article/2026-11-06/democrats-midterm-sweep-gives-gold-boost-federal-reserve-still-holds-cards",
+               "/news/article/2026-11-06/wall-street-split-gold-following-dems-midterm-rout-main-street-bulls",
+               "/opinion/2026-11-06/bond-market-telling-two-stories-and-gold-listening"]
+ING = "https://think.ing.com/articles/national-bank-of-poland-holds-rates-despite-higher-2027-inflation-forecast/"
+CHALLENGE = dict(headers={"Content-Type": "text/html"}, body=b"<html>Just a moment...</html>")
 
 
 @pytest.fixture(autouse=True)
@@ -24,7 +34,16 @@ def _now(frozen_clock):
 
 def collect(feed_id, ctx, writer):
     kind = ctx.registries.feed(feed_id)["kind"]
-    return run_collector((voices.VoicesCollector if kind in voices.KINDS else news.FeedCollector)(feed_id), ctx, writer)
+    return run_collector((voices.KitcoSpotCollector if kind == "kitco_spot" else voices.VoicesCollector
+                          if kind in voices.KINDS else news.FeedCollector)(feed_id), ctx, writer)
+
+
+def urls(fake_transport):
+    return [u for u, _ in fake_transport.requests]
+
+
+def stored(reader):
+    return reader.select(NewsItem, "news_item", [], "item_id")
 
 
 def rows(reader, name):
@@ -54,12 +73,193 @@ def test_text_voices_are_news_items_of_the_voices_category(ctx, writer, feed_id,
     assert all(i.categories[0] == voices.VOICES for i in r.news), "the feed's own category comes first"
 
 
-def test_kitco_text_older_than_its_30_days_is_not_written_again(ctx, writer, frozen_clock, settings):
-    """The feed lists every episode: one published more than 30 days ago (4 Nov, 18:00 UTC) gets no text file, so a
-    pruned text stays pruned."""
+def test_kitco_text_older_than_its_30_days_is_not_written_again(ctx, writer, frozen_clock, settings, fake_transport):
+    """Kitco's feeds list items published more than 30 days ago (an episode of 4 Nov, 18:00 UTC; a commentary of 6 Nov,
+    20:41 UTC): they get no text file, so a pruned text stays pruned."""
     frozen_clock.set("2026-12-05T07:00:00Z")
     new, old = collect("feed_kitco_podcast", ctx, writer).news
     assert [(settings.articles_dir / i.text_ref).is_file() for i in (new, old)] == [True, False]
+    body = (fake_transport.root / "voices/kitco-article.json").read_bytes()      # the commentary's own text
+    fake_transport.add(ROUTE + "opinion/", match="prefix", headers={"Content-Type": "application/json"},
+                       body=body.replace(b"Ernest Hoffman", b"(Illustrative) A commentator"))
+    frozen_clock.set("2026-12-06T21:00:00Z")
+    items = collect("feed_kitco_news", ctx, writer).news
+    assert [(settings.articles_dir / i.text_ref).is_file() for i in items] == [True, True, False]
+
+
+def test_kitco_news_page_and_article_parsers(fixtures_dir, registries):
+    feed = registries.feed("feed_kitco_news")
+    items, problems = news.parse_kitco((fixtures_dir / "voices/kitco-news.html").read_bytes(), feed)
+    assert problems == [] and [i.fixed_id for i in items] == ["237064", "237063", "237052"], "no Reuters wire"
+    assert [i.url for i in items] == ["https://www.kitco.com" + p for p in KITCO_PATHS]
+    assert (items[1].published_at, items[1].modified_at) == ("2026-11-06T22:33:36Z", "2026-11-06T22:42:52Z")  # -05:00
+    assert items[1].title.startswith("Wall Street split on gold") and items[1].text is None, "titles only"
+    for page in (b"<html>no data</html>", b'<script id="__NEXT_DATA__" type="application/json">{"props": {}}</script>'):
+        assert news.parse_kitco(page, feed)[1][0].field == "body"                     # no list, or no buildId
+    text = news.kitco_article((fixtures_dir / "voices/kitco-article.json").read_bytes())
+    assert text.startswith('By Ernest Hoffman. <p><meta charset="utf-8">(Kitco News) – Gold prices staged')
+    assert "Four experts, or 31%, expected" in text, "the survey's counts are only prose, never JSON fields"
+
+
+def test_kitco_news_reads_each_new_article_once(ctx, writer, reader, fake_transport, settings, sleeps):
+    r = collect("feed_kitco_news", ctx, writer)
+    assert r.problems == () and [i.fixed_id for i in r.news] == ["237064", "237063", "237052"]
+    assert urls(fake_transport) == [KITCO] + [f"{ROUTE[:-1]}{p}.json" for p in KITCO_PATHS]
+    assert {h["User-Agent"] for _, h in fake_transport.requests} == {settings.user_agent}
+    assert sleeps == [10.0, 20.0, 30.0], "10 s apart on the host (the frozen clock does not move)"
+    assert [(lg.feed_id, lg.outcome) for lg in r.fetch_logs] == [("feed_kitco_news", "ok")] + [
+        ("feed_kitco_news:article", "ok")] * 3, "an article's row stays out of the feed's coverage and validators"
+    text = read_article(settings.articles_dir, reader.news_versions("src_kitco", "237063")[0].text_ref)
+    assert text.startswith("By Ernest Hoffman. (Kitco News) – Gold prices staged") and "212 votes were cast" in text
+    again = collect("feed_kitco_news", ctx, writer)
+    assert again.news == () and len(fake_transport.requests) == 5, "a stored item's article is never read again"
+    assert len(stored(reader)) == 3
+
+
+@pytest.mark.parametrize("route, why", [
+    (dict(status=404, headers={"Content-Type": "text/html"}, body=b"Not found"), "HTTP 404"),   # e.g. a new buildId
+    (CHALLENGE, "Unexpected content type"),
+    (dict(headers={"Content-Type": "application/json"}, body=b'{"pageProps": {"dehydratedState": {"queries": []}}}'),
+     "could not be read"),
+    (dict(headers={"Content-Type": "application/json"}, body=b'{"pageProps": {"dehydratedState": {"queries": [{'
+                                                              b'"queryKey": ["nodeByUrlAlias"], "state": {"data": {'
+                                                              b'"nodeByUrlAlias": {"title": "x"}}}}]}}}'),
+     "no article body found")])
+def test_a_kitco_article_not_read_keeps_its_title_once(ctx, writer, reader, fake_transport, route, why):
+    """No stall, no buildId re-read (the next collection reads a fresh page): the item is stored by its title, with
+    the problem, and its article is never asked again."""
+    fake_transport.add(ROUTE + "opinion/", match="prefix", **route)
+    r = collect("feed_kitco_news", ctx, writer)
+    assert len(stored(reader)) == 3 and [p.code for p in r.problems] == ["SOURCE_FAILED"]
+    assert why in r.problems[0].message
+    assert reader.news_versions("src_kitco", "237052")[0].text_ref is None and r.fetch_logs[0].outcome == "ok"
+    collect("feed_kitco_news", ctx, writer)
+    assert len(fake_transport.requests) == 5 and reader.state("source", "src_kitco") is None
+
+
+@pytest.mark.parametrize("route", [dict(status=403), CHALLENGE])
+def test_a_blocked_or_changed_kitco_page_stores_nothing(ctx, writer, reader, fake_transport, route):
+    fake_transport.add(KITCO, **route)
+    r = collect("feed_kitco_news", ctx, writer)
+    assert r.news == () and stored(reader) == [] and len(fake_transport.requests) == 1
+    assert bool((reader.state("source", "src_kitco") or {}).get("paused")) is (route.get("status") == 403)
+
+
+@pytest.mark.parametrize("route, outcome", [(dict(status=403), "http_error"), (dict(status=429), "rate_limited"),
+                                            (dict(status=503), "ok"), (dict(error="timed out"), "ok")])
+def test_a_block_or_no_answer_leaves_that_article_and_the_rest_for_next_time(ctx, writer, reader, fake_transport,
+                                                                            frozen_clock, route, outcome):
+    """What was read is kept; a 401/403/429 pauses or backs off and its feed read is no good fetch; the feed's
+    validators are not kept, so the next collection reads the rest."""
+    fake_transport.add(ROUTE + KITCO_PATHS[1][1:], match="prefix", **route)          # the second article
+    r = collect("feed_kitco_news", ctx, writer)
+    assert [i.fixed_id for i in stored(reader)] == ["237064"] and len(fake_transport.requests) == 3
+    log = r.fetch_logs[0]
+    assert (log.outcome, log.problem.code, log.etag) == (outcome, "TRUNCATED", None)
+    assert "2 new items wait" in log.problem.message
+    assert (reader.last_good_fetch("feed_kitco_news") is None) is (outcome != "ok"), "a block's feed read is no good"
+    assert bool((reader.state("source", "src_kitco") or {}).get("paused")) is (route.get("status") == 403)
+    assert bool((reader.state("backoff", "feed_kitco_news") or {}).get("open")) is (route.get("status") == 429)
+    fake_transport.routes.pop(0)
+    writer.append_state("source", "src_kitco", {"paused": False, "reason": "resumed by you"})
+    frozen_clock.advance(hours=7)                                                      # past any back-off
+    collect("feed_kitco_news", ctx, writer)
+    assert len(stored(reader)) == 3 and len(fake_transport.requests) == 6
+
+
+def test_ing_stores_each_new_notes_body_once(ctx, writer, reader, fake_transport, settings):
+    r = collect("feed_ing_think", ctx, writer)
+    assert r.problems == () and urls(fake_transport)[1:] == [ING, "https://think.ing.com/snaps/tech-now-accounts-for-"
+                                                             "two-thirds-of-the-us-trade-deficit/"]
+    text = read_article(settings.articles_dir, reader.news_versions("src_ing", ING[:-1])[0].text_ref)
+    assert text.startswith("NBP leaves rates unchanged despite high inflation expected in 2027 In line with our")
+    assert text.endswith("from 4.1% YoY in the second quarter.") and "National Bank of Poland's" in text
+    assert "Home" not in text and "Rafal Benecki" not in text, "the page's menus and author cards stay out"
+    again = collect("feed_ing_think", ctx, writer)
+    assert len(fake_transport.requests) == 4 and again.news == () and len(stored(reader)) == 2
+
+
+@pytest.mark.parametrize("route, why", [
+    (dict(headers={"Content-Type": "text/html"}, body=b"<html><nav>Home</nav><p>Moved</p></html>"),
+     "no article body found; kept as the feed gives it."),
+    (dict(headers={"Content-Type": "text/html"}, body=b'<div class="content_builder"><p>Body</p><div>Share'),
+     "no article body found"),                                                # a missing </div>: no certain body
+    (dict(status=404, headers={"Content-Type": "text/html"}, body=b""), "HTTP 404")])
+def test_ing_keeps_the_feed_text_when_the_rule_finds_no_body(ctx, writer, reader, fake_transport, settings, route,
+                                                             why):
+    fake_transport.add(ING, **route)
+    r = collect("feed_ing_think", ctx, writer)
+    assert [(p.code, why in p.message) for p in r.problems] == [("SOURCE_FAILED", True)]
+    text = read_article(settings.articles_dir, reader.news_versions("src_ing", ING[:-1])[0].text_ref)
+    assert text.startswith("CENTRAL AND EASTERN EUROPE: The National Bank of Poland (NBP) kept rates unchanged")
+    assert len(stored(reader)) == 2 and r.fetch_logs[0].outcome == "ok"
+    collect("feed_ing_think", ctx, writer)
+    assert len(fake_transport.requests) == 4, "never asked again"
+
+
+def test_a_429_on_an_ing_page_leaves_its_notes_for_the_next_collection(ctx, writer, reader, fake_transport,
+                                                                      frozen_clock):
+    """The feed read is no good fetch, so its ETag is not sent next time and the notes are not lost to a 304."""
+    fake_transport.add("https://think.ing.com/rss/", file="news/ing-think.xml",
+                       headers={"Content-Type": "text/xml", "ETag": '"ing-1"'})
+    fake_transport.add(ING, status=429, headers={"Retry-After": "60"})
+    r = collect("feed_ing_think", ctx, writer)
+    assert stored(reader) == [] and r.fetch_logs[0].outcome == "rate_limited"
+    assert reader.last_good_fetch("feed_ing_think") is None
+    fake_transport.routes.pop(0)
+    frozen_clock.advance(minutes=120)
+    collect("feed_ing_think", ctx, writer)
+    assert len(stored(reader)) == 2 and "If-None-Match" not in fake_transport.requests[2][1]
+
+
+def test_an_item_off_the_feeds_host_is_never_fetched(ctx, writer, reader, fake_transport, fixtures_dir):
+    rss = (fixtures_dir / "news/ing-think.xml").read_text().replace("https://think.ing.com/articles/national-bank",
+                                                                    "https://example.org/articles/national-bank", 1)
+    fake_transport.add("https://think.ing.com/rss/", body=rss.encode(), headers={"Content-Type": "text/xml"})
+    r = collect("feed_ing_think", ctx, writer)
+    assert r.problems == () and len(stored(reader)) == 2 and not any("example.org" in u for u in urls(fake_transport))
+
+
+def test_at_most_eight_pages_a_collect_the_rest_next_time(ctx, writer, reader, fake_transport, fixtures_dir):
+    rss = (fixtures_dir / "news/ing-think.xml").read_text()
+    item = rss[rss.index("<item>"):rss.index("</item>") + 7]
+    many = rss.replace(item, "".join(item.replace("bank-of-poland", f"bank-of-poland-{n}") for n in range(10)), 1)
+    fake_transport.add("https://think.ing.com/rss/", body=many.encode(),
+                       headers={"Content-Type": "text/xml", "ETag": '"ing-1"'})
+    r = collect("feed_ing_think", ctx, writer)
+    assert len(stored(reader)) == 8 and len(fake_transport.requests) == 9 and r.fetch_logs[0].etag is None
+    assert r.fetch_logs[0].problem.code == "TRUNCATED" and "3 new items wait" in r.fetch_logs[0].problem.message
+    collect("feed_ing_think", ctx, writer)          # asked without its ETag, so not 'not modified'
+    assert len(stored(reader)) == 11 and "If-None-Match" not in fake_transport.requests[9][1]
+
+
+@pytest.mark.parametrize("page, body", [
+    (b'<nav>Menu</nav><div class="content_builder"><p>A &lt;b&gt; &amp; <b>c</b></p><noscript>Turn on JS</noscript>'
+     b'<template>T</template><script>var x = "<div>";</script><style>p {}</style><nav>Jump to</nav><footer>Share'
+     b'</footer>d</div><div class="share">Share X LinkedIn</div>', "A <b> & c d"),
+    (b'<div class="content_builder"><p>Body</p><div class="share">Share X LinkedIn</div>', ""),   # a missing </div>
+    (b'<div class="col"><div class="content_builder"><div class="row"><p>Body</p></div><div class="share">Share X'
+     b'</div></div>', ""),                     # an unclosed inner div: the block would run on into the share links
+    (b'<div class="other">x</div>', "")])
+def test_the_page_rule_finds_the_body_only_or_none(registries, page, body):
+    assert normalise_text(news.page_text(page, registries.feed("feed_ing_think")["article_body"])) == body
+
+
+def test_kitcos_gold_quote_is_its_own_series(ctx, writer, reader, fake_transport, registries, frozen_clock):
+    frozen_clock.set("2026-11-08T03:10:00Z")
+    r = collect("feed_kitco_spot", ctx, writer)
+    (o,) = r.observations
+    assert (o.name, o.side, o.value, o.unit, o.source_id) == ("gold.world.spot.usd_oz.kitco", "spot", "4071.1000",
+                                                              "USD/oz", "src_kitco")
+    assert o.source_ts == o.observed_at == "2026-11-08T03:09:00Z", "its epoch timestamp, 1794107340"
+    assert o.extra == {"bid": "4070.1", "ask": "4072.1"} and reader.latest_observation(
+        "gold.world.spot.usd_oz", "spot") is None, "it never sets world spot"
+    assert not voices.is_voice(registries.feed("feed_kitco_spot"))
+    silver = (fake_transport.root / "voices/kitco-precious-metals.html").read_bytes().replace(b'"AU"', b'"AG"')
+    fake_transport.add("https://www.kitco.com/price/precious-metals", body=silver,
+                       headers={"Content-Type": "text/html"})
+    r = collect("feed_kitco_spot", ctx, writer)
+    assert r.fetch_logs[0].outcome == "bad_content" and "nothing was stored" in r.problems[0].message
 
 
 def test_saxo_keeps_only_ole_hansen_and_zeal_reads_latin_1(registries):

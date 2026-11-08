@@ -106,8 +106,8 @@ this shape.
   the light run to 19:00. FOMC (23:00 or 00:00 PKT) is picked up by the next 12:00 review.
 
 ### 2c. Event run
-1. **Hourly check (`cli check`), 11:00–21:00 PKT Mon–Sat, code only:** prices, RSS and one GDELT request. It looks for
-   a **sharp move** (TT-bar buy moved 2%+ since the last run's cutoff, ≈ Rs 8,800 at Rs 440,000); a **level cross**
+1. **Hourly check (`cli check`), 11:00–21:00 PKT Mon–Sat, code only:** prices, news feeds and one GDELT request. It looks
+   for a **sharp move** (TT-bar buy moved 2%+ since the last run's cutoff, ≈ Rs 8,800 at Rs 440,000); a **level cross**
    (the last final view's buy or sell level, on its named board price); a **breaking story**, in two steps (owner's
    decision, 2 Nov):
    - **Word check (code):** headlines tagged by the keyword lists in `geopolitics.conflict`, `geopolitics.sanctions`,

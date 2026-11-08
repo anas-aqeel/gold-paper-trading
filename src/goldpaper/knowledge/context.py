@@ -185,6 +185,8 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
         shown.append(q.observation_id)
         prices.append(f"- {rp.series_label(name, side)}: {rp.quote_words(q)} (source "
                       f"{rp.source_name(registries, obs.source_id)}, id {q.observation_id}).")
+    if check := rp.kitco_check(store, state):
+        prices.append(f"- Kitco check: {check}.")
     tt = {s: rp.readable_latest(store, state, rp.TT_SERIES, s) for s in ("sell", "buy")}
     cost = cost_line(dec(tt["sell"].value), dec(tt["buy"].value), rules) if all(tt.values()) else \
         "not available (no TT-bar buy and sell at the cutoff)."

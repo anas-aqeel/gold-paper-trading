@@ -50,17 +50,6 @@ def test_fingerprint_is_stable_over_markup_and_changes_with_words():
     assert dedupe.fingerprint("t", None) == dedupe.fingerprint("t", "")
 
 
-def test_the_same_app_post_by_rss_and_by_rest_has_one_fingerprint(fixtures_dir, registries):
-    """WordPress's RSS footer ('The post ... first appeared on ...') is not part of the fingerprint."""
-    rss = news.parse_rss((fixtures_dir / "news/app-gold-prices.xml").read_bytes(),
-                         registries.feed("feed_app_gold_prices"))[0]
-    wp = news.parse_wp_rest((fixtures_dir / "news/app-wp-tola.json").read_bytes(),
-                            registries.feed("feed_app_wp_tola"))[0]
-    rss, wp = (next(i for i in items if i.fixed_id == "1234567") for items in (rss, wp))
-    assert "first appeared on" in rss.text and "first appeared on" not in wp.text
-    assert dedupe.fingerprint(rss.title, rss.text) == dedupe.fingerprint(wp.title, wp.text)
-
-
 def test_tags(registries):
     assert dedupe.tag("Gold price per tola falls Rs1,300 in Pakistan", None, registries) == \
         ("local.pk.gold_market", "gold")                                 # most specific first

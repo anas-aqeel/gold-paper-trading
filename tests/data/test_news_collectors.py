@@ -9,6 +9,7 @@ import pytest
 
 from goldpaper.data.collectors import news
 from goldpaper.data.collectors.base import backoff_state, run_collector
+from goldpaper.data.db import read_article
 from goldpaper.timeutil import parse_utc
 
 FETCH = "fch_01M5Z80K90E4M2JBPP4EF0ZKYE"
@@ -35,9 +36,9 @@ def test_parse_rss(fixtures_dir, registries):
     assert problems == [] and [i.fixed_id for i in items] == ["40446128", "40446001", "40446002"]
     assert (items[0].published_at, items[0].modified_at) == (None, "2026-10-27T13:41:06Z")   # pubDate = last edit
     assert "Rs422,136" in items[0].text and items[0].text.startswith("<p>")                 # content:encoded
-    app, _ = news.parse_rss((fixtures_dir / "news/app-gold-prices.xml").read_bytes(),
-                            registries.feed("feed_app_gold_prices"))
-    assert (app[0].fixed_id, app[0].published_at, app[0].modified_at) == ("1234567", "2026-10-27T11:09:00Z", None)
+    trib, _ = news.parse_rss((fixtures_dir / "news/tribune-business.xml").read_bytes(),
+                             registries.feed("feed_tribune_business"))
+    assert (trib[0].fixed_id, trib[0].published_at, trib[0].modified_at) == ("2638670", "2026-11-04T12:43:21Z", None)
     fed, _ = news.parse_rss((fixtures_dir / "news/fed-press-monetary.xml").read_bytes(),
                             registries.feed("feed_fed_monetary"))
     assert fed[0].fixed_id.endswith("monetary20261028a.htm") and fed[0].published_at == "2026-10-28T18:00:00Z"
@@ -114,6 +115,19 @@ def test_first_fetch_then_not_changed(ctx, writer, reader, fake_transport, froze
     assert len(reader.fetch_logs(feed_id="feed_brecorder_latest")) == 2           # every request has its row
     r = collect("feed_brecorder_markets", ctx, writer)
     assert [(f.items_new, f.items_skipped) for f in r.fetch_logs] == [(1, 1)]     # same article number and text
+
+
+@pytest.mark.parametrize("feed_id, ask, text", [
+    ("feed_app_business", ("categories", "3,84"), "(Illustrative) Workers' remittances rose, the State Bank"),
+    ("feed_app_gold_prices", ("tags", "29503"), "ISLAMABAD, Oct 27 (APP): The price of 24 karat per tola gold "
+                                                "decreased by Rs1,300 and was sold at Rs422,136 on Tuesday against")])
+def test_app_posts_come_with_their_full_text(ctx, writer, reader, fake_transport, settings, feed_id, ask, text):
+    """APP's business category and gold-prices tag by its WordPress REST API: each post's content, not a teaser."""
+    r = collect(feed_id, ctx, writer)
+    q = query(requests_to(fake_transport, WP)[-1][0])
+    assert q[ask[0]] == [ask[1]] and "content" in q["_fields"][0].split(",") and len(fake_transport.requests) == 1
+    stored = reader.news_versions("src_app", r.news[0].fixed_id)[0]
+    assert read_article(settings.articles_dir, stored.text_ref).startswith(text)
 
 
 def test_changed_text_is_stored_as_an_update(ctx, writer, reader, frozen_clock, fake_transport, fixtures_dir):

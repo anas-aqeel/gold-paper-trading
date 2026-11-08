@@ -26,6 +26,7 @@ from goldpaper.types import (Cutoff, FetchLog, NewsItem, Observation, PendingRec
                              StoredRecord)
 
 WORLD_SERIES = _W[0]
+KITCO_SPOT = "gold.world.spot.usd_oz.kitco"
 OK_FETCH = ("ok", "not_modified")
 SERIES_LABELS = {
     TT_SERIES: "TT-bar (Rawalpindi/Islamabad)",
@@ -149,6 +150,16 @@ def readable_quotes(state: RunState, store: SqliteStoreReader, *, registries: Re
     return out
 
 
+def kitco_check(store: SqliteStoreReader, state: RunState) -> str | None:
+    """Kitco's gold quote against world spot, when this run's collection read both (a check; never world spot)."""
+    k, w = (readable_latest(store, state, name, "spot") for name in (KITCO_SPOT, WORLD_SERIES))
+    if not (k and w and min(k.fetched_at, w.fetched_at) >= state.cutoff.slot):
+        return None
+    gap = (dec(k.value) / dec(w.value) - 1) * 100
+    return (f"{fmt_amount(k.value, k.unit)} (read {fmt_pkt(k.observed_at)}), {gap:+.2f}% vs world spot "
+            f"{fmt_amount(w.value, w.unit)} (read {fmt_pkt(w.observed_at)})")
+
+
 def evidence_from_observation(obs: Observation, *, evidence_id: str, registries: Registries) -> dict:
     s = registries.source(obs.source_id) or {}
     return {"evidence_id": evidence_id, "kind": "data_feed", "source_id": obs.source_id,
@@ -238,6 +249,8 @@ def prices_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
                                                     evidence_id=ev["evidence_id"], registries=registries))
         r["warnings"] += _price_warnings(label, side, obs, quote, f"metrics[{len(r['metrics']) - 1}]", registries)
         lines.setdefault(label, []).append(f"{side_word(side)}{quote_words(quote)}")
+    if check := kitco_check(store, state):
+        lines["Kitco check"] = [check]
     r["evidence"] = list(evidence.values())
     r["coverage"]["sources_ok"] = list(dict.fromkeys(e["source_id"] for e in r["evidence"]))
     r["findings"] = [f for f in [_premium(state, store, clock)] if f]
@@ -575,7 +588,8 @@ def _survey(store: SqliteStoreReader, state: RunState) -> list[tuple[str, str, O
 def voices_report(state: RunState, store: SqliteStoreReader, *, registries: Registries, clock: Clock,
                   request: Mapping[str, Any], article_text: ArticleText | None = None) -> PendingRecord:
     """The odds and the survey first, then each voice's newest notes (first stored since the request's since, else in
-    the last VOICE_DAYS), one of every voice before the second of any; only the request's categories."""
+    the last VOICE_DAYS), at most VOICE_ITEMS a feed, one of every feed before the second of any; only the request's
+    categories."""
     card, c = registries.card("voices"), state.cutoff
     r, cats = report_shell(card, request, state, clock), list(request.get("categories") or [])
 
@@ -588,11 +602,11 @@ def voices_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
         r["findings"].append(f | {"evidence_ids": [ev["evidence_id"]]})
         r["evidence"].append(ev)
     since = request.get("since") or to_utc_str(parse_utc(c.as_of) - timedelta(days=VOICE_DAYS))
-    by_voice: dict[str, list[NewsItem]] = {}
+    by_feed: dict[str, list[NewsItem]] = {}
     for i in sorted(readable_news(store, state, since=since, categories=None, voices=True) if asked(VOICES) else [],
                     key=lambda i: i.published_at or i.first_stored_at, reverse=True):
-        by_voice.setdefault(i.source_id, []).append(i)
-    picks = sorted(((n, i) for items in by_voice.values() for n, i in enumerate(items[:VOICE_ITEMS])),
+        by_feed.setdefault(i.feed_id, []).append(i)
+    picks = sorted(((n, i) for items in by_feed.values() for n, i in enumerate(items[:VOICE_ITEMS])),
                    key=lambda x: x[0])
     for _, i in picks:
         src = registries.source(i.source_id) or {}
@@ -609,7 +623,7 @@ def voices_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
     r["coverage"].update(categories=cats or card["categories"], sources_ok=ok, sources_failed=failed)
     r["warnings"] = [_p("TRUNCATED", f"Kept the first {cap} of {found} findings.", registries, field="findings")] * (
         found > cap) + _failed_warnings(registries, failed, partly)
-    r["summary"] = cut(f"{len(picks)} notes from {len(by_voice)} voices since {fmt_pkt(since)}; "
+    r["summary"] = cut(f"{len(picks)} notes from {len({i.source_id for _, i in picks})} voices since {fmt_pkt(since)}; "
                        f"{found - len(picks)} odds and survey findings. {VOICES_NOTE}", 1500)
     r["status"] = "partial" if failed or partly else "complete" if r["findings"] else "empty"
     r["status_reason"] = cut("; ".join(m for _, m in partly), 500) or None

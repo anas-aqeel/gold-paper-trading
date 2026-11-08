@@ -21,7 +21,6 @@ TRACKING_PARAMS = ("fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_cid", "mc
 STOP_WORDS = frozenset("""a an the and or but of in on at to for from by with as is are was were be been being it its
 this that these those into over after before about up down out than then so per vs via amid ahead new says said will
 would can could has have had not no""".split())
-_WP_FOOTER = re.compile(r"\s*The post .{1,300}? (?:first )?appeared (?:first )?on .{1,120}?\.?$", re.S)   # RSS only
 _MOVES = {
     "up": re.compile(r"\b(rise|rises|rose|risen|rising|increas\w*|gain\w*|jump\w*|surg\w*|climb\w*|soar\w*|"
                      r"rall\w*|up|higher|advanc\w*)\b"),
@@ -73,7 +72,7 @@ def normalise_text(text: str | None) -> str:
 
 
 def fingerprint(title: str, text: str | None) -> str:
-    return content_hash({"title": normalise_text(title), "text": _WP_FOOTER.sub("", normalise_text(text)).strip()})
+    return content_hash({"title": normalise_text(title), "text": normalise_text(text)})
 
 
 @lru_cache(maxsize=8)

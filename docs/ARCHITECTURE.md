@@ -54,9 +54,9 @@ collection; a 401/403 pauses the source.
 
 | Source | Gives |
 | --- | --- |
-| pakgold.net, livepriceofgold.com, sarafa.pk, gold-api.com | TT-bar and Rawa prices, world spot, open-market dollar, the sarafa card |
+| pakgold.net, livepriceofgold.com, sarafa.pk, gold-api.com; kitco.com's gold quote | TT-bar and Rawa prices, world spot, open-market dollar, the sarafa card; Kitco's quote, a check on world spot |
 | Business Recorder, APP, Dawn, The Express Tribune, the Fed; GDELT | News |
-| Saxo (Ole Hansen), CPM Group, Marc to Market, Robin Brooks, ING THINK, Zeal LLC, Kitco NEWS podcast | Voices' notes, read only by the voices reader |
+| Saxo (Ole Hansen), CPM Group, Marc to Market, Robin Brooks, ING THINK, Zeal LLC, Kitco NEWS (podcast and articles) | Voices' notes, read only by the voices reader |
 | Kalshi | Prediction-market odds: gold's next daily close and the Fed's next decision (ladders) |
 | LBMA forecast survey (yearly page) | Each analyst's average, high and low for the year, and their mean |
 | U.S. Treasury yield curves | 3-month, 1-year and 10-year yields, the 10-year real yield (daily) |

@@ -2,20 +2,21 @@
 decisions) and the LBMA forecast survey (each analyst's average, high and low for the year, and their means). A chance
 is the middle of a two-sided quote at most 10 points wide; a body that does not parse stores nothing. Odds are stored
 at every fetch; a survey row once per analyst and page date. VOICES tags the text feeds whose items only the voices
-reader serves."""
+reader serves. Kitco's gold quote, a check on world spot and not a voice, is read the same way."""
 
 from __future__ import annotations
 
 import html
 import json
 import re
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Mapping
 
 from goldpaper.contracts import dec, dec_str
-from goldpaper.data.collectors import macro, prices
+from goldpaper.data.collectors import macro, news, prices
 from goldpaper.data.collectors.base import CollectContext, Fetch
-from goldpaper.timeutil import parse_source_time
+from goldpaper.timeutil import UTC, parse_source_time, to_utc_str
 from goldpaper.types import Observation
 
 VOICES = "sentiment.voices"
@@ -80,8 +81,20 @@ def lbma_rows(body: bytes, feed: Mapping[str, Any]) -> list[Row]:
                                                                                 ("low", low))]
 
 
+def kitco_rows(body: bytes, feed: Mapping[str, Any]) -> list[Row]:
+    """Kitco's gold quote on its price page (the page's Next.js data): the middle of bid and ask at its epoch timestamp
+    (its originalTime is New York's time marked Z, never used)."""
+    gold = news.next_query(news.next_data(body)["props"], ["USD", "allMetalsQuote"])["gold"]
+    q = gold["results"][0]
+    bid, ask = dec(q["bid"]), dec(q["ask"])
+    if (gold["symbol"], gold["currency"], q["unit"]) != ("AU", "USD", "OUNCE") or not 0 < bid <= ask:
+        raise ValueError(f"not a gold quote in dollars an ounce with a bid and an ask: {str(q)[:120]}")
+    return [("spot", dec_str((bid + ask) / 2, 4), to_utc_str(datetime.fromtimestamp(int(q["timestamp"]), UTC)),
+             {"bid": str(bid), "ask": str(ask)})]
+
+
 KINDS = {"kalshi_json": (("application/json",), b"{"), "lbma_html": (("text/html",), b"<")}
-PARSERS = {"kalshi_json": kalshi_rows, "lbma_html": lbma_rows}
+PARSERS = {"kalshi_json": kalshi_rows, "lbma_html": lbma_rows, "kitco_spot": kitco_rows}
 
 
 class VoicesCollector(macro.MacroCollector):
@@ -101,3 +114,8 @@ class VoicesCollector(macro.MacroCollector):
         seen = {key(o) for name in {r.name for r in rows if r.source_ts} for o in ctx.store.select(
             Observation, "observation", [("name = ?", name), ("mode = ?", ctx.settings.mode)], "observed_at")}
         return [o for o in rows if key(o) not in seen]
+
+
+class KitcoSpotCollector(VoicesCollector):
+    """Kitco's gold quote, its own series beside world spot (it never sets world spot); not a voice (is_voice)."""
+    name, kinds = "kitco_spot", {"kitco_spot": (("text/html",), b"<")}

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import kfixtures
 from goldpaper import cli
 from goldpaper.ops import health
 from goldpaper.cli import JobBusy, job_lock
@@ -69,21 +70,24 @@ APP = ["feed_app_business", "feed_app_gold_prices", "feed_app_wp_tola"]
 STAGE_2 = ["feed_dawn_business", "feed_tribune_business", "feed_ing_think", "feed_treasury_nominal",
            "feed_treasury_real", "feed_ecb_rates", "feed_cftc_gold"]
 VOICES = ["feed_saxo_hansen", "feed_cpm_substack", "feed_marc_to_market", "feed_robin_brooks", "feed_zeal_essays",
-          "feed_kitco_podcast", "feed_kalshi_gold", "feed_kalshi_fed", "feed_lbma_survey"]
+          "feed_kitco_podcast", "feed_kitco_news", "feed_kalshi_gold", "feed_kalshi_fed", "feed_lbma_survey"]
 
 
 @pytest.mark.parametrize("what,expected", [
     ("live-gold-rate", ["live_gold_rate"]), ("sarafa", ["association_rate"]), ("gold-api", ["gold_api"]),
     ("src_brecorder", ["feed_brecorder_latest", "feed_brecorder_markets"]),   # a source: its active feeds in turn
     ("src_app", [*APP, "feed_app_interbank"]), ("src_fed", ["feed_fed_monetary"]), ("src_gdelt", ["feed_gdelt"]),
-    # a run's collection: the live gold rate, world spot, the sarafa.pk card, then every active news, macro and
-    # voices feed
-    ("all", ["live_gold_rate", "gold_api", "association_rate", "feed_brecorder_latest", "feed_brecorder_markets",
-             *APP, "feed_fed_monetary", "feed_app_interbank", *STAGE_2, "feed_gdelt", *VOICES]),
+    # a run's collection: the live gold rate, world spot, the sarafa.pk card, Kitco's quote, then every active news,
+    # macro and voices feed
+    ("all", ["live_gold_rate", "gold_api", "association_rate", "feed_kitco_spot", "feed_brecorder_latest",
+             "feed_brecorder_markets", *APP, "feed_fed_monetary", "feed_app_interbank", *STAGE_2, "feed_gdelt",
+             *VOICES]),
     ("src_kalshi", ["feed_kalshi_gold", "feed_kalshi_fed"]),
-    # the hourly check's: the live gold rate, world spot, the news RSS feeds (no voices) and one GDELT request
-    ("hourly", ["live_gold_rate", "gold_api", "feed_brecorder_latest", "feed_brecorder_markets", "feed_app_business",
-                "feed_app_gold_prices", "feed_fed_monetary", *STAGE_2[:2], "feed_gdelt"]),
+    ("src_kitco", ["feed_kitco_spot", "feed_kitco_podcast", "feed_kitco_news"]),
+    # the hourly check's: the live gold rate, world spot, the news RSS and WordPress feeds (no voices) and one GDELT
+    # request
+    ("hourly", ["live_gold_rate", "gold_api", "feed_brecorder_latest", "feed_brecorder_markets", *APP,
+                "feed_fed_monetary", *STAGE_2[:2], "feed_gdelt"]),
 ])
 def test_collect_wiring(collected, what, expected, settings, capsys):
     assert cli.main(["collect", what]) == 0 and collected == expected
@@ -96,7 +100,7 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert cli.main(["collect", "src_ary"]) == 3 and "not active" in capsys.readouterr().err   # a retired source
     assert collected == []
     monkeypatch.setattr(cli, "_collect_context", lambda *a: "boom")
-    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 27
+    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 29
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
 
@@ -227,8 +231,10 @@ def test_token_budget_and_articles(env, capsys):
 
 
 @pytest.mark.parametrize("retired", [False, True])
-def test_kitco_text_goes_after_30_days(env, monkeypatch, retired):
+@pytest.mark.parametrize("feed", ["feed_kitco_podcast", "feed_kitco_news"])
+def test_kitco_text_goes_after_30_days(env, monkeypatch, retired, feed):
     """PLAN §3.6: Kitco's text is kept 30 days (its feed's text_days), any other feed's 90; a retired feed's too."""
+    monkeypatch.setitem(kfixtures.FEED_OF, "src_kitco", feed)
     if retired:
         monkeypatch.setattr(cli.Registries, "active_feeds", lambda self, kind=None: [])
     items = [env.k.news(f"{src} {days}", source_id=src, text=f"{src} {days} days", stored_at=to_utc_str(

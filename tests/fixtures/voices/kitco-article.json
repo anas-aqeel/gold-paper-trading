@@ -1,0 +1,44 @@
+{
+ "pageProps": {
+  "dehydratedState": {
+   "mutations": [],
+   "queries": [
+    {
+     "queryKey": [
+      "nodeByUrlAlias",
+      {
+       "urlAlias": "/news/article/2026-11-06/wall-street-split-gold-following-dems-midterm-rout-main-street-bulls",
+       "auHash": ""
+      }
+     ],
+     "state": {
+      "data": {
+       "nodeByUrlAlias": {
+        "__typename": "NewsArticle",
+        "createdAt": "2026-11-06T17:33:36-0500",
+        "updatedAt": "2026-11-06T17:42:52-0500",
+        "id": 237063,
+        "published": true,
+        "title": "Wall Street split on gold following Dems’ midterm rout, Main Street bulls emboldened after post-election price rally",
+        "urlAlias": "/news/article/2026-11-06/wall-street-split-gold-following-dems-midterm-rout-main-street-bulls",
+        "author": {
+         "name": "Ernest Hoffman",
+         "title": "Crypto/Market Reporter",
+         "urlAlias": "/author/ernest-hoffman"
+        },
+        "bodyWithEmbeddedMedia": {
+         "value": "<p><meta charset=\"utf-8\">(Kitco News) – Gold prices staged a strong recovery during a volatile week, as an early rebound from last week's sharp selloff gained momentum following the Democratic sweep of Congress in Tuesday's midterm elections, before a technology-led equity rout and stronger-than-expected U.S. payrolls ate into the precious metal's gains.</p><p dir=\"ltr\">This week, 13 analysts participated in the Kitco News Gold Survey, with Wall Street evenly split on gold’s near-term prospects following the election. Four experts, or 31%, expected to see<a href=\"https://www.kitco.com/charts/gold\">&nbsp;gold prices</a> gain ground during the week ahead, while five others, representing 38%, saw the yellow metal declining. The remaining four analysts, 31% of the total, said they couldn’t predict gold’s direction, or expected sideways trading next week.</p><p dir=\"ltr\">Meanwhile, 212 votes were cast in Kitco’s online poll, with Main Street investor sentiment surging once again following gold’s post-midterm rally. 143 retail traders, or 68%, looked for&nbsp;<a href=\"https://www.kitco.com/charts/gold\">gold prices</a> to rise next week, while 32 others, or 15%, predicted the yellow metal would lose ground. The remaining 37 investors, representing 18% of the total, expected to see price consolidation during the week ahead.</p>",
+         "embeddedMedia": []
+        },
+        "teaserSnippet": "(Kitco News) – Gold prices staged a strong recovery during a volatile week, as an early rebound from last week's sharp selloff gained momentum following the Democratic sweep of Congress in Tuesday's midterm elections, before a technology-led equity rout and stronger-than-expected U.S. payrolls ate into the precious metal's gains."
+       }
+      },
+      "status": "success"
+     }
+    }
+   ]
+  },
+  "urlAlias": "/news/article/2026-11-06/wall-street-split-gold-following-dems-midterm-rout-main-street-bulls"
+ },
+ "__N_SSP": true
+}

@@ -137,6 +137,13 @@ def test_the_brief_holds_rules_goal_cutoff_prices_costs_long_view_portfolio_news
                                                        minutes=9).text
 
 
+def test_the_brief_shows_kitcos_check_beside_world_spot(seeded, settings):
+    seeded.obs("gold.world.spot.usd_oz.kitco", "spot", "4071.10", shift(RUN_AT, minutes=-4))
+    t = brief(make_rig(seeded, settings)).text
+    assert "\n- Kitco check: $4,071.10/oz (read 27 Oct 2026, 17:56 PKT), +0.24% vs world spot $4,061.16/oz (read 27 " \
+           "Oct 2026, 17:56 PKT).\n\nCosts:" in t
+
+
 def test_the_news_list_is_one_line_a_story_fresh_first_old_marked_the_rest_counted(seeded, settings):
     old = seeded.news("(Illustrative) Old gold story", source_id="src_app", published_at="2026-10-20T10:00:00Z",
                       stored_at="2026-10-27T11:00:00Z")

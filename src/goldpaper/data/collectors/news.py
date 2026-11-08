@@ -1,22 +1,28 @@
-"""News collectors: RSS and Atom (conditional GET), APP's WordPress REST API, GDELT and Zeal's essay list. APP and
-GDELT are asked since the last good fetch minus 30 min; an RSS feed shows only its latest items (Business Recorder's:
-today's). GDELT is asked once a run; a full answer keeps its newest maxrecords. XML with a DOCTYPE or ENTITY is refused.
-Business Recorder's pubDate is its last edit: stored as modified_at. A feed's own categories (the voices') tag each of
-its items; its authors, when listed, are the only ones kept."""
+"""News collectors: RSS and Atom (conditional GET), APP's WordPress REST API, GDELT, Zeal's essay list and Kitco's news
+page. APP and GDELT are asked since the last good fetch minus 30 min; an RSS feed shows only its latest items (Business
+Recorder's: today's). GDELT is asked once a run; a full answer keeps its newest maxrecords. XML with a DOCTYPE or ENTITY
+is refused. Business Recorder's pubDate is its last edit: stored as modified_at. A feed's own categories (the voices')
+tag each of its items; its authors, when listed, are the only ones kept. ING's and Kitco's new items get their text
+from their own page, read once."""
 
 from __future__ import annotations
 
+import dataclasses
+import html
 import json
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, Mapping
-from urllib.parse import quote, urlencode, urljoin
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from goldpaper.contracts import Registries, bytes_hash, problem, registries as default_registries
 from goldpaper.data import http
 from goldpaper.data.collectors.base import CollectContext, Fetch, fetch, refused
+from goldpaper.data.collectors.live_gold_rate import DOM
 from goldpaper.data.dedupe import clean_url, fingerprint, fixed_id, normalise_text, tag
 from goldpaper.data.writer import article_text_ref, stage_article_text
 from goldpaper.ids import new_id
@@ -32,8 +38,11 @@ ZEAL_ESSAY = re.compile(r'<a href="(\d{4}/\w+\.htm)">([^<]+)</a>(?:(?!<a ).){0,3
                         r'(\d{1,2})\.(\d{1,2})\.(\d{2})<', re.S)
 GDELT_LANGUAGES = {"english": "en", "urdu": "ur"}
 CURSOR_KIND = "cursor"
-MAX_REQUESTS_PER_COLLECT = 8                 # WordPress pages, each through the host throttle
+MAX_REQUESTS_PER_COLLECT = 8                 # WordPress pages, or new items' pages, each through the host throttle
 _PROLOG = re.compile(rb"(?:\xef\xbb\xbf)?(?:\s+|<\?.*?\?>|<!--.*?-->)*", re.S)   # what may come before a DTD
+NEXT_DATA = re.compile(rb'<script id="__NEXT_DATA__" type="application/json"[^>]*>(.*?)</script>', re.S)
+KITCO_TYPES = ("NewsArticle", "Commentary")   # Kitco's own news and opinion; the Reuters wire is left out
+STOPS = (*http.BLOCK_STATUSES, 429)          # an item page answering so: paused or backing off, the rest wait
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,10 +166,77 @@ def parse_gdelt(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], li
     return items, problems
 
 
+def next_data(body: bytes) -> dict:
+    """A Next.js page's own JSON: its buildId, and in props the data its /_next/data/<buildId>/ route serves."""
+    if not (m := NEXT_DATA.search(body)):
+        raise ValueError("the page has no __NEXT_DATA__")
+    return json.loads(m[1], parse_float=Decimal)
+
+
+def next_query(props: Mapping[str, Any], key: list) -> Any:
+    """The data of the page's query whose key starts with `key`."""
+    for q in props["pageProps"]["dehydratedState"]["queries"]:
+        if q["queryKey"][:len(key)] == key:
+            return q["state"]["data"]
+    raise KeyError(f"no query {key}")
+
+
+def parse_kitco(body: bytes, feed: Mapping[str, Any]) -> tuple[list[RawItem], list[Problem]]:
+    """Kitco's news page: its latest Kitco News articles and commentaries, titles only (each new one's text and author
+    come from its article's JSON, at the page's buildId)."""
+    try:
+        data = next_data(body)
+        if not data.get("buildId"):
+            raise KeyError("buildId")
+        queue = list(next_query(data["props"], ["newsLandingPage"])["queue"]["items"])
+    except (ValueError, KeyError, TypeError) as e:
+        return [], _failed(feed, f"The page has no Kitco news list ({type(e).__name__}: {str(e)[:120]}).")
+    items, problems = [], []
+    for a in (a for a in queue if isinstance(a, Mapping) and a.get("__typename") in KITCO_TYPES and a.get("urlAlias")):
+        (published, p1), (modified, p2) = (parse_source_time(a.get(k), source=feed["source_id"], field=k)
+                                           for k in ("createdAt", "updatedAt"))
+        _add(items, problems, feed, {"id": a.get("id")}, title=normalise_text(str(a.get("title") or "")),
+             times=(p1, p2), url=urljoin(feed["url"], a["urlAlias"]), text=None, published_at=published,
+             modified_at=modified)
+    return items, problems
+
+
+def kitco_article(body: bytes) -> str | None:
+    """A Kitco article's JSON: 'By <author>. ' and its text."""
+    node = next_query(json.loads(body), ["nodeByUrlAlias"])["nodeByUrlAlias"]
+    author, text = (node.get("author") or {}).get("name"), (node.get("bodyWithEmbeddedMedia") or {}).get("value")
+    return text and (f"By {author}. " if author else "") + text
+
+
+class _Page(DOM):
+    """A page's tree that counts each tag's end tags."""
+
+    def __init__(self, html: str):
+        self.ends: Counter = Counter()
+        super().__init__(html)
+
+    def handle_endtag(self, tag: str) -> None:
+        self.ends[tag] += 1
+        super().handle_endtag(tag)
+
+
+def page_text(body: bytes, rule: Mapping[str, str]) -> str:
+    """A page's article body by the feed's article_body rule (a tag and class), escaped; '' when the rule finds none or
+    the page leaves a tag of its kind unclosed (the block could run on into the page's menus). Scripts, templates, nav
+    and footer are left out."""
+    page = _Page(body.decode("utf-8", "replace"))
+    blocks = page.root.find(rule["tag"], **{"class": rule["class"]})
+    if not blocks or len(page.root.find(rule["tag"])) != page.ends[rule["tag"]]:
+        return ""
+    for n in blocks[0].walk():
+        n.children = [] if n.tag in ("nav", "footer") else n.children
+    return html.escape(blocks[0].text())     # normalise_text unescapes it once
+
+
 KINDS = {  # kind: (the FetchLog's collector, content types, how the body starts, parser)
     "rss": ("rss", RSS_TYPES, b"<", parse_rss), "wp_rest": ("wp_rest", ("application/json",), b"[", parse_wp_rest),
     "gdelt_doc": ("gdelt", ("application/json",), b"{", parse_gdelt),
-    "zeal_html": ("html", ("text/html",), b"<", parse_zeal)}
+    "zeal_html": ("html", ("text/html",), b"<", parse_zeal), "kitco_next": ("kitco", ("text/html",), b"<", parse_kitco)}
 NEWS_FEED_KINDS = tuple(KINDS)
 CONDITIONAL_KINDS = ("rss", "zeal_html")      # read whole, with the last validators; the others by time window
 
@@ -197,6 +273,7 @@ class _Read:
     problems: list[Problem] = field(default_factory=list)
     fatal: Problem | None = None
     truncated: str | None = None
+    outcome: str | None = None          # an item page's 401/403/429: the feed read is then no good fetch
 
     @property
     def usable(self) -> bool:
@@ -236,7 +313,56 @@ class FeedCollector:
         elif since is not None and cursor.get("open") and all(r.usable for r in reads):
             self.pending_states.append((CURSOR_KIND, self.feed_id, {"open": False, "since": None,
                                                                     "set_at": to_utc_str(ctx.clock.now())}))
+        if (kind == "kitco_next" or "article_body" in feed) and reads[0].usable:
+            reads += self._articles(ctx, feed, reads[0], interval)
         return self._result(ctx, feed, reads, conditional)
+
+    def _articles(self, ctx: CollectContext, feed: Mapping[str, Any], r: _Read, interval: float) -> list[_Read]:
+        """Each new item's own page on the feed's host, read once (a stored item is left out: its feed text would make
+        a new version; an item off the host is kept as the feed gives it, unread). A 404 or no body keeps the item as
+        the feed gives it (Kitco's: title only), with its problem. A 401/403/429 (paused or backing off; the feed read
+        is then no good fetch), a 5xx, no answer or MAX_REQUESTS_PER_COLLECT pages read: that item and the rest wait
+        for the next collection, the feed's validators not kept."""
+        new = [raw for raw in r.raws if not ctx.store.news_versions(feed["source_id"], raw.fixed_id)]
+        build = feed["kind"] == "kitco_next" and next_data(r.f.resp.body)["buildId"]
+        host, pages, kept = urlsplit(feed["url"]).hostname, [], []
+        for n, raw in enumerate(new):
+            if urlsplit(raw.url or "").hostname != host:         # never off the feed's host (DEV.md rule 12)
+                kept.append(raw)
+                continue
+            if len(pages) < MAX_REQUESTS_PER_COLLECT:
+                page, text = self._page(ctx, feed, raw, build, interval)
+                pages.append(page)
+                if (status := page.f.resp.status) is not None and status < 500 and status not in STOPS:
+                    kept.append(dataclasses.replace(raw, text=text) if text else raw)
+                    continue
+                r.outcome = http.outcome_of(page.f.resp) if status in STOPS else None
+            r.truncated = (f"{len(new) - n} new items wait for the next collection (at most {MAX_REQUESTS_PER_COLLECT} "
+                           "article pages a collection, none after a 401, 403, 429, 5xx or no answer).")
+            break
+        r.raws = kept
+        return pages
+
+    def _page(self, ctx: CollectContext, feed: Mapping[str, Any], raw: RawItem, build: str | bool,
+              interval: float) -> tuple[_Read, str | None]:
+        """One item's page (logged as '<feed>:article', apart from its feed's coverage and validators) and its text:
+        Kitco's article JSON, else the page by the feed's article_body rule."""
+        path = urlsplit(raw.url).path
+        url = urljoin(feed["url"], f"/_next/data/{build}{path}.json" if build else path)
+        f = fetch(self, ctx, feed, url, expect=("application/json",) if build else ("text/html",),
+                  prefix=b"{" if build else b"<", interval=interval)
+        page = _Read(dataclasses.replace(f, feed={**feed, "feed_id": feed["feed_id"] + ":article"}))
+        if f.resp.body is None:
+            return page, None
+        try:
+            text = kitco_article(f.resp.body) if build else page_text(f.resp.body, feed["article_body"])
+            why = None if text else "no article body found"
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            text, why = None, f"the page could not be read ({type(e).__name__}: {str(e)[:120]})"
+        if why:
+            page.fatal = problem("SOURCE_FAILED", f"{raw.url}: {why}; kept as the feed gives it.", field="item",
+                                 source=feed["source_id"])
+        return page, text or None
 
     def _read(self, ctx: CollectContext, feed: Mapping[str, Any], url: str, interval: float,
               conditional: http.Conditional | None = None) -> _Read:
@@ -284,7 +410,9 @@ class FeedCollector:
                                                if r.truncated else None)
             head += [prob] if prob else []
             old = conditional if resp.not_modified and conditional else http.Conditional()
-            logs.append(r.f.log(outcome="bad_content" if r.fatal else http.outcome_of(resp), problem=prob,
-                                etag=http.header(resp.headers, "ETag") or old.etag,
-                                last_modified=http.header(resp.headers, "Last-Modified") or old.last_modified))
+            keep = not r.truncated        # items left for next time: the next fetch must not answer 'not modified'
+            outcome = r.outcome or ("bad_content" if r.fatal else http.outcome_of(resp))
+            logs.append(r.f.log(outcome=outcome, problem=prob,
+                                etag=keep and http.header(resp.headers, "ETag") or old.etag,
+                                last_modified=keep and http.header(resp.headers, "Last-Modified") or old.last_modified))
         return CollectResult(news=tuple(news), fetch_logs=tuple(logs), problems=tuple(head + problems))

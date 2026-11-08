@@ -12,7 +12,7 @@ from kfixtures import ask, collect_feeds, make_rig, make_state, shift
 
 CUTOFF = "2026-11-07T07:00:00Z"            # 12:00 PKT, Sat 7 Nov 2026
 VOICE_FEEDS = ("feed_saxo_hansen", "feed_cpm_substack", "feed_marc_to_market", "feed_robin_brooks",
-               "feed_zeal_essays", "feed_kitco_podcast", "feed_ing_think")
+               "feed_zeal_essays", "feed_kitco_podcast", "feed_kitco_news", "feed_ing_think")
 ODDS_FEEDS = ("feed_kalshi_gold", "feed_kalshi_fed", "feed_lbma_survey")
 
 
@@ -62,19 +62,23 @@ def test_the_voices_reader(kstore, settings, fake_transport):
         "Closest averages: Bart Melek (TD Securities) $4,213.00/oz, 0.9% off; Bernard Dahdah (Natixis) $4,250.00/oz, "
         "1.8% off; Robin Bhar (Robin Bhar Metals Consulting) $4,000.00/oz, 4.2% off. The consensus is 0.5% off.")
     notes = r["findings"][4:]
-    first = [f["statement"].split(" (bias: ")[0] for f in notes[:7]]
-    assert len(set(first)) == 7, "one note of every voice before the second of any"
-    assert {f["category"] for f in notes} == {voices.VOICES} and len(notes) == 14      # at most 3 a voice
-    kitco = next(f for f in notes if f["statement"].startswith("Kitco NEWS"))
+    first = [f["statement"].split(" (bias: ")[0] for f in notes[:8]]
+    assert len(set(first)) == 7 and first.count("Kitco NEWS") == 2, "one note of every feed before the second of any"
+    assert {f["category"] for f in notes} == {voices.VOICES} and len(notes) == 17      # at most 3 a feed
+    kitco = {f["published_at"]: f["statement"] for f in notes if f["statement"].startswith("Kitco NEWS")}
+    assert len(kitco) == 5, "its podcast is never pushed out by its articles"
+    assert kitco["2026-11-06T16:00:00Z"].endswith("Ted Oakley: This Cycle Is Ending, I’m 50% in Cash and Treasuries")
     # Kitco's text stays out of the store (PLAN §3.6): the Report has its title; read_news has the text
-    assert kitco["statement"] == ("Kitco NEWS (bias: guests lean bullish (dealers, miners)), 6 Nov 2026, 21:00 PKT: "
-                                  "Ted Oakley: This Cycle Is Ending, I’m 50% in Cash and Treasuries")
-    (ev,) = [e for e in r["evidence"] if e["evidence_id"] in kitco["evidence_ids"]]
-    assert ev["excerpt"] is None and "Oxbow Advisors" not in str(r)
-    assert rig.readers.read_news(ev["document_ref"])["text"].startswith("Ted Oakley of Oxbow Advisors expects")
+    news = next(f for f in notes if f["published_at"] == "2026-11-06T22:50:46Z")
+    assert news["statement"] == ("Kitco NEWS (bias: a bullion dealer's newsroom; guests and commentators lean bullish "
+                                 "(dealers, miners)), 7 Nov 2026, 03:50 PKT: Democrats' midterm sweep gives gold a "
+                                 "boost, but the Federal Reserve still holds the cards")
+    (ev,) = [e for e in r["evidence"] if e["evidence_id"] in news["evidence_ids"]]
+    assert ev["excerpt"] is None and "Ernest Hoffman" not in str(r)
+    assert rig.readers.read_news(ev["document_ref"])["text"].startswith("By Ernest Hoffman. (Kitco News)")
     assert all(e["excerpt"] for e in r["evidence"] if e["source_name"] == "Ole Hansen, Saxo Bank"), "others keep it"
-    assert kitco["published_at"] == "2026-11-06T16:00:00Z" and out["digest"]["top"][0]["quoted"]
-    assert r["summary"].endswith("14 notes from 7 voices since 24 Oct 2026, 12:00 PKT; 4 odds and survey findings. "
+    assert out["digest"]["top"][0]["quoted"]
+    assert r["summary"].endswith("17 notes from 7 voices since 24 Oct 2026, 12:00 PKT; 4 odds and survey findings. "
                                  "Voices are opinions: weigh each by its record and bias, never a reason alone for a "
                                  "direction.")
     _, only = ask(rig, "voices", categories=["sentiment.prediction_markets"])
