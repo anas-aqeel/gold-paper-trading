@@ -46,6 +46,8 @@ FLAG_SETTINGS = {   # passed as --settings, the highest user-controlled layer (k
     "autoMemoryEnabled": False,
     "disableSkillShellExecution": True,
     "permissions": {"defaultMode": PERMISSION_MODE, "disableBypassPermissionsMode": "disable"},
+    "enabledPlugins": {"cc-plugin-agents-md@builtin": False,           # the CLI's built-in plugins, on by default;
+                       "cc-plugin-plugin-authoring@builtin": False},   # off, its init lists none (checked in 2.1.316)
 }
 EXTRA_ARGS: dict[str, str | None] = {"no-session-persistence": None}   # nothing kept for a --resume
 CHILD_PATH = "/usr/local/bin:/usr/bin:/bin"

@@ -17,6 +17,7 @@ from goldpaper.config import EXAMPLE_MODEL_ID, REPO_ROOT, SECRET_ENV, is_forbidd
 
 GOLD = list(gold_tool_ids("predictor_1"))
 WEB = ["WebSearch", "WebFetch"]
+BUILTIN_PLUGINS = ("cc-plugin-agents-md@builtin", "cc-plugin-plugin-authoring@builtin")   # CLI 2.1.316's init
 
 
 def make_spec(settings, tmp_path, token, session="predictor_1"):
@@ -57,6 +58,7 @@ def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
     assert o.cwd == str(settings.agent_home / "predictor") and o.verbatim_prompts is True and o.session_id is None
     assert o.extra_args == {"no-session-persistence": None}
     assert rn.FLAG_SETTINGS["autoMemoryEnabled"] is False and rn.FLAG_SETTINGS["disableSkillShellExecution"]
+    assert rn.FLAG_SETTINGS["enabledPlugins"] == dict.fromkeys(BUILTIN_PLUGINS, False), "CLI 2.1.316 loads them"
     assert o.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and o.env["CLAUDE_CONFIG_DIR"] == str(spec.config_dir)
     assert o.cli_path is None and o.can_use_tool is None and o.agents is None and o.plugins == []
     t = SubprocessCLITransport(prompt="brief", options=o)
@@ -306,6 +308,7 @@ def test_the_post_hook_logs_each_web_search_and_fetch(spec):
     ({"apiKeySource": "ANTHROPIC_API_KEY"}, "apiKeySource"),
     ({"cwd": "/home/claude/project"}, "cwd"),
     ({"plugins": [{"name": "p", "path": "/x"}]}, "plugins"),
+    ({"plugins": [{"name": p.split("@")[0], "path": "builtin", "source": p} for p in BUILTIN_PLUGINS]}, "plugins"),
     ({"skills": ["research"]}, "skills"),
 ])
 def test_startup_check_finds_each_mismatch(spec, change, field):
