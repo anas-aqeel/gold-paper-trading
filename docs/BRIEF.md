@@ -57,14 +57,16 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - 966 tests pass (x86 and the VPS's ARM). First real run on the VPS (9 Nov, lab config): three sessions in 7.4 min,
   HOLD with two BUY levels, critic 9 objections (8 accepted). Branches: `main` (current), `phase-1` (old Phase 1 code), `stage-1..3`
   (merged), `design-history`.
-- **Next by the plan**: Stage 0 = run live on the VPS (~20 runs over 2 weeks, measure usage, memory, failures), then
-  Gate G, then Stage 4 (news and voices specialists), Stage 5, Stage 6.
+- **Stage 0 is live** on the VPS since 9 Nov (v0.1.2-stage0, a local tag there: this session cannot push tags; secrets,
+  backfill, Gmail, age backup key and the alert check done; first run Tue 10 Nov 12:00 PKT). ~20 runs over 2 weeks
+  (usage, memory, failures, Kalshi's failure rate), then /ponytail-audit and Gate G, then Stage 4 (news and voices
+  specialists), Stage 5, Stage 6.
 
 ## 5. Decisions
 - In force: levels are signals, never automatic fills; critic on the top model; hourly checks with the quick AI
   check; event runs; strategy tool; `bracket_odds`; market voices: shortlist in docs/VOICES.md approved and collected
   (7 Nov), Kitco used during private testing only.
-- Waiting on him: Stage 0 (he types every secret; `[agent] fast_model`; `cli backfill` once).
+- Waiting on him: nothing for Stage 0; healthchecks.io stays off until he wants an account.
 - The lead's: set the Eid dates active in contracts/calendar.json once Pakistan's Ruet-e-Hilal announces them
   (estimates: Eid ul Fitr about 10 Mar 2027, Eid ul Adha about 17 May 2027).
 
