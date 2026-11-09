@@ -51,7 +51,11 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - **Stage 3**: hourly code-only checks (2% move, level cross, breaking story by word check then a quick fast-model
   check), event runs (max 1 a day, 3 runs a day in all), 19:00 light run on US CPI/jobs days, scoreboard,
   `strategy_signals` and rule benchmark, NBP/Bundesbank daily history backfill.
-- 895 tests pass (on x86 in the cloud). Branches: `main` (current), `phase-1` (old Phase 1 code), `stage-1..3`
+- Since: `bracket_odds`; market voices (docs/VOICES.md); Kitco public data and full article text (ING, APP); NBP
+  history dated at the market day it prices; the CLI's built-in plugins switched off (they blocked every live session);
+  the reasoning's numbers checked like the view's; SBP FY27 MPC dates in contracts/calendar.json.
+- 966 tests pass (x86 and the VPS's ARM). First real run on the VPS (9 Nov, lab config): three sessions in 7.4 min,
+  HOLD with two BUY levels, critic 9 objections (8 accepted). Branches: `main` (current), `phase-1` (old Phase 1 code), `stage-1..3`
   (merged), `design-history`.
 - **Next by the plan**: Stage 0 = run live on the VPS (~20 runs over 2 weeks, measure usage, memory, failures), then
   Gate G, then Stage 4 (news and voices specialists), Stage 5, Stage 6.
@@ -60,9 +64,9 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - In force: levels are signals, never automatic fills; critic on the top model; hourly checks with the quick AI
   check; event runs; strategy tool; `bracket_odds`; market voices: shortlist in docs/VOICES.md approved and collected
   (7 Nov), Kitco used during private testing only.
-- Waiting on him: `[agent] fast_model` in the admin config; run `cli backfill` once on the VPS; SBP policy-meeting
-  dates by hand; Eid dates after moon sighting; approval to run LEAN's Python framework and Kronos on GLD daily candles
-  on the VPS (blocked by Auto mode).
+- Waiting on him: Stage 0 (he types every secret; `[agent] fast_model`; `cli backfill` once).
+- The lead's: set the Eid dates active in contracts/calendar.json once Pakistan's Ruet-e-Hilal announces them
+  (estimates: Eid ul Fitr about 10 Mar 2027, Eid ul Adha about 17 May 2027).
 
 ## 6. Tools tested (details in docs/EVALUATIONS.md)
 - Strategy-from-Claude + 10-year backtest + refine (gold): process works; no rule beat holding after costs; refining
@@ -76,9 +80,11 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - Kronos (candlestick foundation model): first test wrongly fed flat single-price candles (owner was right to object);
   on real candles (gold ETFs GLD/IAU 5-minute, US stocks 5-minute and 3 years daily) no reliable edge; 20 days ahead it
   misses 2-3x more than "price stays the same".
-- Full-potential round (VPS, 7 Nov): freqtrade on crypto, vectorbt (stops/targets, 300 stocks), nautilus_trader
-  (intraday brackets, order book): each correct, none with an edge after costs. LEAN Python and Kronos on GLD daily
-  candles wait for the owner's approval.
+- Full-potential round (VPS, 7-9 Nov): freqtrade on crypto, vectorbt, nautilus_trader, LEAN Python: each correct,
+  none with an edge after costs. Kronos on GLD daily: worse than "price stays the same". GLD gold-rules screen (1,064
+  rules in PKR): none beats holding; selling 5-25% below the high costs return and does not cut the worst falls.
+- Scrapling and Firecrawl (his shares), on real sites: same reach and data as our collectors, no gain; ideas reused
+  (Kitco's public JSON, per-site article bodies). A site that blocks us is never forced open (his rule, CLAUDE.md).
 - Lesson: test each tool on its own job and on the timeframe the owner trades; chart rules alone have not beaten
   holding after costs, so the edge must come from information.
 
