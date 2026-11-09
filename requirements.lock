@@ -1,8 +1,9 @@
-# Hash-locked for: Linux x86_64, CPython 3.12 (Ubuntu 24.04, PHASE1 Q10). Install with
+# Hash-locked for: Linux x86_64 and aarch64, CPython 3.12 (Ubuntu 24.04, PHASE1 Q10). Install with
 #   python3.12 -m pip install --require-hashes --no-deps -r requirements.lock
 # Generated 31 Oct 2026 with pip's own resolver report (pip install --dry-run --report), no extra tools:
 #   pip install --dry-run --ignore-installed --report r.json -r requirements.txt
-# Another platform or Python version needs its own lock (claude-agent-sdk ships a platform wheel with the CLI).
+# The five platform wheels carry both hashes (aarch64 added 9 Nov 2026 on the ARM VPS); another platform or Python
+# version needs its own (claude-agent-sdk ships a platform wheel with the CLI).
 
 annotated-types==0.8.0 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
@@ -14,17 +15,23 @@ attrs==26.1.0 \
     --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
     # attrs-26.1.0-py3-none-any.whl ; licence: MIT
 cffi==2.1.1 \
-    --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
+    --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf \
+    --hash=sha256:68e62fe11f30d5ca8289242866f0a5291402d8529ca2178ab8afc5c9694ae890
     # cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl ; licence: MIT-0
+    # cffi-2.1.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
 claude-agent-sdk==0.2.176 \
-    --hash=sha256:ab2cdaa8d5b38844e1f61344004c47d9eb465b3ca3169054e9bcaeaec371719a
+    --hash=sha256:ab2cdaa8d5b38844e1f61344004c47d9eb465b3ca3169054e9bcaeaec371719a \
+    --hash=sha256:96cf916ace964deef719926f396292bd6b058aa9ab8f0c0fa24bcf96f2622185
     # claude_agent_sdk-0.2.176-py3-none-manylinux_2_17_x86_64.whl ; licence: MIT
+    # claude_agent_sdk-0.2.176-py3-none-manylinux_2_17_aarch64.whl
 click==8.5.0 \
     --hash=sha256:255bc9599cf7748b4b1a446ccc735421bd08a2ae529a8b88597d3de5664ee360
     # click-8.5.0-py3-none-any.whl ; licence: BSD-3-Clause
 cryptography==50.0.2 \
-    --hash=sha256:9dab55f57c74c3cad24c323bacbbd04be4705ba6eb0d92e920b1fc4837ed5079
+    --hash=sha256:9dab55f57c74c3cad24c323bacbbd04be4705ba6eb0d92e920b1fc4837ed5079 \
+    --hash=sha256:79def8d059362e7831389ed3be0ecdf58a89386e1271e35dd9f5af84e81bffd0
     # cryptography-50.0.2-cp311-abi3-manylinux_2_34_x86_64.whl ; licence: Apache-2.0 OR BSD-3-Clause
+    # cryptography-50.0.2-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
 h11==0.16.0 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
     # h11-0.16.0-py3-none-any.whl ; licence: MIT
@@ -59,8 +66,10 @@ pydantic==2.14.2 \
     --hash=sha256:7efbf7507b937931cd32a5755acb00ea1cf5ccb1d4e8067a5850d5069e382118
     # pydantic-2.14.2-py3-none-any.whl ; licence: MIT
 pydantic_core==2.50.2 \
-    --hash=sha256:9667637665acba166a7dbbc786f14c50512d3a01f7199e0e1a13b929e92d7c7a
+    --hash=sha256:9667637665acba166a7dbbc786f14c50512d3a01f7199e0e1a13b929e92d7c7a \
+    --hash=sha256:43a8fd56f3c681f3cda2d5c842ad28e88241df742dfcbe8fd1dd437a3056e1f6
     # pydantic_core-2.50.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl ; licence: MIT
+    # pydantic_core-2.50.2-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
 pyjwt==2.15.1 \
     --hash=sha256:42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193
     # pyjwt-2.15.1-py3-none-any.whl ; licence: MIT
@@ -71,8 +80,10 @@ referencing==0.37.0 \
     --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231
     # referencing-0.37.0-py3-none-any.whl ; licence: MIT
 rpds-py==2026.9.1 \
-    --hash=sha256:addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab
+    --hash=sha256:addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab \
+    --hash=sha256:2693b2728bbcc48d09a981a356954b0c47c53ff25b545856f28a889ea619f69a
     # rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl ; licence: MIT
+    # rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
 sniffio==1.3.1 \
     --hash=sha256:2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2
     # sniffio-1.3.1-py3-none-any.whl ; licence: MIT OR Apache-2.0
