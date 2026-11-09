@@ -97,6 +97,13 @@ def test_the_reasoning_is_stored_chained_with_its_receipt_and_pinned_in_the_snap
     assert rec.seq < rig.store.reader.record(d["decision_id"]).seq and verify_chain(rig.store.reader).ok
 
 
+def test_a_number_in_the_pre_mortem_needs_a_source_like_one_in_the_view(rig):
+    """The pre-mortem reaches the owner's message ('What would change its mind'), so its numbers are checked too."""
+    told = reasoning(rig.state)
+    told["premortem"]["would_reverse_if"] = "(Illustrative) World spot closes above $4,135."
+    assert "$4,135 is in no brief" in first(rig.tools.write_reasoning(told))
+
+
 def _without_counter_argument(state):
     out = reasoning(state)
     del out["scenarios"][0]["counter_argument"]

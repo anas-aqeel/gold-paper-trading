@@ -1,5 +1,5 @@
 {
-  "version": "1.1",
+  "version": "1.2",
   "timezone": "Asia/Karachi",
   "note": "Only active items are holidays. A planned date is an estimate until you set it active and bump version.",
   "counter_hours": {"weekdays": [0, 1, 2, 3, 4, 5], "open": "11:00", "close": "21:00"},
@@ -23,7 +23,7 @@
     {"date": "2027-11-09", "name": "Iqbal Day", "status": "active"},
     {"date": "2027-12-25", "name": "Quaid-e-Azam Day", "status": "active"}
   ],
-  "events_note": "Events at their own local time and zone (code converts them to UTC). planned: not yet confirmed (FOMC 2027: each date is confirmed at the meeting before). SBP MPC dates are left for you: the SBP site blocks automation, so copy each date from sbp.org.pk in a browser as kind sbp_mpc with time and zone Asia/Karachi.",
+  "events_note": "Events at their own local time and zone (code converts them to UTC). planned: not yet confirmed (FOMC 2027: each date is confirmed at the meeting before). SBP MPC: the FY27 calendar (SBP, 23 Jun 2026, as printed by pakera.pk; 27 Jul, 14 Sep and 26 Oct confirmed by the decisions); the statement time is not published, so 12:00 PKT stands for the day.",
   "events": [
     {"date": "2026-11-06", "time": "08:30", "zone": "America/New_York", "kind": "us_jobs", "name": "US jobs report for October", "status": "active"},
     {"date": "2026-11-10", "time": "08:30", "zone": "America/New_York", "kind": "us_cpi", "name": "US CPI for October", "status": "active"},
@@ -61,6 +61,11 @@
     {"date": "2027-11-10", "time": "08:30", "zone": "America/New_York", "kind": "us_cpi", "name": "US CPI for October", "status": "active"},
     {"date": "2027-12-03", "time": "08:30", "zone": "America/New_York", "kind": "us_jobs", "name": "US jobs report for November", "status": "active"},
     {"date": "2027-12-08", "time": "14:00", "zone": "America/New_York", "kind": "fomc", "name": "FOMC rate decision (tentative until the meeting before)", "status": "planned"},
-    {"date": "2027-12-10", "time": "08:30", "zone": "America/New_York", "kind": "us_cpi", "name": "US CPI for November", "status": "active"}
+    {"date": "2027-12-10", "time": "08:30", "zone": "America/New_York", "kind": "us_cpi", "name": "US CPI for November", "status": "active"},
+    {"date": "2026-12-14", "time": "12:00", "zone": "Asia/Karachi", "kind": "sbp_mpc", "name": "SBP MPC policy decision", "status": "active"},
+    {"date": "2027-01-25", "time": "12:00", "zone": "Asia/Karachi", "kind": "sbp_mpc", "name": "SBP MPC policy decision, with the Governor's press conference", "status": "active"},
+    {"date": "2027-03-08", "time": "12:00", "zone": "Asia/Karachi", "kind": "sbp_mpc", "name": "SBP MPC policy decision", "status": "active"},
+    {"date": "2027-04-26", "time": "12:00", "zone": "Asia/Karachi", "kind": "sbp_mpc", "name": "SBP MPC policy decision, with the Governor's press conference", "status": "active"},
+    {"date": "2027-06-17", "time": "12:00", "zone": "Asia/Karachi", "kind": "sbp_mpc", "name": "SBP MPC policy decision", "status": "active"}
   ]
 }

@@ -44,7 +44,7 @@ def test_parse_source_time_never_guesses(text, expected, code, registries):
 
 
 def test_run_days_and_counter_hours(calendar):
-    assert date(2026, 11, 9) in calendar.holidays and calendar.version == "1.1"
+    assert date(2026, 11, 9) in calendar.holidays and calendar.version == "1.2"
     assert date(2027, 3, 10) not in calendar.holidays      # planned estimates are not in force
     assert calendar.is_session("2026-10-31") and not calendar.is_session("2026-11-01")    # Sat yes, Sun no
     assert not calendar.is_session("2026-11-09")                                            # Iqbal Day

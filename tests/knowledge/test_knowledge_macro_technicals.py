@@ -36,7 +36,7 @@ def test_macro_gives_each_series_with_its_week_and_the_calendar_by_horizon(kstor
     assert r["status"] == "complete" and out["digest"]["metrics"] and "problems" not in out
     assert "US 10-year Treasury yield 4.90% (4 Nov 2026), down 0.15 points since 28 Oct 2026" in r["summary"]
     assert "COMEX gold managed money (CFTC) long 122,508 contracts (27 Oct 2026), up 1,538 contracts" in r["summary"]
-    assert r["summary"].endswith("Calendar events: 3 in the days (7 days), 0 in the weeks (28 days), 7 in the months "
+    assert r["summary"].endswith("Calendar events: 3 in the days (7 days), 0 in the weeks (28 days), 9 in the months "
                                  "(91 days).")
     events = [(f["title"], f["category"], f["occurred_at"]) for f in r["findings"]]
     assert events[:4] == [("US jobs report for October", "macro.us.labour", "2026-11-06T13:30:00Z"),
@@ -61,7 +61,8 @@ def test_macro_and_news_keep_to_their_categories(kstore, settings, fake_transpor
                                                                                "US CPI for December"}
     _, local = ask(rig, "macro", categories=["local"])          # a parent covers its children
     assert [m["name"] for m in local["metrics"]] == ["fx.usdpkr.interbank"] and [f["title"] for f in local[
-        "findings"]] == ["Iqbal Day", "Quaid-e-Azam Day"]
+        "findings"]] == ["Iqbal Day", "SBP MPC policy decision", "Quaid-e-Azam Day",
+                      "SBP MPC policy decision, with the Governor's press conference"]
     out, wide = ask(rig, "macro", categories=["geopolitics", "markets.rates"])
     assert out["problems"][0]["message"].startswith("macro does not cover 'geopolitics' (it covers macro, ")
     assert wide["request"]["categories"] == ["markets.rates"]

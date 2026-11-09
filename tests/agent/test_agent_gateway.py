@@ -119,11 +119,13 @@ def test_numbers_answers_and_web_results_show_go_into_the_run(rig):
 
 
 def test_no_number_comes_from_a_write_or_a_record_the_model_wrote(rig):
-    """A refusal echoing an unfound number, the reasoning and the draft read back add nothing to the run's numbers:
-    the same claim stays refused."""
+    """The reasoning's text is checked like the view's (its pre-mortem reaches the owner's message); a refusal echoing
+    an unfound number and the reasoning read back add nothing to the run's numbers: the same claim stays refused."""
     g, claim = rig.gateway, "(Illustrative) The TT-bar rose Rs 512,345."
     fetched(rig.state)
-    assert g.dispatch("write_reasoning", reasoning(rig.state, premise=claim))["status"] == "accepted"
+    assert "Rs 512,345 is in no brief" in g.dispatch("write_reasoning", reasoning(rig.state, premise=claim))[
+        "errors"][0]["message"]
+    assert g.dispatch("write_reasoning", reasoning(rig.state))["status"] == "accepted"
     assert "reasoning" in g.dispatch("get_report", {"report_id": rig.state.reasoning_id})
     told = view(drivers=[dict(view()["drivers"][0], statement=claim)])
     for _ in range(2):

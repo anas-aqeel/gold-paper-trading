@@ -142,6 +142,9 @@ def cited(view: Mapping[str, Any]) -> list[str]:
                               + s["long_view"]["evidence"] + [h for a in s["answers"] for h in a["evidence"]]))
 
 
+REASONING_TEXTS = ("premise", "why_it_could_happen", "what_we_would_see", "counter_argument", "verdict_reason")
+
+
 def view_texts(view: Mapping[str, Any]) -> list[str]:
     """Every text the model wrote in a stored view."""
     s = view["extensions"][SIGNALS]
@@ -294,6 +297,13 @@ class WriteTools:
         """The numbers a view's text may claim: the run's (briefs, tool answers, web results) and its own."""
         return sorted({Decimal(n) for n in self.state.numbers} | _own_numbers(view))
 
+    @staticmethod
+    def _unsourced(texts: Sequence[str], numbers: Sequence[Decimal]) -> list[Problem]:
+        """One refusal per number the texts claim that is not among `numbers` (sorted)."""
+        return [_fe(f"{w} is in no brief, tool answer or web result of this run: take numbers from a tool (such as "
+                    "price_history or remaining_move_after_costs), or leave them out.", None)
+                for w in dict.fromkeys(cl[0] for cl in claims(texts) if not found(cl, numbers))]
+
     def _tt(self) -> dict[str, Observation | None]:
         return {s: rp.readable_latest(self.store, self.state, rp.TT_SERIES, s) for s in ("sell", "buy")}
 
@@ -341,6 +351,8 @@ class WriteTools:
                        "brief or a tool answer, or URLs you searched or fetched in this run.",
                        f"scenarios/{i}/evidence")
                    for i, s in enumerate(scenarios) for h in s["evidence"] if h not in seen]
+        errors += self._unsourced([s[k] for s in scenarios for k in REASONING_TEXTS]
+                                  + list(tool_input["premortem"].values()), sorted(Decimal(n) for n in st.numbers))
         if errors:
             return self._refuse(tool, "reasoning", errors)
         c, now = st.cutoff, self.clock.now()
@@ -433,10 +445,7 @@ class WriteTools:
         errors += [_fe(f"{h[:200]} is cited, but this run did not show it: cite only ids from the brief or a tool "
                        "answer, or URLs you searched or fetched in this run.", "evidence")
                    for h in cited(body) if h not in seen]
-        numbers = self._numbers(body)
-        errors += [_fe(f"{w} is in no brief, tool answer or web result of this run: take numbers from a tool (such as "
-                       "price_history or remaining_move_after_costs), or leave them out.", None)
-                   for w in dict.fromkeys(cl[0] for cl in claims(view_texts(body)) if not found(cl, numbers))]
+        errors += self._unsourced(view_texts(body), self._numbers(body))
         for i, lv in enumerate(s["levels"]):
             gap, rng = abs(dec(lv["distance"])), self._daily_range(lv["board"]["side"])
             where = f"Level {i + 1} ({lv['label']}) is {rp.fmt_rs(gap)} from the TT-bar {lv['board']['side']} " \
