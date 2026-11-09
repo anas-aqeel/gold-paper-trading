@@ -212,7 +212,7 @@ def test_installer_creates_every_folder_a_unit_writes_and_enables_every_timer():
     text = (DEPLOY / "install.sh").read_text()
     assert 'for t in "$REL"/deploy/systemd/*.timer; do timers+=' in text and "egress" not in text
     assert 'systemctl enable "${timers[@]}" goldpaper-notify.path' in text
-    created = set(re.findall(r'"\$DATA/([a-z/]+)"', text)) | {f"outbox/{s}" for s in ("queue", "tmp", "alerts", "keys")}
+    created = set(re.findall(r'"\$DATA/([a-z/]+)"', text)) | {f"outbox/{s}" for s in ("queue", "alerts", "keys")}
     assert {p for n in SERVICES for p in rw(n) if p.removeprefix(DATA + "/") not in created} == set()
 
 

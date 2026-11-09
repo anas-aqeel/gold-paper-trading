@@ -19,7 +19,7 @@ ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli run event
 TimeoutStartSec=62min
 SuccessExitStatus=3
 # an event run is never retried
-ReadWritePaths=/var/lib/goldpaper/packs /var/lib/goldpaper/runs /var/lib/goldpaper/agent /var/lib/goldpaper/outbox/queue /var/lib/goldpaper/outbox/tmp /var/lib/goldpaper/outbox/alerts /var/lib/goldpaper/outbox/keys /var/lib/goldpaper/locks
+ReadWritePaths=/var/lib/goldpaper/packs /var/lib/goldpaper/runs /var/lib/goldpaper/agent /var/lib/goldpaper/outbox/queue /var/lib/goldpaper/outbox/alerts /var/lib/goldpaper/outbox/keys /var/lib/goldpaper/locks
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 # public internet only (Anthropic, web search and fetch): never this host, the tailnet, private or metadata ranges;
 # the DNS stub stays reachable

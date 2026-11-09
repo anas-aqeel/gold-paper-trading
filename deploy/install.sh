@@ -126,7 +126,7 @@ d goldpaper-agent 2750 "$DATA/packs"
 d goldpaper-agent 2750 "$DATA/runs"
 d goldpaper-agent 0700 "$DATA/agent"           # a fresh CLAUDE_CONFIG_DIR per run, wiped after archiving
 d root 0750 "$DATA/outbox"
-for sub in queue tmp alerts keys; do d root 2770 "$DATA/outbox/$sub"; done   # every producer queues here
+for sub in queue alerts keys; do d root 2770 "$DATA/outbox/$sub"; done   # every producer queues here
 d goldpaper-sender 2750 "$DATA/outbox/sent"
 d goldpaper-sender 2750 "$DATA/outbox/attempts"
 d root 3770 "$DATA/locks"                       # one lock file per job; sticky: no one removes another's

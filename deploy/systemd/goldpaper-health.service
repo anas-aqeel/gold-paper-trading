@@ -13,5 +13,5 @@ ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli health
 TimeoutStartSec=2min
 SuccessExitStatus=3
 MemoryDenyWriteExecute=yes
-ReadWritePaths=/var/lib/goldpaper/outbox/queue /var/lib/goldpaper/outbox/tmp /var/lib/goldpaper/outbox/alerts /var/lib/goldpaper/outbox/keys /var/lib/goldpaper/locks
+ReadWritePaths=/var/lib/goldpaper/outbox/queue /var/lib/goldpaper/outbox/alerts /var/lib/goldpaper/outbox/keys /var/lib/goldpaper/locks
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

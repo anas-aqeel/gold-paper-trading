@@ -26,7 +26,7 @@ from goldpaper.types import Notification, SendResult, from_plain, to_dict
 
 log = logging.getLogger("goldpaper.output.notifier")
 
-QUEUE, SENT, ATTEMPTS, ALERTS, KEYS, TMP = "queue", "sent", "attempts", "alerts", "keys", "tmp"
+QUEUE, SENT, ATTEMPTS, ALERTS, KEYS = "queue", "sent", "attempts", "alerts", "keys"
 HOLD_FILE, CHANNEL_FILE = "held.json", "channel.json"
 NOT_STARTED = "-"
 SET_SECRET_COMMAND = "sudo /opt/goldpaper/current/deploy/set-secret.sh gmail_app_password"
@@ -67,8 +67,9 @@ def _fsync_dir(folder: Path) -> None:
         os.close(fd)
 
 
-def _write_atomic(tmp_dir: Path, dest: Path, data: bytes) -> None:
-    tmp = tmp_dir / f".{dest.name}.{os.getpid()}.tmp"
+def _write_atomic(dest: Path, data: bytes) -> None:
+    """A temp file beside dest, then a rename: units mount the outbox's folders apart, so a rename between them fails."""
+    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
     with open(tmp, "wb") as fh:
         fh.write(data)
         fh.flush()
@@ -104,13 +105,13 @@ class Outbox:
         return self.root / sub
 
     def ensure(self) -> None:
-        for sub in (QUEUE, SENT, ATTEMPTS, ALERTS, KEYS, TMP):
+        for sub in (QUEUE, SENT, ATTEMPTS, ALERTS, KEYS):
             self.dir(sub).mkdir(parents=True, exist_ok=True)
 
     def put(self, message: Notification, *, queued_at: str) -> str:
         name, q = queue_name(message), self.dir(QUEUE)
-        _write_atomic(self.dir(TMP), q / f"{name}.txt", (message.text + "\n").encode("utf-8"))
-        _write_atomic(self.dir(TMP), q / f"{name}.json", _json_bytes({**to_dict(message), "queued_at": queued_at}))
+        _write_atomic(q / f"{name}.txt", (message.text + "\n").encode("utf-8"))
+        _write_atomic(q / f"{name}.json", _json_bytes({**to_dict(message), "queued_at": queued_at}))
         return name
 
     def waiting(self) -> list[QueuedMessage]:
@@ -156,7 +157,7 @@ class Outbox:
 
     def channel_failed(self, at: str) -> None:
         failures = int((self.channel() or {}).get("failures") or 0) + 1
-        _write_atomic(self.dir(TMP), self.dir(ATTEMPTS) / CHANNEL_FILE, _json_bytes({"failures": failures, "at": at}))
+        _write_atomic(self.dir(ATTEMPTS) / CHANNEL_FILE, _json_bytes({"failures": failures, "at": at}))
 
     def channel_ok(self) -> None:
         (self.dir(ATTEMPTS) / CHANNEL_FILE).unlink(missing_ok=True)
@@ -176,7 +177,7 @@ class Outbox:
             {"at": None, "adapter": None, "name": None, "detail": "The hold file could not be read."}
 
     def hold(self, name: str, result: SendResult, at: str) -> None:
-        _write_atomic(self.dir(TMP), self.dir(ATTEMPTS) / HOLD_FILE,
+        _write_atomic(self.dir(ATTEMPTS) / HOLD_FILE,
                       _json_bytes({"at": at, "adapter": result.adapter, "name": name, "detail": result.detail}))
 
     def hold_not_started(self, adapter: str, detail: str, at: str) -> None:
@@ -194,7 +195,7 @@ class Outbox:
 
     def mark_sent(self, name: str, result: SendResult, at: str) -> None:
         sent, q = self.dir(SENT), self.dir(QUEUE)
-        _write_atomic(self.dir(TMP), sent / f"{name}.sent.json",
+        _write_atomic(sent / f"{name}.sent.json",
                       _json_bytes({"msg_id": result.msg_id, "sent_at": result.sent_at or at, "adapter": result.adapter,
                                    "detail": result.detail}))
         os.replace(q / f"{name}.json", sent / f"{name}.json")
@@ -242,7 +243,7 @@ class OutboxNotifier:
             if message.kind != "alert" or (at and self.clock.now() < parse_utc(at) + timedelta(
                     hours=ALERT_REPEAT_HOURS)):
                 return False
-            _write_atomic(self.outbox.dir(TMP), marker, _json_bytes(data))
+            _write_atomic(marker, _json_bytes(data))
             return True
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, sort_keys=True)

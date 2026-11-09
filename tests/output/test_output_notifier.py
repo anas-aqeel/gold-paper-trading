@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 from pathlib import Path
 
 import pytest
 
-from goldpaper.output import compose
+from goldpaper.output import compose, notifier
 from goldpaper.output.notifier import ADAPTERS, NotConfigured, Outbox, OutboxNotifier, get_notifier, retry_queued
 from goldpaper.types import Notification, SendResult
 
@@ -56,7 +57,6 @@ def test_outbox_writes_json_and_text(settings, frozen_clock):
     assert data["msg_id"] == n.msg_id and data["kind"] == "no_decision" and data["text"] == n.text
     assert data["queued_at"] == "2026-10-27T13:00:00Z"
     assert (q / f"{name}.txt").read_text(encoding="utf-8") == n.text + "\n"
-    assert list((settings.outbox_dir / "tmp").iterdir()) == []      # no temp file left behind
     waiting = Outbox(settings.outbox_dir).waiting()
     assert [w.message for w in waiting] == [n]                        # round trip
 
@@ -96,6 +96,24 @@ def test_all_clear_closes_every_band_of_an_alert(settings, frozen_clock):
                                          clock=frozen_clock)).queued
     assert ob.send(compose.alert_message(key="token_expiry_days_other", text="other again", cleared=False,
                                          clock=frozen_clock)).detail == "duplicate"   # a different key stays open
+
+
+def test_each_write_renames_within_its_own_folder(settings, frozen_clock, monkeypatch):
+    """The run, check, health and alert units mount queue, alerts and keys apart (ReadWritePaths), so a rename from one
+    folder into another fails there (EXDEV, found on the VPS); here it fails the same way."""
+    real = notifier.os.replace
+
+    def replace(a, b):
+        if Path(a).parent != Path(b).parent:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real(a, b)
+    monkeypatch.setattr(notifier.os, "replace", replace)
+    ob = OutboxNotifier(settings.outbox_dir, frozen_clock)
+    assert ob.send(compose.alert_message(key="agent-stopped", text="stopped", cleared=False, clock=frozen_clock)).queued
+    frozen_clock.advance(hours=24)
+    assert ob.send(compose.alert_message(key="agent-stopped", text="still", cleared=False, clock=frozen_clock)).queued
+    ob.outbox.channel_failed("2026-10-28T13:00:00Z")
+    assert [p.name for p in settings.outbox_dir.rglob(".*")] == []        # no temp file left behind
 
 
 def test_an_alert_never_cleared_may_repeat_after_a_day(settings, frozen_clock):
