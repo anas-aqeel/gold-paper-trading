@@ -165,7 +165,8 @@ cp -r "$REL/deploy/systemd" "$TESTDIR/units"      # the units and drop-ins as th
 find "$TESTDIR/units" -type f -exec sed -i "s#/opt/goldpaper/current#$REL#g" {} +
 mapfile -t unit_files < <(find "$TESTDIR/units" -maxdepth 1 -type f)
 verify_out=$(systemd-analyze verify --man=no "${unit_files[@]}" 2>&1) || die "a systemd unit does not verify: $verify_out"
-[[ -z $verify_out ]] || die "systemd-analyze warns about a unit (a warning means a line is ignored): $verify_out"
+ours=$(grep -e "$TESTDIR" -e goldpaper <<<"$verify_out" || true)   # other packages' units warn too (snapd, cloud agents)
+[[ -z $ours ]] || die "systemd-analyze warns about a unit (a warning means a line is ignored): $ours"
 chown -R root:root "$REL"
 chmod -R a-w "$REL"                             # read-only and admin-owned (agent_home included)
 
