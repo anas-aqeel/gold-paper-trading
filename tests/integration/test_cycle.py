@@ -641,7 +641,8 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
         "- TT-bar buy (you get) below Rs 412,000: SELL all, take cash. Now Rs 420,956, Rs 8,956 away; the TT-bar sell "
         "is Rs 422,156. Why: (Illustrative) A fall this deep breaks the case for holding.", "",
         "Horizons: days up 50% · weeks up 50% · months up 60%",
-        *[f"- {h}: (Illustrative) The dollar weakens (+Rs 2,500 a tola)" for h in ("days", "weeks", "months")], "",
+        *[f"- {h}: biggest push up: (Illustrative) The dollar weakens (+Rs 2,500 a tola)"
+          for h in ("days", "weeks", "months")], "",
         "Long view: (Illustrative) The TT-bar sits below its high, with room to recover.",
         "Risk and reward (BUY 2): (Illustrative) After costs: expected +Rs 2,088, worst case -Rs 12,312."]
     assert "Where we disagree" not in msgs[0], "the one objection was accepted"

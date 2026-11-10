@@ -113,11 +113,13 @@ def _view(view: Mapping[str, Any]) -> list[str]:
     s, drivers = view["extensions"][SIGNALS], {f["finding_id"]: f for f in view["findings"]}
     lines = ["", "Levels (signals for you, never paper trades):"] + [f"- {_level(lv)}" for lv in s["levels"]]
     lines += ["", f"Horizons: {horizons_line(view)}"]
-    for v in view["views"]:
+    for v in view["views"]:   # the biggest push each way, labelled: a lean up beside a bigger push down is no typo
         effect = {i: dec(drivers[i]["extensions"][DRIVER]["rupees_per_tola"]) for i in v["drivers"]}
-        main = max(effect, key=lambda i: abs(effect[i]), default=None)
-        lines.append(f"- {v['horizon']}: " + (f"{_one_line(drivers[main]['title'], 160)} "
-                                              f"({_rs(effect[main], signed=True)} a tola)" if main else "no driver"))
+        sides = [(w, max(ids, key=lambda i: abs(effect[i]))) for w, ids in (
+            ("up", [i for i in effect if effect[i] > 0]), ("down", [i for i in effect if effect[i] < 0])) if ids]
+        lines.append(f"- {v['horizon']}: " + ("; ".join(f"biggest push {w}: {_one_line(drivers[i]['title'], 140)} "
+                                                        f"({_rs(effect[i], signed=True)} a tola)" for w, i in sides)
+                                              or "no driver with a rupee effect"))
     return lines + ["", f"Long view: {_one_line(s['long_view']['text'], 300)}",
                     f"Risk and reward ({trade(s['proposed'])}): {_one_line(s['proposed']['asymmetry'], 300)}"]
 

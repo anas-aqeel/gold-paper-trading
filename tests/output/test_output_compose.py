@@ -243,11 +243,12 @@ def _driver(title, channel, rupees, horizons, evidence=(WEB_URL,)):
 
 
 def _final_view(rig, answers=(), evidence=(WEB_URL,), stage="final"):
-    """The run's view: the rupee firms over days, the dollar weakens over weeks and months; a BUY and a SELL level."""
+    """The run's view: the rupee firms over days and weeks, the dollar weakens over weeks and months; a BUY and a SELL
+    level."""
     chances = {"days": ("0.2", "0.25", "0.55"), "weeks": ("0.6", "0.2", "0.2"), "months": ("0.7", "0.2", "0.1")}
     return ok(rig.tools.write_view(view(stage, answers=list(answers), evidence=evidence, drivers=[
         _driver("(Illustrative) The dollar weakens", "world_gold", "2500", ["weeks", "months"], evidence),
-        _driver("(Illustrative) The rupee firms", "usd_pkr", "-3000", ["days"], evidence)], views=[
+        _driver("(Illustrative) The rupee firms", "usd_pkr", "-3000", ["days", "weeks"], evidence)], views=[
         {"horizon": h, "chances": dict(zip(("up", "flat", "down"), c)), "what_would_change": ["(Illustrative) War."]}
         for h, c in chances.items()], levels=[
         {"action": "BUY", "tolas": 1, "price": "430000", "reason": "(Illustrative) A rise past it confirms the trend."},
@@ -293,9 +294,10 @@ def test_a_run_message_shows_levels_horizons_the_long_view_and_where_we_disagree
         "- TT-bar buy (you get) below Rs 415,000: SELL all, take cash. Now Rs 420,956, Rs 5,956 away; the TT-bar sell "
         "is Rs 422,156. Why: (Illustrative) A fall below it ends it.",
         "", "Horizons: days down 55% · weeks up 60% · months up 70%",
-        "- days: (Illustrative) The rupee firms (-Rs 3,000 a tola)",
-        "- weeks: (Illustrative) The dollar weakens (+Rs 2,500 a tola)",
-        "- months: (Illustrative) The dollar weakens (+Rs 2,500 a tola)",
+        "- days: biggest push down: (Illustrative) The rupee firms (-Rs 3,000 a tola)",
+        "- weeks: biggest push up: (Illustrative) The dollar weakens (+Rs 2,500 a tola); biggest push down: "
+        "(Illustrative) The rupee firms (-Rs 3,000 a tola)",     # up 60% beside a bigger push down, both labelled
+        "- months: biggest push up: (Illustrative) The dollar weakens (+Rs 2,500 a tola)",
         "", "Long view: (Illustrative) Gold sits below its high, with room to recover.",
         "Risk and reward (BUY 1): (Illustrative) More to gain than to lose after costs.",
         "", "Where we disagree (contested: the trade stands against a major objection):",
