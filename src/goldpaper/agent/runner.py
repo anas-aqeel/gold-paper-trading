@@ -232,21 +232,19 @@ def _deny(why: str, stop: str | None = None) -> dict:
     return out
 
 
-def make_pretool_hook(spec: SessionSpec, on_block: Callable[[str], int]) -> Callable[..., Awaitable[dict]]:
+def make_pretool_hook(spec: SessionSpec, on_block: Callable[..., int]) -> Callable[..., Awaitable[dict]]:
     """Deny-by-default PreToolUse hook: {} for an allowed tool (it never grants); else a deny and on_block(name), and
     at the spec's blocked-tool limit continue_=False ends the session. With a frame, an allowed tool is also put to
-    it (who called, the caller's own tools, an Agent call's rewrite): its refusals are plain denials."""
+    it (who called, the caller's own tools, an Agent call's rewrite): its refusals count the same way."""
 
     async def deny_by_default(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
         name = str(input_data.get("tool_name") or "")
         ok, why = tool_allowed(name, input_data.get("tool_input") or {}, spec)
-        if ok and spec.frame is not None:
-            out = spec.frame.pretool(input_data, tool_use_id or input_data.get("tool_use_id"))
-            return _deny(out) if isinstance(out, str) else out
-        if ok:
-            return {}
-        total = on_block(name)
-        return _deny(why, f"Session ended by the guardrail: {total} blocked tool attempts in this run."
+        out = spec.frame.pretool(input_data, tool_use_id or input_data.get("tool_use_id")) if ok and spec.frame else {}
+        if ok and not isinstance(out, str):
+            return out
+        total = on_block(name, out) if ok else on_block(name)
+        return _deny(out if ok else why, f"Session ended by the guardrail: {total} blocked tool attempts in this run."
                      if total >= spec.blocked_tool_limit else None)
     return deny_by_default
 
@@ -277,8 +275,8 @@ def policy_document(spec: SessionSpec) -> dict:
             "tool_search": spec.env.get(TOOL_SEARCH_ENV),
             "hooks": ["PreToolUse deny-by-default", "PostToolUse and PostToolUseFailure log WebSearch|WebFetch"],
             "rules_hash": rules_hash()} | ({
-                "agents": {n: {"model": a["model"], "tools": list(a["tools"]), "prompt_hash": bytes_hash(
-                    a["prompt"].encode("utf-8"))} for n, a in spec.agents.items()},
+                "agents": {n: {"model": a["model"], "tools": list(a["tools"]), "max_turns": a["max_turns"],
+                               "prompt_hash": bytes_hash(a["prompt"].encode("utf-8"))} for n, a in spec.agents.items()},
                 "sub_agent_hooks": "PreToolUse: the frame checks each caller; PostToolUse(Failure) Agent|Task: a pass "
                                    "ends"} if spec.agents else {})
 
@@ -297,7 +295,7 @@ def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[
         if len(spec.system_prompt) == 1 else "\n\n".join(
             (Path(spec.agent_home) / f).read_text(encoding="utf-8") for f in spec.system_prompt),
         agents={n: AgentDefinition(description=a["description"], prompt=a["prompt"], tools=list(a["tools"]),
-                                   model=a["model"], maxTurns=spec.max_turns) for n, a in spec.agents.items()} or None,
+                                   model=a["model"], maxTurns=a["max_turns"]) for n, a in spec.agents.items()} or None,
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])], "PostToolUse": post,
                "PostToolUseFailure": post}, mcp_servers={spec.role: mcp_server},
         strict_mcp_config=True, max_turns=spec.max_turns, cwd=str(spec.agent_home), env=dict(spec.env),

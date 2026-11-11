@@ -67,7 +67,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/records/*` | Write tools (`write_reasoning`, `write_view`, `write_critique`, `write_decision`) in their order, a specialist's `write_report` (voices: dated calls, `voice/call@1`, scorable only from stored text, and its digest; a failed one when a pass ends without it), the view's voices table (specialists on), receipts, chain verify, snapshot (the web log, every agent home's hashes), run log | knowledge | Write tools and record chain |
 | `contracts/producers.json`, `metrics.json`, `forecasters.json` | Producer cards (the tools; the specialists news and voices) and tools, metrics; the forecasters you approved (D20) | knowledge | Registries |
 | `src/goldpaper/agent/gateway.py` | One Gateway per session, its SDK MCP server named by the role (`predictor`, `critic`); each call's caller by its `_meta` toolUseId when specialists are on; the web log | agent | Readers, Guardrails |
-| `src/goldpaper/agent/specialists.py` | Specialists as sub-agents of predictor session 1: the pass picker (review, light, event: the trigger's owners), one definition per specialist and pass, code's fixed question, the `Frame` (who made each call, Agent-call rewrite and limits, each caller's tools, scope and state, failed Reports, the use estimate) | agent | — |
+| `src/goldpaper/agent/specialists.py` | Specialists as sub-agents of predictor session 1: the pass picker (review, light, event: the trigger's owners), one definition per specialist and pass, code's fixed question, the `Frame` (who made each call, Agent-call rewrite and limits, each caller's tools, scope and state, failed Reports) | agent | — |
 | `src/goldpaper/agent/cycle.py` | The run: cutoff, gate, governor, the sessions in order with their time budget, round 2 by rule, retry, email, archive; the light run moved to 19:00 on US CPI and jobs days (`due`); event runs (one critique, no retry, their own slot) | agent | Session runner and budget governor |
 | `src/goldpaper/agent/runner.py`, `fake_model.py` | One session: `SessionSpec` per role, SDK options (sub-agents when specialists are picked), guardrail hook, web log hook, archive; the quick check (one turn, no tools); fake model with scripted sessions per role and Agent steps that play a sub-agent | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor: runs a day, our own usage count per role and model over the week | agent | Session runner and budget governor |
@@ -187,7 +187,8 @@ its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit h
   `system_prompt={'type': 'file', ...}`; `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops it also loading as project memory.
   Only the predictor has skills; the critic gets no `Skill` tool.
 - Each session's MCP server is named by its role (`create_sdk_mcp_server('predictor' | 'critic', ...)`), so tools are
-  `mcp__predictor__<tool>` or `mcp__critic__<tool>` and every call is attributed.
+  `mcp__predictor__<tool>` or `mcp__critic__<tool>` and every call is attributed; with specialists on, the
+  specialists share `predictor`, and each call is attributed by its toolUseId (`_meta['claudecode/toolUseId']`).
 - The child inherits the parent's environment (`options.env` only adds or overrides), so the runner refuses provider
   and key variables in the parent and blanks them in the child.
 - `ResultMessage`: `session_id`, `num_turns`, `usage`, `model_usage`, `total_cost_usd`; `RateLimitEvent.rate_limit_info`:

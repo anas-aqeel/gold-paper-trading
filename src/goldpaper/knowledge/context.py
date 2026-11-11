@@ -83,8 +83,7 @@ TOOL_TEXT = {
     "write_view": "your view: the draft in session 1, the final answering the critique in session 2.",
     "write_critique": "your one critique: the objections and the checklist.",
     "write_decision": "the one decision, as your final view proposes.",
-    "disagreement_map": "code's map of the specialists' views: each one's Report id, pass and status, per horizon the "
-                        "chances, the pairs opposing at 0.6 or above and their trimmed mean.",
+    "disagreement_map": "code's map of the specialists' views.",
     "Agent": "ask a specialist below (subagent_type as named); code gives it its fixed question.",
     "WebSearch": "trends, history and news we do not store: weeks to months of gold, why it moved, war, the Fed, the "
                  "dollar, the rupee, local demand.",
@@ -95,7 +94,7 @@ TOOL_TEXT = {
 PASS_REASONS = {
     "first_run": "its first run", "watch_tripped": "a test on its watch list tripped",
     "deep_age": "its last deep pass is 7 days old or more", "changes_built_up": "changes have built up since",
-    "calendar_event": "a high-impact event in its categories is due within 2 days", "no_trigger": "nothing fired",
+    "no_trigger": "nothing fired",
     "new_stories": "new stories arrived in its categories", "degraded": "weekly use is high, so no deep pass",
     "orchestrator_asked": "a follow-up question", "event_trigger": "this event run's trigger is in its categories"}
 

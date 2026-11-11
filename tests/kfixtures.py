@@ -4,6 +4,7 @@ before (make_state's slot); `kstore.at(...)` sets each row's stored_at."""
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass, replace
 from functools import cached_property
@@ -63,6 +64,18 @@ FEED_OF = {"src_brecorder": "feed_brecorder_latest", "src_app": "feed_app_busine
 def shift(ts: str, **delta: float) -> str:
     from datetime import timedelta
     return to_utc_str(parse_utc(ts) + timedelta(**delta))
+
+
+def registries_with(tmp_path: Path, registries: Registries, *cards: dict) -> Registries:
+    """The registries copied to a new folder under tmp_path, with these producer cards added."""
+    root = tmp_path / f"r{len(list(tmp_path.iterdir()))}"
+    root.mkdir()
+    for file, data in registries.raw.items():
+        d = copy.deepcopy(data)
+        if file == "producers":
+            d["producers"] += list(cards)
+        (root / f"{file}.json").write_text(json.dumps(d))
+    return Registries(root)
 
 
 def must(pred: Callable[[dict], bool]) -> Callable[[dict], None]:

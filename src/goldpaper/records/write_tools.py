@@ -43,7 +43,6 @@ DRIVER, SIGNALS, OBJECTION, CHECKLIST = ("predictor/driver@1", "predictor/signal
                                          "critic/checklist@1")
 FINDING, CALL, DIGEST = "specialist/finding@1", "voice/call@1", "voices/digest@1"
 WATCH_DAYS = 14                           # a new watch item's life
-TRACK_RECORDS = "Track records start in Stage 6: no voice has a scored call yet, and a voice counts only after 5."
 MAX_CRITIQUES = 2
 AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
 WRITER = {"write_reasoning": "predictor", "write_view": "predictor", "write_decision": "predictor",
@@ -484,14 +483,18 @@ class WriteTools:
                               "its rupee risk and reward after costs for that size.", "proposed/tolas"))
         if d["stage"] == "draft" and s["answers"]:
             errors.append(_fe("A draft has no answers: they come in the final view, after the critique.", "answers"))
+        # with specialists on, the voices table answers each one at 0.6 or above against a call, citing its Report
+        firsts = {n: rec for n, rec in rp.specialist_firsts(self.store, self.state).items() if rec}
         rows, mine = {(r["voice"], r["horizon"]) for r in s.get("voices", ())}, {v["horizon"]: v["call"]
                                                                                  for v in body["views"]}
-        return errors + [   # with specialists on: the voices table answers each one opposing a call at 0.6 or above
+        return errors + [
             _fe(f"{name} gives the {v['horizon']} {x} {rp.fmt_pct(v['chances'][x])}, against your "
-                f"{mine[v['horizon']]}: add a voices row for it (agree or not, why, evidence).", "voices")
-            for name, rec in rp.specialist_firsts(self.store, self.state).items() if rec
-            for v in rec.body.get("views", ()) for x in ("up", "down")
-            if dec(v["chances"][x]) >= rp.OPPOSING and mine[v["horizon"]] != x and (name, v["horizon"]) not in rows]
+                f"{mine[v['horizon']]}: add a voices row for it (agree or not, why, its Report id).", "voices")
+            for name, rec in firsts.items() for v in rec.body.get("views", ()) for x in ("up", "flat", "down")
+            if dec(v["chances"][x]) >= rp.OPPOSING and mine[v["horizon"]] != x and (name, v["horizon"]) not in rows
+        ] + [_fe(f"Voices row {i + 1} ({r['voice']}) does not cite its Report {firsts[r['voice']].record_id}.",
+                 f"voices/{i}/evidence") for i, r in enumerate(s.get("voices", ()))
+             if r["voice"] in firsts and firsts[r["voice"]].record_id not in r["evidence"]]
 
     def _answers(self, body: dict) -> list[Problem]:
         """A final's answers: every blocking, major or C9 objection of the critique answered (a reject with evidence).
@@ -584,10 +587,8 @@ class WriteTools:
                 "No TT-bar buy and sell were stored by the cutoff, so no view can be priced in this run." if p else
                 "No pass of yours is waiting for a Report: it is stored, or its time is up. Stop now.", None)])
         card, seen, c = self.registries.card(st.role, "agent"), self._seen(), st.cutoff
-        own = rp.card_scope(card)
-        mine = rp.specialist_reports(self.store, c, st.role)
-        last = next((r.body for r in reversed(mine) if r.body["status"] != "failed"), None)
-        live = {w["watch_id"]: w for w in (rp.live_watch(last, c.as_of) if last else [])}
+        own, good = rp.card_scope(card), rp.good_reports(self.store, c, st.role)
+        live = {w["watch_id"]: w for w in (rp.live_watch(good[-1].body, c.as_of) if good else [])}
         carry = [w["carry"] for w in d["watch"] if w.get("carry")]
         errors = [] if sorted(v["horizon"] for v in d["views"]) == sorted(HORIZON_DAYS) else [
             _fe("views must hold one each for days, weeks and months.", "views")]
@@ -605,6 +606,9 @@ class WriteTools:
                        "side.", f"watch/{i}/test") for i, w in enumerate(d["watch"]) if not w.get("carry") and (
                            (m := self.registries.metric(w["test"]["series"])) is None or m.get("status") != "active"
                            or w["test"]["side"] not in m["sides"])]
+        errors += [_fe(f"Watch item {i + 1} is already true at the cutoff: watch for what would prove your view "
+                       "wrong, not what is.", f"watch/{i}/test") for i, w in enumerate(d["watch"])
+                   if not w.get("carry") and rp.tripped(self.store, st, w["test"])]
         errors += [_fe(f"{w} is not an open watch item of your last Report (carry each once).", "watch")
                    for w in dict.fromkeys(carry) if w not in live or carry.count(w) > 1]
         errors += [_fe("A surface pass says how much is new: change_size none, minor or major.", "change_size")
@@ -612,11 +616,18 @@ class WriteTools:
         voices = own.keeps(VOICES)
         errors += [_fe("Only the voices specialist writes calls and a digest.", "calls")] * (
             not voices and bool(d.get("calls") or d.get("digest")))
-        errors += [_fe("Write your digest: the consensus, the bank range, local voices, positioning, the strongest "
-                       "bull and bear.", "digest")] * (voices and not d.get("digest"))
+        errors += [_fe("Write your digest: the consensus, the bank range, local voices, positioning, the highest "
+                       "and lowest dated target.", "digest")] * (voices and not d.get("digest"))
         errors += [_fe(f"The digest's {k} cites {h[:200]}, which this pass did not show you.", f"digest/{k}")
-                   for k, line in (d.get("digest") or {}).items() for h in line["evidence"] if h not in seen]
+                   for k, line in (d.get("digest") or {}).items() if line for h in line["evidence"] if h not in seen]
         calls, problems = self._calls(d.get("calls", ()), own, seen)
+        texts = [d["summary"]] + [t for f in d["findings"] for t in (f["title"], f["statement"],
+                                                                     f["impact"]["rationale"])] + [
+            t for v in d["views"] for t in v.get("counterpoints", []) + v["what_would_change"]] + [
+            x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())]
+        own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {
+            dec(lv) for x in d.get("calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None}
+        problems += self._unsourced(texts, sorted({Decimal(n) for n in st.numbers} | own_numbers))
         if errors := errors + problems:
             return self._refuse(tool, "report", errors)
         findings = [self._finding("analysis", f["category"], f, FINDING, {"evidence": list(f["evidence"])})
@@ -628,9 +639,9 @@ class WriteTools:
             "watch_id": new_id("wch", self.clock.now()), "text": w["text"], "until": until, "refs": [],
             "disposition": "new", "test": dict(w["test"])} for w in d["watch"]]
         body = self._specialist_report(p, d["summary"], findings=findings + calls, views=views, extensions={
-            DIGEST: dict(d["digest"]) | {"track_records": TRACK_RECORDS}} if voices else {},
-            continuity=self._continuity(p, mine, views, d["view_status"], watch + [
-                w | {"disposition": "dropped"} for w in live.values()], d.get("change_size")))
+            DIGEST: dict(d["digest"])} if voices else {}, continuity=self._continuity(
+                p, good, views, d["view_status"], watch + [w | {"disposition": "dropped"} for w in live.values()],
+                d.get("change_size")))
         (stored,) = self.writer.append_records([self._pending(body)])
         r = self._store_receipt(receipt(tool, "report", run_id=c.run_id, clock=self.clock, stored=stored))
         p["report_id"] = stored.record_id
@@ -642,9 +653,8 @@ class WriteTools:
     def fail_report(self, p: dict, why: str) -> str:
         """A failed Report for a pass that ended without one (an error, its time cap, the session's end); the run goes
         on. Returns its id."""
-        mine = rp.specialist_reports(self.store, self.state.cutoff, p["specialist"])
-        body = self._specialist_report(p, "", status="failed", status_reason=why[:500],
-                                       continuity=self._continuity(p, mine))
+        body = self._specialist_report(p, "", status="failed", status_reason=why[:500], continuity=self._continuity(
+            p, rp.good_reports(self.store, self.state.cutoff, p["specialist"])))
         (stored,) = self.writer.append_records([self._pending(body)])
         p.update(report_id=stored.record_id, status="failed")
         self.runlog.log("report", p["specialist"], data={"tool": "write_report", "record_id": stored.record_id,
@@ -656,8 +666,9 @@ class WriteTools:
                ) -> tuple[list[dict], list[Problem]]:
         """The voices specialist's calls as voice/call@1 findings: a listed forecaster (or none: unlisted), said by
         the cutoff, evidence this pass was shown, one of its sentiment categories. Code stamps the price at the claim
-        and whether it can be scored: a listed forecaster, a target and resolve_by, the excerpt an exact substring of
-        the text our collectors stored and each level in the excerpt; a call read only on the web is mood only."""
+        and whether it can be scored: a listed forecaster, a stored news item said by its publication, a target and
+        resolve_by, the excerpt an exact substring of the item's stored title or of its text, and each level in the
+        excerpt; anything else is mood only."""
         ids = {f["forecaster_id"] for f in self.registries.raw["forecasters"]["items"] if f["status"] == "active"}
         out, errors = [], []
         for i, x in enumerate(calls):
@@ -675,14 +686,15 @@ class WriteTools:
                    (not (own.keeps(x["category"]) and covers("sentiment", x["category"])), f"is in "
                     f"{x['category']}, not one of your sentiment categories.")]
             errors += [_fe(f"Call {i + 1} {m}", f"calls/{i}") for b, m in bad if b]
-            item = next(iter(self.store.select(NewsItem, "news_item", [("item_id = ?", x["evidence"])], "version")),
-                        None) if x["evidence"].startswith("nws_") else None
-            text = item and "\n".join(filter(None, (item.title, read_article(Path(self.settings.articles_dir),
-                                                                              item.text_ref))))
+            item = rp.news_item(self.store, x["evidence"]) if x["evidence"].startswith("nws_") else None
+            text = item and read_article(Path(self.settings.articles_dir), item.text_ref) or ""
             levels = [lv for lv in (x.get("target"), x.get("invalidation")) if lv is not None]
-            why = ("not in forecasters.json" if not x.get("forecaster_id") else "read only on the web" if not item
+            why = ("not in forecasters.json" if not x.get("forecaster_id") else "not a stored news item" if not item
+                   else "said after the stored item was published" if said > min(
+                       t for t in (item.published_at, item.first_stored_at) if t)
                    else "no target or no resolve_by" if x.get("target") is None or by is None
-                   else "the excerpt is not in the text our collectors stored" if x["excerpt"] not in text
+                   else "the excerpt is not in the stored title or text" if x["excerpt"] not in item.title
+                   and x["excerpt"] not in text
                    else next((f"level {lv} is not in the excerpt" for lv in levels
                               if dec(lv) not in {Decimal(n) for n in numbers_in(x["excerpt"])}), None))
             side = "spot" if x["series"] == rp.WORLD_SERIES else "buy"
@@ -705,13 +717,12 @@ class WriteTools:
             body["request"] |= {"requested_by": "predictor", "question": p["question"]}
         return body
 
-    def _continuity(self, p: Mapping[str, Any], mine: Sequence[StoredRecord], views: Sequence[Mapping] = (),
+    def _continuity(self, p: Mapping[str, Any], good: Sequence[StoredRecord], views: Sequence[Mapping] = (),
                     status: str = "none", watch: Sequence[Mapping] = (), change: str | None = None) -> dict:
         """Code's part: what it builds on (its latest Report not failed, by hash), the move since, the view status as
         checked (new with nothing to build on; revised when the price moved by the flat band), the pass and why, its
         last deep pass's age, the items new in its categories."""
-        c, good = self.state.cutoff, [r for r in mine if r.body["status"] != "failed"]
-        last, move = good[-1] if good else None, None
+        c, last, move = self.state.cutoff, good[-1] if good else None, None
         if views and last is None:
             status = "new"
         elif views and last.body.get("views"):

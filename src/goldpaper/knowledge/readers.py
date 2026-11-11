@@ -44,17 +44,6 @@ def answer_number(x: Decimal) -> str:
     return format(x.quantize(ANSWER_PLACES, ROUND_HALF_EVEN).normalize(), "f")
 
 
-def trimmed_mean(chances: list[Mapping[str, str]]) -> dict[str, str]:
-    """Up, flat and down averaged without each one's highest and lowest (from 3 views on), then scaled to sum to 1."""
-    mean = {}
-    for k in ("up", "flat", "down"):
-        xs = sorted(Decimal(c[k]) for c in chances)
-        xs = xs[1:-1] if len(xs) >= 3 else xs
-        mean[k] = sum(xs) / len(xs)
-    total = sum(mean.values()) or Decimal(1)
-    return {k: str((v / total).quantize(Decimal("0.0001"))) for k, v in mean.items()}
-
-
 class Readers:
 
     def __init__(self, *, state: RunState, store: SqliteStoreReader, writer: StoreWriter, registries: Registries,
@@ -149,8 +138,9 @@ class Readers:
         self.state.read_ids.append(stored.record_id)
         if not report:
             return {"reasoning": dict(stored.body)}
-        if section is None:
-            return {"report": dict(stored.body)}
+        if section is None:   # a specialist never sees the question a follow-up asked (it may name the position)
+            return {"report": dict(stored.body) | ({"request": dict(stored.body["request"], question=None)}
+                                                    if self.scope and self.scope.own else {})}
         return {"report_id": stored.record_id, "section": section, section: stored.body[section]}
 
     def get_finding(self, finding_id: str) -> dict:
@@ -211,7 +201,7 @@ class Readers:
         """One stored item's article text (at most NEWS_TEXT_CHARS; None when the feed gave only a title or the text
         is past 90 days), as of the cutoff."""
         self.last_reads = []
-        item = next(iter(self.store.select(NewsItem, "news_item", [("item_id = ?", item_id)], "version")), None)
+        item = rp.news_item(self.store, item_id)
         if item is None or (self.scope and not self.scope.any(item.categories)):
             return self._absent("read_news", "news")
         if code := self._check({"tool": "read_news", "record_type": "news", "gate": news_gate(item)}):
@@ -289,7 +279,7 @@ class Readers:
 
     def disagreement_map(self) -> dict:
         """From each specialist's first pass of this run (its latest Report when not asked): per horizon the views'
-        chances, the pairs at 0.6 or above on opposite sides and their trimmed mean; code-built, no model text."""
+        chances, the pairs at 0.6 or above on opposite sides and their mean; code-built, no model text."""
         self.last_reads, rows, views = [], [], []
         for name, stored in rp.specialist_firsts(self.store, self.state).items():
             if stored is None or self._check(self._report_read(stored, "disagreement_map")):
@@ -307,16 +297,16 @@ class Readers:
             horizons.append({"horizon": h, "views": [{"specialist": n, **c} for n, c in mine],
                              "opposing": [[a, b] for a, ca in mine for b, cb in mine
                                           if Decimal(ca["up"]) >= rp.OPPOSING <= Decimal(cb["down"])],
-                             "trimmed_mean": trimmed_mean([c for _, c in mine]) if mine else None})
-        return {"specialists": rows, "horizons": horizons, "note": "Code-built from the specialists' structured "
-                "views; read each Report with get_report."}
+                             "mean": {k: str((sum(Decimal(c[k]) for _, c in mine) / len(mine)).quantize(
+                                 Decimal("0.0001"))) for k in ("up", "flat", "down")} if mine else None})
+        return {"specialists": rows, "horizons": horizons}
 
     def forecasters(self) -> dict:
         """forecasters.json's active entries: whom a call may name."""
         self.last_reads = []
         return {"forecasters": [{k: f[k] for k in ("forecaster_id", "name", "kind", "note")}
                                 for f in self.registries.raw["forecasters"]["items"] if f["status"] == "active"],
-                "note": " ".join(self.registries.raw["forecasters"]["rules"])}
+                "note": "No voice has a track record yet. A voice not listed is unlisted: leave forecaster_id out."}
 
     def scoreboard(self) -> dict:
         self.last_reads = []

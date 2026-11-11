@@ -16,8 +16,8 @@ LoadCredential=claude_oauth_token:/etc/goldpaper/credentials/claude_oauth_token
 KillMode=control-group
 MemoryMax=1200M
 ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli run %i
-# the cycle's cap (Rules.cycle_cap_minutes) plus 10 minutes
-TimeoutStartSec=80min
+# the longest run's cap (Rules.run_cap_minutes: a review with specialists) plus 10 minutes
+TimeoutStartSec=115min
 SuccessExitStatus=3
 # one retry 30 min after a failed first attempt (exit 75), a timeout or a kill (OOM); never after 1 or 2;
 Restart=on-failure

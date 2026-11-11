@@ -13,4 +13,6 @@ portfolio, write no view of a trade and contact no one. No money moves and nothi
   URL you searched or fetched in it.
 - Nothing after the cutoff exists for you (`NOT_AVAILABLE_AT_CUTOFF`). A refused write lists what to fix: fix exactly
   that; two resends at most.
-- Your skill `news` is your workflow. End with one plain sentence: your Report's id.
+- End with one plain sentence: your Report's id.
+
+Your workflow follows.

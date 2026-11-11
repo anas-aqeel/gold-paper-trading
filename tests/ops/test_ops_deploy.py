@@ -111,7 +111,7 @@ def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
     assert rw("goldpaper-notify.service") == {f"{DATA}/outbox", f"{DATA}/locks"}   # only the sender moves messages
     collect, run = SERVICES["goldpaper-collect.service"], SERVICES["goldpaper-run@.service"]
     assert one(collect, "User") == "goldpaper-collector" and one(collect, "TimeoutStartSec") == "15min"
-    assert one(run, "TimeoutStartSec") == f"{RULES.cycle_cap_minutes + 10}min", "the cycle's cap plus 10 minutes"
+    assert one(run, "TimeoutStartSec") == f"{RULES.run_cap_minutes + 10}min" == "115min", "the longest cap plus 10"
     check = SERVICES["goldpaper-check.service"]
     assert one(check, "TimeoutStartSec") == f"{RULES.event_cap_minutes + 10}min", "the event run's cap plus 10"
     assert rw("goldpaper-check.service") == rw("goldpaper-run@.service") and one(check, "Restart") is None

@@ -11,7 +11,7 @@ from jsonschema import Draft7Validator
 from goldpaper.contracts import Registries, covers
 from goldpaper.knowledge import analysis, registries as kr
 
-from kfixtures import critique, objection, view
+from kfixtures import critique, objection, registries_with, view
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 ID = "01M5Z80K90E4M2JBPP4EF0ZKYE"
@@ -155,17 +155,6 @@ CARD = {"name": "alpha", "kind": "agent", "version": "1.0.0", "status": "active"
         "implementation": "claude_agent_sdk", "tools": ["ask", "get_report", "write_report"]}
 
 
-def with_cards(tmp_path, registries, *cards):
-    root = tmp_path / f"r{len(list(tmp_path.iterdir()))}"
-    root.mkdir()
-    for file, data in registries.raw.items():
-        d = copy.deepcopy(data)
-        if file == "producers":
-            d["producers"] += list(cards)
-        (root / f"{file}.json").write_text(json.dumps(d))
-    return Registries(root)
-
-
 def test_news_and_voices_each_own_their_categories_alone(registries):
     """Plan §3.10: news owns geopolitics, stocks, crypto, risk mood, other and the parent tags gold and markets; voices
     owns sentiment. Every other category stays with the predictor until Stage 5."""
@@ -196,12 +185,12 @@ def test_news_and_voices_each_own_their_categories_alone(registries):
     (dict(CARD, name="beta", categories=["made.up"]), "active categories"),
 ])
 def test_one_owner_per_category_and_each_specialist_card_on_its_rules(tmp_path, registries, beta, words):
-    reg = with_cards(tmp_path, registries, CARD, beta)
+    reg = registries_with(tmp_path, registries, CARD, beta)
     if words is None:
         assert list(kr.specialist_cards(reg)) == ["news", "voices", "alpha", "beta"]
         assert list(kr.specialist_cards(reg, ("beta",))) == ["beta"]
         with pytest.raises(ValueError, match="no live specialist card for"):
-            kr.specialist_cards(with_cards(tmp_path, registries, CARD, dict(beta, status="planned")), ("beta",))
+            kr.specialist_cards(registries_with(tmp_path, registries, CARD, dict(beta, status="planned")), ("beta",))
         return
     with pytest.raises(ValueError, match=words):
         kr.specialist_cards(reg)

@@ -78,6 +78,7 @@ class Cycle:
         self.gateways: list[Gateway] = []
         self.cards: dict[str, dict] = {}         # the specialists' cards ([agent] specialists)
         self.asks = 0                            # follow-up questions allowed in this run
+        self.reserve = 0                         # session 1's own minutes, after its specialists' (§3.5)
 
     def run(self) -> Run:
         """Runs left 'started' are closed first; a slot with a run returns it, unless its attempt 1 failed with no
@@ -238,20 +239,27 @@ class Cycle:
                   budget: BudgetDecision) -> Run:
         r, event = self.rules, self.kind == "event"
         review = not event and f"{to_pkt(run.scheduled_for):%H:%M}" == r.run_slots_pkt[0]
-        extra = r.specialist_minutes[0 if review else 2 if event else 1] if self.cards else 0
-        cap = r.event_cap_minutes if event else r.cycle_cap_minutes + extra
+        light = bool(self.cards) and not (event or review)   # with specialists, a light run has its own minutes (§3.5)
+        if self.cards:
+            earlier = [x.root_run_id for x in self._recent_runs(run.scheduled_for)
+                       if x.scheduled_for == run.scheduled_for and x.run_id != run.run_id]
+            state.picks = pick_passes(self.store, state, self.cards, review=review, degrade=budget.degrade, rules=r,
+                                      reuse=earlier)
+            self.asks = r.asks_per_run if review and not budget.degrade else 0
+            log.log("precheck", "runner", data={"check": "specialists", "picks": state.picks, "asks": self.asks})
+        extra = r.specialist_minutes[0 if review else 2 if event else 1] * any(
+            k["pass"] for k in state.picks.values())
+        cap = r.event_cap_minutes if event else extra + (
+            r.light_cap_minutes - r.specialist_minutes[1] if light else r.cycle_cap_minutes)
         deadline = parse_utc(run.as_of) + timedelta(minutes=cap - r.collect_minutes)
         state.critique_cap = 1 if budget.degrade or event else MAX_CRITIQUES
         self.governor.record_start(run.run_id, attempt)
         session = "predictor_1"
         part = dict(zip(("predictor_1", "critic", "predictor_2"), r.event_session_minutes if event else
+                        r.light_session_minutes if light else
                         (r.predictor_1_minutes, r.critic_minutes, r.predictor_2_minutes)))
+        self.reserve = part["predictor_1"]   # session 1's own minutes: no specialist pass starts later (§3.5)
         part["predictor_1"] += extra
-        if self.cards:
-            state.picks = pick_passes(self.store, state, self.registries, self.cards, review=review,
-                                      degrade=budget.degrade)
-            self.asks = 0 if budget.degrade or event else r.asks_per_run
-            log.log("precheck", "runner", data={"check": "specialists", "picks": state.picks, "asks": self.asks})
         while session:
             n = len(self.specs) + 1
             if n == 3 and self._left(deadline) < part["predictor_2"] + r.round2_left_minutes:
@@ -318,7 +326,10 @@ class Cycle:
         if session == "predictor_1" and state.picks:
             book = ledger.book_of(ledger.decisions(self.store, state.cutoff), self.rules)
             frame = Frame(settings=s, cards=self.cards, state=state, readers=readers, write_tools=tools, runlog=log,
-                          clock=self.clock, rules=self.rules, asks=self.asks, held=(book.tolas, book.average_cost()))
+                          clock=self.clock, rules=self.rules, asks=self.asks,
+                          held=(book.tolas, book.average_cost(), book.cash),
+                          deadline=self.clock.now() + timedelta(minutes=minutes),
+                          reserve=timedelta(minutes=self.reserve))
         spec = SessionSpec(run_id=run.run_id, session=session, prompt=brief.text, agent_home=Path(s.agent_home) / role,
                            model=str(s.model_for(role)), allowed_tools=allowed_tools(
                                session, frame.served if frame else (), bool(frame and frame.agents)),
@@ -366,8 +377,7 @@ class Cycle:
             "session": session, "n": n, "ok": result.ok, "error_class": result.error_class,
             "num_turns": result.num_turns, "minutes": minutes, "blocked_tool_attempts": state.blocked_tools,
             "gateway_failures": gateway.failures, "verdict": verdict, "usage": dict(result.usage),
-            "model_usage": dict(result.model_usage), "total_cost_usd_estimate": result.total_cost_usd}
-            | ({"specialist_use": frame.use_estimate(result.model_usage, gateway.calls, spec.model)} if frame else {}))
+            "model_usage": dict(result.model_usage), "total_cost_usd_estimate": result.total_cost_usd})
         return result, verdict
 
     def _outcome(self, state: RunState, session: str | None, result: SessionResult, verdict: str) -> tuple[str, str]:

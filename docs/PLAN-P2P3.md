@@ -46,9 +46,10 @@ a late decision moves every later date):
 - **Event runs capped by your rule:** hourly checks are code only; at most 3 model runs a day, at most 1 an event run.
 - **Only the daily review asks every specialist;** 18:00 is a light run.
 - **Scoreboard in Phase 2:** without scores nobody can tell whether the critic or a specialist helps.
-- **Specialists and the critic are separate sessions started by code, not SDK subagents.** Code guarantees the fixed
-  question, the shared cutoff and that every specialist answers; each has its own tools, records and usage line. Phase
-  1's Agent/Task deny and never-resume rules stay.
+- **Specialists are sub-agents of predictor session 1; the critic is a separate session.** Code builds each
+  sub-agent, rewrites every Agent call to the fixed question with the shared cutoff, and refuses the draft until every
+  specialist answers; each has its own tools, state and Report. The Agent/Task deny stays in every other session, and
+  never-resume stays.
 - **The orchestrator stays proactive:** it keeps web search and fetch (Q17, D19), and its follow-up questions are
   answered before it drafts.
 - **Deferred:** chart images and candlestick patterns (until technicals shows a need); `store_as_of`, `open_items` and
@@ -70,19 +71,19 @@ a late decision moves every later date):
    50% (§3.5). Stored: run log events.
 3. **Pass picker (code), per specialist.** Deep if a watch test tripped, the last deep pass is 7+ days old, 3 minor or 1
    major change has built up, a high-impact calendar event is within 2 days, or it is the first run; else surface.
-4. **Five specialist sessions, at most 2 at a time (D18).** Each gets the fixed template, the cutoff and its
-   categories, uses its own gateway, calls `write_report` once, and sees no Report from this cycle (§4). Stored: 5
-   write-once Reports with views per horizon and a continuity block. A failed session yields a `failed` Report; the
-   cycle goes on.
+4. **Five specialists, sub-agents asked by session 1 (D18).** Each gets the fixed template, the cutoff and its
+   categories, is served only its card's tools, calls `write_report` once, and sees no Report from this cycle (§4).
+   Stored: 5 write-once Reports with views per horizon and a continuity block. A failed pass yields a `failed` Report;
+   the cycle goes on.
 5. **Code builds the orchestrator's brief, from code-built facts only** (hash in the snapshot): prices and the trigger;
    each specialist's Report id, pass, cutoff and status; the **disagreement map** from structured fields (per horizon:
    each view's chances, opposing pairs at 0.6 or above, the trimmed mean of the four all-things-considered views);
    long-view numbers; the portfolio; the last 5 decisions (action, tolas, time, id); the scoreboard line; open cases
    (Stage 6). Digests are read with `get_report` and arrive as quoted tool results, never in the brief.
-6. **Orchestrator (`predictor`), session 1.** Reads digests, drills into Reports by id, searches the web where needed
-   (D19). May call `ask(producer, question)` up to 2 times: each blocks while the runner runs that specialist's deep
-   pass (≤15 min) and returns the new Report's digest, so the answers shape the draft. Then `write_reasoning` (3–5
-   scenarios, a pre-mortem) and `write_view(stage=draft)`. Stored: Requests, follow-up Reports, reasoning, draft view.
+6. **Orchestrator (`predictor`), session 1.** Asks each specialist first (the Agent tool), then reads Reports by id and
+   searches the web where needed (D19). May ask up to 2 follow-up questions, each a deep pass of that specialist
+   (≤15 min) before its reasoning, so the answers shape the draft. Then `write_reasoning` (3–5 scenarios, a
+   pre-mortem) and `write_view(stage=draft)`. Stored: follow-up Reports, reasoning, draft view.
 7. **Critic, fresh session.** Reads by id the draft, reasoning, this cycle's Reports, the portfolio and the brief's
    facts; never a transcript. Runs C1–C12 (§3.4) and calls `write_critique`. Stored: the critique (a Report).
 8. **Orchestrator, session 2 (fresh, never resumed).** Its prompt holds ids only ("Draft rpt_…, reasoning rsn_… and
@@ -224,13 +225,12 @@ this shape.
   in session 2 only as a quoted tool result).
 
 ### 3.5 Cycle runner and budget governor (Stages 1, 3, 4)
-- **`agent/cycle.py` (new):** run kinds `review`, `light`, `event`; pass picker; specialists in parallel
-  (`asyncio.gather`, semaphore of 2); blocking asks; critic rounds; time budget; retries (§2d).
-- **`agent/runner.py`** keeps per-session mechanics (preflight, startup check, deny-by-default hook, web log, archive).
-  Every session is a fresh one-shot `query()`, never resumed; no multi-turn session is needed.
-- **`agent/gateway.py`** gains async dispatch for `ask`: it starts a specialist session and waits up to its cap. The
-  CLI's MCP tool-call timeout must allow 15 min (smoke test in Stage 4). Fallback: session 1 ends after queuing its
-  asks, the runner answers them, and a fresh session drafts.
+- **`agent/cycle.py` (new):** run kinds `review`, `light`, `event`; pass picker; specialist minutes added to session 1;
+  critic rounds; time budget; retries (§2d).
+- **`agent/runner.py`** keeps per-session mechanics (preflight, startup check, deny-by-default hook, web log, archive)
+  and passes the specialists' sub-agent definitions. Every session is a fresh one-shot `query()`, never resumed.
+- **`agent/specialists.py`** checks each sub-agent call in the PreToolUse hook (who made it, its tools, the pass cap)
+  and gives a pass that ends without its Report a `failed` one; `agent/gateway.py` serves each call as its caller.
 
 **Time budget, minutes** (≤2 sessions in parallel; unit timeout = cap + 10):
 
@@ -323,12 +323,12 @@ this shape.
 - **Tests:** hand-scored fixtures; a reference twin per scoring rule (rule 10); no score before the horizon ends.
 
 ### 3.9 Specialist frame (Stage 4)
-- **Specialists are Claude Code sub-agents inside predictor session 1 (owner, 11 Nov):** code picks the pass, builds
+- **Specialists are Claude Code sub-agents inside predictor session 1:** code picks the pass, builds
   `<name>_surface`/`<name>_deep`, rewrites each Agent call to the fixed template and finds each tool call's caller by
   its toolUseId; one MCP server (`predictor`) serves them all.
 - **Producer card (`producers.json`):** kind `agent`; owned categories; tools; model per pass (surface fast, deep top).
-- **Home and gateway:** `agent_home/<name>/` with CLAUDE.md and one skill; its own MCP server name, so every call is
-  attributed. The registry builds its tool list, lifting the `PREDICTOR_TOOLS`/`ASKABLE`/`phase ≤ 1` locks.
+- **Home and gateway:** `agent_home/<name>/` with CLAUDE.md and one skill; every call is attributed by its toolUseId.
+  The registry builds its tool list, lifting the `PREDICTOR_TOOLS`/`ASKABLE`/`phase ≤ 1` locks.
 - **Fixed template:** "As of the cutoff: your all-things-considered chances for the TT-bar price over days, weeks and
   months, from your domain's evidence (chances, size, evidence); what changed since your last Report; who disagrees and
   why; up to 5 things to watch." Technicals answers with levels, volatility, base rates and a price-only view.
@@ -378,9 +378,9 @@ News and voices come first: you asked above all for news, geopolitics and what t
 ### 3.11 Orchestrator, formerly the predictor (Stages 4–5)
 - **Keeps the name `predictor`,** so its track record never resets.
 - **Tools:** exact facts (`prices`, `price_history`, `get_report`, `get_finding`, `convert_units`,
-  `convert_currency`); `ask` (blocking, ≤2, ≤15 min each, a question of ≤300 characters; code refuses one that names
-  the tolas held or the average cost); `scoreboard`; its own `remaining_move_after_costs`; WebSearch/WebFetch, logged
-  (D19); writes `write_reasoning`, `write_view`, `write_decision`.
+  `convert_currency`); follow-up questions to a specialist (≤2, ≤15 min each, ≤300 characters; code refuses one that
+  names the position); `scoreboard`; its own `remaining_move_after_costs`; WebSearch/WebFetch, logged (D19); writes
+  `write_reasoning`, `write_view`, `write_decision`.
 - **Loses,** as each specialist arrives, the readers for its categories, so no question has two readers. Its skill
   says: inside a specialist's categories, ask first; use the web to check a cited source or fill a gap no one owns.
 - **How it hears every point of view:** four all-things-considered views from specialists never shown the portfolio plus technicals' levels;
@@ -428,9 +428,9 @@ News and voices come first: you asked above all for news, geopolitics and what t
                             ▼                                              ▼
               CYCLE RUNNER (code: cutoff, gate, budget, pass picker, time budget, rounds, retry)
         ┌────────────┬────────────┬──────┴──────┬────────────┐
-        ▼            ▼            ▼             ▼            ▼        P3: separate sessions, ≤2 at a time,
+        ▼            ▼            ▼             ▼            ▼        P3: sub-agents of session 1,
       news        voices        macro         local     technicals    fixed template, same cutoff
-        └── own gateway ─▶ readers · analysis · web (logged) ─▶ write_report ─▶ Report
+        └── own tools ─▶ readers · analysis · web (logged) ─▶ write_report ─▶ Report
                             │
         code: ids, statuses, disagreement map, long view (no model text) ─▶ brief (hashed)
                             ▼
@@ -478,8 +478,8 @@ News and voices come first: you asked above all for news, geopolitics and what t
 | `knowledge/readers.py`, `reports.py` | Macro, voices and indicator Reports; category scoping per role; `ask` to an agent |
 | `knowledge/context.py` | A brief per role from code-built fields only; the last decisions' reasons move behind their ids |
 | `records/write_tools.py` | `write_view`, `write_critique`, `write_report` (one write path; checks for board-price levels, fundamental driver, excerpt substring, strike rule); `event` slot |
-| `agent/gateway.py` | One Gateway per role, its MCP server named by role; async dispatch for the blocking `ask` |
-| `agent/runner.py` | A SessionSpec per role; the MCP tool timeout for `ask`; never-resume kept |
+| `agent/gateway.py` | One Gateway per session, its MCP server named by role; each call served as its caller (toolUseId) |
+| `agent/runner.py` | A SessionSpec per role; the specialists' sub-agent definitions; never-resume kept |
 | `agent/budget.py` | Runs, sessions per run, our own usage count per role and model, five-hour check, degrade, `allowed_warning` stop |
 | `agent/fake_model.py` | Scripted sessions per role |
 | `data/collectors/news.py`, `prices` | Atom feeds; the APP interbank parser |
@@ -501,7 +501,8 @@ and extensions; injection tests for both model-text paths; integration days for 
 `challenge-premises` (into `view`); in Stage 5, the `research` skill and the predictor's readers for owned categories;
 the one-tool-set and one-gateway tests (rewritten); PHASE1.md's Q13 "no targets, stops or horizon".
 
-**Kept:** the Agent/Task deny and never-resume tests, the reference twins, the single-implementation interfaces.
+**Kept:** the Agent/Task deny (lifted only for this run's specialists in session 1) and never-resume tests, the
+reference twins, the single-implementation interfaces.
 
 ## 6. Build stages
 Each stage is built while the one before it runs live, ships with its tests green (pytest, fixtures, fake model), and
@@ -514,7 +515,7 @@ is switched on only when the stage before it is done.
 | 2 | Collectors, calendar, readers, indicator Report | D10, D11 | Each source fetched once from the VPS; readers match hand values; 1 live week |
 | 3 | Scoreboard (every view since Stage 1), hourly check, event and level runs, 19:00 shift, degrade mode | D12–D15 | An event day passes integration; caps hold for 2 live weeks |
 | G | Gate report by email | D16 | §3.8's gate conditions met |
-| 4 | Specialist frame; news and voices; parallel runs; blocking `ask`; voice-call extraction | D17–D20 | Memory and use per review measured; ownership test green; 2 live weeks within budget |
+| 4 | Specialist frame (sub-agents of session 1); news and voices; follow-up questions; voice-call extraction | D17–D20 | Memory and use per review measured; ownership test green; 2 live weeks within budget |
 | 5 | Macro, local, technicals; the predictor becomes the orchestrator | — | Full, light and event runs live 2 weeks within budget |
 | 6 | Forecaster track records, tool requests, open cases | D21 | First voice calls scored; cases pass the twins; Phase 3 keep rule checked |
 
@@ -541,8 +542,8 @@ is switched on only when the stage before it is done.
 9. **Keep-or-drop rules and Gate G (§3.8):** yes.
 10. **Keyless sources:** Treasury, ECB, APP interbank, CFTC, Dawn, Tribune, ING (after its terms); calendars by hand;
     Brent dropped.
-11. **Voices: deferred (2 Nov).** You choose the forums, communities, pages and channels later; the voices sources
-    and the voices specialist wait for your list. The options below are reference only.
+11. **Voices (2 Nov; shortlist 7 Nov, `docs/VOICES.md`):** the voices sources and the voices specialist follow the
+    shortlist. The options below are reference only.
     - forward WhatsApp posts to the AI's Gmail: yes (second app password, IMAP reader, guardrail change); send the
       channel's invite link;
     - YouTube: channel RSS for titles from your watch-list (grey), plus a trial of the **Gemini YouTube-URL route** on
@@ -598,8 +599,7 @@ is switched on only when the stage before it is done.
   most of it.
 - **Run time:** a full review takes about 70 min (cap 105), a light or event run about 45. Prices move between the
   cutoff and your email: paper fills use cutoff prices; your real trades use the counter's price at the time.
-- **VPS memory:** up to 3 CLI processes at once (the orchestrator waiting on 2 asks). Measure before raising
-  parallelism.
+- **VPS memory:** the sub-agents run inside session 1's CLI process; measure its peak with both specialists running.
 - **Quality is unproven:** no study shows multi-agent setups and critics beating one agent at forecasting over long
   periods (FINSABER: LLM edges fade over 20 years). Track records take months: months views score after 91 days,
   voices after 5 calls each, and 40 scored pairs detect only large effects. Everything is judged by the keep-or-drop
@@ -610,9 +610,10 @@ is switched on only when the stage before it is done.
 - **Replay gaps:** web fetch returns a summary and the web log keeps only its hash, so a web quote can't be checked
   word for word; voice text expires at 30 days (the checked excerpt stays); TT-bar history before our collection exists
   only as cited news, so the long view uses derived parity.
-- **Unverifiable offline (each gets a live smoke test in its stage):** the CLI's MCP tool timeout for a 15-min blocking
-  `ask`; which rate-limit readings a Max login actually sends; concurrency limits on a Max login; each new source from
-  the VPS's IP, and the APP post format; real Report sizes; the quality of Gemini transcripts.
+- **Unverifiable offline (each gets a live smoke test in its stage):** a 15-min sub-agent pass inside session 1; that
+  the CLI sends `_meta.claudecode/toolUseId` on every MCP call; which rate-limit readings a Max login actually sends;
+  concurrency limits on a Max login; each new source from the VPS's IP, and the APP post format; real Report sizes;
+  the quality of Gemini transcripts.
 - **Model behaviour:** sycophancy either way between critic and drafter (monitored); specialists sticking to their last
   view (audited once track records exist); hindsight in voice extraction (`price_at_claim` stamped by code, no later
   prices shown); injected instructions, confined to quoted tool results and tested on both paths.

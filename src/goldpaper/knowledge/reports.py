@@ -389,10 +389,16 @@ def items_in(store: SqliteStoreReader, state: RunState, scope: Scope, since: str
             if scope.any(i.categories)]
 
 
-def specialist_reports(store: SqliteStoreReader, cutoff: Cutoff, name: str) -> list[StoredRecord]:
-    """A specialist's Reports readable at the cutoff (this run's too), oldest first."""
+def good_reports(store: SqliteStoreReader, cutoff: Cutoff, name: str) -> list[StoredRecord]:
+    """A specialist's Reports that are not failed, readable at the cutoff (this run's too), oldest first: [-1] is
+    its latest."""
     return [r for r in store.records("report") if r.body["producer"]["name"] == name and "continuity" in r.body
-            and readable(record_gate(r), cutoff.gate_run())]
+            and r.body["status"] != "failed" and readable(record_gate(r), cutoff.gate_run())]
+
+
+def news_item(store: SqliteStoreReader, item_id: str) -> NewsItem | None:
+    """A stored news item by id (its first version)."""
+    return next(iter(store.select(NewsItem, "news_item", [("item_id = ?", item_id)], "version")), None)
 
 
 def live_watch(report: Mapping[str, Any], as_of: str) -> list[dict]:

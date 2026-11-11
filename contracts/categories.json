@@ -49,7 +49,7 @@
     {"code": "local.pk.market_calendar", "label": "Market calendar", "status": "active"},
     {"code": "sentiment", "label": "What others think", "status": "active"},
     {"code": "sentiment.market_voices", "label": "Creators and traders", "status": "active"},
-    {"code": "sentiment.analysts", "label": "Bank and institutional analysts", "status": "active"},
+    {"code": "sentiment.analysts", "label": "Bank and institutional analysts", "status": "active", "keywords": ["gold forecast", "gold forecasts", "gold price forecast", "forecasts gold", "sees gold", "expects gold", "gold outlook", "gold poll", "gold target", "gold price target"]},
     {"code": "sentiment.prediction_markets", "label": "Prediction markets", "status": "active"},
     {"code": "sentiment.positioning", "label": "Positioning", "status": "active"},
     {"code": "sentiment.voices", "label": "Market voices' notes and interviews", "status": "active"},

@@ -7,8 +7,8 @@ writer_socket = "/run/goldpaper/writer.sock"
 # The model name lives only here, on the VPS (the most capable on your plan); runs refuse to start without it.
 # model = ""
 # fast_model = ""  # the hourly check's quick story check (one call, no tools); without it no story alerts
-# specialists = []  # Stage 4: producers.json agent cards asked as sub-agents (surface passes on fast_model);
-#                   # empty is the Phase 2 shape. A full review then needs a cap of 105 min (run unit: 115 min)
+# specialists = []  # set only after Gate G: producers.json agent cards asked as sub-agents (surface passes on
+#                   # fast_model); empty is the Phase 2 shape. A full review then has a cap of 105 min
 # effort = "high"   # how hard Claude thinks each run: low, medium, high (default), xhigh or max; a level the model
 #                   # does not support is lowered by Claude Code, which fails the startup check and stops all runs
 

@@ -180,7 +180,9 @@ class Gateway:
         if isinstance(answer, Receipt):
             self.receipts.append(answer := answer.contract())
         body = answer.get("digest") or answer.get("report") or answer
-        if name in ("get_finding", "news_history", "read_news") or (body.get("producer") or {}).get("name") == "news":
+        maker = body.get("producer") or {}
+        if name in ("get_finding", "news_history", "read_news") or (maker.get("name"), maker.get("kind")) == (
+                "news", "tool"):   # the news tool's quoted text, never a specialist's own
             self._collect_quoted(answer)
         rid = body.get("report_id")
         if self.specs[name].kind != "write" and "reasoning" not in answer and not (

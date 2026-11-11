@@ -10,7 +10,7 @@ from typing import Any, Mapping, Sequence
 from goldpaper.contracts import dec, registries
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import cut, fmt_amount, fmt_rs as _rs, series_label, source_name
-from goldpaper.records.write_tools import CHECKS, DRIVER, OBJECTION, SIGNALS, horizons_line, trade
+from goldpaper.records.write_tools import CHECKS, DIGEST, DRIVER, OBJECTION, SIGNALS, horizons_line, trade
 from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
@@ -143,14 +143,16 @@ def _disagree(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[st
     return ["", head + ":"] + rows[:DISAGREE_MAX] if rows else []
 
 
-def _specialist(name: str, report: Mapping[str, Any] | None, as_of: str) -> str:
-    """'- news: deep pass, days up 60% · weeks up 55% · months flat 40%'; an earlier run's Report says when."""
+def _specialist(name: str, report: Mapping[str, Any] | None) -> list[str]:
+    """'- news: days up 60% · weeks up 55% · months flat 40% (as of <its cutoff>)', or failed; the voices' highest and
+    lowest dated target, cited."""
     if report is None:
-        return f"- {name}: no Report"
-    earlier = f" (reused, cutoff {fmt_pkt(report['as_of'])})" * (report["as_of"] != as_of)
-    if report["status"] == "failed":
-        return f"- {name}: {report['continuity']['pass']} pass{earlier}, failed"
-    return f"- {name}: {report['continuity']['pass']} pass{earlier}, {horizons_line(report)}"
+        return [f"- {name}: no Report"]
+    when, digest = f" (as of {fmt_pkt(report['as_of'])})", report["extensions"].get(DIGEST) or {}
+    return [f"- {name}: failed{when}"] if report["status"] == "failed" else [
+        f"- {name}: {horizons_line(report)}{when}"] + [
+        f"  {k.capitalize()} dated target: {x['text']} ({', '.join(x['evidence'])})"
+        for k in ("highest", "lowest") if (x := digest.get(f"{k}_target"))]
 
 
 def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | None = None,
@@ -180,7 +182,7 @@ def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | N
     if views:
         lines += _view(views[-1]) + _disagree(views, critiques, bool(d.get("contested")))
     if specialists:
-        lines += ["", "Specialists:"] + [_specialist(n, r, d["as_of"]) for n, r in specialists]
+        lines += ["", "Specialists:"] + [x for n, r in specialists for x in _specialist(n, r)]
     lines += _balance_sheet(ledger_lines) + (["", "Scores and use:"] + [f"- {x}" for x in score_lines]) * bool(
         score_lines)
     lines += ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"] + [_price_line(q, today) for q in prices]

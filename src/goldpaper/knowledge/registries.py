@@ -180,13 +180,13 @@ def report_input_schema() -> dict:
         findings={"type": "array", "maxItems": 12, "items": finding,
                   "description": "What you found, each in one of your categories."},
         watch={"type": "array", "maxItems": 5, "items": watch},
-        view_status={"enum": ["new", "carried", "revised"]},
+        view_status={"enum": ["new", "carried", "revised"], "description": "carried: your last view still holds."},
         change_size={"enum": ["none", "minor", "major"], "description": "A surface pass only: how much is new."},
         calls={"type": "array", "maxItems": 10, "items": call, "description": "The voices specialist only: dated calls "
                "(voice/call@1); code stamps the price at the claim and whether it can be scored."},
-        digest=obj(*(lines := [k for k in d["voices_digest"]["required"] if k != "track_records"]),
-                   **dict.fromkeys(lines, d["digest_line"])) | {
-            "description": "The voices specialist only: what others say, in six lines."}), d)
+        digest=obj(*(lines := d["voices_digest"]["required"]), **dict.fromkeys(lines, d["digest_line"])) | {
+            "description": "The voices specialist only: what others say, in six lines (null: nothing found)."}),
+        d)
 
 
 def _ask_spec(reg: Registries, role: str) -> ToolSpec:
@@ -262,7 +262,7 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
                  critique_input_schema()),
         ToolSpec("write_decision", "write", d["write_decision"] + " Exactly one per run, after your final view. "
                  "You write only judgement: code fills in every id, time and price.", decision_input_schema()),
-        ToolSpec("disagreement_map", "read", d["disagreement_map"] + " Returns {specialists, horizons, note}.", obj()),
+        ToolSpec("disagreement_map", "read", d["disagreement_map"], obj()),
         ToolSpec("forecasters", "read", d["forecasters"] + " Returns {forecasters, note}.", obj()),
         ToolSpec("write_report", "write", d["write_report"] + " Once per pass. Evidence: ids a tool answer showed you "
                  "in this pass, or URLs you read in it; never invented.", report_input_schema()),
