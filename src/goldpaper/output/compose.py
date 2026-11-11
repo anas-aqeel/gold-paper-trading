@@ -92,7 +92,7 @@ def _outlook(view: Mapping[str, Any]) -> list[str]:
         way = {"up": 1, "down": -1}.get(v["call"])
         top = max((i for i in v["drivers"] if way is None or drivers[i][1] * way > 0),
                   key=lambda i: abs(drivers[i][1]), default=None)
-        why = "—" if top is None else (f"{'same' if top == above else _one_line(drivers[top][0], 40):<42}"
+        why = "—" if top is None else (f"{'same' if top == above else _one_line(drivers[top][0], 60):<62}"
                                        f"{_rs(drivers[top][1], signed=True)}/tola")
         rows.append(f"  {v['horizon'].title():<8}{v['call']:<5}{fmt_pct(v['chances'][v['call']]):<6}{why}")
         above = top
@@ -186,7 +186,7 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
             _level(lv, book.tolas) for lv in levels]
     lines += [""] + _outlook(final)
     if change := _would_change(final, d["action"]):
-        lines += ["", "WOULD CHANGE ITS MIND", *change]
+        lines += ["", "WOULD CHANGE ITS MIND", *(f"- {c}" for c in change)]
     lines += (_risk(book, levels) if book.tolas else []) + _account(account) + (["", f"Score: {score}"] * bool(score))
     sell, buy = tt["sell"], tt.get("buy")
     lines += ["", FOOTER, f"Prices: {source_name(registries(), sell.source_id)}, {_at(sell.observed_at, exact=True)} "

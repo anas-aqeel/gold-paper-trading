@@ -120,8 +120,8 @@ def _message(clock, action="BUY", tolas=1, account=None, levels=(BUY_DIP, EXIT),
 
 BUY_MORE = "  TT-bar sell below Rs 418,200  ->  BUY 1 more   (Rs 8,384 away)"
 SELL_ALL = "  TT-bar buy  below Rs 408,000  ->  SELL ALL     (Rs 17,384 away)"
-MONTHS_FIRST = ["", "WOULD CHANGE ITS MIND", GOLD_UP, RUPEE_FIRMS]      # a BUY leans on months, the first called up
-DAYS_FIRST = ["", "WOULD CHANGE ITS MIND", RUPEE_FIRMS, GOLD_UP]
+MONTHS_FIRST = ["", "WOULD CHANGE ITS MIND", f"- {GOLD_UP}", f"- {RUPEE_FIRMS}"]      # a BUY leans on months, the first called up
+DAYS_FIRST = ["", "WOULD CHANGE ITS MIND", f"- {RUPEE_FIRMS}", f"- {GOLD_UP}"]
 RISK = ["", "RISK ON THIS TRADE", "Worst case -Rs 20,584 (if the exit at Rs 408,000 is hit).",
         "Break-even: TT-bar buy price Rs 428,584."]
 ONE_TOLA = ["", "ACCOUNT", "  Cash          Rs 571,416", "  Gold          1 tola (cost Rs 428,584)",
@@ -139,9 +139,9 @@ def _layout(subject: str, decision: list[str], levels: list[str], change: list[s
             "- The main risk is a firmer rupee this week.",
             *(["", "YOUR PRICE LEVELS (signals for you; the system never acts on them)", *levels] if levels else []),
             "", "OUTLOOK              main reason",
-            "  Days    down 43%   (Illustrative) The rupee firms on IMF…    -Rs 4,700/tola",
-            "  Weeks   down 43%   same                                      -Rs 4,700/tola",
-            "  Months  up   52%   (Illustrative) The dollar weakens…        +Rs 3,274/tola",
+            "  Days    down 43%   (Illustrative) The rupee firms on IMF inflows                 -Rs 4,700/tola",
+            "  Weeks   down 43%   same                                                          -Rs 4,700/tola",
+            "  Months  up   52%   (Illustrative) The dollar weakens after the Fed               +Rs 3,274/tola",
             *change, *risk, *account,
             "", "---", prices,
             "Sources: Business Recorder ((Illustrative) Gold price falls by Rs1,300 per…); "
@@ -406,10 +406,10 @@ def test_from_real_records_levels_outlook_account_and_a_contested_critic_line(ri
         "  TT-bar sell above Rs 430,000  ->  BUY 1 more   (Rs 7,844 away)",
         "  TT-bar buy  below Rs 415,000  ->  SELL ALL     (Rs 5,956 away)", "",
         "OUTLOOK              main reason",          # weeks: up beside a bigger push down, so the push up is named
-        "  Days    down 55%   (Illustrative) The rupee firms            -Rs 3,000/tola",
-        "  Weeks   up   60%   (Illustrative) The dollar weakens         +Rs 2,500/tola",
-        "  Months  up   70%   same                                      +Rs 2,500/tola", "",
-        "WOULD CHANGE ITS MIND", "(Illustrative) weeks.", "(Illustrative) months.", "",
+        "  Days    down 55%   (Illustrative) The rupee firms                                -Rs 3,000/tola",
+        "  Weeks   up   60%   (Illustrative) The dollar weakens                             +Rs 2,500/tola",
+        "  Months  up   70%   same                                                          +Rs 2,500/tola", "",
+        "WOULD CHANGE ITS MIND", "- (Illustrative) weeks.", "- (Illustrative) months.", "",
         "RISK ON THIS TRADE", "Worst case -Rs 9,156 (if the exit at Rs 415,000 is hit).",
         "Break-even: TT-bar buy price Rs 424,156.", "",
         "ACCOUNT", "  Cash          Rs 575,844", "  Gold          1 tola (cost Rs 424,156)",
