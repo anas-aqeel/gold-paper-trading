@@ -1,24 +1,25 @@
-"""Messages in plain English: a run's decision (an event run's marked so), no decision, alerts, the hourly check's
-event alert; links are cut, except the pages the agent read."""
+"""Messages in plain English: a run's decision email (an event run's marked EVENT), no decision, alerts, the hourly
+check's event alert; links are cut. A run's and a no-decision's first line is its email subject."""
 
 from __future__ import annotations
 
 import re
-from datetime import date
 from typing import Any, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from goldpaper.contracts import dec, registries
+from goldpaper.decision.ledger import Book
 from goldpaper.ids import new_id
-from goldpaper.knowledge.reports import cut, fmt_amount, fmt_rs as _rs, series_label, source_name
-from goldpaper.records.write_tools import CHECKS, DRIVER, OBJECTION, SIGNALS, horizons_line, trade
-from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, to_pkt, to_utc_str
+from goldpaper.knowledge.reports import TT_SERIES, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
+from goldpaper.records.write_tools import CHECKS, DRIVER, OBJECTION, SIGNALS, sentences
+from goldpaper.timeutil import Clock, fmt_pkt, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
 DISCLAIMER = "Paper test, not advice."
+FOOTER = "---"     # a cut keeps the footer from here on
 MAX_CHARS = 8000
 LIST_MAX_ITEMS = 15
-DISAGREE_MAX = 3
-BOARD = {"sell": "TT-bar sell (you pay, plus packing)", "buy": "TT-bar buy (you get)"}
+SOURCES_MAX = 4
 CHECK_NAMES = dict(zip(CHECKS, (
     "a source that does not say this", "a number from no tool or record", "a missed driver",
     "more sure than past moves allow", "dissent not answered", "selling after a quick rise", "the long view ignored",
@@ -34,31 +35,20 @@ def _one_line(text: str, limit: int) -> str:
     return cut(" ".join(_URL.sub(" ", str(text or "")).split()), limit) or ""
 
 
-_UNIT_WORDS = {"PKR/tola": " a tola", "PKR/10g": " per 10 g", "PKR/USD": " a dollar", "USD/oz": ""}
-_STATUS_WORD = {"verified": "verified", "unverified": "one source", "suspect": "SUSPECT",
-                "failed": "FAILED (not read this run)"}
-_FLAG_WORD = {"market_closed": "market closed, last close", "not_confirmed_today": "not confirmed today"}
+def _tolas(n: int) -> str:
+    return f"{n} tola{'s' * (n != 1)}"
 
 
-def _value(value: Any, name: str) -> str:
-    unit = registries().metric(name)["unit"]
-    return fmt_amount(dec(value), unit) + _UNIT_WORDS.get(unit, "")
+def _at(ts: str, exact: bool = False) -> str:
+    """'Wed 11 Nov, 6 PM' ('6:03 PM' off the hour); exact: '6:00 PM PKT'."""
+    k = to_pkt(ts)
+    hm = f"{k.hour % 12 or 12}{f':{k:%M}' * (exact or k.minute > 0)} {'AM' if k.hour < 12 else 'PM'}"
+    return f"{hm} PKT" if exact else f"{k:%a} {k.day} {k:%b}, {hm}"
 
 
 def _run(slot: str) -> str:
     k = to_pkt(slot)
     return f"{k:%a} {k.day} {k:%b %Y}, {k:%H:%M} run"
-
-
-def _when(ts: str, today: date) -> str:
-    return fmt_pkt(ts, with_date=karachi_date(ts) != today)
-
-
-def _price_line(q: PriceQuote, today: date) -> str:
-    notes = [_STATUS_WORD[q.status]] + [_FLAG_WORD.get(f, f.replace("_", " ")) for f in q.flags]
-    source = (registries().source(q.source_id) or {}).get("name") or q.source_id.removeprefix("src_")
-    return f"- {series_label(q.name, q.side)}: {_value(q.value, q.name)} ({source}, {_when(q.observed_at, today)}, " \
-           f"{', '.join(notes)})"
 
 
 def _bullets(items: Sequence[str], empty: str) -> list[str]:
@@ -70,8 +60,10 @@ def _bullets(items: Sequence[str], empty: str) -> list[str]:
 def _notification(kind: NotificationKind, lines: Sequence[str], clock: Clock, *, dedupe_key: str | None,
                   priority: str = "normal") -> Notification:
     text = "\n".join(lines)
-    if len(text) > MAX_CHARS:     # cut the middle at a line break, keep the disclaimer
-        tail = "\n(Message shortened to fit.)" + (f"\n{DISCLAIMER}" if text.endswith(DISCLAIMER) else "")
+    if len(text) > MAX_CHARS:     # cut the middle at a line break, keep the footer (or the disclaimer)
+        at = text.rfind(f"\n{FOOTER}\n")
+        tail = "\n(Message shortened to fit.)" + (text[at:] if at >= 0 else f"\n{DISCLAIMER}" * text.endswith(
+            DISCLAIMER))
         head = text[: MAX_CHARS - len(tail)]
         text = (head[:head.rfind("\n")] if "\n" in head else head) + tail
     now = clock.now()
@@ -83,105 +75,131 @@ def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
     return ["", "Balance sheet:"] + _bullets(list(ledger_lines), "- Not available.")
 
 
-def _headline(action: str, n: int, held: int) -> str:
-    """'Buy 2 tolas', 'Sell 1 tola', 'Hold, stay in cash' or 'Hold, keep the 2 tolas'."""
-    if action != "HOLD":
-        return f"{action.title()} {n} tola{'s' * (n != 1)}"
-    return f"Hold, keep the {held} tola{'s' * (held != 1)}" if held else "Hold, stay in cash"
+def _level(lv: Mapping[str, Any], held: int) -> str:
+    """'  TT-bar sell below Rs 418,200  ->  BUY 1 more   (Rs 8,384 away)'."""
+    act = (f"BUY {lv['tolas']}{' more' * bool(held)}" if lv["action"] == "BUY" else
+           "SELL ALL" if lv["tolas"] == "all" else f"SELL {lv['tolas']}")
+    board = "TT-bar sell" if lv["board"]["side"] == "sell" else "TT-bar buy "
+    return f"  {board} {lv['crosses']} {_rs(lv['price'])}  ->  {act:<10}   ({_rs(abs(dec(lv['distance'])))} away)"
 
 
-def _sources(web: Sequence[Mapping[str, Any]], news: Sequence[NewsItem]) -> list[str]:
-    """What the agent read: its searches, the pages it fetched (links kept: the owner checks them), cited news."""
-    items = [(f'Searched "{_one_line(w["input"], 200)}"' if w["tool"] == "WebSearch" else
-              f"Read {cut(' '.join(str(w['input']).split()), 120)}") + (" (failed)" if w.get("error") else "")
-             for w in web]
-    items += [f"News: {_one_line(n.title, 200)} ({source_name(registries(), n.source_id)})" for n in news]
-    return ["", "Sources read:"] + _bullets(items, "- Only the stored prices and news.")
+def _outlook(view: Mapping[str, Any]) -> list[str]:
+    """Each horizon's call, its chance and main reason: the biggest driver pushing the call's way (flat: the biggest
+    either way); 'same' as the row above, '—' for none."""
+    drivers = {f["finding_id"]: (f["title"], dec(f["extensions"][DRIVER]["rupees_per_tola"])) for f in view["findings"]}
+    rows, above = [f"{'OUTLOOK':<21}main reason"], None
+    for v in view["views"]:
+        way = {"up": 1, "down": -1}.get(v["call"])
+        top = max((i for i in v["drivers"] if way is None or drivers[i][1] * way > 0),
+                  key=lambda i: abs(drivers[i][1]), default=None)
+        why = "—" if top is None else (f"{'same' if top == above else _one_line(drivers[top][0], 40):<42}"
+                                       f"{_rs(drivers[top][1], signed=True)}/tola")
+        rows.append(f"  {v['horizon'].title():<8}{v['call']:<5}{fmt_pct(v['chances'][v['call']]):<6}{why}")
+        above = top
+    return rows
 
 
-def _level(lv: Mapping[str, Any]) -> str:
-    """'TT-bar buy (you get) below Rs 419,000: SELL all, take cash. Now Rs 420,956, Rs 1,956 away; ...'."""
-    side = lv["board"]["side"]
-    other = "TT-bar buy" if side == "sell" else "TT-bar sell"
-    return (f"{BOARD[side]} {lv['crosses']} {_rs(lv['price'])}: {lv['label']}. Now {_rs(lv['board_now'])}, "
-            f"{_rs(abs(dec(lv['distance'])))} away; the {other} is {_rs(lv['other_board_now'])}. Why: "
-            f"{_one_line(lv['reason'], 200)}")
+def _would_change(view: Mapping[str, Any], action: str) -> list[str]:
+    """The first two distinct what_would_change items, from the horizon the trade leans on (BUY: the first called up,
+    SELL: down; else days)."""
+    vs = view["views"]
+    i = next((k for k, v in enumerate(vs) if v["call"] == {"BUY": "up", "SELL": "down"}.get(action)), 0)
+    return list(dict.fromkeys(_one_line(w, 300) for v in vs[i:] + vs[:i] for w in v["what_would_change"]))[:2]
 
 
-def _view(view: Mapping[str, Any]) -> list[str]:
-    """Levels on their board prices, the horizons with their main drivers, the long view and the asymmetry."""
-    s, drivers = view["extensions"][SIGNALS], {f["finding_id"]: f for f in view["findings"]}
-    lines = ["", "Levels (signals for you, never paper trades):"] + [f"- {_level(lv)}" for lv in s["levels"]]
-    lines += ["", f"Horizons: {horizons_line(view)}"]
-    for v in view["views"]:   # the biggest push each way, labelled: a lean up beside a bigger push down is no typo
-        effect = {i: dec(drivers[i]["extensions"][DRIVER]["rupees_per_tola"]) for i in v["drivers"]}
-        sides = [(w, max(ids, key=lambda i: abs(effect[i]))) for w, ids in (
-            ("up", [i for i in effect if effect[i] > 0]), ("down", [i for i in effect if effect[i] < 0])) if ids]
-        lines.append(f"- {v['horizon']}: " + ("; ".join(f"biggest push {w}: {_one_line(drivers[i]['title'], 140)} "
-                                                        f"({_rs(effect[i], signed=True)} a tola)" for w, i in sides)
-                                              or "no driver with a rupee effect"))
-    return lines + ["", f"Long view: {_one_line(s['long_view']['text'], 300)}",
-                    f"Risk and reward ({trade(s['proposed'])}): {_one_line(s['proposed']['asymmetry'], 300)}"]
+def _risk(book: Book, levels: Sequence[Mapping[str, Any]]) -> list[str]:
+    """While tolas are held: the result if the highest SELL level below the TT-bar buy is hit, and the break-even."""
+    exits = [dec(lv["price"]) for lv in levels if lv["action"] == "SELL" and lv["crosses"] == "below"]
+    worst = (f"Worst case {_rs(book.unrealised(max(exits)), signed=True)} (if the exit at {_rs(max(exits))} is hit)."
+             if exits else "No exit level set; the loss is open.")
+    return ["", "RISK ON THIS TRADE", worst, f"Break-even: TT-bar buy price {_rs(book.average_cost())}."]
 
 
-def _disagree(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[str, Any]], contested: bool) -> list[str]:
-    """Objections the final view rejects: blocking or major in the last final, a major in an earlier one too."""
-    finals = [v for v in views if v.get("opinion_stage") == "final"]
-    objections = {f["finding_id"]: f for c in critiques for f in c["findings"]}
-    rows = []
-    for v in finals:
-        s = v["extensions"][SIGNALS]
-        for a in s["answers"]:
-            o = objections[a["objection"]]
-            x = o["extensions"][OBJECTION]
-            if a["verdict"] == "reject" and (x["severity"] == "major" or (x["severity"] == "blocking"
-                                                                          and v is finals[-1])):
-                rows.append(f"- {CHECK_NAMES[x['check']]} ({x['severity']}): {_one_line(o['title'], 200).rstrip('.')}. "
-                            f"Rejected: {_one_line(a['reason'], 300)}"
-                            + " The evidence it rested on was set aside." * (x["target"] in s["struck"]))
-    head = "Where we disagree" + (" (contested: the trade stands against a major objection)" if contested else "")
-    return ["", head + ":"] + rows[:DISAGREE_MAX] if rows else []
+def _account(a: Mapping[str, Any]) -> list[str]:
+    """ledger.summary() as rows; no net worth without a sound TT-bar buy."""
+    book = a["book"]
+    rows = [("Cash", _rs(book.cash)), ("Gold", _tolas(book.tolas) + f" (cost {_rs(book.cost)})" * bool(book.tolas)),
+            ("Net worth", "not available (the TT-bar buy at the cutoff is missing, failed or suspect)"
+             if a["tt_buy"] is None else f"{_rs(a['net_worth'])}   (P&L {_rs(a['pnl'], signed=True)})")]
+    if a.get("hold"):
+        n, value = a["hold"]
+        ahead = a["net_worth"] - value
+        rows.append(("vs holding", f"{_rs(ahead, signed=True)} {'ahead of' if ahead >= 0 else 'behind'} simply "
+                                   f"holding {_tolas(n)}"))
+    return ["", "ACCOUNT"] + [f"  {k:<14}{v}" for k, v in rows]
 
 
-def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | None = None,
-                views: Sequence[Mapping[str, Any]] = (), critiques: Sequence[Mapping[str, Any]] = (),
-                prices: Sequence[PriceQuote], ledger_lines: Sequence[str], slot: str, clock: Clock, held: int = 0,
-                web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = (), trigger: Mapping | None = None,
-                score_lines: Sequence[str] = ()) -> Notification:
-    """Three plain lines first (the decision, why, what would change its mind; an event run's marked 'Event' with its
-    trigger), the trade, the final view (levels, horizons, long view, where the critic and the predictor disagree),
-    then the books, the scores and use, and the details. views and critiques: the run's, in order."""
-    d, f, n = decision, decision["fill"], decision["tolas"]
-    today, tolas = karachi_date(d["as_of"]), f"{n} tola{'s' * (n != 1)}"
-    lines = [f"{'Event: ' * bool(trigger)}{_headline(d['action'], n, held)} ({_run(d['as_of'] if trigger else slot)}, "
-             "paper only).",
-             f"Why: {_one_line(d['reason'], 600)}"]
-    if reasoning:
-        lines.append(f"What would change its mind: {_one_line(reasoning['premortem']['would_reverse_if'], 300)}")
-    if trigger:
-        lines += ["", "Event run, started by the hourly check:"] + [f"- {i['text']}" for i in trigger["items"]]
-    if f and d["action"] == "BUY":
-        lines += ["", f"Trade: {tolas} × ({_rs(f['price'])} TT-bar sell + {_rs(f['packing_per_tola'])} packing) = "
-                      f"{_rs(f['amount'])} paid."]
+def _page(url: str) -> tuple[str, str]:
+    """('example.org', 'fed statement') for https://www.example.org/x/fed-statement.html."""
+    u = urlsplit(url)
+    slug = re.sub(r"\.\w{1,5}$", "", u.path.rstrip("/").rsplit("/", 1)[-1])
+    return (u.hostname or url).removeprefix("www."), re.sub(r"[-_+]+", " ", slug).strip()
+
+
+def _sources(web: Sequence[Mapping[str, Any]], news: Sequence[NewsItem]) -> str:
+    """The first outlets with a short topic: cited news, then the pages fetched; one each, no links or searches."""
+    outlets: dict[str, str] = {}
+    for outlet, topic in [(publisher(n, registries()), n.title) for n in news] + [
+            _page(w["input"]) for w in web if w["tool"] == "WebFetch" and not w.get("error")]:
+        outlets.setdefault(outlet, _one_line(topic, 50))
+    return "; ".join(f"{o} ({t})" if t else o for o, t in list(outlets.items())[:SOURCES_MAX]) or \
+        "only the stored prices and news"
+
+
+def _critic(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[str, Any]]) -> str:
+    """'Critic: 3 objections, 1 accepted; rejected: a missed driver (major).' By each objection's latest answer: a
+    rejected major leaves the decision contested; a rejected blocking one counts in the last final only."""
+    finals = [v["extensions"][SIGNALS]["answers"] for v in views if v.get("opinion_stage") == "final"]
+    objections = {f["finding_id"]: f["extensions"][OBJECTION] for c in critiques for f in c["findings"]}
+    verdict, last = {a["objection"]: a["verdict"] for f in finals for a in f}, {a["objection"] for a in finals[-1]}
+    rejected = dict.fromkeys(f"{CHECK_NAMES[o['check']]} ({o['severity']})" for k, o in objections.items()
+                             if verdict.get(k) == "reject" and (o["severity"] == "major" or
+                                                                o["severity"] == "blocking" and k in last))
+    return (f"Critic: {len(objections)} objection{'s' * (len(objections) != 1)}, "
+            f"{sum(verdict.get(k) == 'accept' for k in objections)} accepted"
+            + (f"; rejected: {', '.join(rejected)}" if rejected else "") + ".")
+
+
+def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any]],
+                critiques: Sequence[Mapping[str, Any]], prices: Sequence[PriceQuote], account: Mapping[str, Any],
+                slot: str, clock: Clock, web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = (),
+                trigger: Mapping | None = None, score: str | None = None) -> Notification:
+    """The subject line, then the decision, why, the levels, the outlook, what would change its mind, the risk while
+    tolas are held, the account, the score once views are scored, and the footer: prices, sources, critic.
+    views and critiques: the run's, in order; account: ledger.summary() after the decision."""
+    d, f, n, book = decision, decision["fill"], decision["tolas"], account["book"]
+    final, tt = views[-1], {q.side: q for q in prices if q.name == TT_SERIES}
+    if d["action"] == "BUY":
+        each = f"{_rs(f['price'])} + {_rs(f['packing_per_tola'])} packing"
+        did = f"Bought {_tolas(n)}: {each if n == 1 else f'{n} × ({each})'} = {_rs(f['amount'])}."
     elif f:
-        lines += ["", f"Trade: {tolas} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])} received."]
-    if views:
-        lines += _view(views[-1]) + _disagree(views, critiques, bool(d.get("contested")))
-    lines += _balance_sheet(ledger_lines) + (["", "Scores and use:"] + [f"- {x}" for x in score_lines]) * bool(
-        score_lines)
-    lines += ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"] + [_price_line(q, today) for q in prices]
-    if reasoning:
-        lines += ["", "Scenarios weighed:"] + [
-            f"- {s['direction']}, {'kept' if s['verdict'] == 'keep' else 'rejected'}: {_one_line(s['premise'], 200)}"
-            for s in reasoning["scenarios"]] + [
-            f"If it loses, likely why: {_one_line(reasoning['premortem']['assume_it_lost_because'], 300)}"]
-    lines += _sources(web, news)
-    return _notification("run", lines + ["", DISCLAIMER], clock, dedupe_key=f"run:{slot}")
+        did = f"Sold {_tolas(n)} at {_rs(f['price'])} = {_rs(f['amount'])}."
+    else:
+        did = f"Hold {_tolas(book.tolas)}." if book.tolas else "Hold, stay in cash."
+    head = f"{d['action']} {_tolas(n)} at {_rs(f['price'])}" if f else f"HOLD · TT-bar {_rs(tt['sell'].value)}"
+    lines = [f"{'EVENT · ' * bool(trigger)}{head} · {_at(d['as_of'] if trigger else slot)} · paper", "", "DECISION",
+             did] + (["Started by the hourly check: " + "; ".join(i["text"] for i in trigger["items"])] if trigger
+                     else [])
+    lines += ["", "WHY"] + [f"- {_one_line(x, 300)}" for x in sentences(d["reason"])[:2]]
+    if levels := final["extensions"][SIGNALS]["levels"]:
+        lines += ["", "YOUR PRICE LEVELS (signals for you; the system never acts on them)"] + [
+            _level(lv, book.tolas) for lv in levels]
+    lines += [""] + _outlook(final)
+    if change := _would_change(final, d["action"]):
+        lines += ["", "WOULD CHANGE ITS MIND", *change]
+    lines += (_risk(book, levels) if book.tolas else []) + _account(account) + (["", f"Score: {score}"] * bool(score))
+    sell, buy = tt["sell"], tt.get("buy")
+    lines += ["", FOOTER, f"Prices: {source_name(registries(), sell.source_id)}, {_at(sell.observed_at, exact=True)} "
+                          f"(sell {_rs(sell.value).removeprefix('Rs ')} / buy "
+                          f"{_rs(buy.value).removeprefix('Rs ') if buy else 'not available'}).",
+              f"Sources: {_sources(web, news)}.", f"{_critic(views, critiques)} {DISCLAIMER}"]
+    return _notification("run", lines, clock, dedupe_key=f"run:{slot}")
 
 
 def no_decision_message(*, label: str, reason: str, failed_data: Sequence[str], ledger_lines: Sequence[str],
                         slot: str, clock: Clock) -> Notification:
-    lines = [f"{_run(slot)}: no decision ({label}).", f"Why: {_one_line(reason, 400) or 'No reason was recorded.'}"]
+    lines = [f"NO DECISION · {_at(slot)} · {label}", "", f"{_run(slot)}: no decision ({label}).",
+             f"Why: {_one_line(reason, 400) or 'No reason was recorded.'}"]
     if failed_data:
         lines += ["", "Data that failed:"] + _bullets([_one_line(f, 200) for f in failed_data], "")
     lines += _balance_sheet(ledger_lines) + ["", DISCLAIMER]

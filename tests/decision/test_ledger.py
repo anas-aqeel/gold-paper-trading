@@ -83,6 +83,9 @@ def test_the_ledger_is_folded_from_the_stored_decisions_at_the_cutoff(kstore, se
                                                                                ("SELL", "430000.00")]
     assert lg.book_of(records, RULES) == lg.Book(D("581688.00"), 1, D("424156.00"), D("5844.00"))
     assert lg.anchor(records) == D(422156)
+    assert lg.summary(rig.state, kstore.reader, RULES) == {
+        "book": lg.Book(D("581688.00"), 1, D("424156.00"), D("5844.00")), "tt_buy": D(430000),
+        "net_worth": D(1011688), "pnl": D(11688), "first": D(422156), "hold": (2, D(1011688))}
     assert lg.lines(rig.state, kstore.reader, RULES) == [
         "Cash: Rs 581,688", "Tolas held: 1 (average cost Rs 424,156 a tola)", "Realised P&L: +Rs 5,844",
         "Unrealised P&L: +Rs 5,844 (at the TT-bar buy Rs 430,000)", "Net worth: Rs 1,011,688",
@@ -93,5 +96,6 @@ def test_the_ledger_is_folded_from_the_stored_decisions_at_the_cutoff(kstore, se
     kstore.prices("2026-10-28T06:55:00Z", overrides={(TT, "buy"): "480000", (TT, "sell"): "481200"})  # > 10% off
     assert kstore.reader.latest_observation(TT, "buy").status == "suspect"
     suspect = make_state(run_id=NEXT_RUN_ID, as_of="2026-10-28T07:05:00Z")
+    assert lg.summary(suspect, kstore.reader, RULES) == {"book": lg.book_of(records, RULES), "tt_buy": None}
     assert lg.lines(suspect, kstore.reader, RULES)[3:] == [
         "Unrealised P&L and net worth: not available (the TT-bar buy at the cutoff is missing, failed or suspect)."]

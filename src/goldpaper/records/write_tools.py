@@ -66,10 +66,10 @@ def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").removeprefix("www.")
 
 
-def sentences(text: str) -> int:
+def sentences(text: str) -> list[str]:
     """A sentence ends at '.', '!' or '?' after a small letter, digit, % or ')' and before a capital: 'U.S.', 'vs.',
     'Rs.' do not end one."""
-    return len([p for p in _SENTENCE.split(text.strip()) if p.strip()])
+    return [p for p in _SENTENCE.split(text.strip()) if p.strip()]
 
 
 def write_stage(write: Mapping[str, Any]) -> str:
@@ -552,7 +552,7 @@ class WriteTools:
         """One decision per run slot, after the final view and as it proposes (the view checked the TT-bar prices
         and the cash or tolas at this cutoff): the decision and its snapshot in one batch."""
         st, tool = self.state, "write_decision"
-        action, k = tool_input["action"], sentences(tool_input["reason"])
+        action, k = tool_input["action"], len(sentences(tool_input["reason"]))
         n = 0 if action == "HOLD" else tool_input.get("tolas")
         if decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt, st.trigger is not None):
             return self._refuse(tool, "decision", [_fe(NEXT_TEXT[None], "action")])

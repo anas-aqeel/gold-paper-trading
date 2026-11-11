@@ -1,184 +1,293 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal as D
 
 import pytest
 
+from goldpaper.config import RULES
+from goldpaper.decision import ledger
 from goldpaper.output import compose
 from goldpaper.output.compose import DISCLAIMER, MAX_CHARS
+from goldpaper.records.write_tools import DRIVER, OBJECTION, SIGNALS
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import NewsItem, PriceQuote
 
-from kfixtures import WEB_URL, answer, as_critic, critique, decide, fetched, objection, ok, reasoned, view
+from kfixtures import RUN_AT, WEB_URL, answer, as_critic, critique, decide, fetched, objection, ok, reasoned, view
 
-LINK = re.compile(r"https?://|www\.|example\.org", re.I)
-SLOT = "2026-10-27T13:00:00Z"              # the 18:00 PKT run
+LINK = re.compile(r"https?://|www\.", re.I)
+SLOT = "2026-11-11T13:00:00Z"              # Wed 11 Nov 2026, 18:00 PKT: the BUY run of the owner's example
+TT = "gold.pk.rwp.tt_bar.tola_24k"
 
 
 @pytest.fixture
 def msg_clock() -> FrozenClock:
-    return FrozenClock("2026-10-27T13:30:00Z")   # 18:30 PKT, when the 18:00 run's message goes out
+    return FrozenClock("2026-11-11T13:30:00Z")   # 18:30 PKT, when the 18:00 run's message goes out
 
 
-def _decision(action: str = "BUY", tolas: int = 2, **extra) -> dict:
-    """A decision@1 body as write_decision stores it (BUY at the TT-bar sell plus packing, SELL at the TT-bar buy)."""
-    fill = None if action == "HOLD" else {
-        "series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell" if action == "BUY" else "buy",
-        "price": "422156.00" if action == "BUY" else "420956.00",
-        "packing_per_tola": "2000.00" if action == "BUY" else "0.00",
-        "amount": f"{tolas * (424156 if action == 'BUY' else 420956)}.00",
-        "observation_id": "obs_01M5Z7ZZZZ0000000000000001"}
-    return {
-        "contract": "decision", "schema_version": "1.0", "decision_id": "dcn_01M5Z80K90ZZZZZZZZZZZZZZZZ",
-        "as_of": "2026-10-27T13:00:00Z", "action": action, "tolas": 0 if action == "HOLD" else tolas, "fill": fill,
-        "market_conditions": [
-            {"name": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell", "value": "422156.0000",
-             "observed_at": "2026-10-27T12:50:28Z"},
-            {"name": "gold.world.spot.usd_oz", "side": "spot", "value": "4061.1600",
-             "observed_at": "2026-10-27T12:50:28Z"}],
-        "reason": "(Illustrative) World gold firmed while the open-market dollar held steady. "
-                  "The payroll report on Friday is the main risk.",
-    } | extra
+def _quote(side: str, value: str, at: str = SLOT) -> PriceQuote:
+    return PriceQuote(observation_id=f"obs_01M5Z7ZZZZ000000000000000{1 + (side == 'buy')}", name=TT, side=side,
+                      value=value, unit="PKR/tola", source_id="src_pakgold", observed_at=at, status="unverified")
 
 
-LEDGER = ["Cash: Rs 151,688", "Tolas held: 2 (average cost Rs 424,156 a tola)", "Realised P&L: Rs 0",
-          "Unrealised P&L: -Rs 6,400 (at the TT-bar buy Rs 420,956)", "Net worth: Rs 993,600",
-          "Buy-and-hold: Rs 993,600 (2 tolas bought at the TT-bar sell Rs 422,156 plus packing)",
-          "Net worth vs buy-and-hold: Rs 0 (0.00%)"]
-BALANCE_SHEET = ["Balance sheet:"] + [f"- {x}" for x in LEDGER]
+QUOTES = [_quote("sell", "426584.0000"), _quote("buy", "425384.0000")]
+REASON = ("(Illustrative) World gold should rise over the months while the rupee holds. The main risk is a firmer "
+          "rupee this week.")
 
 
-def _quotes() -> list[PriceQuote]:
-    """The 27 Oct sample values (the live_gold_rate v3 output; gold-api fixture)."""
-    return [
-        PriceQuote(observation_id="obs_01M5Z7ZZZZ0000000000000001", name="gold.pk.rwp.tt_bar.tola_24k", side="sell",
-                   value="422156.0000", unit="PKR/tola", source_id="src_pakgold",
-                   observed_at="2026-10-27T12:50:28Z", status="unverified"),
-        PriceQuote(observation_id="obs_01M5Z7ZZZZ0000000000000002", name="gold.pk.rwp.tt_bar.tola_24k", side="buy",
-                   value="420956.0000", unit="PKR/tola", source_id="src_pakgold",
-                   observed_at="2026-10-27T12:50:28Z", status="unverified"),
-        PriceQuote(observation_id="obs_01M5Z7ZZZZ0000000000000003", name="gold.world.spot.usd_oz", side="spot",
-                   value="4061.1600", unit="USD/oz", source_id="src_gold_api",
-                   observed_at="2026-10-27T12:59:00Z", status="verified"),
-        PriceQuote(observation_id="obs_01M5Z7ZZZZ0000000000000004", name="fx.usdpkr.open_market", side="sell",
-                   value="283.4500", unit="PKR/USD", source_id="src_pakgold",
-                   observed_at="2026-10-26T16:00:00Z", status="unverified", flags=("market_closed",)),
-    ]
+def _decision(action: str = "BUY", tolas: int = 1, **extra) -> dict:
+    """What compose reads of a decision@1 body: BUY filled at the TT-bar sell plus packing, SELL at the TT-bar buy."""
+    price, packing = ("426584.00", "2000.00") if action == "BUY" else ("425384.00", "0.00")
+    fill = None if action == "HOLD" else {"price": price, "packing_per_tola": packing,
+                                          "amount": str(tolas * (D(price) + D(packing)))}
+    return {"action": action, "tolas": tolas, "fill": fill, "as_of": "2026-11-11T13:05:00Z", "reason": REASON} | extra
+
+
+RUPEE_FIRMS = "(Illustrative) A firmer rupee after the IMF review."
+GOLD_UP = "(Illustrative) World gold back above $4,100."
+DRIVERS = [{"finding_id": "fnd_rupee", "title": "(Illustrative) The rupee firms on IMF inflows",
+            "extensions": {DRIVER: {"rupees_per_tola": "-4700"}}},
+           {"finding_id": "fnd_dollar", "title": "(Illustrative) The dollar weakens after the Fed",
+            "extensions": {DRIVER: {"rupees_per_tola": "3274"}}}]
+HORIZONS = [   # a final view@1's views: days and weeks down on the rupee, months up on the dollar
+    {"horizon": "days", "call": "down", "chances": {"up": "0.25", "flat": "0.32", "down": "0.43"},
+     "drivers": ["fnd_rupee"], "what_would_change": [RUPEE_FIRMS]},
+    {"horizon": "weeks", "call": "down", "chances": {"up": "0.3", "flat": "0.27", "down": "0.43"},
+     "drivers": ["fnd_rupee", "fnd_dollar"], "what_would_change": [RUPEE_FIRMS]},
+    {"horizon": "months", "call": "up", "chances": {"up": "0.52", "flat": "0.28", "down": "0.2"},
+     "drivers": ["fnd_dollar"], "what_would_change": [GOLD_UP]}]
+
+
+def _level(action: str, tolas: int | str, price: int, now: int) -> dict:
+    """A stored level: BUY on the TT-bar sell, SELL on the TT-bar buy."""
+    return {"action": action, "tolas": tolas, "price": f"{price}.00",
+            "board": {"series": TT, "side": "sell" if action == "BUY" else "buy"},
+            "crosses": "above" if price > now else "below", "distance": f"{price - now}.00"}
+
+
+BUY_DIP, EXIT = _level("BUY", 1, 418200, 426584), _level("SELL", "all", 408000, 425384)
+C3, C1 = ("fnd_c3", "C3", "major"), ("fnd_c1", "C1", "blocking")
+
+
+def _critique(*objections: tuple[str, str, str]) -> dict:
+    return {"findings": [{"finding_id": i, "extensions": {OBJECTION: {"check": c, "severity": s}}}
+                         for i, c, s in objections]}
+
+
+def _final(levels=(BUY_DIP, EXIT), answers=({"objection": "fnd_c3", "verdict": "accept"},)) -> dict:
+    """What compose reads of a final view@1."""
+    return {"opinion_stage": "final", "findings": DRIVERS, "views": HORIZONS,
+            "extensions": {SIGNALS: {"levels": list(levels), "answers": list(answers)}}}
+
+
+def _account(cash: str, tolas: int, cost: str, hold=(2, "983848"), tt_buy: str | None = "425384") -> dict:
+    """ledger.summary() as it is after the decision."""
+    book = ledger.Book(D(cash), tolas, D(cost))
+    if tt_buy is None:
+        return {"book": book, "tt_buy": None}
+    worth = book.net_worth(D(tt_buy))
+    return {"book": book, "tt_buy": D(tt_buy), "net_worth": worth, "pnl": worth - RULES.start_cash_pkr,
+            "hold": (hold[0], D(hold[1]))}
+
+
+FED_URL = "https://www.example.org/illustrative/fed-statement.html"
+WEB = [   # snapshot.web entries as the web log writes them
+    {"at": "2026-11-11T13:01:00Z", "tool": "WebSearch", "input": "gold trend https://example.org/q three months",
+     "result_hash": "sha256:" + "0" * 64, "urls": ["https://example.org/illustrative/gold-weekly"]},
+    {"at": "2026-11-11T13:02:00Z", "tool": "WebFetch", "input": FED_URL, "result_hash": "sha256:" + "1" * 64,
+     "urls": [FED_URL]},
+    {"at": "2026-11-11T13:03:00Z", "tool": "WebFetch", "input": "https://example.net/illustrative/blocked",
+     "result_hash": None, "urls": ["https://example.net/illustrative/blocked"], "error": "HTTP 403"}]
+
+
+def _news(title: str, source_id: str = "src_brecorder") -> NewsItem:
+    return NewsItem(item_id="nws_01M5Z80K90E4M2JBPP4EF0ZKYE", source_id=source_id, feed_id="feed_brecorder_markets",
+                    fixed_id="1", version=1, fingerprint="sha256:" + "2" * 64, title=title,
+                    url="https://example.org/illustrative/news", published_at=None, modified_at=None,
+                    fetched_at="2026-11-11T11:00:00Z", available_at="2026-11-11T11:00:00Z")
+
+
+NEWS = [_news("(Illustrative) Gold price falls by Rs1,300 per tola https://example.org/x")]
+
+
+def _message(clock, action="BUY", tolas=1, account=None, levels=(BUY_DIP, EXIT), critiques=(_critique(C3),),
+             answers=({"objection": "fnd_c3", "verdict": "accept"},), prices=QUOTES, slot=SLOT, decision=None, **kw):
+    return compose.run_message(decision=_decision(action, tolas, **(decision or {})),
+                               views=[_final(levels, answers)], critiques=list(critiques), prices=prices,
+                               account=account or _account("571416", 1, "428584"), slot=slot, clock=clock, web=WEB,
+                               news=NEWS, **kw)
+
+
+BUY_MORE = "  TT-bar sell below Rs 418,200  ->  BUY 1 more   (Rs 8,384 away)"
+SELL_ALL = "  TT-bar buy  below Rs 408,000  ->  SELL ALL     (Rs 17,384 away)"
+MONTHS_FIRST = ["", "WOULD CHANGE ITS MIND", GOLD_UP, RUPEE_FIRMS]      # a BUY leans on months, the first called up
+DAYS_FIRST = ["", "WOULD CHANGE ITS MIND", RUPEE_FIRMS, GOLD_UP]
+RISK = ["", "RISK ON THIS TRADE", "Worst case -Rs 20,584 (if the exit at Rs 408,000 is hit).",
+        "Break-even: TT-bar buy price Rs 428,584."]
+ONE_TOLA = ["", "ACCOUNT", "  Cash          Rs 571,416", "  Gold          1 tola (cost Rs 428,584)",
+            "  Net worth     Rs 996,800   (P&L -Rs 3,200)",
+            "  vs holding    +Rs 12,952 ahead of simply holding 2 tolas"]
+PRICES = "Prices: pakgold.net, 6:00 PM PKT (sell 426,584 / buy 425,384)."
+CRITIC = f"Critic: 1 objection, 1 accepted. {DISCLAIMER}"
+
+
+def _layout(subject: str, decision: list[str], levels: list[str], change: list[str], risk: list[str],
+            account: list[str], prices: str = PRICES, critic: str = CRITIC) -> list[str]:
+    """The approved layout; every case shares the WHY and OUTLOOK of the view above."""
+    return [subject, "", "DECISION", *decision,
+            "", "WHY", "- (Illustrative) World gold should rise over the months while the rupee holds.",
+            "- The main risk is a firmer rupee this week.",
+            *(["", "YOUR PRICE LEVELS (signals for you; the system never acts on them)", *levels] if levels else []),
+            "", "OUTLOOK              main reason",
+            "  Days    down 43%   (Illustrative) The rupee firms on IMF…    -Rs 4,700/tola",
+            "  Weeks   down 43%   same                                      -Rs 4,700/tola",
+            "  Months  up   52%   (Illustrative) The dollar weakens…        +Rs 3,274/tola",
+            *change, *risk, *account,
+            "", "---", prices,
+            "Sources: Business Recorder ((Illustrative) Gold price falls by Rs1,300 per…); "
+            "example.org (fed statement).",
+            critic]
 
 
 def _common_checks(text: str) -> None:
     assert text.endswith(DISCLAIMER)
     assert len(text) <= MAX_CHARS
-    assert [x for x in text.splitlines() if LINK.search(x) and not x.startswith("- Read https://")] == [], \
-        "only the pages the agent read keep their links"
+    assert not LINK.search(text), "links are cut"
     assert not re.search(r"[*_`~]{2}|^#", text, re.M), "plain text: no markdown"
 
 
-PREMORTEM = ("If I buy now and lose, it is because the downtrend simply continued: world gold slid below $3,800 "
-             "and the TT-bar fell under Rs 400,000 within the week.")     # the live run's, 1 Nov 2026
-REASONING = {   # a reasoning@1 body as write_reasoning stores it: only what the email shows
-    "scenarios": [
-        {"direction": "up", "verdict": "keep", "premise": "(Illustrative) World gold keeps rising; the TT-bar follows."},
-        {"direction": "down", "verdict": "reject",
-         "premise": "(Illustrative) The rupee firms before https://example.org/fx the IMF review."},
-        {"direction": "flat", "verdict": "reject", "premise": "(Illustrative) Nothing moves before the Fed."}],
-    "premortem": {"assume_it_lost_because": PREMORTEM,
-                  "would_reverse_if": "(Illustrative) World spot falls 2% by the next run."}}
-FED_URL = "https://example.org/illustrative/fed-statement"
-WEB = [   # snapshot.web entries as the web log writes them
-    {"at": "2026-10-27T13:01:00Z", "tool": "WebSearch", "input": "gold trend https://example.org/q three months",
-     "result_hash": "sha256:" + "0" * 64, "urls": ["https://example.org/illustrative/gold-weekly"]},
-    {"at": "2026-10-27T13:02:00Z", "tool": "WebFetch", "input": FED_URL, "result_hash": "sha256:" + "1" * 64,
-     "urls": [FED_URL]},
-    {"at": "2026-10-27T13:03:00Z", "tool": "WebFetch", "input": "https://example.org/illustrative/blocked",
-     "result_hash": None, "urls": ["https://example.org/illustrative/blocked"], "error": "HTTP 403"}]
-NEWS = [NewsItem(item_id="nws_01M5Z80K90E4M2JBPP4EF0ZKYE", source_id="src_brecorder", feed_id="feed_brecorder_markets",
-                 fixed_id="1", version=1, fingerprint="sha256:" + "2" * 64,
-                 title="(Illustrative) Gold price falls by Rs1,300 per tola https://example.org/x",
-                 url="https://example.org/illustrative/news", published_at=None, modified_at=None,
-                 fetched_at="2026-10-27T11:00:00Z", available_at="2026-10-27T11:00:00Z")]
-
-
-def test_a_buy_run_message_line_by_line(msg_clock):
-    """Three plain lines first, then the trade and the books, then the details and what the agent read."""
-    n = compose.run_message(slot=SLOT, decision=_decision("BUY"), reasoning=REASONING, prices=_quotes(),
-                            ledger_lines=LEDGER, held=2, web=WEB, news=NEWS, clock=msg_clock)
+def test_the_owners_buy_example_line_by_line(msg_clock):
+    """The approved shape, filled from the BUY run of Wed 11 Nov, 18:00 PKT."""
+    n = _message(msg_clock)
     assert n.kind == "run" and n.priority == "normal" and n.dedupe_key == f"run:{SLOT}"
-    assert n.created_at == "2026-10-27T13:30:00Z" and n.msg_id.startswith("msg_")
-    assert n.text.splitlines() == [
-        "Buy 2 tolas (Tue 27 Oct 2026, 18:00 run, paper only).",
-        "Why: (Illustrative) World gold firmed while the open-market dollar held steady. The payroll report on Friday "
-        "is the main risk.",
-        "What would change its mind: (Illustrative) World spot falls 2% by the next run.",
-        "", "Trade: 2 tolas × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 848,312 paid.",
-        "", *BALANCE_SHEET, "",
-        "Prices used (cutoff 18:00 PKT):",       # each with source, Karachi time and status
-        "- TT-bar (Rawalpindi/Islamabad) sell: Rs 422,156 a tola (pakgold.net, 17:50 PKT, one source)",
-        "- TT-bar (Rawalpindi/Islamabad) buy: Rs 420,956 a tola (pakgold.net, 17:50 PKT, one source)",
-        "- World spot: $4,061.16/oz (gold-api.com, 17:59 PKT, verified)",
-        "- Open-market dollar sell: Rs 283.45 a dollar (pakgold.net, 26 Oct 2026, 21:00 PKT, one source, market "
-        "closed, last close)",
-        "", "Scenarios weighed:",
-        "- up, kept: (Illustrative) World gold keeps rising; the TT-bar follows.",
-        "- down, rejected: (Illustrative) The rupee firms before the IMF review.",     # links are cut
-        "- flat, rejected: (Illustrative) Nothing moves before the Fed.",
-        f"If it loses, likely why: {PREMORTEM}",
-        "", "Sources read:",
-        '- Searched "gold trend three months"',
-        f"- Read {FED_URL}",
-        "- Read https://example.org/illustrative/blocked (failed)",
-        "- News: (Illustrative) Gold price falls by Rs1,300 per tola (Business Recorder)",
-        "", DISCLAIMER]
+    assert n.created_at == "2026-11-11T13:30:00Z" and n.msg_id.startswith("msg_")
+    buy = _layout("BUY 1 tola at Rs 426,584 · Wed 11 Nov, 6 PM · paper",
+                  ["Bought 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584."], [BUY_MORE, SELL_ALL], MONTHS_FIRST,
+                  RISK, ONE_TOLA)
+    assert n.text.splitlines() == buy
     _common_checks(n.text)
+    skill = "days, final: mean Brier 0.380, log score -0.693 (1 scored); skill over the base rate 0.12 (1 with one)"
+    scored = _message(msg_clock, score=skill).text.splitlines()
+    assert scored == buy[:-5] + ["", f"Score: {skill}"] + buy[-5:], "one score line before the footer, once scored"
 
 
-@pytest.mark.parametrize("action, tolas, held, head", [
-    ("SELL", 1, 1, ["Sell 1 tola (Tue 27 Oct 2026, 18:00 run, paper only).", "",
-                    "Trade: 1 tola × Rs 420,956 TT-bar buy = Rs 420,956 received."]),
-    ("HOLD", 0, 0, ["Hold, stay in cash (Tue 27 Oct 2026, 18:00 run, paper only).", "", "Balance sheet:"]),
-    ("HOLD", 0, 1, ["Hold, keep the 1 tola (Tue 27 Oct 2026, 18:00 run, paper only).", "", "Balance sheet:"]),
-    ("HOLD", 0, 3, ["Hold, keep the 3 tolas (Tue 27 Oct 2026, 18:00 run, paper only).", "", "Balance sheet:"]),
+@pytest.mark.parametrize("action, tolas, account, levels, layout", [
+    ("HOLD", 0, _account("571416", 1, "428584"), (BUY_DIP, EXIT), _layout(
+        "HOLD · TT-bar Rs 426,584 · Wed 11 Nov, 6 PM · paper", ["Hold 1 tola."], [BUY_MORE, SELL_ALL], DAYS_FIRST,
+        RISK, ONE_TOLA)),
+    ("HOLD", 0, _account("1000000", 0, "0", hold=(2, "993600")), (BUY_DIP,), _layout(
+        "HOLD · TT-bar Rs 426,584 · Wed 11 Nov, 6 PM · paper", ["Hold, stay in cash."],
+        ["  TT-bar sell below Rs 418,200  ->  BUY 1        (Rs 8,384 away)"], DAYS_FIRST, [],
+        ["", "ACCOUNT", "  Cash          Rs 1,000,000", "  Gold          0 tolas",
+         "  Net worth     Rs 1,000,000   (P&L Rs 0)", "  vs holding    +Rs 6,400 ahead of simply holding 2 tolas"])),
+    ("SELL", 2, _account("1002456", 0, "0", hold=(2, "1004956")), (BUY_DIP,), _layout(
+        "SELL 2 tolas at Rs 425,384 · Wed 11 Nov, 6 PM · paper", ["Sold 2 tolas at Rs 425,384 = Rs 850,768."],
+        ["  TT-bar sell below Rs 418,200  ->  BUY 1        (Rs 8,384 away)"], DAYS_FIRST, [],   # nothing held: no risk
+        ["", "ACCOUNT", "  Cash          Rs 1,002,456", "  Gold          0 tolas",
+         "  Net worth     Rs 1,002,456   (P&L +Rs 2,456)", "  vs holding    -Rs 2,500 behind simply holding 2 tolas"])),
 ])
-def test_sell_and_hold_start_with_the_three_plain_lines(msg_clock, action, tolas, held, head):
-    t = compose.run_message(slot=SLOT, decision=_decision(action, tolas), reasoning=REASONING, prices=_quotes()[:2],
-                            ledger_lines=[], held=held, clock=msg_clock).text
-    lines = t.splitlines()
-    assert [lines[0], *lines[3:5]] == head and lines[1].startswith("Why: (Illustrative) World gold firmed")
-    assert lines[2] == "What would change its mind: (Illustrative) World spot falls 2% by the next run."
-    assert "- TT-bar (Rawalpindi/Islamabad) buy: Rs 420,956 a tola (pakgold.net, 17:50 PKT, one source)" in t
-    assert t.endswith("\nSources read:\n- Only the stored prices and news.\n\n" + DISCLAIMER)
+def test_hold_with_tolas_hold_in_cash_and_sell_line_by_line(msg_clock, action, tolas, account, levels, layout):
+    t = _message(msg_clock, action, tolas, account, levels).text
+    assert t.splitlines() == layout
     _common_checks(t)
+
+
+def test_an_event_run_line_by_line(msg_clock):
+    """Marked EVENT, at its own cutoff (18:03), with what the hourly check saw; its slot keys the message."""
+    moved = "The TT-bar buy moved -2.15% since the 11 Nov 2026, 12:00 PKT run's cutoff: Rs 434,700 to Rs 425,384."
+    n = _message(msg_clock, "SELL", 1, _account("568216", 1, "428584", hold=(2, "993600")), slot="2026-11-11T12:58:00Z",
+                 decision={"as_of": "2026-11-11T13:03:00Z"}, trigger={"at": SLOT, "items": [{"text": moved}]})
+    assert n.dedupe_key == "run:2026-11-11T12:58:00Z" and n.text.splitlines() == _layout(
+        "EVENT · SELL 1 tola at Rs 425,384 · Wed 11 Nov, 6:03 PM · paper",
+        ["Sold 1 tola at Rs 425,384 = Rs 425,384.", f"Started by the hourly check: {moved}"], [BUY_MORE, SELL_ALL],
+        DAYS_FIRST, RISK, ["", "ACCOUNT", "  Cash          Rs 568,216", "  Gold          1 tola (cost Rs 428,584)",
+                           "  Net worth     Rs 993,600   (P&L -Rs 6,400)",
+                           "  vs holding    Rs 0 ahead of simply holding 2 tolas"])
+
+
+def test_a_contested_decision_names_what_the_final_rejected(msg_clock):
+    """A rejected major leaves the decision contested; a rejected blocking one at the cap; a minor is not named."""
+    t = _message(msg_clock, critiques=[_critique(C1, C3, ("fnd_c11", "C11", "minor"))], answers=[
+        {"objection": "fnd_c1", "verdict": "reject"}, {"objection": "fnd_c3", "verdict": "reject"}],
+        decision={"contested": True}).text
+    assert t.splitlines()[-1] == ("Critic: 3 objections, 0 accepted; rejected: a source that does not say this "
+                                  f"(blocking), a missed driver (major). {DISCLAIMER}")
+
+
+def test_a_missing_tt_bar_buy_leaves_net_worth_not_available(msg_clock):
+    t = _message(msg_clock, account=_account("571416", 1, "428584", tt_buy=None), prices=QUOTES[:1]).text
+    assert t.splitlines() == _layout(
+        "BUY 1 tola at Rs 426,584 · Wed 11 Nov, 6 PM · paper",
+        ["Bought 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584."], [BUY_MORE, SELL_ALL], MONTHS_FIRST, RISK,
+        ONE_TOLA[:4] + ["  Net worth     not available (the TT-bar buy at the cutoff is missing, failed or suspect)"],
+        prices="Prices: pakgold.net, 6:00 PM PKT (sell 426,584 / buy not available).")
+
+
+@pytest.mark.parametrize("levels, shown, worst", [
+    ((BUY_DIP,), [BUY_MORE], "No exit level set; the loss is open."),
+    ((_level("SELL", 1, 440000, 425384), EXIT, _level("SELL", 1, 412000, 425384)),
+     ["  TT-bar buy  above Rs 440,000  ->  SELL 1       (Rs 14,616 away)", SELL_ALL,
+      "  TT-bar buy  below Rs 412,000  ->  SELL 1       (Rs 13,384 away)"],
+     "Worst case -Rs 16,584 (if the exit at Rs 412,000 is hit)."),     # the highest exit below the TT-bar buy
+])
+def test_the_worst_case_rests_on_the_highest_sell_level_below_the_tt_bar_buy(msg_clock, levels, shown, worst):
+    assert _message(msg_clock, levels=levels).text.splitlines() == _layout(
+        "BUY 1 tola at Rs 426,584 · Wed 11 Nov, 6 PM · paper",
+        ["Bought 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584."], shown, MONTHS_FIRST,
+        ["", "RISK ON THIS TRADE", worst, "Break-even: TT-bar buy price Rs 428,584."], ONE_TOLA)
+
+
+def test_two_tolas_bought_show_the_sum_and_no_levels_no_section(msg_clock):
+    t = _message(msg_clock, tolas=2, levels=()).text.splitlines()
+    assert t[:4] == ["BUY 2 tolas at Rs 426,584 · Wed 11 Nov, 6 PM · paper", "", "DECISION",
+                     "Bought 2 tolas: 2 × (Rs 426,584 + Rs 2,000 packing) = Rs 857,168."]
+    assert "YOUR PRICE LEVELS" not in "\n".join(t) and "No exit level set; the loss is open." in t
+
+
+def test_sources_are_the_first_four_outlets_with_a_topic_no_searches_or_links(msg_clock):
+    news = [_news("(Illustrative) Gold firms in Karachi"), _news("(Illustrative) A second story, same outlet"),
+            _news("(Illustrative) Remittances rise", "src_app")]
+    web = WEB + [{"tool": "WebFetch", "input": u} for u in (
+        "https://example.org/illustrative/other-page", "https://example.com/markets/gold_rally+2026/",
+        "https://example.net/a", "https://example.info/b")]
+    t = compose.run_message(decision=_decision(), views=[_final()], critiques=[_critique(C3)], prices=QUOTES,
+                            account=_account("571416", 1, "428584"), slot=SLOT, clock=msg_clock, web=web,
+                            news=news).text
+    assert t.splitlines()[-2] == ("Sources: Business Recorder ((Illustrative) Gold firms in Karachi); Associated Press "
+                                  "of Pakistan ((Illustrative) Remittances rise); example.org (fed statement); "
+                                  "example.com (gold rally 2026).")
+    no_reading = compose.run_message(decision=_decision(), views=[_final()], critiques=[], prices=QUOTES,
+                                     account=_account("571416", 1, "428584"), slot=SLOT, clock=msg_clock).text
+    assert no_reading.splitlines()[-2:] == ["Sources: only the stored prices and news.",
+                                            f"Critic: 0 objections, 0 accepted. {DISCLAIMER}"]
 
 
 def test_two_runs_a_day_are_two_messages(msg_clock):
-    noon = "2026-10-27T07:00:00Z"
-    a = compose.run_message(slot=noon, decision=_decision("HOLD", 0, as_of="2026-10-27T07:05:00Z"),
-                            prices=_quotes()[:2], ledger_lines=LEDGER, clock=msg_clock)
-    b = compose.no_decision_message(slot=SLOT, label="data", reason="x", failed_data=[], ledger_lines=LEDGER,
+    noon = "2026-11-11T07:00:00Z"
+    a = _message(msg_clock, "HOLD", 0, slot=noon, decision={"as_of": "2026-11-11T07:05:00Z"})
+    b = compose.no_decision_message(slot=SLOT, label="data", reason="x", failed_data=[], ledger_lines=[],
                                     clock=msg_clock)
-    c = compose.run_message(slot=SLOT, decision=_decision("BUY"), prices=_quotes()[:2], ledger_lines=LEDGER,
-                            clock=msg_clock)
+    c = _message(msg_clock)
     assert [m.dedupe_key for m in (a, b, c)] == [f"run:{noon}", f"no_decision:{SLOT}", f"run:{SLOT}"]
-    assert a.text.startswith("Hold, stay in cash (Tue 27 Oct 2026, 12:00 run") and "(cutoff 12:05 PKT)" in a.text
-    assert b.text.startswith("Tue 27 Oct 2026, 18:00 run: no decision (data).")
+    assert [m.text.splitlines()[0] for m in (a, b, c)] == [
+        "HOLD · TT-bar Rs 426,584 · Wed 11 Nov, 12 PM · paper", "NO DECISION · Wed 11 Nov, 6 PM · data",
+        "BUY 1 tola at Rs 426,584 · Wed 11 Nov, 6 PM · paper"]
 
 
-@pytest.mark.parametrize("words", [PREMORTEM, PREMORTEM.replace(" world", " https://example.org/chart world"),
-                                   PREMORTEM.replace(" world", " goldrates.pk/offer world")])
+@pytest.mark.parametrize("words", ["(Illustrative) World gold firmed. The rupee is the risk.",
+                                   "(Illustrative) World gold https://example.org/chart firmed. The rupee is the risk.",
+                                   "(Illustrative) World gold goldrates.pk/offer firmed. The rupee is the risk."])
 def test_the_models_own_words_are_kept_whole_with_links_cut(msg_clock, words):
-    r = REASONING | {"premortem": {**REASONING["premortem"], "assume_it_lost_because": words}}
-    t = compose.run_message(slot=SLOT, decision=_decision(reason=words), reasoning=r, prices=_quotes(),
-                            ledger_lines=[], clock=msg_clock).text
-    assert f"Why: {PREMORTEM}\n" in t and f"If it loses, likely why: {PREMORTEM}\n" in t
+    t = _message(msg_clock, decision={"reason": words}).text
+    assert "\nWHY\n- (Illustrative) World gold firmed.\n- The rupee is the risk.\n\n" in t
     _common_checks(t)
 
 
-def test_a_long_run_message_is_shortened_but_keeps_disclaimer(msg_clock):
-    lines = [f"Line {i} " + "x" * 600 for i in range(15)]
-    t = compose.run_message(slot=SLOT, decision=_decision(), prices=_quotes(), ledger_lines=lines,
-                            clock=msg_clock).text
-    assert len(t) <= MAX_CHARS
-    assert "(Message shortened to fit.)" in t
+def test_a_long_run_message_is_shortened_but_keeps_its_footer(msg_clock):
+    levels = [_level("BUY", 1, 418200 - i, 426584) for i in range(200)]
+    t = _message(msg_clock, levels=levels).text
+    assert len(t) <= MAX_CHARS and t.startswith("BUY 1 tola at Rs 426,584 · Wed 11 Nov, 6 PM · paper\n")
+    assert t.endswith("\n(Message shortened to fit.)\n---\n" + "\n".join(_layout("", [], [], [], [], [])[-3:]))
     _common_checks(t)
 
 
@@ -187,13 +296,14 @@ def test_a_no_decision_data_message_line_by_line(msg_clock):
                                                                     "suspect, so no session was started.",
                                     failed_data=["TT-bar sell: failed, last read 15:40 PKT",
                                                  "TT-bar buy: suspect, 12% from parity"],
-                                    ledger_lines=LEDGER, clock=msg_clock)
+                                    ledger_lines=["Cash: Rs 1,000,000", "Tolas held: 0"], clock=msg_clock)
     assert n.kind == "no_decision" and n.dedupe_key == f"no_decision:{SLOT}"
     assert n.text.splitlines() == [
-        "Tue 27 Oct 2026, 18:00 run: no decision (data).",
+        "NO DECISION · Wed 11 Nov, 6 PM · data", "",           # the subject; the body as before
+        "Wed 11 Nov 2026, 18:00 run: no decision (data).",
         "Why: The price data was missing, failed or suspect, so no session was started.",
         "", "Data that failed:", "- TT-bar sell: failed, last read 15:40 PKT", "- TT-bar buy: suspect, 12% from parity",
-        "", *BALANCE_SHEET, "", DISCLAIMER]
+        "", "Balance sheet:", "- Cash: Rs 1,000,000", "- Tolas held: 0", "", DISCLAIMER]
     _common_checks(n.text)
 
 
@@ -203,7 +313,8 @@ def test_a_no_decision_data_message_line_by_line(msg_clock):
 def test_no_decision_reasons(msg_clock, reason, why):
     t = compose.no_decision_message(slot=SLOT, label="agent", reason=reason, failed_data=[], ledger_lines=[],
                                     clock=msg_clock).text
-    assert t.splitlines()[:2] == ["Tue 27 Oct 2026, 18:00 run: no decision (agent).", why]
+    assert t.splitlines()[:4] == ["NO DECISION · Wed 11 Nov, 6 PM · agent", "",
+                                  "Wed 11 Nov 2026, 18:00 run: no decision (agent).", why]
     assert "Data that failed" not in t
     _common_checks(t)
 
@@ -213,11 +324,11 @@ def test_alert_and_all_clear_share_the_key(msg_clock):
                               cleared=False, clock=msg_clock)
     assert a.kind == "alert" and a.priority == "high" and a.dedupe_key == "tt_bar_age"
     assert a.text == ("Alert: TT-bar price is 50 minutes old (limit 35 minutes).\n"
-                      "Since 27 Oct 2026, 18:30 PKT. You will get another message when it clears.")
+                      "Since 11 Nov 2026, 18:30 PKT. You will get another message when it clears.")
     msg_clock.advance(minutes=15)
     c = compose.alert_message(key="tt_bar_age", text="TT-bar price is fresh again.", cleared=True, clock=msg_clock)
     assert c.kind == "alert_cleared" and c.priority == "normal" and c.dedupe_key == "tt_bar_age"
-    assert c.text == "Cleared: TT-bar price is fresh again.\nAt 27 Oct 2026, 18:45 PKT."
+    assert c.text == "Cleared: TT-bar price is fresh again.\nAt 11 Nov 2026, 18:45 PKT."
     assert a.msg_id != c.msg_id
 
 
@@ -236,6 +347,11 @@ def test_alert_text_keeps_our_names_and_cuts_links(msg_clock, text, body):
     assert a.text.splitlines()[0] == f"Alert: {body}" and not LINK.search(a.text)
 
 
+# ---- from real records: the 27 Oct store, its write tools and the ledger
+RIG_QUOTES = [_quote(side, value, "2026-10-27T12:50:28Z") for side, value in (("sell", "422156.0000"),
+                                                                           ("buy", "420956.0000"))]
+
+
 def _driver(title, channel, rupees, horizons, evidence=(WEB_URL,)):
     return {"title": title, "statement": "(Illustrative) It reaches the TT-bar within the horizon.",
             "channel": channel, "basis": "fundamental", "rupees_per_tola": rupees, "horizons": horizons,
@@ -249,7 +365,7 @@ def _final_view(rig, answers=(), evidence=(WEB_URL,), stage="final"):
     return ok(rig.tools.write_view(view(stage, answers=list(answers), evidence=evidence, drivers=[
         _driver("(Illustrative) The dollar weakens", "world_gold", "2500", ["weeks", "months"], evidence),
         _driver("(Illustrative) The rupee firms", "usd_pkr", "-3000", ["days", "weeks"], evidence)], views=[
-        {"horizon": h, "chances": dict(zip(("up", "flat", "down"), c)), "what_would_change": ["(Illustrative) War."]}
+        {"horizon": h, "chances": dict(zip(("up", "flat", "down"), c)), "what_would_change": [f"(Illustrative) {h}."]}
         for h, c in chances.items()], levels=[
         {"action": "BUY", "tolas": 1, "price": "430000", "reason": "(Illustrative) A rise past it confirms the trend."},
         {"action": "SELL", "tolas": "all", "price": "415000", "reason": "(Illustrative) A fall below it ends it."}])))
@@ -259,13 +375,13 @@ def _bodies(rig, kind):
     return [rig.store.reader.record(w["record_id"]).body for w in rig.state.writes if w["tool"] == kind]
 
 
-def _email(rig, msg_clock):
+def _email(rig, msg_clock, decision=None):
     st = rig.state
-    ok(rig.tools.write_decision(decide()))
-    return compose.run_message(slot=SLOT, decision=rig.store.reader.record(st.decision_id).body,
-                               reasoning=rig.store.reader.record(st.reasoning_id).body,
+    ok(rig.tools.write_decision(decision or decide()))
+    return compose.run_message(slot=RUN_AT, decision=rig.store.reader.record(st.decision_id).body,
                                views=_bodies(rig, "write_view"), critiques=_bodies(rig, "write_critique"),
-                               prices=_quotes()[:2], ledger_lines=LEDGER, web=st.web, clock=msg_clock).text
+                               prices=RIG_QUOTES, account=ledger.summary(st, rig.store.reader, RULES), web=st.web,
+                               clock=msg_clock).text
 
 
 def _objections(rig, *objections):
@@ -277,38 +393,34 @@ def _reject(oid, evidence=WEB_URL):
     return answer(oid, "reject", [evidence]) | {"reason": "(Illustrative) The dollar driver already covers it."}
 
 
-def test_a_run_message_shows_levels_horizons_the_long_view_and_where_we_disagree(rig, msg_clock):
+def test_from_real_records_levels_outlook_account_and_a_contested_critic_line(rig, msg_clock):
     reasoned(rig)
     _final_view(rig, stage="draft")
     c1, c3, c9 = _objections(rig, objection("C1", "blocking", WEB_URL), objection("C3"), objection("C9", "minor"))
     _final_view(rig, [answer(c1), _reject(c3), _reject(c9)])
-    t = _email(rig, msg_clock)
-    head = [
-        "Buy 1 tola (Tue 27 Oct 2026, 18:00 run, paper only).",
-        "Why: (Illustrative) World strength usually reaches the local rate late.",
-        "What would change its mind: (Illustrative) World spot falls 2% by the next run.",
-        "", "Trade: 1 tola × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 424,156 paid.",
-        "", "Levels (signals for you, never paper trades):",
-        "- TT-bar sell (you pay, plus packing) above Rs 430,000: BUY 1. Now Rs 422,156, Rs 7,844 away; the TT-bar buy "
-        "is Rs 420,956. Why: (Illustrative) A rise past it confirms the trend.",
-        "- TT-bar buy (you get) below Rs 415,000: SELL all, take cash. Now Rs 420,956, Rs 5,956 away; the TT-bar sell "
-        "is Rs 422,156. Why: (Illustrative) A fall below it ends it.",
-        "", "Horizons: days down 55% · weeks up 60% · months up 70%",
-        "- days: biggest push down: (Illustrative) The rupee firms (-Rs 3,000 a tola)",
-        "- weeks: biggest push up: (Illustrative) The dollar weakens (+Rs 2,500 a tola); biggest push down: "
-        "(Illustrative) The rupee firms (-Rs 3,000 a tola)",     # up 60% beside a bigger push down, both labelled
-        "- months: biggest push up: (Illustrative) The dollar weakens (+Rs 2,500 a tola)",
-        "", "Long view: (Illustrative) Gold sits below its high, with room to recover.",
-        "Risk and reward (BUY 1): (Illustrative) More to gain than to lose after costs.",
-        "", "Where we disagree (contested: the trade stands against a major objection):",
-        "- a missed driver (major): (Illustrative) C3 objection. Rejected: (Illustrative) The dollar driver already "
-        "covers it.",
-        "", *BALANCE_SHEET, ""]
-    assert t.splitlines()[:len(head)] == head, "the accepted blocking and the minor C9 are settled"
-    _common_checks(t)
+    assert _email(rig, msg_clock).splitlines() == [
+        "BUY 1 tola at Rs 422,156 · Tue 27 Oct, 6 PM · paper", "",
+        "DECISION", "Bought 1 tola: Rs 422,156 + Rs 2,000 packing = Rs 424,156.", "",
+        "WHY", "- (Illustrative) World strength usually reaches the local rate late.", "",
+        "YOUR PRICE LEVELS (signals for you; the system never acts on them)",
+        "  TT-bar sell above Rs 430,000  ->  BUY 1 more   (Rs 7,844 away)",
+        "  TT-bar buy  below Rs 415,000  ->  SELL ALL     (Rs 5,956 away)", "",
+        "OUTLOOK              main reason",          # weeks: up beside a bigger push down, so the push up is named
+        "  Days    down 55%   (Illustrative) The rupee firms            -Rs 3,000/tola",
+        "  Weeks   up   60%   (Illustrative) The dollar weakens         +Rs 2,500/tola",
+        "  Months  up   70%   same                                      +Rs 2,500/tola", "",
+        "WOULD CHANGE ITS MIND", "(Illustrative) weeks.", "(Illustrative) months.", "",
+        "RISK ON THIS TRADE", "Worst case -Rs 9,156 (if the exit at Rs 415,000 is hit).",
+        "Break-even: TT-bar buy price Rs 424,156.", "",
+        "ACCOUNT", "  Cash          Rs 575,844", "  Gold          1 tola (cost Rs 424,156)",
+        "  Net worth     Rs 996,800   (P&L -Rs 3,200)", "  vs holding    +Rs 3,200 ahead of simply holding 2 tolas", "",
+        "---", "Prices: pakgold.net, 5:50 PM PKT (sell 422,156 / buy 420,956).",
+        "Sources: example.org (dollar weakens).",
+        f"Critic: 3 objections, 1 accepted; rejected: a missed driver (major). {DISCLAIMER}"], \
+        "the accepted blocking and the minor C9 are settled"
 
 
-def test_after_round_two_a_struck_blocking_objection_and_an_earlier_major_stay_open(rig, msg_clock):
+def test_after_round_two_a_struck_blocking_objection_and_an_earlier_major_stay_named(rig, msg_clock):
     other = "https://example.org/illustrative/rupee-firms"
     reasoned(rig)
     fetched(rig.state, other)
@@ -317,26 +429,17 @@ def test_after_round_two_a_struck_blocking_objection_and_an_earlier_major_stay_o
     _final_view(rig, [_reject(c1), _reject(c3)])                  # a rejected blocking objection: round 2
     (again,) = _objections(rig, objection("C1", "blocking", WEB_URL))
     _final_view(rig, [_reject(again, other)], evidence=(other,))   # rejected at the cap: its target is struck
-    lines = _email(rig, msg_clock).split("Where we disagree")[1].split("\n\n")[0].splitlines()
-    assert lines == [" (contested: the trade stands against a major objection):",
-                     "- a missed driver (major): (Illustrative) C3 objection. Rejected: (Illustrative) The dollar "
-                     "driver already covers it.",
-                     "- a source that does not say this (blocking): (Illustrative) C1 objection. Rejected: "
-                     "(Illustrative) The dollar driver already covers it. The evidence it rested on was set aside."], \
-        "the first round's blocking was checked again: not listed; check codes in plain words"
+    assert _email(rig, msg_clock).splitlines()[-1] == (
+        "Critic: 3 objections, 0 accepted; rejected: a missed driver (major), a source that does not say this "
+        f"(blocking). {DISCLAIMER}"), "the first round's blocking was checked again: named once; checks in plain words"
 
 
-def test_a_settled_critique_and_a_hold_in_cash_with_its_buy_level(rig, msg_clock):
+def test_from_real_records_a_settled_critique_and_a_hold_in_cash_with_its_buy_level(rig, msg_clock):
     reasoned(rig, 0)
     ok(rig.tools.write_view(view(action="HOLD")))
     (c3,) = _objections(rig, objection("C3"))
     ok(rig.tools.write_view(view("final", action="HOLD", answers=[answer(c3)])))
-    ok(rig.tools.write_decision(decide("HOLD", None)))
-    t = compose.run_message(slot=SLOT, decision=rig.store.reader.record(rig.state.decision_id).body,
-                            views=_bodies(rig, "write_view"), critiques=_bodies(rig, "write_critique"),
-                            prices=_quotes()[:2], ledger_lines=LEDGER, clock=msg_clock).text
-    assert "\nLevels (signals for you, never paper trades):\n- TT-bar sell (you pay, plus packing) below Rs 410,000: " \
-           "BUY 1. Now Rs 422,156, Rs 12,156 away; the TT-bar buy is Rs 420,956. Why: (Illustrative) A move this far " \
-           "changes the case.\n" in t
-    assert "\nRisk and reward (HOLD): (Illustrative) More to gain" in t and "Where we disagree" not in t
-    _common_checks(t)
+    t = _email(rig, msg_clock, decide("HOLD", None)).splitlines()
+    assert t[:4] == ["HOLD · TT-bar Rs 422,156 · Tue 27 Oct, 6 PM · paper", "", "DECISION", "Hold, stay in cash."]
+    assert "  TT-bar sell below Rs 410,000  ->  BUY 1        (Rs 12,156 away)" in t and "RISK ON THIS TRADE" not in t
+    assert t[-1] == f"Critic: 1 objection, 1 accepted. {DISCLAIMER}"

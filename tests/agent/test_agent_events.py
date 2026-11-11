@@ -8,6 +8,7 @@ from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 from goldpaper.agent import runner
 from goldpaper.agent.fake_model import FakeModel
 from goldpaper.config import EXAMPLE_MODEL_ID
+from goldpaper.decision import scoreboard
 
 from kfixtures import RUN_AT, decide, shift
 
@@ -15,7 +16,7 @@ TRIGGER = {"at": RUN_AT, "items": [{"kind": "move", "text": "The TT-bar buy move
                                                             "PKT run's cutoff: Rs 420,956 to Rs 430,000.", "ids": []}]}
 
 
-def test_an_event_run_decides_in_its_own_slot_with_one_critique(make_cycle, scripts, day):
+def test_an_event_run_decides_in_its_own_slot_with_one_critique(make_cycle, scripts, day, monkeypatch):
     day.clock.set(shift(RUN_AT, minutes=1))
     cycle, ns = make_cycle(scripts.cycle())
     assert cycle.run().status == "decided"                               # the 18:00 run's decision
@@ -23,6 +24,8 @@ def test_an_event_run_decides_in_its_own_slot_with_one_critique(make_cycle, scri
     day.clock.set(shift(RUN_AT, minutes=3))
     event, ns = make_cycle(scripts.cycle(decide("SELL", 1)))
     event.kind, event.trigger = "event", TRIGGER
+    skill = "days, final: mean Brier 0.380, log score -0.693 (1 scored); skill over the base rate n/a"
+    monkeypatch.setattr(scoreboard, "compute", lambda *a: {"lines": ["Views scored: 1 horizon calls.", skill]})
     run = event.run()
     assert (run.kind, run.status, run.scheduled_for) == ("event", "decided", shift(RUN_AT, minutes=-2)), run.reason
     state = event.gateways[0].state
@@ -32,9 +35,10 @@ def test_an_event_run_decides_in_its_own_slot_with_one_critique(make_cycle, scri
     assert "This is an event run, started by the hourly check" in event.specs[0].prompt
     assert TRIGGER["items"][0]["text"] in event.specs[0].prompt
     (msg,) = ns.notifier.sent
-    assert msg.text.startswith("Event: Sell 1 tola (Tue 27 Oct 2026, 18:03 run, paper only).")
-    assert "Event run, started by the hourly check:\n- The TT-bar buy moved +2.15%" in msg.text
-    assert "Scores and use:\n- Weekly Claude use:" in msg.text
+    assert msg.text.startswith("EVENT · SELL 1 tola at Rs 420,956 · Tue 27 Oct, 6:03 PM · paper\n\nDECISION\n"
+                               "Sold 1 tola at Rs 420,956 = Rs 420,956.\n"
+                               f"Started by the hourly check: {TRIGGER['items'][0]['text']}\n\nWHY\n")
+    assert f"\n\nScore: {skill}\n\n---\nPrices: " in msg.text, "the scoreboard's skill line, once views are scored"
     assert day.reader.state("event", "check")["pending"] is None and ns.governor.runs_today() == 2
 
 

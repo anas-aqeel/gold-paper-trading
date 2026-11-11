@@ -182,18 +182,27 @@ def test_sends_one_plain_text_email_over_verified_implicit_tls(gmail_settings, f
 @pytest.mark.parametrize("make, subject", [
     (lambda c: compose.no_decision_message(label="data", reason="x", failed_data=[], ledger_lines=[],
                                            slot="2026-10-27T07:00:00Z", clock=c),
-     "goldpaper: Tue 27 Oct 2026, 12:00 run: no decision (data)."),
+     "NO DECISION · Tue 27 Oct, 12 PM · data"),
     (lambda c: _alert(c, text="Disk space is low (9% free)."), "goldpaper ALERT: Disk space is low (9% free)."),
     (lambda c: compose.alert_message(key="k", text="Disk space is fine again.", cleared=True, clock=c),
      "goldpaper alert cleared: Disk space is fine again."),
     (lambda c: Notification(msg_id="msg_01JBTEST000000000000000000", kind="test", created_at="2026-10-27T13:00:00Z",
                             text="x"), "goldpaper test"),
     (lambda c: Notification(msg_id="msg_01JBTEST000000000000000000", kind="run", created_at="2026-10-27T13:20:00Z",
-                            text="Tue 27 Oct 2026, 18:00 run: SELL 2 tolas (paper only).\nWhy: x"),
-     "goldpaper: Tue 27 Oct 2026, 18:00 run: SELL 2 tolas (paper only)."),
+                            text="EVENT · SELL 2 tolas at Rs 425,384 · Tue 27 Oct, 6:03 PM · paper\n\nDECISION"),
+     "EVENT · SELL 2 tolas at Rs 425,384 · Tue 27 Oct, 6:03 PM · paper"),
 ])
 def test_a_clear_subject_per_kind(frozen_clock, make, subject):
     assert email_subject(make(frozen_clock)) == subject
+
+
+@pytest.mark.parametrize("kind", ["run", "no_decision"])
+def test_a_run_or_no_decision_subject_is_its_first_line_and_not_repeated_in_the_body(kind):
+    msg = Notification(msg_id="msg_01JBTEST000000000000000000", kind=kind, created_at="2026-10-27T13:20:00Z",
+                       text="HOLD · TT-bar Rs 422,156 · Tue 27 Oct, 6 PM · paper\n\nDECISION\nHold, stay in cash.")
+    em = build_email(msg, sender=SENDER, recipient=RECIPIENT)
+    assert em["Subject"] == "HOLD · TT-bar Rs 422,156 · Tue 27 Oct, 6 PM · paper"
+    assert em.get_content().replace("\r\n", "\n") == "DECISION\nHold, stay in cash.\n"
 
 
 def test_subject_is_one_line_and_retries_are_the_same_email(frozen_clock):

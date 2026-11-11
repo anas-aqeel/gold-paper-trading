@@ -91,8 +91,10 @@ def test_a_decided_run_drafts_is_critiqued_then_decides_in_a_fresh_session(make_
     two = cycle.specs[2].prompt
     assert draft["report_id"] in two and crit["report_id"] in two and st.reasoning_id in two, "ids only"
     assert "(Illustrative)" not in two and "(Illustrative)" not in cycle.specs[1].prompt, "no model-written text"
-    assert "- Cash: Rs 151,688\n- Tolas held: 2 (average cost Rs 424,156 a tola)" in ns.notifier.sent[0].text
-    assert ns.notifier.sent[0].text.startswith("Buy 2 tolas (Tue 27 Oct 2026, 18:00 run, paper only).\nWhy: ")
+    text = ns.notifier.sent[0].text
+    assert text.startswith("BUY 2 tolas at Rs 422,156 · Tue 27 Oct, 6 PM · paper\n\nDECISION\nBought 2 tolas: 2 × "
+                           "(Rs 422,156 + Rs 2,000 packing) = Rs 848,312.\n\nWHY\n- (Illustrative) World strength ")
+    assert "\nACCOUNT\n  Cash          Rs 151,688\n  Gold          2 tolas (cost Rs 848,312)\n" in text, "after it"
     assert not (Path(ns.settings.data_dir) / "agent" / run.run_id).exists(), "the fresh config folders are wiped"
     assert (Path(ns.settings.packs_dir) / st.brief_hash.split(":")[1]).is_file() and not old.exists()
 
@@ -223,7 +225,7 @@ def test_a_rejected_major_objection_tags_the_decision_contested(make_cycle, scri
     run = cycle.run()
     assert run.status == "decided" and fake.played == SESSIONS, "a major objection never sends it back"
     assert ns.store.record(cycle.gateways[0].state.decision_id).body["contested"] is True
-    assert "\nWhere we disagree (contested: " in ns.notifier.sent[0].text
+    assert ns.notifier.sent[0].text.endswith("; rejected: selling after a quick rise (major). Paper test, not advice.")
 
 
 def test_a_changed_trade_goes_back_to_the_critic(make_cycle, scripts):
@@ -409,7 +411,8 @@ def test_a_usage_limit_hit_in_a_session_ends_the_run_with_no_retry(make_cycle, s
     cycle, ns = make_cycle(fake)
     run = cycle.run()
     assert run.status == "no_decision_budget" and words in run.reason and ns.notifier.kinds() == ["no_decision"]
-    assert ns.notifier.sent[0].text.startswith("Tue 27 Oct 2026, 18:00 run: no decision (usage budget).")
+    assert ns.notifier.sent[0].text.startswith("NO DECISION · Tue 27 Oct, 6 PM · usage budget\n\n"
+                                               "Tue 27 Oct 2026, 18:00 run: no decision (usage budget).")
     assert ns.sleeps == [] and retry_later(cycle, day) == run and fake.played == ["predictor_1", "critic"]
 
 
@@ -519,7 +522,7 @@ def test_a_stored_decision_blocks_a_retry_and_a_run_left_started_is_closed(make_
     assert cycle.run().status == "decided" and run_of(ns, first.run_id).status == "decided"
     assert fake.played == SESSIONS and len(ns.store.records("decision")) == 1
     late = ns.notifier.sent[-1]
-    assert late.kind == "run" and "\nHorizons: days up 50%" in late.text, "the late message still shows the view"
+    assert late.kind == "run" and "\n  Days    up   50%   " in late.text, "the late message still shows the view"
 
 
 def test_a_run_left_started_without_a_decision_is_closed_and_the_retry_rule_applies(make_cycle, scripts, day):
@@ -536,7 +539,8 @@ def test_a_run_left_started_without_a_decision_is_closed_and_the_retry_rule_appl
         assert closed.status == "failed" and "stopped without finishing" in closed.reason
     assert [m.dedupe_key for m in ns.notifier.sent] == ["agent-crashed", "no_decision:2026-10-27T07:00:00Z",
                                                         "agent-crashed", f"run:{RUN_AT}"]
-    assert ns.notifier.sent[1].text.startswith("Tue 27 Oct 2026, 12:00 run: no decision (failed).\nWhy: The runner")
+    assert ns.notifier.sent[1].text.startswith("NO DECISION · Tue 27 Oct, 12 PM · failed\n\n"
+                                               "Tue 27 Oct 2026, 12:00 run: no decision (failed).\nWhy: The runner")
 
 
 class SubSecondClock(FrozenClock):
