@@ -16,7 +16,7 @@ from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import clock_offset
 from goldpaper.decision import events, ledger
 from goldpaper.knowledge import analysis, reports as rp
-from goldpaper.knowledge.readers import Scope, scoped
+from goldpaper.knowledge.reports import Scope, scoped
 from goldpaper.knowledge.registries import ASKABLE, ORCHESTRATOR_TOOLS, SESSION_TOOLS
 from goldpaper.records.write_tools import OBJECTION, SIGNALS, numbers_in, trade, write_stage
 from goldpaper.timeutil import fmt_pkt, parse_utc
@@ -97,15 +97,17 @@ PASS_REASONS = {
     "deep_age": "its last deep pass is 7 days old or more", "changes_built_up": "changes have built up since",
     "calendar_event": "a high-impact event in its categories is due within 2 days", "no_trigger": "nothing fired",
     "new_stories": "new stories arrived in its categories", "degraded": "weekly use is high, so no deep pass",
-    "orchestrator_asked": "a follow-up question"}
+    "orchestrator_asked": "a follow-up question", "event_trigger": "this event run's trigger is in its categories"}
 
 
 def orchestrator_scope(state: RunState, registries: Registries) -> Scope:
     """With specialists on, the predictor's readers serve every category no specialist owns."""
-    return Scope(owned=tuple(c for n in state.picks for c in registries.card(n)["categories"]))
+    cards = [registries.card(n, "agent") for n in state.picks]
+    return Scope(trees=tuple(c for k in cards for c in k["categories"]),
+                 tags=tuple(t for k in cards for t in k.get("parent_tags", ())), own=False)
 
 
-def _specialists(state: RunState, registries: Registries, asks: int) -> str:
+def _specialists(state: RunState, asks: int) -> str:
     """Session 1's specialists: whom to ask and how (code-built), the latest Report of each one not asked."""
     lines = [f"- {n}: ask it with the Agent tool, subagent_type {n}_{k['pass']} ({k['pass']} pass: "
              f"{PASS_REASONS[k['reason']]})." if k["pass"] else f"- {n}: not asked in this run; " + (
@@ -113,13 +115,7 @@ def _specialists(state: RunState, registries: Registries, asks: int) -> str:
                  if k["last"] else "no Report yet.") for n, k in state.picks.items()]
     return _shown(state, [k["last"] for k in state.picks.values() if k["last"] and not k["pass"]], lines,
                   "Specialists (code chose each pass; whatever prompt you give, code sends its own fixed "
-                  "question):") + (
-        "\n- Ask each one named with a subagent_type once; write_reasoning is refused until each has answered. Then "
-        "read disagreement_map and each Report with get_report, never a specialist's reply text.\n- After every "
-        f"first pass: up to {asks} follow-up questions (the Agent tool again, your question as the prompt: at most "
-        "300 characters, never the tolas held or the average cost).\n- Your readers no longer serve the "
-        "specialists' categories: inside them, ask the specialist; use the web to check a cited source or fill a "
-        "gap no one owns.")
+                  "question):") + f"\n- Follow-up questions allowed in this run: {asks}."
 
 
 def cost_line(tt_sell: Decimal, tt_buy: Decimal, rules: Rules) -> str:
@@ -251,10 +247,11 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
                       "get_report):", "- none yet"),
                _shown(state, [i.item_id for i, _, _ in news], [_story(i, registries) for i, _, _ in news] + more,
                       "News since the last run (id, source, time, categories; read an item with read_news):"),
-               *[_specialists(state, registries, asks)] * bool(scope),
+               *[_specialists(state, asks)] * bool(scope),
                **({"tools": ORCHESTRATOR_TOOLS + ("Agent",) * any(k["pass"] for k in state.picks.values()),
-                   "readers": tuple(p for p in ASKABLE["predictor"] if not (cats := registries.card(p)["categories"])
-                                    or scoped(registries, cats, scope))} if scope else {}))
+                   "readers": tuple(p for p in ASKABLE["predictor"] if not (
+                       cats := registries.card(p, "tool")["categories"]) or scoped(registries, cats, scope))}
+                  if scope else {}))
     state.brief_hash = b.pack_hash
     return b
 

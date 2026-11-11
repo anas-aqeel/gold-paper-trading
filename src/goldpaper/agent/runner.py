@@ -27,6 +27,7 @@ from goldpaper.contracts import bytes_hash
 from goldpaper.types import Problem, SessionResult, to_dict
 
 SKILLS = {"predictor": ("research", "view", "decide-trade"), "critic": ()}   # each role's skills, in its home
+ORCHESTRATOR_FILE = "ORCHESTRATOR.md"   # predictor session 1's system prompt with specialists on: CLAUDE.md, then it
 DISALLOWED_TOOLS = (   # every built-in of the pinned CLI but Skill and the web tools; the hook denies anything else
     # Shell, files, notebooks (PHASE1 Guardrails)
     "Bash", "BashOutput", "KillShell", "KillBash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead",
@@ -68,9 +69,9 @@ def _p(code: str, message: str, field: str | None = None) -> Problem:
 
 
 def home_files(role: str) -> list[str]:
-    """What a role's home holds: its system prompt, the predictor's goal, its skills; a specialist's one skill is
-    named after it."""
-    return ["CLAUDE.md", *(["GOAL.md"] if role == "predictor" else []),
+    """What a role's home holds: its system prompt, the predictor's goal and its system prompt's addendum for
+    specialists, its skills; a specialist's one skill is named after it."""
+    return ["CLAUDE.md", *(["GOAL.md", ORCHESTRATOR_FILE] if role == "predictor" else []),
             *(f".claude/skills/{n}/SKILL.md" for n in SKILLS.get(role, (role,)))]
 
 
@@ -100,6 +101,7 @@ class SessionSpec:
     on_message: Callable[[str, Mapping[str, Any]], None] | None = None
     on_rate_limit: Callable[[Any], None] | None = None
     agents: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)   # sub-agents: specialists.definition()
+    system_prompt: tuple[str, ...] = ("CLAUDE.md",)                       # files of its home, joined
     frame: Any = None                                                     # specialists.Frame: the hook asks it too
 
     @property
@@ -250,12 +252,14 @@ def make_pretool_hook(spec: SessionSpec, on_block: Callable[[str], int]) -> Call
 
 
 def make_posttool_hook(log_web: Callable[..., None]) -> Callable[..., Awaitable[dict]]:
-    """PostToolUse and PostToolUseFailure for WebSearch and WebFetch: log_web(tool, input, response, error)."""
+    """PostToolUse and PostToolUseFailure for WebSearch and WebFetch: log_web(tool, input, response, error), and a
+    sub-agent's agent type (agent=) when the call is one of its."""
 
     async def log(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
         failed = input_data.get("hook_event_name") == "PostToolUseFailure"
         log_web(str(input_data.get("tool_name")), input_data.get("tool_input") or {}, input_data.get("tool_response"),
-                str(input_data.get("error") or "failed") if failed else None)
+                str(input_data.get("error") or "failed") if failed else None,
+                **({"agent": str(input_data.get("agent_type"))} if input_data.get("agent_id") else {}))
         return {}
     return log
 
@@ -266,7 +270,8 @@ def policy_document(spec: SessionSpec) -> dict:
             "permission_mode": PERMISSION_MODE, "setting_sources": list(SETTING_SOURCES), "skills": list(spec.skills),
             "max_turns": spec.max_turns,
             "timeout_seconds": spec.timeout_seconds, "blocked_tool_limit": spec.blocked_tool_limit,
-            "system_prompt": "file:CLAUDE.md", "strict_mcp_config": True, "verbatim_prompts": True,
+            "system_prompt": "file:" + "+".join(spec.system_prompt), "strict_mcp_config": True,
+            "verbatim_prompts": True,
             "thinking": THINKING, "effort": spec.effort,
             "flag_settings": FLAG_SETTINGS, "extra_args": EXTRA_ARGS, "env_keys": sorted(spec.env),
             "tool_search": spec.env.get(TOOL_SEARCH_ENV),
@@ -288,7 +293,9 @@ def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[
         tools=spec.builtin_tools(), allowed_tools=[t for t in spec.allowed_tools if t != "Skill"],
         disallowed_tools=spec.disallowed_tools(),
         permission_mode=PERMISSION_MODE, setting_sources=list(SETTING_SOURCES), skills=list(spec.skills),
-        system_prompt={"type": "file", "path": str(Path(spec.agent_home) / "CLAUDE.md")},
+        system_prompt={"type": "file", "path": str(Path(spec.agent_home) / spec.system_prompt[0])}
+        if len(spec.system_prompt) == 1 else "\n\n".join(
+            (Path(spec.agent_home) / f).read_text(encoding="utf-8") for f in spec.system_prompt),
         agents={n: AgentDefinition(description=a["description"], prompt=a["prompt"], tools=list(a["tools"]),
                                    model=a["model"], maxTurns=spec.max_turns) for n, a in spec.agents.items()} or None,
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])], "PostToolUse": post,

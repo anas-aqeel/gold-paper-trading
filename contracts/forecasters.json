@@ -1,0 +1,16 @@
+{
+  "version": "1.0",
+  "rules": [
+    "The owner approves each entry (D20). A call by a voice not listed is stored as unlisted: mood only, never scored.",
+    "A voice counts only after 5 scored calls; track records start in Stage 6."
+  ],
+  "items": [
+    {"forecaster_id": "fcr_lbma_survey", "name": "LBMA forecast survey analysts", "kind": "survey", "status": "active", "source_ids": ["src_lbma"], "note": "Each named analyst of the yearly survey, scored on the year's average."},
+    {"forecaster_id": "fcr_reuters_poll", "name": "Reuters gold poll", "kind": "poll", "status": "active", "source_ids": [], "note": "The quarterly poll's median, carried by Business Recorder and Profit."},
+    {"forecaster_id": "fcr_goldman_sachs", "name": "Goldman Sachs", "kind": "bank", "status": "active", "source_ids": [], "note": "Stayed too bullish in 2026: mood, not a signal."},
+    {"forecaster_id": "fcr_jpmorgan", "name": "JPMorgan", "kind": "bank", "status": "active", "source_ids": [], "note": "The bullish bank anchor in 2026."},
+    {"forecaster_id": "fcr_ubs", "name": "UBS", "kind": "bank", "status": "active", "source_ids": [], "note": "Stayed too bullish in 2026: mood, not a signal."},
+    {"forecaster_id": "fcr_ing", "name": "ING", "kind": "bank", "status": "active", "source_ids": ["src_ing"], "note": "Its gold forecasts lag the price."},
+    {"forecaster_id": "fcr_apsgja", "name": "All Pakistan Sarafa Gems and Jewellers Association (APSGJA)", "kind": "local", "status": "active", "source_ids": [], "note": "Local rates and demand, through the news."}
+  ]
+}

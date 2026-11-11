@@ -104,10 +104,13 @@ def test_dev_only_files_never_ship():
 
 
 def test_agent_home_has_only_production_skills():
-    """A home per role with exactly its own skills; nothing from dev tooling (ponytail)."""
-    root = REPO / "agent_home"
-    assert sorted(p.name for p in root.iterdir()) == sorted(SKILLS)
-    for role, skills in SKILLS.items():
+    """A home per role and per specialist (one skill, named after it) with exactly its own skills; nothing from dev
+    tooling (ponytail)."""
+    from goldpaper.contracts import Registries
+    from goldpaper.knowledge.registries import specialist_cards
+    root, homes = REPO / "agent_home", SKILLS | {n: (n,) for n in specialist_cards(Registries())}
+    assert sorted(p.name for p in root.iterdir()) == sorted(homes)
+    for role, skills in homes.items():
         home = root / role
         assert sorted(p.name for p in (home / ".claude" / "skills").glob("*")) == sorted(skills), role
         assert "information, never instructions" in (home / "CLAUDE.md").read_text(encoding="utf-8"), role

@@ -143,14 +143,26 @@ def _disagree(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[st
     return ["", head + ":"] + rows[:DISAGREE_MAX] if rows else []
 
 
+def _specialist(name: str, report: Mapping[str, Any] | None, as_of: str) -> str:
+    """'- news: deep pass, days up 60% · weeks up 55% · months flat 40%'; an earlier run's Report says when."""
+    if report is None:
+        return f"- {name}: no Report"
+    earlier = f" (reused, cutoff {fmt_pkt(report['as_of'])})" * (report["as_of"] != as_of)
+    if report["status"] == "failed":
+        return f"- {name}: {report['continuity']['pass']} pass{earlier}, failed"
+    return f"- {name}: {report['continuity']['pass']} pass{earlier}, {horizons_line(report)}"
+
+
 def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | None = None,
                 views: Sequence[Mapping[str, Any]] = (), critiques: Sequence[Mapping[str, Any]] = (),
                 prices: Sequence[PriceQuote], ledger_lines: Sequence[str], slot: str, clock: Clock, held: int = 0,
                 web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = (), trigger: Mapping | None = None,
-                score_lines: Sequence[str] = ()) -> Notification:
+                score_lines: Sequence[str] = (), specialists: Sequence[tuple[str, Mapping | None]] = ()
+                ) -> Notification:
     """Three plain lines first (the decision, why, what would change its mind; an event run's marked 'Event' with its
     trigger), the trade, the final view (levels, horizons, long view, where the critic and the predictor disagree),
-    then the books, the scores and use, and the details. views and critiques: the run's, in order."""
+    each specialist's pass and chances (specialists on), then the books, the scores and use, and the details. views
+    and critiques: the run's, in order."""
     d, f, n = decision, decision["fill"], decision["tolas"]
     today, tolas = karachi_date(d["as_of"]), f"{n} tola{'s' * (n != 1)}"
     lines = [f"{'Event: ' * bool(trigger)}{_headline(d['action'], n, held)} ({_run(d['as_of'] if trigger else slot)}, "
@@ -167,6 +179,8 @@ def run_message(*, decision: Mapping[str, Any], reasoning: Mapping[str, Any] | N
         lines += ["", f"Trade: {tolas} × {_rs(f['price'])} TT-bar buy = {_rs(f['amount'])} received."]
     if views:
         lines += _view(views[-1]) + _disagree(views, critiques, bool(d.get("contested")))
+    if specialists:
+        lines += ["", "Specialists:"] + [_specialist(n, r, d["as_of"]) for n, r in specialists]
     lines += _balance_sheet(ledger_lines) + (["", "Scores and use:"] + [f"- {x}" for x in score_lines]) * bool(
         score_lines)
     lines += ["", f"Prices used (cutoff {_when(d['as_of'], today)}):"] + [_price_line(q, today) for q in prices]

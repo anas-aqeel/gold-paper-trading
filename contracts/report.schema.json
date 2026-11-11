@@ -141,8 +141,8 @@
         },
         "pass": { "$ref": "#/definitions/word", "description": "Code: surface or deep, chosen before the session." },
         "pass_reason": {
-          "enum": ["no_trigger", "watch_tripped", "deep_age", "changes_built_up", "calendar_event", "orchestrator_asked", "first_run", "new_stories", "degraded"],
-          "description": "Code. Why this pass. no_trigger: surface, nothing fired. watch_tripped: a watch test of builds_on tripped. deep_age: the last deep pass is 7 days (168 hours) old. changes_built_up: 3 surface passes with change_size minor, or one major, since the last deep pass. calendar_event: a high-impact calendar event in its categories within 2 days. orchestrator_asked: a follow-up question. first_run: no earlier Report. new_stories: a light or event run, new stories in its categories. degraded: a deep pass made surface in degrade mode."
+          "enum": ["no_trigger", "watch_tripped", "deep_age", "changes_built_up", "calendar_event", "orchestrator_asked", "first_run", "new_stories", "degraded", "event_trigger"],
+          "description": "Code. Why this pass. no_trigger: surface, nothing fired. watch_tripped: a watch test of builds_on tripped. deep_age: the last deep pass is 7 days (168 hours) old. changes_built_up: 3 surface passes with change_size minor, or one major, since the last deep pass. calendar_event: a high-impact calendar event in its categories within 2 days. orchestrator_asked: a follow-up question. first_run: no earlier Report. new_stories: a light or event run, new stories in its categories. degraded: a deep pass made surface in degrade mode. event_trigger: an event run whose trigger falls in its categories."
         },
         "deep_age_hours": { "type": ["integer", "null"], "minimum": 0, "description": "Code. Whole hours from its last deep pass's as_of to this as_of; null if there was none." },
         "new_items_seen": { "type": "integer", "minimum": 0, "description": "Code. News items in its categories first stored since builds_on's as_of (the last 24 hours when builds_on is null)." },
@@ -446,7 +446,9 @@
         "predictor/driver@1": { "$ref": "#/definitions/driver" },
         "predictor/signals@1": { "$ref": "#/definitions/signals" },
         "critic/objection@1": { "$ref": "#/definitions/objection" },
-        "critic/checklist@1": { "$ref": "#/definitions/checklist" }
+        "critic/checklist@1": { "$ref": "#/definitions/checklist" },
+        "voice/call@1": { "$ref": "#/definitions/voice_call" },
+        "voices/digest@1": { "$ref": "#/definitions/voices_digest" }
       },
       "additionalProperties": { "type": "object" }
     },
@@ -571,7 +573,69 @@
           "properties": {
             "urls_cited": { "type": "integer", "minimum": 0 }, "urls_opened": { "type": "integer", "minimum": 0, "description": "Fetched with WebFetch, not only a search result." }
           }
+        },
+        "voices": {
+          "type": "array", "maxItems": 24, "items": { "$ref": "#/definitions/voice_row" },
+          "description": "With specialists on: one row per specialist or tracked voice weighed; every specialist opposing a horizon's call at 0.6 or above has one. Absent in the Phase 2 shape."
         }
+      }
+    },
+    "voice_row": {
+      "type": "object", "additionalProperties": false, "required": ["voice", "horizon", "stance", "agree", "why", "evidence"],
+      "properties": {
+        "voice": { "type": "string", "minLength": 1, "maxLength": 120, "description": "A specialist's name, or a tracked voice (its forecasters.json id or name)." },
+        "horizon": { "$ref": "#/definitions/horizon" },
+        "stance": { "enum": ["up", "flat", "down"] },
+        "agree": { "type": "boolean", "description": "Whether the view agrees with it on this horizon." },
+        "why": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "evidence": { "$ref": "#/definitions/evidence_handles" }
+      }
+    },
+
+    "voice_call": {
+      "type": "object", "additionalProperties": false,
+      "required": ["forecaster_id", "name", "said_at", "claim", "excerpt", "direction", "series", "target", "invalidation", "conditions", "resolve_by", "evidence", "price_at_claim", "scorable", "unscorable_because"],
+      "description": "A dated call by a market voice, found by the voices specialist; scored in Stage 6 when scorable.",
+      "properties": {
+        "forecaster_id": { "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^fcr_[a-z0-9_]{2,60}$" }], "description": "Its forecasters.json id; null: a voice not listed (mood only)." },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Who said it, as the source names them." },
+        "said_at": { "$ref": "#/definitions/utc", "description": "When it was said, from the source; never the run time." },
+        "claim": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "excerpt": { "type": "string", "minLength": 1, "maxLength": 600, "description": "Verbatim from the source." },
+        "direction": { "enum": ["up", "flat", "down"] },
+        "series": { "enum": ["gold.world.spot.usd_oz", "gold.pk.rwp.tt_bar.tola_24k"], "description": "World gold in USD an ounce, or the TT-bar buy in rupees a tola." },
+        "target": { "$ref": "#/definitions/decimal_or_null" },
+        "invalidation": { "$ref": "#/definitions/decimal_or_null", "description": "The level that proves it wrong." },
+        "conditions": { "type": ["string", "null"], "maxLength": 200, "description": "E.g. 'above $X: up'." },
+        "resolve_by": { "$ref": "#/definitions/utc_or_null" },
+        "evidence": { "$ref": "#/definitions/handle", "description": "The stored item (nws_) or the URL it was read in." },
+        "price_at_claim": {
+          "oneOf": [{ "type": "null" }, {
+            "type": "object", "additionalProperties": false, "required": ["series", "side", "value", "observation_id"],
+            "properties": { "series": { "$ref": "#/definitions/code" }, "side": { "$ref": "#/definitions/word" }, "value": { "$ref": "#/definitions/decimal" }, "observation_id": { "type": "string", "pattern": "^obs_[0-9A-HJKMNP-TV-Z]{26}$" } }
+          }],
+          "description": "Code: the series' last stored value at or before said_at, so later prices never leak into the call."
+        },
+        "scorable": { "type": "boolean", "description": "Code: a listed forecaster, a target and resolve_by, the excerpt an exact substring of the text our collectors stored, and each level in the excerpt." },
+        "unscorable_because": { "type": ["string", "null"], "maxLength": 200, "description": "Code: why not; mood only." }
+      }
+    },
+    "digest_line": {
+      "type": "object", "additionalProperties": false, "required": ["text", "evidence"],
+      "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 300 }, "evidence": { "$ref": "#/definitions/handles" } }
+    },
+    "voices_digest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["consensus", "bank_range", "local_voices", "positioning", "strongest_bull", "strongest_bear", "track_records"],
+      "description": "The voices specialist's digest of what others say.",
+      "properties": {
+        "consensus": { "$ref": "#/definitions/digest_line", "description": "The Reuters poll and the LBMA survey." },
+        "bank_range": { "$ref": "#/definitions/digest_line" },
+        "local_voices": { "$ref": "#/definitions/digest_line", "description": "APSGJA and sarafa statements." },
+        "positioning": { "$ref": "#/definitions/digest_line", "description": "CFTC COT managed money." },
+        "strongest_bull": { "$ref": "#/definitions/digest_line" },
+        "strongest_bear": { "$ref": "#/definitions/digest_line" },
+        "track_records": { "type": "string", "maxLength": 300, "description": "Code: where the voices' track records stand." }
       }
     },
 

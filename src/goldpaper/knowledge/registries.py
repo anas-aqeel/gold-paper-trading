@@ -21,9 +21,10 @@ SESSION_TOOLS = {   # the critic writes no view or decision; session 1 no decisi
     "critic": ("ask", *READS, "write_critique"),
 }
 ORCHESTRATOR_TOOLS = (*SESSION_TOOLS["predictor_1"], "disagreement_map")   # session 1 with specialists on
-CARD_TOOLS = ("ask", *READS, "convert_units", "convert_currency", "write_report")   # all a specialist's card may hold
-TOOL_NAMES = tuple(dict.fromkeys([n for names in SESSION_TOOLS.values() for n in names] + ["disagreement_map",
-                                                                                         "write_report"]))
+CARD_TOOLS = ("ask", *READS, "convert_units", "convert_currency", "forecasters", "write_report", "WebSearch",
+              "WebFetch")   # all a specialist's card may hold
+TOOL_NAMES = tuple(dict.fromkeys([n for names in SESSION_TOOLS.values() for n in names] + [
+    "disagreement_map", "forecasters", "write_report"]))
 ASKABLE = {"predictor": ("prices", "news", "macro", "technicals", "voices"),
            "critic": ("macro", "technicals", "voices")}
 REPORT_SECTIONS = ("summary", "findings", "metrics", "evidence", "children")
@@ -44,23 +45,24 @@ def _live(item: Mapping[str, Any]) -> bool:
 
 def specialist_cards(reg: Registries, names: Sequence[str] | None = None) -> dict[str, dict]:
     """The live agent cards but the predictor's and the critic's (only `names`, each required): every one owns active
-    categories that no other one shares (one owner per category), holds write_report and only CARD_TOOLS."""
+    categories (each with all under it) and parent tags (exactly), and no category has two owners; each holds
+    write_report and only CARD_TOOLS."""
     live = {p["name"]: p for p in reg.producers["producers"]
             if _live(p) and p["kind"] == "agent" and p["name"] not in ROLES}
     if missing := [n for n in names or () if n not in live]:
         raise ValueError(f"producers.json has no live specialist card for {missing}")
     cards, active = [live[n] for n in names or live], set(reg.active(reg.categories, "code"))
     for c in cards:
-        if not c["categories"] or set(c["categories"]) - active:
+        if not c["categories"] or set(c["categories"]) - active or set(c.get("parent_tags", ())) - active:
             raise ValueError(f"specialist {c['name']} must own active categories, not {c['categories']}")
         if "write_report" not in c.get("tools", ()) or set(c["tools"]) - set(CARD_TOOLS):
             raise ValueError(f"specialist {c['name']}'s tools must hold write_report and only {CARD_TOOLS}")
-    owners = {}
+    owners: dict[str, str] = {}
     for c in live.values():
-        for code in c["categories"]:
-            if clash := [o for x, o in owners.items() if o != c["name"] and (covers(x, code) or covers(code, x))]:
-                raise ValueError(f"category {code} has two owners: {c['name']} and {clash[0]}")
-            owners[code] = c["name"]
+        for code in active:
+            if (code in c.get("parent_tags", ()) or any(covers(o, code) for o in c["categories"])) and \
+                    owners.setdefault(code, c["name"]) != c["name"]:
+                raise ValueError(f"category {code} has two owners: {owners[code]} and {c['name']}")
     return {c["name"]: c for c in cards}
 
 
@@ -112,9 +114,9 @@ def reasoning_input_schema() -> dict:
     return obj("scenarios", "premortem", **{k: props[k] for k in ("scenarios", "premortem")})
 
 
-def view_input_schema() -> dict:
+def view_input_schema(voices: bool = False) -> dict:
     """write_view's input: the Report's views, drivers and signals as the model writes them; code adds the ids,
-    times, reference prices, the band, the calls and the board prices."""
+    times, reference prices, the band, the calls and the board prices. With specialists on, the voices table."""
     d, text = _defs(), _part("finding", "title", "statement")
     driver = obj("title", "statement", *d["driver"]["required"], **text, **d["driver"]["properties"])
     horizon = obj("horizon", "chances", "what_would_change",
@@ -131,8 +133,8 @@ def view_input_schema() -> dict:
                                "sell, a SELL level on the TT-bar buy)."},
         proposed=d["proposed"], long_view=d["long_view"],
         answers={"type": "array", "maxItems": 24, "items": d["answer"],
-                 "description": "Final only: one for each blocking, major or C9 objection, and any other you answer."}),
-        d)
+                 "description": "Final only: one for each blocking, major or C9 objection, and any other you answer."},
+        **({"voices": d["signals"]["properties"]["voices"]} if voices else {})), d)
 
 
 def critique_input_schema() -> dict:
@@ -162,6 +164,13 @@ def report_input_schema() -> dict:
                   impact=d["impact"], evidence=d["evidence_handles"])
     watch = obj("text", "test", text=d["watch_item"]["properties"]["text"], test=d["watch_test"],
                 carry=d["id_watch"] | {"description": "To keep an item of your last Report: its watch_id."})
+    v = d["voice_call"]["properties"]
+    when = {"type": "string", "maxLength": 30, "description": "YYYY-MM-DD (Karachi) or a date-time with its zone."}
+    call = obj("name", "said_at", "claim", "excerpt", "direction", "series", "evidence", "category",
+               **{k: v[k] for k in ("forecaster_id", "name", "claim", "excerpt", "direction", "series", "target",
+                                    "invalidation", "conditions", "evidence")},
+               said_at=when | {"description": "When it was said, from the source; never today's run."},
+               resolve_by=when | {"description": "When it should come true."}, category=d["code"])
     return _inline(obj(
         "summary", "views", "findings", "watch", "view_status",
         summary={"type": "string", "minLength": 1, "maxLength": 1500,
@@ -172,7 +181,12 @@ def report_input_schema() -> dict:
                   "description": "What you found, each in one of your categories."},
         watch={"type": "array", "maxItems": 5, "items": watch},
         view_status={"enum": ["new", "carried", "revised"]},
-        change_size={"enum": ["none", "minor", "major"], "description": "A surface pass only: how much is new."}), d)
+        change_size={"enum": ["none", "minor", "major"], "description": "A surface pass only: how much is new."},
+        calls={"type": "array", "maxItems": 10, "items": call, "description": "The voices specialist only: dated calls "
+               "(voice/call@1); code stamps the price at the claim and whether it can be scored."},
+        digest=obj(*(lines := [k for k in d["voices_digest"]["required"] if k != "track_records"]),
+                   **dict.fromkeys(lines, d["digest_line"])) | {
+            "description": "The voices specialist only: what others say, in six lines."}), d)
 
 
 def _ask_spec(reg: Registries, role: str) -> ToolSpec:
@@ -187,11 +201,11 @@ def _ask_spec(reg: Registries, role: str) -> ToolSpec:
                     {"type": "object", "additionalProperties": False, "required": ["producer"], "properties": props})
 
 
-def _specs(reg: Registries, role: str) -> dict[str, ToolSpec]:
+def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSpec]:
     d = {n: _tool(reg, n)["description"] for n in TOOL_NAMES if n != "ask"}
     unit, ccy = {"type": "string", "enum": list(GRAMS)}, {"type": "string", "enum": ["USD", "PKR"]}
     series = {"type": "string", "enum": [n for n in reg.active(reg.metrics, "name")    # odds and forecasts: ask voices
-                                         if n not in reg.card("voices")["metrics"]]}
+                                         if n not in reg.card("voices", "tool")["metrics"]]}
     days = {"type": "integer", "minimum": 1, "maximum": 365}
     daily = {"type": "string", "enum": list(an.SERIES), "description": "; ".join(f"{k}: {v}" for k, v in
                                                                                an.LABELS.items())}
@@ -241,7 +255,7 @@ def _specs(reg: Registries, role: str) -> dict[str, ToolSpec]:
                  "invented.", reasoning_input_schema()),
         ToolSpec("write_view", "write", d["write_view"] + " Every number in your text comes from the brief or a tool "
                  "answer; evidence only ids or URLs this run showed. Code fills every id, time, board price and the "
-                 "flat band.", view_input_schema()),
+                 "flat band.", view_input_schema(voices)),
         ToolSpec("write_critique", "write", d["write_critique"] + " A target is a driver id of the view or an id or "
                  "URL it or the reasoning cites; blocking only for C1, C2, C8, C10 and C12, always with a target. "
                  "A failed check has an objection, and an objection fails its check.",
@@ -249,13 +263,16 @@ def _specs(reg: Registries, role: str) -> dict[str, ToolSpec]:
         ToolSpec("write_decision", "write", d["write_decision"] + " Exactly one per run, after your final view. "
                  "You write only judgement: code fills in every id, time and price.", decision_input_schema()),
         ToolSpec("disagreement_map", "read", d["disagreement_map"] + " Returns {specialists, horizons, note}.", obj()),
+        ToolSpec("forecasters", "read", d["forecasters"] + " Returns {forecasters, note}.", obj()),
         ToolSpec("write_report", "write", d["write_report"] + " Once per pass. Evidence: ids a tool answer showed you "
                  "in this pass, or URLs you read in it; never invented.", report_input_schema()),
     ]
     return {s.name: s for s in specs}
 
 
-def session_tools(reg: Registries, session: str, names: Sequence[str] | None = None) -> list[ToolSpec]:
-    """The specs of one session's tools ('predictor_1', 'predictor_2' or 'critic'; or `names`), in list order."""
-    specs = _specs(reg, session.split("_")[0])
+def session_tools(reg: Registries, session: str, names: Sequence[str] | None = None, voices: bool = False
+                  ) -> list[ToolSpec]:
+    """The specs of one session's tools ('predictor_1', 'predictor_2' or 'critic'; or `names`), in list order; voices:
+    write_view takes the voices table (specialists on)."""
+    specs = _specs(reg, session.split("_")[0], voices)
     return [specs[n] for n in names or SESSION_TOOLS[session]]

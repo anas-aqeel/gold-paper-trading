@@ -174,6 +174,7 @@ class Gateway:
             "write_critique": lambda: w.write_critique(d),
             "write_decision": lambda: w.write_decision(d),
             "disagreement_map": r.disagreement_map,
+            "forecasters": r.forecasters,
             "write_report": lambda: w.write_report(d),
         }[name]()
         if isinstance(answer, Receipt):
@@ -206,18 +207,22 @@ class Gateway:
             self.failures += 1
         return answer
 
-    def log_web(self, tool: str, tool_input: Mapping[str, Any], response: Any = None, error: str | None = None) -> None:
+    def log_web(self, tool: str, tool_input: Mapping[str, Any], response: Any = None, error: str | None = None,
+                agent: str | None = None) -> None:
         """One web search or fetch: when, what was asked, a hash of what came back, the URLs it named (none when it
-        failed: a page never read is not evidence)."""
+        failed: a page never read is not evidence); a sub-agent's (agent: its type) on its own state."""
+        mine = self.frame is not None and agent in self.frame.agents
+        state, actor = (self.frame.parts(agent)[0].state, self.frame.agents[agent]["specialist"]) if mine else (
+            self.state, self.role)
         asked = tool_input.get("url" if tool == "WebFetch" else "query")
         entry = {"at": to_utc_str(self.clock.now()), "tool": tool, "input": str(asked or "")[:2000]} | (
             {"result_hash": None, "urls": [], "error": error[:300]} if error is not None else
             {"result_hash": bytes_hash(json.dumps(response, sort_keys=True, ensure_ascii=False, default=str).encode(
                 "utf-8")), "urls": web_urls(tool, tool_input, response)})
-        self.state.web.append(entry)
+        state.web.append(entry)
         if error is None:
-            self.state.numbers |= numbers_in(response)
-        self._log("web", actor=self.role, data=entry)
+            state.numbers |= numbers_in(response)
+        self._log("web", actor=actor, data=entry)
 
     def record_block(self, tool_name: str, reason: str | None = None) -> int:
         """Count one blocked tool attempt and log a refusal; returns the run's total."""

@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import operator
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from goldpaper.config import RULES, Rules
@@ -57,8 +58,36 @@ LADDERS = {  # an "above X" series: (title, what settles when, strike format)
                         "meeting (settles {})", lambda x: f"{x:.2f}%")}
 VOICES_NOTE = "Voices are opinions: weigh each by its record and bias, never a reason alone for a direction."
 OPS = {"gt": operator.gt, "ge": operator.ge, "lt": operator.lt, "le": operator.le}   # a watch test's comparisons
+OPPOSING = Decimal("0.6")   # a specialist's chance at or above this, against a call, is dissent to answer
 
 ArticleText = Callable[[NewsItem], "str | None"]
+
+
+@dataclass(frozen=True, slots=True)
+class Scope:
+    """The categories a caller's readers serve: a specialist's own (`trees`, each with all under it, and parent `tags`
+    exactly); for the predictor (own False) every other one, a parent of an owned category too."""
+    trees: tuple[str, ...] = ()
+    tags: tuple[str, ...] = ()
+    own: bool = True
+
+    def keeps(self, code: str) -> bool:
+        hit = code in self.tags or any(covers(t, code) for t in self.trees)
+        return hit if self.own else not (hit or any(covers(code, t) for t in self.trees))
+
+    def any(self, codes: Iterable[str]) -> bool:
+        return any(self.keeps(c) for c in codes)
+
+
+def scoped(reg: Registries, codes: Iterable[str], scope: Scope) -> list[str]:
+    """Every active category under `codes` that the scope keeps."""
+    return [x for x in sorted(reg.active(reg.categories, "code")) if any(covers(s, x) for s in codes)
+            and scope.keeps(x)]
+
+
+def card_scope(card: Mapping[str, Any]) -> Scope:
+    """A specialist's own categories, from its card."""
+    return Scope(trees=tuple(card["categories"]), tags=tuple(card.get("parent_tags", ())))
 
 
 def cut(text: str | None, limit: int) -> str | None:
@@ -333,9 +362,31 @@ def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | Non
             and (not categories or any(covers(s, cat) for s in categories for cat in i.categories))]
 
 
-def items_in(store: SqliteStoreReader, state: RunState, categories: Sequence[str], since: str) -> list[NewsItem]:
-    """News and voices items in any of the categories, first stored since `since`, readable at the cutoff."""
-    return [i for v in (False, True) for i in readable_news(store, state, since=since, categories=categories, voices=v)]
+def model_time(value: str | None) -> str | None:
+    """A model date (YYYY-MM-DD, Karachi) or zoned date-time as stored UTC; ValueError if not real."""
+    if not value:
+        return None
+    if len(value) == 10:
+        return to_utc_str(datetime.fromisoformat(value).replace(tzinfo=PKT))
+    if len(value) == 16 or (len(value) > 16 and value[16] in "+-Z"):
+        value = value[:16] + ":00" + value[16:]
+    return to_utc_str(datetime.fromisoformat(value.replace("Z", "+00:00")))
+
+
+def specialist_firsts(store: SqliteStoreReader, state: RunState) -> dict[str, StoredRecord | None]:
+    """Each picked specialist's Report for this run: its first pass's, else (not asked) its latest one."""
+    out = {}
+    for name, pick in state.picks.items():
+        first = next((p for p in state.passes if p["specialist"] == name and p["kind"] == "first"), None)
+        rid = first["report_id"] if first else None if pick["pass"] else pick["last"]
+        out[name] = store.record(rid) if rid else None
+    return out
+
+
+def items_in(store: SqliteStoreReader, state: RunState, scope: Scope, since: str) -> list[NewsItem]:
+    """News and voices items in the scope's categories, first stored since `since`, readable at the cutoff."""
+    return [i for v in (False, True) for i in readable_news(store, state, since=since, categories=None, voices=v)
+            if scope.any(i.categories)]
 
 
 def specialist_reports(store: SqliteStoreReader, cutoff: Cutoff, name: str) -> list[StoredRecord]:
@@ -426,7 +477,7 @@ def news_report(state: RunState, store: SqliteStoreReader, *, registries: Regist
                 request: Mapping[str, Any], rules: Rules = RULES,
                 article_text: ArticleText | None = None) -> PendingRecord:
     """Event findings in the source's words, newest first, at most max_findings; failed feeds → partial."""
-    card = registries.card("news")
+    card = registries.card("news", "tool")
     r = report_shell(card, request, state, clock)
     query = (request.get("params") or {}).get("query")
     query = query if isinstance(query, str) and query.strip() else None
@@ -624,7 +675,7 @@ def voices_report(state: RunState, store: SqliteStoreReader, *, registries: Regi
     """The odds and the survey first, then each voice's newest notes (first stored since the request's since, else in
     the last VOICE_DAYS), at most VOICE_ITEMS a feed, one of every feed before the second of any; only the request's
     categories."""
-    card, c = registries.card("voices"), state.cutoff
+    card, c = registries.card("voices", "tool"), state.cutoff
     r, cats = report_shell(card, request, state, clock), list(request.get("categories") or [])
 
     def asked(code: str) -> bool:

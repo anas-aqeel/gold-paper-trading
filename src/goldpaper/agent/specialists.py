@@ -18,21 +18,23 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from goldpaper.agent.gateway import WEB_TOOLS
 from goldpaper.config import Rules, Settings
-from goldpaper.contracts import Registries, covers
+from goldpaper.contracts import Registries
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.context import PASS_REASONS, orchestrator_scope
-from goldpaper.knowledge.readers import Readers, Scope
-from goldpaper.knowledge.registries import ORCHESTRATOR_TOOLS
+from goldpaper.knowledge.readers import Readers
+from goldpaper.knowledge.registries import ORCHESTRATOR_TOOLS, TOOL_NAMES
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.write_tools import WriteTools
 from goldpaper.timeutil import Clock, fmt_pkt, parse_utc, to_utc_str
-from goldpaper.types import Cutoff, RunState
+from goldpaper.types import Cutoff, NewsItem, RunState
 
 ORCHESTRATOR = "predictor"
 SUB_AGENT_TOOLS = ("Agent", "Task")   # CLI 2.1.316: calls arrive as Agent; init lists the tool as Task
 BUILTIN_AGENTS = ("claude", "Explore", "general-purpose", "Plan", "statusline-setup")   # 2.1.316's init; all denied
 DEEP_AGE_HOURS, EVENT_DAYS = 168, 2
+TRIGGER_CATEGORIES = {"move": ("local.pk.gold_market",), "level": ("technicals",)}   # a story: its items' own
 QUESTION = ("As of the cutoff: your all-things-considered chances for the TT-bar price over days, weeks and months, "
             "from your domain's evidence (chances, size, evidence); what changed since your last Report; who "
             "disagrees and why; up to 5 things to watch.")
@@ -44,30 +46,42 @@ def _good(store: Any, cutoff: Cutoff, name: str) -> list:
     return [r for r in rp.specialist_reports(store, cutoff, name) if r.body["status"] != "failed"]
 
 
+def trigger_categories(store: Any, trigger: Mapping[str, Any]) -> list[str]:
+    """An event run's categories: a price move is local, a level cross technicals, a story its items' categories."""
+    return [c for i in trigger["items"] for c in TRIGGER_CATEGORIES.get(i["kind"], ())] + [
+        c for i in trigger["items"] if i["kind"] == "story" for x in i["ids"] if x.startswith("nws_")
+        for item in store.select(NewsItem, "news_item", [("item_id = ?", x)], "version")[:1] for c in item.categories]
+
+
 def pick_passes(store: Any, state: RunState, registries: Registries, cards: Mapping[str, dict], *, review: bool,
                 degrade: bool) -> dict[str, dict]:
     """Each specialist's {pass: surface, deep or None (its latest Report reused), reason, last, last_as_of}. A review:
     deep on its first run, a tripped watch test, a last deep pass 7+ days old, 3 minor or 1 major change since it, or a
-    high-impact calendar event in its categories within 2 days (surface in degrade mode); else surface. A light or an
-    event run: surface on its first run, a tripped test or new stories in its categories; else reused."""
+    high-impact calendar event in its categories within 2 days (surface in degrade mode); else surface. A light run:
+    surface on its first run, a tripped test or new stories in its categories; else reused. An event run: deep for
+    each one owning a category of its trigger (§2c); the others reused."""
     c, out, now = state.cutoff, {}, parse_utc(state.cutoff.as_of)
+    event = trigger_categories(store, state.trigger) if state.trigger else None
     for name, card in cards.items():
         good = _good(store, c, name)
         last = good[-1].body if good else None
         trip = bool(last) and any(rp.tripped(store, state, w["test"]) for w in rp.live_watch(last, c.as_of))
         deep = [r.body["as_of"] for r in good if r.body["continuity"]["pass"] == "deep"]
         since = [r.body["continuity"]["change_size"] for r in good if deep and r.body["as_of"] > deep[-1]]
-        if not review:
+        if event is not None:
+            reason = "event_trigger" if rp.card_scope(card).any(event) else None
+            pass_ = reason and "deep"
+        elif not review:
             reason = ("first_run" if not last else "watch_tripped" if trip else "new_stories"
-                      if rp.items_in(store, state, card["categories"], last["as_of"]) else None)
+                      if rp.items_in(store, state, rp.card_scope(card), last["as_of"]) else None)
             pass_ = reason and "surface"
         else:
-            event = any(e["kind"] != "holiday" and timedelta(0) < parse_utc(e["at"]) - now <= timedelta(days=EVENT_DAYS)
-                        and any(covers(o, rp.EVENT_CATEGORY[e["kind"]]) for o in card["categories"])
-                        for e in rp.calendar_events(registries))
+            due = any(e["kind"] != "holiday" and timedelta(0) < parse_utc(e["at"]) - now <= timedelta(days=EVENT_DAYS)
+                      and rp.card_scope(card).keeps(rp.EVENT_CATEGORY[e["kind"]])
+                      for e in rp.calendar_events(registries))
             reason = ("first_run" if not last else "watch_tripped" if trip else "deep_age" if not deep
                       or now - parse_utc(deep[-1]) >= timedelta(hours=DEEP_AGE_HOURS) else "changes_built_up"
-                      if "major" in since or since.count("minor") >= 3 else "calendar_event" if event else None)
+                      if "major" in since or since.count("minor") >= 3 else "calendar_event" if due else None)
             pass_, reason = (("surface", "no_trigger") if reason is None else ("surface", "degraded") if degrade
                              else ("deep", reason))
         out[name] = {"pass": pass_, "reason": reason, "last": last and last["report_id"],
@@ -82,7 +96,7 @@ def definition(settings: Settings, card: Mapping[str, Any], pass_: str) -> dict:
     return {"description": f"The {card['name']} specialist, {pass_} pass: one Report on code's fixed question.",
             "prompt": "\n\n".join((home / f).read_text(encoding="utf-8")
                                   for f in ("CLAUDE.md", f".claude/skills/{card['name']}/SKILL.md")),
-            "tools": [f"mcp__{ORCHESTRATOR}__{t}" for t in card["tools"]],
+            "tools": [t if t in WEB_TOOLS else f"mcp__{ORCHESTRATOR}__{t}" for t in card["tools"]],
             "model": settings.fast_model if pass_ == "surface" else settings.model_for(ORCHESTRATOR),
             "specialist": card["name"], "pass": pass_}
 
@@ -112,7 +126,8 @@ class Frame:
         self.agents = {f"{n}_{k['pass']}": definition(settings, cards[n], k["pass"])
                        for n, k in state.picks.items() if k["pass"]}
         self.served = tuple(dict.fromkeys([*ORCHESTRATOR_TOOLS, *(t for a in self.agents.values()
-                                                                  for t in cards[a["specialist"]]["tools"])]))
+                                                                  for t in cards[a["specialist"]]["tools"]
+                                                                  if t in TOOL_NAMES)]))
         self.scope = orchestrator_scope(state, readers.registries)
         self.callers: dict[str, str] = {}   # tool_use_id → the predictor or an agent type
         self._parts: dict[str, tuple[Readers, WriteTools]] = {}
@@ -130,7 +145,7 @@ class Frame:
                 passes=self.state.passes)
             r, w = copy.copy(self.readers), self.write_tools if name == ORCHESTRATOR else copy.copy(self.write_tools)
             r.state = w.state = st
-            r.scope = self.scope if name == ORCHESTRATOR else Scope(own=tuple(self.cards[name]["categories"]))
+            r.scope = self.scope if name == ORCHESTRATOR else rp.card_scope(self.cards[name])
             self._parts[name] = r, w
         return self._parts[name]
 
@@ -151,7 +166,8 @@ class Frame:
                 minutes=self.rules.specialist_pass_minutes):
             self._end(p, f"it ran past its {self.rules.specialist_pass_minutes}-minute cap")
             out = "Your time is up: stop now."
-        elif (p or name.startswith("mcp__")) and name not in [f"mcp__{ORCHESTRATOR}__{t}" for t in self.tools(who)]:
+        elif (p or name.startswith("mcp__")) and name not in (self.agents[who]["tools"] if p else [
+                f"mcp__{ORCHESTRATOR}__{t}" for t in ORCHESTRATOR_TOOLS]):
             out = f"{name[:80]} is not one of your tools."
         else:
             out = {}

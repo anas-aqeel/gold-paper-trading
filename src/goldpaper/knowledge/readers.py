@@ -6,11 +6,10 @@ caller's news and asks to its categories: a specialist's own, the predictor's ev
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from functools import partial
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Mapping
 
 from goldpaper import units
 from goldpaper.config import ROLES, RULES, Rules
@@ -22,7 +21,8 @@ from goldpaper.decision import scoreboard
 from goldpaper.knowledge import analysis as an, reports as rp, strategy
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 from goldpaper.knowledge.gate import NOT_AVAILABLE, gateway, news_gate, record_gate
-from goldpaper.timeutil import PKT, Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, to_utc_str
+from goldpaper.knowledge.reports import Scope, scoped
+from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import NewsItem, Observation, RunState, StoredRecord
 
 NEVER = "9999-12-31T23:59:59Z"
@@ -39,42 +39,9 @@ RULES_NOTE = ("Context only, never a decision: price rules are evidence of basis
               "overlap); a share from few windows means little.")
 
 
-def model_time(value: str | None) -> str | None:
-    """A model date (YYYY-MM-DD, Karachi) or zoned date-time as stored UTC; ValueError if not real."""
-    if not value:
-        return None
-    if len(value) == 10:
-        return to_utc_str(datetime.fromisoformat(value).replace(tzinfo=PKT))
-    if len(value) == 16 or (len(value) > 16 and value[16] in "+-Z"):
-        value = value[:16] + ":00" + value[16:]
-    return to_utc_str(datetime.fromisoformat(value.replace("Z", "+00:00")))
-
-
 def answer_number(x: Decimal) -> str:
     """A conversion's answer: half-even to 10 decimal places, trailing zeros dropped."""
     return format(x.quantize(ANSWER_PLACES, ROUND_HALF_EVEN).normalize(), "f")
-
-
-@dataclass(frozen=True, slots=True)
-class Scope:
-    """The categories a caller's readers serve: a specialist's own (`own`), else every one that neither covers nor
-    falls under a category a specialist owns (`owned`)."""
-    own: tuple[str, ...] = ()
-    owned: tuple[str, ...] = ()
-
-    def keeps(self, code: str) -> bool:
-        if self.own:
-            return any(covers(o, code) for o in self.own)
-        return not any(covers(o, code) or covers(code, o) for o in self.owned)
-
-    def any(self, codes: Iterable[str]) -> bool:
-        return any(self.keeps(c) for c in codes)
-
-
-def scoped(reg: Registries, codes: Iterable[str], scope: Scope) -> list[str]:
-    """Every active category under `codes` that the scope keeps."""
-    return [x for x in sorted(reg.active(reg.categories, "code")) if any(covers(s, x) for s in codes)
-            and scope.keeps(x)]
 
 
 def trimmed_mean(chances: list[Mapping[str, str]]) -> dict[str, str]:
@@ -132,7 +99,7 @@ class Readers:
                                 "root_run_id": c.root_run_id}):
             return self._refuse(code)
         try:
-            since = model_time(tool_input.get("since"))
+            since = rp.model_time(tool_input.get("since"))
         except ValueError:
             return self._refuse("LLM_OUTPUT_INVALID", f"since {tool_input.get('since')!r} is not a real date or time; "
                                 "use YYYY-MM-DD (Karachi time) or a date-time with its zone.", field="since")
@@ -141,7 +108,7 @@ class Readers:
             return self._refuse("LLM_OUTPUT_INVALID", f"params.series must be one of {', '.join(an.SERIES)}.",
                                 field="params")
         active, serves = set(self.registries.active(self.registries.categories, "code")), \
-            self.registries.card(producer)["categories"]
+            self.registries.card(producer, "tool")["categories"]
         asked = tool_input.get("categories") or []
         kept = [x for x in asked if x in active and (not serves or any(covers(s, x) or covers(x, s) for s in serves))]
         warnings = [problem("UNKNOWN_VALUE", f"Unknown category {x!r}; left out." if x not in active else
@@ -324,27 +291,32 @@ class Readers:
         """From each specialist's first pass of this run (its latest Report when not asked): per horizon the views'
         chances, the pairs at 0.6 or above on opposite sides and their trimmed mean; code-built, no model text."""
         self.last_reads, rows, views = [], [], []
-        for name, pick in self.state.picks.items():
-            first = next((p for p in self.state.passes if p["specialist"] == name and p["kind"] == "first"), None)
-            rid = first["report_id"] if first else pick["last"] if not pick["pass"] else None
-            stored = self.store.record(rid) if rid else None
+        for name, stored in rp.specialist_firsts(self.store, self.state).items():
             if stored is None or self._check(self._report_read(stored, "disagreement_map")):
-                rows.append({"specialist": name, "report_id": None, "pass": pick["pass"],
-                             "status": "not asked yet" if pick["pass"] else "no Report"})
+                rows.append({"specialist": name, "report_id": None, "pass": self.state.picks[name]["pass"],
+                             "status": "not asked yet" if self.state.picks[name]["pass"] else "no Report"})
                 continue
             b = stored.body
-            rows.append({"specialist": name, "report_id": rid, "pass": b["continuity"]["pass"], "status": b["status"],
-                         "cutoff": b["as_of"], "this_run": b["run"]["root_run_id"] == self.state.cutoff.root_run_id})
+            rows.append({"specialist": name, "report_id": b["report_id"], "pass": b["continuity"]["pass"],
+                         "status": b["status"], "cutoff": b["as_of"],
+                         "this_run": b["run"]["root_run_id"] == self.state.cutoff.root_run_id})
             views += [(name, v) for v in b.get("views", [])]
         horizons = []
         for h, _ in rp.HORIZONS:
             mine = [(n, v["chances"]) for n, v in views if v["horizon"] == h]
             horizons.append({"horizon": h, "views": [{"specialist": n, **c} for n, c in mine],
                              "opposing": [[a, b] for a, ca in mine for b, cb in mine
-                                          if Decimal(ca["up"]) >= Decimal("0.6") <= Decimal(cb["down"])],
+                                          if Decimal(ca["up"]) >= rp.OPPOSING <= Decimal(cb["down"])],
                              "trimmed_mean": trimmed_mean([c for _, c in mine]) if mine else None})
         return {"specialists": rows, "horizons": horizons, "note": "Code-built from the specialists' structured "
                 "views; read each Report with get_report."}
+
+    def forecasters(self) -> dict:
+        """forecasters.json's active entries: whom a call may name."""
+        self.last_reads = []
+        return {"forecasters": [{k: f[k] for k in ("forecaster_id", "name", "kind", "note")}
+                                for f in self.registries.raw["forecasters"]["items"] if f["status"] == "active"],
+                "note": " ".join(self.registries.raw["forecasters"]["rules"])}
 
     def scoreboard(self) -> dict:
         self.last_reads = []

@@ -60,6 +60,11 @@
 - **reuters.com**: our fetch tool refused it. Not needed, because Profit and Business Recorder carry the copy.
 
 ## 4. How the agent would use them
+`contracts/forecasters.json` holds the forecasters you approved (D20): the LBMA survey analysts, the Reuters poll,
+Goldman Sachs, JPMorgan, UBS, ING and APSGJA. With specialists on, the voices specialist writes each dated call as a
+`voice/call@1` finding; it is scorable only when its excerpt is an exact substring of text our collectors stored and
+each level appears in the excerpt (web-only calls count for mood). A voice counts after 5 scored calls (Stage 6).
+
 Every dated statement becomes one record with these fields:
 - who said it
 - when (UTC)

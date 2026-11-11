@@ -17,7 +17,8 @@ from goldpaper.config import REPO_ROOT
 from goldpaper.types import Problem, RegistryStamp
 
 CONTRACTS_DIR = REPO_ROOT / "contracts"
-REGISTRY_FILES = ("calendar", "categories", "feeds", "metrics", "problems", "producers", "sources", "vocabularies")
+REGISTRY_FILES = ("calendar", "categories", "feeds", "forecasters", "metrics", "problems", "producers", "sources",
+                  "vocabularies")
 
 
 class ContractError(ValueError):
@@ -140,8 +141,9 @@ class Registries:
     def active(self, items: Iterable[Mapping[str, Any]], key: str) -> list:
         return [i[key] for i in items if i.get("status") == "active"]
 
-    def card(self, name: str) -> dict | None:
-        return next((p for p in self.producers["producers"] if p["name"] == name), None)
+    def card(self, name: str, kind: str | None = None) -> dict | None:
+        """A producer card by name (and kind: a tool and the specialist it became share a name)."""
+        return next((p for p in self.producers["producers"] if p["name"] == name and kind in (None, p["kind"])), None)
 
     def source(self, source_id: str) -> dict | None:
         return next((s for s in self.sources if s["source_id"] == source_id), None)

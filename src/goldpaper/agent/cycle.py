@@ -25,9 +25,9 @@ from typing import Any, Callable, Mapping
 from goldpaper import RELEASE_TAG
 from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.agent.gateway import Gateway, role_of
-from goldpaper.agent.runner import (P_SPECIALISTS, PINNED_CLI_VERSION, ModelBackend, SessionSpec, agent_env,
-                                    allowed_tools, archive_session, jsonl, manifest, policy_document, preflight,
-                                    run_session, startup_check)
+from goldpaper.agent.runner import (ORCHESTRATOR_FILE, P_SPECIALISTS, PINNED_CLI_VERSION, ModelBackend, SessionSpec,
+                                    agent_env, allowed_tools, archive_session, jsonl, manifest, policy_document,
+                                    preflight, run_session, startup_check)
 from goldpaper.agent.specialists import Frame, pick_passes
 from goldpaper.config import Settings
 from goldpaper.contracts import Registries, bytes_hash, content_hash
@@ -250,7 +250,7 @@ class Cycle:
         if self.cards:
             state.picks = pick_passes(self.store, state, self.registries, self.cards, review=review,
                                       degrade=budget.degrade)
-            self.asks = 0 if budget.degrade else r.asks_per_run
+            self.asks = 0 if budget.degrade or event else r.asks_per_run
             log.log("precheck", "runner", data={"check": "specialists", "picks": state.picks, "asks": self.asks})
         while session:
             n = len(self.specs) + 1
@@ -312,8 +312,8 @@ class Cycle:
                   "clock": self.clock, "rules": self.rules}
         readers = Readers(**common, article_text=rp.article_text_loader(Path(s.articles_dir)))
         tools = WriteTools(**common, settings=s, provenance=prov, runlog=log)
-        frame = None
-        if role == "predictor" and state.picks:   # every predictor session leaves the specialists' categories to them
+        frame, on = None, role == "predictor" and bool(state.picks)
+        if on:   # every predictor session leaves the specialists' categories to them, and answers them in the view
             readers.scope = context.orchestrator_scope(state, self.registries)
         if session == "predictor_1" and state.picks:
             book = ledger.book_of(ledger.decisions(self.store, state.cutoff), self.rules)
@@ -325,10 +325,10 @@ class Cycle:
                            effort=s.effort_for(role), max_turns=self.rules.max_turns, timeout_seconds=minutes * 60,
                            config_dir=config_dir, env=agent_env(self.environ, config_dir=config_dir),
                            blocked_tool_limit=self.rules.blocked_tool_limit, agents=frame.agents if frame else {},
-                           frame=frame)
+                           frame=frame, system_prompt=("CLAUDE.md", ORCHESTRATOR_FILE) if on else ("CLAUDE.md",))
         prov["policy_hash"] = content_hash(policy_document(spec))
         gateway = Gateway(session=session, state=state, runlog=log, readers=readers, write_tools=tools,
-                          tool_specs=session_tools(self.registries, session, frame and frame.served),
+                          tool_specs=session_tools(self.registries, session, frame and frame.served, voices=on),
                           clock=self.clock, rules=self.rules, frame=frame)
 
         def on_init(init: Mapping[str, Any]) -> list[Problem]:
@@ -452,7 +452,9 @@ class Cycle:
                                        critiques=[b for b in mine if b["producer"]["name"] == "critic"],
                                        prices=list(quotes), ledger_lines=self._ledger(state), slot=state.cutoff.slot,
                                        clock=self.clock, held=held, web=snap["web"], news=items,
-                                       trigger=state.trigger, score_lines=self._scores(state))
+                                       trigger=state.trigger, score_lines=self._scores(state),
+                                       specialists=[(n, rec and rec.body) for n, rec in
+                                                    rp.specialist_firsts(self.store, state).items()])
         self._send(log, make)
 
     def _no_decision_message(self, log: RunLog, state: RunState, status: str, reason: str, failed: list[str]) -> None:

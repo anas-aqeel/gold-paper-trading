@@ -16,10 +16,10 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
-from goldpaper.config import ROLES, Rules, Settings
+from goldpaper.config import Rules, Settings
 from goldpaper.contracts import Registries, assert_valid, bytes_hash, content_hash, covers, dec, dec_str
 from goldpaper.data.collectors.voices import VOICES, is_voice
-from goldpaper.data.db import SqliteStoreReader
+from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.writer import StoreWriter
 from goldpaper.decision import ledger
 from goldpaper.ids import new_id
@@ -41,8 +41,9 @@ BLOCKING_CHECKS = ("C1", "C2", "C8", "C10", "C12")
 CATEGORY = {"world_gold": "gold.world", "usd_pkr": "local.pk.fx", "local_premium": "local.pk.gold_market"}
 DRIVER, SIGNALS, OBJECTION, CHECKLIST = ("predictor/driver@1", "predictor/signals@1", "critic/objection@1",
                                          "critic/checklist@1")
-FINDING = "specialist/finding@1"          # a specialist finding's evidence (ids or URLs)
+FINDING, CALL, DIGEST = "specialist/finding@1", "voice/call@1", "voices/digest@1"
 WATCH_DAYS = 14                           # a new watch item's life
+TRACK_RECORDS = "Track records start in Stage 6: no voice has a scored call yet, and a voice counts only after 5."
 MAX_CRITIQUES = 2
 AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
 WRITER = {"write_reasoning": "predictor", "write_view": "predictor", "write_decision": "predictor",
@@ -139,10 +140,11 @@ def horizons_line(view: Mapping[str, Any]) -> str:
 
 
 def cited(view: Mapping[str, Any]) -> list[str]:
-    """Every id or URL a stored view cites: its drivers', long view's and answers' evidence."""
+    """Every id or URL a stored view cites: its drivers', long view's, answers' and voices rows' evidence."""
     s = view["extensions"][SIGNALS]
     return list(dict.fromkeys([h for f in view["findings"] for h in f["extensions"][DRIVER]["evidence"]]
-                              + s["long_view"]["evidence"] + [h for a in s["answers"] for h in a["evidence"]]))
+                              + s["long_view"]["evidence"] + [h for a in s["answers"] for h in a["evidence"]]
+                              + [h for r in s.get("voices", ()) for h in r["evidence"]]))
 
 
 REASONING_TEXTS = ("premise", "why_it_could_happen", "what_we_would_see", "counter_argument", "verdict_reason")
@@ -154,7 +156,7 @@ def view_texts(view: Mapping[str, Any]) -> list[str]:
     return ([t for f in view["findings"] for t in (f["title"], f["statement"])]
             + [t for v in view["views"] for t in v["counterpoints"] + v["what_would_change"]]
             + [lv["reason"] for lv in s["levels"]] + [s["proposed"]["asymmetry"], s["long_view"]["text"]]
-            + [a["reason"] for a in s["answers"]])
+            + [a["reason"] for a in s["answers"]] + [r["why"] for r in s.get("voices", ())])
 
 
 def _own_numbers(view: Mapping[str, Any]) -> set[Decimal]:
@@ -186,23 +188,24 @@ def receipt(action: str, record_type: str, *, run_id: RecordId, clock: Clock, st
     return r
 
 
-def agent_file_hashes(agent_home: Path, roles: Sequence[str] = ROLES) -> list[dict]:
-    """{path, hash} of every file in each role's home (predictor/, critic/, a specialist's), by path relative to
-    agent_home."""
+def agent_file_hashes(agent_home: Path) -> list[dict]:
+    """{path, hash} of every file in the agent home (predictor/, critic/, each specialist's), by path relative to it."""
     home = Path(agent_home).resolve()
     return sorted(({"path": p.resolve().relative_to(home).as_posix(), "hash": bytes_hash(p.read_bytes())}
-                   for r in roles for p in (home / r).rglob("*") if p.is_file()), key=lambda d: d["path"])
+                   for p in home.rglob("*") if p.is_file()), key=lambda d: d["path"])
 
 
 def named_file_hashes(files: Sequence[Mapping[str, str]]) -> dict:
-    """prompt and goal: the predictor's CLAUDE.md and GOAL.md; agent_files: both homes; playbooks: the skills."""
+    """prompt and goal: the predictor's CLAUDE.md and GOAL.md; agent_files: every home; playbooks: the predictor's
+    skills."""
     entries = sorted(({"path": f["path"], "hash": f["hash"]} for f in files), key=lambda d: d["path"])
     top = {e["path"]: e["hash"] for e in entries}
     if "predictor/CLAUDE.md" not in top or "predictor/GOAL.md" not in top:
         raise ValueError("a decision snapshot needs the hashes of predictor/CLAUDE.md and predictor/GOAL.md")
     return {"prompt": top["predictor/CLAUDE.md"], "agent_files": content_hash(entries),
             "goal": top["predictor/GOAL.md"],
-            "playbooks": content_hash([e for e in entries if ".claude" in PurePosixPath(e["path"]).parts])}
+            "playbooks": content_hash([e for e in entries if PurePosixPath(e["path"]).parts[:2] == ("predictor",
+                                                                                                     ".claude")])}
 
 
 def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: RecordId,
@@ -320,12 +323,14 @@ class WriteTools:
         except ValueError:
             return None
 
-    def _report(self, producer: str, findings: list[dict], summary: str, **fields: Any) -> dict:
-        """A Report from the predictor or the critic, in this run, by this session's model."""
+    def _report(self, producer: str, findings: list[dict], summary: str, kind: str | None = None, **fields: Any
+                ) -> dict:
+        """A Report from the predictor, the critic or a specialist (kind agent), in this run, by this session's
+        model."""
         c, now = self.state.cutoff, self.clock.now()
         request = {"request_id": new_id("req", now), "requested_by": "cycle", "asset": rp.ASSET, "question": None,
                    "categories": [], "since": None, "as_of": c.as_of, "max_findings": None, "params": {}}
-        r = rp.report_shell(self.registries.card(producer), request, self.state, self.clock)
+        r = rp.report_shell(self.registries.card(producer, kind), request, self.state, self.clock)
         r["producer"]["model"], r["run"]["session_id"] = self.provenance["model"], self.provenance["session_id"]
         return r | {"status": "complete", "summary": summary, "findings": findings} | fields
 
@@ -418,7 +423,8 @@ class WriteTools:
         signals = {"levels": [self._level(lv, now) for lv in d.get("levels", [])], "proposed": dict(d["proposed"]),
                    "long_view": dict(d["long_view"]), "answers": [dict(a) for a in d.get("answers", [])],
                    "draft_ref": draft and draft["report_id"], "critique_ref": critique and critique["report_id"],
-                   "round2": False, "struck": [], "prechecks": {}}
+                   "round2": False, "struck": [], "prechecks": {}} | (
+            {"voices": [dict(r) for r in d["voices"]]} if "voices" in d else {})
         summary = f"{stage.capitalize()} view: {horizons_line({'views': views})}. Proposed: {trade(d['proposed'])}."
         return self._report("predictor", drivers, summary, opinion_stage=stage, views=views,
                             extensions={SIGNALS: signals})
@@ -478,7 +484,14 @@ class WriteTools:
                               "its rupee risk and reward after costs for that size.", "proposed/tolas"))
         if d["stage"] == "draft" and s["answers"]:
             errors.append(_fe("A draft has no answers: they come in the final view, after the critique.", "answers"))
-        return errors
+        rows, mine = {(r["voice"], r["horizon"]) for r in s.get("voices", ())}, {v["horizon"]: v["call"]
+                                                                                 for v in body["views"]}
+        return errors + [   # with specialists on: the voices table answers each one opposing a call at 0.6 or above
+            _fe(f"{name} gives the {v['horizon']} {x} {rp.fmt_pct(v['chances'][x])}, against your "
+                f"{mine[v['horizon']]}: add a voices row for it (agree or not, why, evidence).", "voices")
+            for name, rec in rp.specialist_firsts(self.store, self.state).items() if rec
+            for v in rec.body.get("views", ()) for x in ("up", "down")
+            if dec(v["chances"][x]) >= rp.OPPOSING and mine[v["horizon"]] != x and (name, v["horizon"]) not in rows]
 
     def _answers(self, body: dict) -> list[Problem]:
         """A final's answers: every blocking, major or C9 objection of the critique answered (a reject with evidence).
@@ -570,7 +583,8 @@ class WriteTools:
             return self._refuse(tool, "report", [_fe(
                 "No TT-bar buy and sell were stored by the cutoff, so no view can be priced in this run." if p else
                 "No pass of yours is waiting for a Report: it is stored, or its time is up. Stop now.", None)])
-        card, seen, c = self.registries.card(st.role), self._seen(), st.cutoff
+        card, seen, c = self.registries.card(st.role, "agent"), self._seen(), st.cutoff
+        own = rp.card_scope(card)
         mine = rp.specialist_reports(self.store, c, st.role)
         last = next((r.body for r in reversed(mine) if r.body["status"] != "failed"), None)
         live = {w["watch_id"]: w for w in (rp.live_watch(last, c.as_of) if last else [])}
@@ -583,7 +597,7 @@ class WriteTools:
                        f"{', '.join(card['categories'])}.", f"findings/{i}/category")
                    for i, f in enumerate(d["findings"])
                    if f["category"] not in self.registries.active(self.registries.categories, "code")
-                   or not any(covers(o, f["category"]) for o in card["categories"])]
+                   or not own.keeps(f["category"])]
         errors += [_fe(f"Finding {i + 1} cites {h[:200]}, which this pass did not show you: cite only ids a tool "
                        "answer showed you, or URLs you read.", f"findings/{i}/evidence")
                    for i, f in enumerate(d["findings"]) for h in f["evidence"] if h not in seen]
@@ -595,7 +609,15 @@ class WriteTools:
                    for w in dict.fromkeys(carry) if w not in live or carry.count(w) > 1]
         errors += [_fe("A surface pass says how much is new: change_size none, minor or major.", "change_size")
                    ] * (p["pass"] == "surface" and not d.get("change_size"))
-        if errors:
+        voices = own.keeps(VOICES)
+        errors += [_fe("Only the voices specialist writes calls and a digest.", "calls")] * (
+            not voices and bool(d.get("calls") or d.get("digest")))
+        errors += [_fe("Write your digest: the consensus, the bank range, local voices, positioning, the strongest "
+                       "bull and bear.", "digest")] * (voices and not d.get("digest"))
+        errors += [_fe(f"The digest's {k} cites {h[:200]}, which this pass did not show you.", f"digest/{k}")
+                   for k, line in (d.get("digest") or {}).items() for h in line["evidence"] if h not in seen]
+        calls, problems = self._calls(d.get("calls", ()), own, seen)
+        if errors := errors + problems:
             return self._refuse(tool, "report", errors)
         findings = [self._finding("analysis", f["category"], f, FINDING, {"evidence": list(f["evidence"])})
                     | {"impact": dict(f["impact"])} for f in d["findings"]]
@@ -605,9 +627,10 @@ class WriteTools:
         watch = [live.pop(w["carry"]) | {"disposition": "carried"} if w.get("carry") else {
             "watch_id": new_id("wch", self.clock.now()), "text": w["text"], "until": until, "refs": [],
             "disposition": "new", "test": dict(w["test"])} for w in d["watch"]]
-        body = self._specialist_report(p, d["summary"], findings=findings, views=views, continuity=self._continuity(
-            p, mine, views, d["view_status"], watch + [w | {"disposition": "dropped"} for w in live.values()],
-            d.get("change_size")))
+        body = self._specialist_report(p, d["summary"], findings=findings + calls, views=views, extensions={
+            DIGEST: dict(d["digest"]) | {"track_records": TRACK_RECORDS}} if voices else {},
+            continuity=self._continuity(p, mine, views, d["view_status"], watch + [
+                w | {"disposition": "dropped"} for w in live.values()], d.get("change_size")))
         (stored,) = self.writer.append_records([self._pending(body)])
         r = self._store_receipt(receipt(tool, "report", run_id=c.run_id, clock=self.clock, stored=stored))
         p["report_id"] = stored.record_id
@@ -629,8 +652,54 @@ class WriteTools:
                         refs=[stored.record_id])
         return stored.record_id
 
+    def _calls(self, calls: Sequence[Mapping[str, Any]], own: rp.Scope, seen: set[str]
+               ) -> tuple[list[dict], list[Problem]]:
+        """The voices specialist's calls as voice/call@1 findings: a listed forecaster (or none: unlisted), said by
+        the cutoff, evidence this pass was shown, one of its sentiment categories. Code stamps the price at the claim
+        and whether it can be scored: a listed forecaster, a target and resolve_by, the excerpt an exact substring of
+        the text our collectors stored and each level in the excerpt; a call read only on the web is mood only."""
+        ids = {f["forecaster_id"] for f in self.registries.raw["forecasters"]["items"] if f["status"] == "active"}
+        out, errors = [], []
+        for i, x in enumerate(calls):
+            try:
+                said, by = rp.model_time(x["said_at"]), rp.model_time(x.get("resolve_by"))
+            except ValueError:
+                errors.append(_fe(f"Call {i + 1}: said_at and resolve_by are YYYY-MM-DD (Karachi time) or a date-time "
+                                  "with its zone.", f"calls/{i}"))
+                continue
+            bad = [(x.get("forecaster_id") not in (None, *ids), f"names {x.get('forecaster_id')}, which is not in "
+                    "forecasters.json: leave forecaster_id out for a voice not listed."),
+                   (said > self.state.cutoff.as_of, "was said after the cutoff: said_at is when the source says it."),
+                   (by is not None and by <= said, "resolves before it was said."),
+                   (x["evidence"] not in seen, f"cites {x['evidence'][:200]}, which this pass did not show you."),
+                   (not (own.keeps(x["category"]) and covers("sentiment", x["category"])), f"is in "
+                    f"{x['category']}, not one of your sentiment categories.")]
+            errors += [_fe(f"Call {i + 1} {m}", f"calls/{i}") for b, m in bad if b]
+            item = next(iter(self.store.select(NewsItem, "news_item", [("item_id = ?", x["evidence"])], "version")),
+                        None) if x["evidence"].startswith("nws_") else None
+            text = item and "\n".join(filter(None, (item.title, read_article(Path(self.settings.articles_dir),
+                                                                              item.text_ref))))
+            levels = [lv for lv in (x.get("target"), x.get("invalidation")) if lv is not None]
+            why = ("not in forecasters.json" if not x.get("forecaster_id") else "read only on the web" if not item
+                   else "no target or no resolve_by" if x.get("target") is None or by is None
+                   else "the excerpt is not in the text our collectors stored" if x["excerpt"] not in text
+                   else next((f"level {lv} is not in the excerpt" for lv in levels
+                              if dec(lv) not in {Decimal(n) for n in numbers_in(x["excerpt"])}), None))
+            side = "spot" if x["series"] == rp.WORLD_SERIES else "buy"
+            o = rp.readable_latest(self.store, self.state, x["series"], side, said)
+            price = o and {"series": x["series"], "side": side, "value": dec_str(o.value, 2),
+                           "observation_id": o.observation_id}
+            out.append(self._finding("call", x["category"], {"title": rp.cut(f"{x['name']}: {x['claim']}", 160),
+                                                             "statement": x["claim"]}, CALL, {
+                "forecaster_id": x.get("forecaster_id"), "name": x["name"], "said_at": said, "claim": x["claim"],
+                "excerpt": x["excerpt"], "direction": x["direction"], "series": x["series"], "target": x.get("target"),
+                "invalidation": x.get("invalidation"), "conditions": x.get("conditions"), "resolve_by": by,
+                "evidence": x["evidence"], "price_at_claim": price, "scorable": why is None,
+                "unscorable_because": why}))
+        return out, errors
+
     def _specialist_report(self, p: Mapping[str, Any], summary: str, **fields: Any) -> dict:
-        body = self._report(p["specialist"], fields.pop("findings", []), summary, **fields)
+        body = self._report(p["specialist"], fields.pop("findings", []), summary, "agent", **fields)
         body["producer"]["model"] = p["model"]
         if p["question"]:
             body["request"] |= {"requested_by": "predictor", "question": p["question"]}
@@ -655,7 +724,7 @@ class WriteTools:
         return {"builds_on": last and {"report_id": last.record_id, "content_hash": rp.body_hash(last)},
                 "view_status": status, "reference_move_pct": move, "watch": list(watch), "pass": p["pass"],
                 "pass_reason": p["reason"], "new_items_seen": len(rp.items_in(
-                    self.store, self.state, self.registries.card(p["specialist"])["categories"], since)),
+                    self.store, self.state, rp.card_scope(self.registries.card(p["specialist"], "agent")), since)),
                 "deep_age_hours": int((parse_utc(c.as_of) - parse_utc(deep[-1])).total_seconds() // 3600)
                 if deep else None, "change_size": change if p["pass"] == "surface" else None}
 
@@ -711,8 +780,7 @@ class WriteTools:
         } | ({"slot": "event"} if st.trigger else {})
         snap = build_snapshot(st, snapshot_id=ids[1], decision_id=ids[0], decision_kind=action,
                               market_values=body["market_conditions"], provenance=body["provenance"],
-                              files=agent_file_hashes(Path(self.settings.agent_home),
-                                                      ROLES + tuple(self.settings.specialists)))
+                              files=agent_file_hashes(Path(self.settings.agent_home)))
         stored, _ = self.writer.append_records([PendingRecord(
             record_type="decision", record_id=ids[0], body=body, run=c.ref(), as_of=c.as_of), snap])
         st.decision_id = ids[0]   # the decision is stored; a failed receipt write below must not hide it
