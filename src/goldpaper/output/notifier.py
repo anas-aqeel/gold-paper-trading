@@ -256,6 +256,7 @@ APP_PASSWORD_SECRET = "gmail_app_password"
 APP_PASSWORD = re.compile(r"[A-Za-z]{16}")
 SUBJECTS = {"alert": "goldpaper ALERT", "alert_cleared": "goldpaper alert cleared", "event": "goldpaper EVENT",
             "test": "goldpaper test"}
+OWN_SUBJECT = ("run", "no_decision")   # kinds whose first line is the subject, left out of the body
 SUBJECT_MAX_CHARS, EMAIL_MAX_CHARS = 120, 254
 EMAIL_ADDRESS = re.compile(
     r"[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
@@ -305,11 +306,15 @@ def _one_line(text: str, limit: int) -> str:
 
 
 def email_subject(message: Notification) -> str:
-    """The message's first line (a run's: its day, time and decision) after the kind's prefix."""
+    """The message's first line: a run's or no-decision's as it is (its own subject), others after the kind's
+    prefix."""
     base = SUBJECTS.get(message.kind, "goldpaper")
     if message.kind == "test":
         return base
-    what = re.sub(r"^(?:Alert|Cleared):\s*", "", _one_line((message.text or "").split("\n", 1)[0], 400))
+    first = _one_line((message.text or "").split("\n", 1)[0], 400)
+    if message.kind in OWN_SUBJECT:
+        return _one_line(first or base, SUBJECT_MAX_CHARS)
+    what = re.sub(r"^(?:Alert|Cleared):\s*", "", first)
     return _one_line(f"{base}: {what}" if what else base, SUBJECT_MAX_CHARS)
 
 
@@ -330,7 +335,9 @@ def build_email(message: Notification, *, sender: str, recipient: str) -> EmailM
     em["Auto-Submitted"] = "auto-generated"          # RFC 3834: no auto-replies to it
     if message.priority == "high":
         em["Importance"] = "high"
-    body = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", (message.text or "").replace("\r\n", "\n").replace("\r", "\n"))
+    text = message.text or ""
+    text = text.partition("\n")[2].lstrip("\n") if message.kind in OWN_SUBJECT else text   # the subject goes once
+    body = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text.replace("\r\n", "\n").replace("\r", "\n"))
     em.set_content(body.rstrip("\n") + "\n", subtype="plain", charset="utf-8", cte="quoted-printable")
     return em
 

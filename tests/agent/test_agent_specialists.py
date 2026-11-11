@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import re
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -43,6 +44,7 @@ ING = ("(Illustrative) ING expects gold at $4,500 by the end of March, while a f
        "call.")
 EXCERPT = "ING expects gold at $4,500 by the end of March, while a fall below $3,900 would end the call."
 FETCHED = "https://example.org/illustrative/gulf-tension"
+CPM = "https://cpmgroup.substack.com/p/illustrative-outlook"
 accepted = must(lambda a: a.get("status") == "accepted")
 
 
@@ -717,10 +719,12 @@ def nv_steps(scripts, note, statement="(Illustrative) Tension lifts haven demand
             FakeStep("read_news", lambda st: {"item_id": news_id(st)}),
             FakeStep("WebFetch", {"url": FETCHED, "prompt": "What happened?"}, response=page),
             FakeStep("write_report", lambda st: report([news_id(st), FETCHED], statement=statement), expect=accepted)]
-    digest = DIGEST | {"highest_target": {"text": "(Illustrative) ING: $4,500 by the end of March.",
-                                          "evidence": [note]}}
+    digest = DIGEST | {"highest_target": {"text": "$4,500 by end-March, ING", "evidence": [note]},
+                       "lowest_target": {"text": "$3,800 by 30 Jun, CPM Group", "evidence": [CPM]}}
+    cpm = {"url": CPM, "code": 200, "codeText": "OK", "result": "(Illustrative) CPM sees $3,800 by 30 June."}
     voices = [FakeStep("ask", {"producer": "voices"}), FakeStep("ask", {"producer": "macro"}),
               FakeStep("forecasters", {}), FakeStep("read_news", {"item_id": note}),
+              FakeStep("WebFetch", {"url": CPM, "prompt": "What target?"}, response=cpm),
               FakeStep("write_report", report(chances=("0.1", "0.2", "0.7"), digest=digest, calls=[
                   call_of(evidence=note)]), expect=accepted)]
     p1 = answered(scripts.predictor_1(), "voices")
@@ -791,10 +795,12 @@ def test_a_full_review_with_news_and_voices_then_a_light_run_reusing_their_repor
     final = [r.body for r in ns.store.records("report", root_run_id=run.root_run_id)
              if r.body.get("opinion_stage") == "final"][-1]
     assert [r["voice"] for r in final["extensions"]["predictor/signals@1"]["voices"]] == ["voices"] * 3
-    assert ("\nSpecialists:\n- news: days up 60% · weeks up 60% · months up 60% (as of 28 Oct 2026, 12:00 PKT)\n"
-            "- voices: days down 70% · weeks down 70% · months down 70% (as of 28 Oct 2026, 12:00 PKT)\n"
-            f"  Highest dated target: (Illustrative) ING: $4,500 by the end of March. ({note})\n") in \
-        ns.notifier.sent[0].text
+    assert ("+Rs 2,500/tola\n\nPOINTS OF VIEW (specialists)\n"
+            "  news     days up 60% · weeks up 60% · months up 60%   (as of Wed 28 Oct, 12 PM)\n"
+            "  voices   days down 70% · weeks down 70% · months down 70%   (as of Wed 28 Oct, 12 PM)\n"
+            "  Highest target: $4,500 by end-March, ING (Kitco NEWS)\n"
+            "  Lowest target: $3,800 by 30 Jun, CPM Group (cpmgroup.substack.com)\n\nWOULD CHANGE ITS MIND\n") in \
+        ns.notifier.sent[0].text, "between the outlook and what would change its mind"
 
     # the light run at 18:00: nothing new in either's categories, so both latest Reports are reused
     fresh(day, LIGHT)
@@ -809,8 +815,8 @@ def test_a_full_review_with_news_and_voices_then_a_light_run_reusing_their_repor
     for b in (news, voices):
         assert f"- {b['producer']['name']}: not asked in this run; its latest Report {b['report_id']}" in \
             cycle.specs[0].prompt
-    assert "\n- news: days up 60% · weeks up 60% · months up 60% (as of 28 Oct 2026, 12:00 PKT)" in \
-        ns.notifier.sent[-1].text
+    assert "\n  news     days up 60% · weeks up 60% · months up 60%   (as of Wed 28 Oct, 12 PM)\n" in \
+        ns.notifier.sent[-1].text, "a reused Report shows its own cutoff"
 
 
 def test_a_light_run_with_new_stories_runs_surface_passes_without_follow_ups(nv_cycle, scripts, day):
@@ -846,7 +852,7 @@ def test_a_failed_specialist_gets_a_failed_report_and_the_run_goes_on(nv_cycle, 
     news = ns.store.record(cycle.gateways[0].state.passes[0]["report_id"]).body
     assert (news["status"], news["status_reason"]) == ("failed", "the sub-agent failed: the CLI process died")
     assert "- news: " in cycle.specs[1].prompt and "(deep pass, failed)" in cycle.specs[1].prompt
-    assert "\n- news: failed (as of 28 Oct 2026, 12:00 PKT)\n" in ns.notifier.sent[0].text
+    assert "\n  news     failed (as of Wed 28 Oct, 12 PM)\n" in ns.notifier.sent[0].text
 
 
 def test_a_session_that_never_asks_a_specialist_writes_no_reasoning(nv_cycle, day):
@@ -869,7 +875,7 @@ def test_with_the_switch_empty_the_run_is_phase_2s(make_cycle, scripts, registri
     assert all(g.frame is None and g.readers.scope is None and "caller" not in g.calls[0] for g in cycle.gateways)
     assert all(set(g.specs) == set(SESSION_TOOLS[g.session]) for g in cycle.gateways)
     assert "Specialists" not in cycle.specs[0].prompt and "agents" not in rn.policy_document(cycle.specs[0])
-    assert [s.system_prompt for s in cycle.specs] == [("CLAUDE.md",)] * 3 and "Specialists:" not in \
+    assert [s.system_prompt for s in cycle.specs] == [("CLAUDE.md",)] * 3 and "POINTS OF VIEW" not in \
         ns.notifier.sent[0].text
     assert not any("voices" in g.specs["write_view"].input_schema["properties"] for g in cycle.gateways
                    if "write_view" in g.specs), "no voices table in the Phase 2 view"
@@ -911,10 +917,19 @@ def test_an_event_run_asks_the_specialists_owning_its_trigger_for_deep_passes(nv
     assert cycle.specs[0].timeout_seconds == (12 + 15) * 60
     assert "Follow-up questions allowed in this run: 0." in cycle.specs[0].prompt
     assert ns.store.record(st.passes[0]["report_id"]).body["continuity"]["pass_reason"] == "event_trigger"
-    assert "- voices: no Report" in ns.notifier.sent[0].text
+    text = ns.notifier.sent[0].text
+    assert "\n  voices   no Report yet\n\nWOULD CHANGE ITS MIND" in text and "target:" not in text
 
 
 # --- the voices specialist's dated calls
+
+def test_the_voices_skill_and_card_name_exactly_its_categories(registries, settings):
+    """A smoke run's voices pass invented sentiment.local: the skill and the card list the real codes, and no other."""
+    codes = {c for c in registries.active(registries.categories, "code") if c.startswith("sentiment")}
+    for text in ((settings.agent_home / "voices/.claude/skills/voices/SKILL.md").read_text(),
+                 registries.card("voices", "agent")["description"]):
+        assert set(re.findall(r"\bsentiment(?:\.[a-z_]+)?", text)) == codes
+
 
 def call_of(**kw):
     """A voice/call@1 input: ING's dated call from the stored note, scorable unless kw changes that."""
@@ -930,7 +945,8 @@ def test_voice_calls_are_scorable_only_from_stored_text_with_their_levels_and_pr
     r, w = frame.parts("voices_deep")
     note = item(kstore, NOTE)
     assert r.read_news(note)["text"] == ING and [f["forecaster_id"] for f in r.forecasters()["forecasters"]] == [
-        "fcr_lbma_survey", "fcr_reuters_poll", "fcr_goldman_sachs", "fcr_jpmorgan", "fcr_ubs", "fcr_ing", "fcr_apsgja"]
+        "fcr_lbma_survey", "fcr_reuters_poll", "fcr_goldman_sachs", "fcr_jpmorgan", "fcr_ubs", "fcr_ing", "fcr_apsgja",
+        "fcr_cpm_group", "fcr_ole_hansen", "fcr_robin_brooks", "fcr_marc_chandler", "fcr_adam_hamilton"]
     fetched(r.state, FETCHED)                       # a page the voices sub-agent read on the web
     cases = [call_of(evidence=note), call_of(evidence=note, excerpt=EXCERPT.replace("$4,500", "$4.5k")),
              call_of(evidence=FETCHED), call_of(evidence=note, forecaster_id=None, name="(Illustrative) A trader"),

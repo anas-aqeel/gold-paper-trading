@@ -28,9 +28,10 @@ def first(r):
 def test_sentences():
     for one in ("Gold should rise as the U.S. dollar weakens.", "Gold is up vs. the dollar.",
                 "The TT-bar is Rs. 430,000 now.", "No full stop"):
-        assert wt.sentences(one) == 1, one
-    assert wt.sentences("World gold rose. The TT-bar follows late!") == 2
-    assert wt.sentences("One. Two. Three.") == 3 and wt.sentences("  ") == 0
+        assert wt.sentences(one) == [one], one
+    assert wt.sentences(" World gold rose. The TT-bar follows late!") == ["World gold rose.",
+                                                                          "The TT-bar follows late!"]
+    assert len(wt.sentences("One. Two. Three.")) == 3 and wt.sentences("  ") == []
 
 
 def test_the_order_is_reasoning_draft_critique_final_then_one_decision_per_slot(rig, kstore, settings, reference):

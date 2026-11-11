@@ -401,49 +401,40 @@ def cycle_of(d: Day, decision: dict, **kw: Any) -> dict:
             "predictor_2": session_2(d, decision, costs)}
 
 
-def email(text: str) -> tuple[str, str | None, list[str]]:
-    """A run's email: its first line, its trade line, its balance sheet."""
+def email(text: str) -> tuple[str, str, list[str]]:
+    """A run's email: its subject, its decision line, its account; a no-decision's: its subject, its why, its
+    balance sheet."""
     lines = text.splitlines()
-    sheet = lines[lines.index("Balance sheet:") + 1:]
-    return lines[0], next((x for x in lines if x.startswith("Trade: ")), None), [x[2:] for x in sheet[:sheet.index("")]]
-
-
-def sheet(cash: str, held: str, realised: str, rest: Sequence[str]) -> list[str]:
-    return [f"Cash: Rs {cash}", f"Tolas held: {held}", f"Realised P&L: {realised}", *rest]
+    books = lines[lines.index("ACCOUNT" if "ACCOUNT" in lines else "Balance sheet:") + 1:]
+    return lines[0], lines[3], books[:books.index("")]
 
 
 AVG2, AVG1 = "2 (average cost Rs 424,156 a tola)", "1 (average cost Rs 424,156 a tola)"
 
 
-def bh(value: str, vs: str = "Rs 0 (0.00%)") -> list[str]:
-    return [f"Buy-and-hold: Rs {value} (2 tolas bought at the TT-bar sell Rs 422,156 plus packing)",
-            f"Net worth vs buy-and-hold: {vs}"]
+def account(cash: str, gold: str, worth: str, vs: str = "Rs 0 ahead of simply holding 2 tolas") -> list[str]:
+    return [f"  Cash          Rs {cash}", f"  Gold          {gold}", f"  Net worth     {worth}",
+            f"  vs holding    {vs}"]
 
 
+TWO = "2 tolas (cost Rs 848,312)"
 EMAILS = [   # every run's email over the three days, in order
-    ("Buy 2 tolas (Tue 27 Oct 2026, 12:00 run, paper only).",
-     "Trade: 2 tolas × (Rs 422,156 TT-bar sell + Rs 2,000 packing) = Rs 848,312 paid.",
-     sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L: -Rs 6,400 (at the TT-bar buy Rs 420,956)",
-                                     "Net worth: Rs 993,600", *bh("993,600")])),
-    ("Hold, keep the 2 tolas (Tue 27 Oct 2026, 18:00 run, paper only).", None,
-     sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L: -Rs 6,400 (at the TT-bar buy Rs 420,956)",
-                                     "Net worth: Rs 993,600", *bh("993,600")])),
-    ("Hold, keep the 2 tolas (Wed 28 Oct 2026, 12:00 run, paper only).", None,   # the retry; BUY 1 refused for cash
-     sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L: -Rs 112 (at the TT-bar buy Rs 424,100)",
-                                     "Net worth: Rs 999,888", *bh("999,888")])),
-    ("Wed 28 Oct 2026, 18:00 run: no decision (data).", None,
-     sheet("151,688", AVG2, "Rs 0", ["Unrealised P&L and net worth: not available (the TT-bar buy at the cutoff is "
-                                     "missing, failed or suspect)."])),
-    ("Sell 1 tola (Thu 29 Oct 2026, 12:00 run, paper only).",
-     "Trade: 1 tola × Rs 430,000 TT-bar buy = Rs 430,000 received.",
-     sheet("581,688", AVG1, "+Rs 5,844", ["Unrealised P&L: +Rs 5,844 (at the TT-bar buy Rs 430,000)",
-                                          "Net worth: Rs 1,011,688", *bh("1,011,688")])),
-    ("Sell 1 tola (Thu 29 Oct 2026, 18:00 run, paper only).",
-     "Trade: 1 tola × Rs 432,500 TT-bar buy = Rs 432,500 received.",
-     sheet("1,014,188", "0", "+Rs 14,188", ["Unrealised P&L: Rs 0 (at the TT-bar buy Rs 432,500)",
-                                            "Net worth: Rs 1,014,188", *bh("1,016,688", "-Rs 2,500 (-0.25%)")])),
+    ("BUY 2 tolas at Rs 422,156 · Tue 27 Oct, 12 PM · paper",
+     "Bought 2 tolas: 2 × (Rs 422,156 + Rs 2,000 packing) = Rs 848,312.",
+     account("151,688", TWO, "Rs 993,600   (P&L -Rs 6,400)")),
+    ("HOLD · TT-bar Rs 422,156 · Tue 27 Oct, 6 PM · paper", "Hold 2 tolas.",
+     account("151,688", TWO, "Rs 993,600   (P&L -Rs 6,400)")),
+    ("HOLD · TT-bar Rs 425,200 · Wed 28 Oct, 12 PM · paper", "Hold 2 tolas.",   # the retry; BUY 1 refused for cash
+     account("151,688", TWO, "Rs 999,888   (P&L -Rs 112)")),
+    ("NO DECISION · Wed 28 Oct, 6 PM · data", "Why: The data below failed its checks, so no session was started.",
+     ["- Cash: Rs 151,688", f"- Tolas held: {AVG2}", "- Realised P&L: Rs 0", "- Unrealised P&L and net worth: not "
+      "available (the TT-bar buy at the cutoff is missing, failed or suspect)."]),
+    ("SELL 1 tola at Rs 430,000 · Thu 29 Oct, 12 PM · paper", "Sold 1 tola at Rs 430,000 = Rs 430,000.",
+     account("581,688", "1 tola (cost Rs 424,156)", "Rs 1,011,688   (P&L +Rs 11,688)")),
+    ("SELL 1 tola at Rs 432,500 · Thu 29 Oct, 6 PM · paper", "Sold 1 tola at Rs 432,500 = Rs 432,500.",
+     account("1,014,188", "0 tolas", "Rs 1,014,188   (P&L +Rs 14,188)", "-Rs 2,500 behind simply holding 2 tolas")),
 ]
-
+FED_PAGE = "example.org (fed statement)"
 
 
 def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
@@ -628,37 +619,33 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     msgs = d.outbox()
     assert [email(m) for m in msgs] == EMAILS
     assert all(m.endswith("Paper test, not advice.\n") for m in msgs)
-    assert [x for m in msgs for x in m.splitlines() if "http" in x] == [f"- Read {FED_URL}"] * 5   # pages it read only
-    assert ["\nScenarios weighed:\n- up, kept: " in m for m in msgs] == [True, True, True, False, True, True]
-    assert msgs[0].splitlines()[1:3] == [
-        "Why: (Illustrative) World strength usually reaches the local rate late.",
-        "What would change its mind: (Illustrative) World spot falls 2% by the next run."]
-    view_lines = msgs[0][msgs[0].index("\nLevels"):msgs[0].index("\n\nBalance sheet:")].splitlines()[1:]
-    assert view_lines == [   # levels on their board prices, the horizons and their drivers, the long view, the risk
-        "Levels (signals for you, never paper trades):",
-        "- TT-bar sell (you pay, plus packing) above Rs 430,000: BUY 1. Now Rs 422,156, Rs 7,844 away; the TT-bar buy "
-        "is Rs 420,956. Why: (Illustrative) A rise through the recent high confirms the dollar's slide.",
-        "- TT-bar buy (you get) below Rs 412,000: SELL all, take cash. Now Rs 420,956, Rs 8,956 away; the TT-bar sell "
-        "is Rs 422,156. Why: (Illustrative) A fall this deep breaks the case for holding.", "",
-        "Horizons: days up 50% · weeks up 50% · months up 60%",
-        *[f"- {h}: biggest push up: (Illustrative) The dollar weakens (+Rs 2,500 a tola)"
-          for h in ("days", "weeks", "months")], "",
-        "Long view: (Illustrative) The TT-bar sits below its high, with room to recover.",
-        "Risk and reward (BUY 2): (Illustrative) After costs: expected +Rs 2,088, worst case -Rs 12,312."]
-    assert "Where we disagree" not in msgs[0], "the one objection was accepted"
-    assert msgs[0].endswith(   # the details end with what it read: its search, the page, the news it cited
-        "\nIf it loses, likely why: (Illustrative) The rupee firmed and the TT-bar fell.\n\nSources read:\n"
-        f'- Searched "{SEARCH["query"]}"\n- Read {FED_URL}\n'
-        "- News: (Illustrative) Remittances rise in September (Associated Press of Pakistan)\n\n"
-        "Paper test, not advice.\n")
-    disagree = msgs[4][msgs[4].index("\nWhere we disagree"):msgs[4].index("\n\nBalance sheet:")].splitlines()[1:]
-    assert disagree == [
-        "Where we disagree (contested: the trade stands against a major objection):",
-        "- selling after a quick rise (major): (Illustrative) C6 objection. Rejected: (Illustrative) The news item "
-        "shows the dollar weakening.",
-        "- a source that does not say this (blocking): (Illustrative) C1 objection. Rejected: (Illustrative) The news "
-        "item shows the dollar weakening. The evidence it rested on was set aside."]
-    assert msgs[3].splitlines()[1:6] == [
+    assert not [x for m in msgs for x in m.splitlines() if "http" in x or SEARCH["query"] in x], "no links or searches"
+    assert msgs[0].splitlines() == [   # the whole email: the view's levels and outlook, the books, the footer
+        EMAILS[0][0], "", "DECISION", EMAILS[0][1], "",
+        "WHY", "- (Illustrative) World strength usually reaches the local rate late.", "",
+        "YOUR PRICE LEVELS (signals for you; the system never acts on them)",
+        "  TT-bar sell above Rs 430,000  ->  BUY 1 more   (Rs 7,844 away)",
+        "  TT-bar buy  below Rs 412,000  ->  SELL ALL     (Rs 8,956 away)", "",
+        "OUTLOOK              main reason",
+        "  Days    up   50%   (Illustrative) The dollar weakens         +Rs 2,500/tola",
+        "  Weeks   up   50%   same                                      +Rs 2,500/tola",
+        "  Months  up   60%   same                                      +Rs 2,500/tola", "",
+        "WOULD CHANGE ITS MIND", "(Illustrative) A stronger dollar.", "",
+        "RISK ON THIS TRADE", "Worst case -Rs 24,312 (if the exit at Rs 412,000 is hit).",
+        "Break-even: TT-bar buy price Rs 424,156.", "", "ACCOUNT", *EMAILS[0][2], "",
+        "---", "Prices: pakgold.net, 12:00 PM PKT (sell 422,156 / buy 420,956).",
+        f"Sources: Associated Press of Pakistan ((Illustrative) Remittances rise in September); {FED_PAGE}.",
+        "Critic: 1 objection, 1 accepted. Paper test, not advice."], "the one objection was accepted"
+    assert msgs[1].splitlines()[-2].startswith(("Sources: example.net (", "Sources: example.org (")), \
+        "GDELT's story by its publisher (one of two stored in the same second)"
+    assert [m.splitlines()[-2] for m in msgs[2:]] == [   # cited news first, then the pages fetched
+        f"Sources: Business Recorder (Gold price per tola falls Rs1,300 in Pakistan); {FED_PAGE}.", "",
+        *[f"Sources: Federal Reserve Board press releases ((Illustrative) Federal Reserve issues FOMC…); "
+          f"{FED_PAGE}."] * 2]
+    assert msgs[4].splitlines()[-1] == ("Critic: 3 objections, 0 accepted; rejected: selling after a quick rise "
+                                        "(major), a source that does not say this (blocking). Paper test, not advice.")
+    assert "RISK ON THIS TRADE" not in msgs[5], "nothing is held after the last SELL"
+    assert msgs[3].splitlines()[3:8] == [
         "Why: The data below failed its checks, so no session was started.", "", "Data that failed:",
         "- TT-bar (Rawalpindi/Islamabad) sell is suspect: 10.71% from parity (Rs 424,518): more than 10%, maybe a "
         "wrong unit such as a per-10 g price read as per tola.",
@@ -684,7 +671,8 @@ def test_no_decision_data_day(day):
     events = [e.type for e in d.store.run_events(run.run_id)]
     assert "session_start" not in events and events.count("precheck") >= 2
     msgs = d.outbox()
-    assert len(msgs) == 1 and msgs[0].startswith("Tue 27 Oct 2026, 18:00 run: no decision (data).")
+    assert len(msgs) == 1 and msgs[0].startswith("NO DECISION · Tue 27 Oct, 6 PM · data\n\n"
+                                                 "Tue 27 Oct 2026, 18:00 run: no decision (data).")
     assert "- TT-bar (Rawalpindi/Islamabad) sell was not read by this run's collection: last read 26 Oct 2026, " \
            "18:00 PKT." in msgs[0]
     assert ".;" not in msgs[0]
@@ -707,7 +695,7 @@ def test_all_news_feeds_down_day_then_partial_news(day):
     assert run.status == "decided" and fake.played == SESSIONS, run.reason      # the run continues
     gate = [e for e in d.store.run_events(run.run_id) if e.type == "precheck" and e.data.get("check") == "data"]
     assert gate and gate[0].data["ok"] is True and gate[0].data["news_failed"] is True
-    assert len(d.outbox()) == 1 and d.outbox()[0].startswith("Buy 2 tolas (Tue 27 Oct 2026, 18:00 run")
+    assert len(d.outbox()) == 1 and d.outbox()[0].startswith("BUY 2 tolas at Rs 422,156 · Tue 27 Oct, 6 PM · paper")
     tuesday_report = cycle.gateways[0].state.seen[0]["report_id"]
     tuesday = cycle.gateways[0].state.decision_id
 
@@ -725,6 +713,5 @@ def test_all_news_feeds_down_day_then_partial_news(day):
     assert "Tolas held: 2 (average cost Rs 424,156 a tola)" in brief2
     assert (f"- 27 Oct 2026, 18:05 PKT: BUY 2, paid Rs 848,312 (TT-bar sell Rs 422,156, buy Rs 420,956); decision "
             f"{tuesday}, final view ") in brief2
-    assert [m.splitlines()[0] for m in d.outbox()] == [
-        "Buy 2 tolas (Tue 27 Oct 2026, 18:00 run, paper only).",
-        "Hold, keep the 2 tolas (Wed 28 Oct 2026, 12:00 run, paper only)."]
+    assert [m.splitlines()[0] for m in d.outbox()] == ["BUY 2 tolas at Rs 422,156 · Tue 27 Oct, 6 PM · paper",
+                                                        "HOLD · TT-bar Rs 423,000 · Wed 28 Oct, 12 PM · paper"]

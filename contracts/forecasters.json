@@ -11,6 +11,11 @@
     {"forecaster_id": "fcr_jpmorgan", "name": "JPMorgan", "kind": "bank", "status": "active", "note": "The bank's commodities research."},
     {"forecaster_id": "fcr_ubs", "name": "UBS", "kind": "bank", "status": "active", "note": "The bank's commodities research."},
     {"forecaster_id": "fcr_ing", "name": "ING", "kind": "bank", "status": "active", "note": "ING THINK's commodities notes."},
-    {"forecaster_id": "fcr_apsgja", "name": "All Pakistan Sarafa Gems and Jewellers Association (APSGJA)", "kind": "local", "status": "active", "note": "Pakistan's jewellers' association."}
+    {"forecaster_id": "fcr_apsgja", "name": "All Pakistan Sarafa Gems and Jewellers Association (APSGJA)", "kind": "local", "status": "active", "note": "Pakistan's jewellers' association."},
+    {"forecaster_id": "fcr_cpm_group", "name": "CPM Group", "kind": "firm", "status": "active", "note": "A commodities research firm (Jeffrey Christian, Rohit Savant)."},
+    {"forecaster_id": "fcr_ole_hansen", "name": "Ole Hansen (Saxo Bank)", "kind": "analyst", "status": "active", "note": "Saxo Bank's head of commodity strategy."},
+    {"forecaster_id": "fcr_robin_brooks", "name": "Robin Brooks", "kind": "analyst", "status": "active", "note": "An economist, formerly the IIF's chief economist."},
+    {"forecaster_id": "fcr_marc_chandler", "name": "Marc Chandler", "kind": "analyst", "status": "active", "note": "A currency strategist (Marc to Market)."},
+    {"forecaster_id": "fcr_adam_hamilton", "name": "Adam Hamilton (Zeal)", "kind": "analyst", "status": "active", "note": "Zeal LLC's gold essays."}
   ]
 }

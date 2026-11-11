@@ -5,6 +5,10 @@ description: Answer code's fixed question from what others say - the consensus, 
 
 # Voices
 
+Your categories, exactly as named (no other exists): `sentiment.analysts` (banks, polls, surveys, research firms),
+`sentiment.voices` (named voices' notes and interviews, local voices too), `sentiment.market_voices` (creators and
+traders), `sentiment.prediction_markets`, `sentiment.positioning` (COT), or `sentiment` when none fits.
+
 1. Read your last Report (`get_report`, its id is in the question), if any: its view, digest and watch items.
 2. Gather: `ask` voices; `read_news` on a note's item for its full text; `ask` macro for COMEX positioning (CFTC,
    weekly) and `price_history` for its history; `forecasters` for whom a call may name. WebSearch what no feed
@@ -15,8 +19,8 @@ description: Answer code's fixed question from what others say - the consensus, 
    the TT-bar buy in rupees a tola), the invalidation and conditions it gives, and its evidence; target and
    resolve_by only as the source gives them; else leave them out (mood only).
 4. The digest (`digest`): the consensus (Reuters poll, LBMA survey), the bank range, local voices, positioning (COT),
-   the highest and lowest dated target found this pass, cited; one line each with its evidence, null where nothing
-   was found.
+   the highest and lowest dated target found this pass, cited ("$4,500 by 31 Dec, Goldman Sachs"); one line each with
+   its evidence, null where nothing was found.
 5. Findings for what matters beyond the calls, each in one of your categories with its impact and evidence.
 6. Your view: chances up, flat and down for days, weeks and months (summing to 1). Start from the base rate
    (`move_odds`), then move it by the voices' weight of opinion, weighed by bias, never counted as votes. Who

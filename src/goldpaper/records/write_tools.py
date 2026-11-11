@@ -59,6 +59,9 @@ NEXT_TEXT = {
 _SENTENCE = re.compile(r"(?<=[a-z0-9%)][.!?])\s+(?=[A-Z\"])")
 _NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
 _CLAIM = re.compile(rf"(?<![\w.,])(Rs\.?\s*|PKR\s*|\$\s*|USD\s*)?({_NUMBER})(\s*%)?")
+# digits that are part of a name, not a claim: after 'letter-' (KSE-100, G-7, COVID-19) or an index name (S&P 500)
+_NAMED = re.compile(r"(?<=[A-Za-z])-\d+|\b(?:S&P|FTSE|Nikkei|Russell|Hang Seng|Stoxx|STOXX|CAC|DAX|ASX|Nifty|Sensex"
+                    r"|KSE|KMI|MSCI|G)\s?\d+\b")
 
 
 def _fe(message: str, field: str | None) -> Problem:
@@ -69,10 +72,10 @@ def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").removeprefix("www.")
 
 
-def sentences(text: str) -> int:
+def sentences(text: str) -> list[str]:
     """A sentence ends at '.', '!' or '?' after a small letter, digit, % or ')' and before a capital: 'U.S.', 'vs.',
     'Rs.' do not end one."""
-    return len([p for p in _SENTENCE.split(text.strip()) if p.strip()])
+    return [p for p in _SENTENCE.split(text.strip()) if p.strip()]
 
 
 def write_stage(write: Mapping[str, Any]) -> str:
@@ -103,7 +106,7 @@ def claims(texts: Sequence[str]) -> list[tuple[str, Decimal, bool]]:
     anything of 100 or more; small whole counts ('3 days', 'C4') are not claims."""
     out = []
     for t in texts:
-        for m in _CLAIM.finditer(t):
+        for m in _CLAIM.finditer(_NAMED.sub(lambda n: re.sub(r"[-\s\d]", "", n.group(0)), t)):
             cur, num, pct = m.groups()
             x = Decimal(num.replace(",", ""))
             if cur or pct or "." in num or x >= 100:
@@ -744,7 +747,7 @@ class WriteTools:
         """One decision per run slot, after the final view and as it proposes (the view checked the TT-bar prices
         and the cash or tolas at this cutoff): the decision and its snapshot in one batch."""
         st, tool = self.state, "write_decision"
-        action, k = tool_input["action"], sentences(tool_input["reason"])
+        action, k = tool_input["action"], len(sentences(tool_input["reason"]))
         n = 0 if action == "HOLD" else tool_input.get("tolas")
         if decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt, st.trigger is not None):
             return self._refuse(tool, "decision", [_fe(NEXT_TEXT[None], "action")])
