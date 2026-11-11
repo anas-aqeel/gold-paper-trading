@@ -83,6 +83,11 @@ class Rules:
     event_gap_minutes: int = 90                             # no event run this close to a scheduled one
     event_cap_minutes: int = 52                             # no retry
     event_session_minutes: tuple[int, int, int] = (12, 10, 10)   # session 1, the one critique, session 2
+    # Specialists (plan §3.5, §3.9; [agent] specialists): sub-agents inside predictor session 1, which gets these
+    # minutes more in a review, a light and an event run; a daily run's cap grows by as much (the event cap holds them)
+    specialist_minutes: tuple[int, int, int] = (35, 8, 15)
+    specialist_pass_minutes: int = 15                       # each pass
+    asks_per_run: int = 2                                   # follow-up questions after the first passes; 0 in degrade
     # Scoreboard (plan §3.8, D9)
     log_score_floor: Decimal = Decimal("0.01")              # a chance of 0 for what happened scores as 1%
     keep_min_pairs: int = 40                                # scored 7-day draft-final pairs before the critic's rule
@@ -123,6 +128,7 @@ class Settings:
     notify_from: str | None = None  # the AI's own Gmail address; admin config only
     user_agent: str = "goldpaper/0.1 (personal non-commercial research; paper trading only)"
     roles: Mapping[str, Mapping[str, str]] = field(default_factory=dict)   # [agent.<role>] model or effort
+    specialists: tuple[str, ...] = ()   # [agent] specialists: producers.json agent cards; empty is the Phase 2 shape
     weekly_budget: Mapping[str, Decimal] = field(default_factory=dict)     # [budget.weekly] model → API-price USD
     rules: Rules = field(default_factory=Rules)
 
@@ -166,6 +172,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
         notify_from=None if sender is None else str(sender),
         roles={r: {k: str(v) for k, v in agent[r].items() if k in ("model", "effort") and v not in (None, "")}
                for r in ROLES if isinstance(agent.get(r), Mapping)},
+        specialists=tuple(map(str, agent.get("specialists") or ())),
         weekly_budget={str(m): Decimal(str(v)) for m, v in cfg.get("budget", {}).get("weekly", {}).items()},
     )
 

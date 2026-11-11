@@ -2,8 +2,9 @@
 critic), never resumed. preflight refuses API keys and other providers, bare mode, root, a missing token or model, an
 incomplete or writable agent home and version drift; build_options gives the SDK only the session's tools (its
 role's MCP server), web search and fetch, and the role's skills, adaptive thinking at the role's effort, a
-deny-by-default hook, a hook that logs every web call, project settings; run_session caps it in time; archive_session
-keeps what it saw and did."""
+deny-by-default hook, a hook that logs every web call, project settings; with specialists picked, predictor session
+1 also gets the sub-agent tool, their definitions and the frame's checks; run_session caps it in time;
+archive_session keeps what it saw and did."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 
 from goldpaper.agent.budget import _utc_from_unix
 from goldpaper.agent.gateway import WEB_TOOLS, Gateway, gold_tool_ids, role_of
+from goldpaper.agent.specialists import BUILTIN_AGENTS, SUB_AGENT_TOOLS
 from goldpaper.config import (AGENT_TOKEN_ENV, DEFAULT_EFFORT, ROLES, RULES, SECRET_ENV, Settings,
                               forbidden_agent_env, is_forbidden_agent_env, read_secret, rules_hash)
 from goldpaper.contracts import bytes_hash
@@ -58,7 +60,7 @@ TOOL_SEARCH_ENV, TOOL_SEARCH_OFF = "ENABLE_TOOL_SEARCH", "false"   # else MCP to
 P_ENV_FORBIDDEN, P_BARE_MODE, P_TOKEN_MISSING = "AGENT_ENV_FORBIDDEN", "AGENT_BARE_MODE", "AGENT_TOKEN_MISSING"
 P_TOKEN_IS_API_KEY, P_MODEL_MISSING, P_ROOT = "AGENT_TOKEN_IS_API_KEY", "AGENT_MODEL_MISSING", "AGENT_RUNS_AS_ROOT"
 P_HOME_MISSING, P_HOME_WRITABLE, P_VERSION = "AGENT_HOME_MISSING", "AGENT_HOME_WRITABLE", "AGENT_VERSION_MISMATCH"
-P_STARTUP, P_EFFORT = "STARTUP_MISMATCH", "AGENT_EFFORT_INVALID"
+P_STARTUP, P_EFFORT, P_SPECIALISTS = "STARTUP_MISMATCH", "AGENT_EFFORT_INVALID", "AGENT_SPECIALISTS"
 
 
 def _p(code: str, message: str, field: str | None = None) -> Problem:
@@ -66,14 +68,17 @@ def _p(code: str, message: str, field: str | None = None) -> Problem:
 
 
 def home_files(role: str) -> list[str]:
-    """What a role's home holds: its system prompt, the predictor's goal, its skills."""
+    """What a role's home holds: its system prompt, the predictor's goal, its skills; a specialist's one skill is
+    named after it."""
     return ["CLAUDE.md", *(["GOAL.md"] if role == "predictor" else []),
-            *(f".claude/skills/{n}/SKILL.md" for n in SKILLS[role])]
+            *(f".claude/skills/{n}/SKILL.md" for n in SKILLS.get(role, (role,)))]
 
 
-def allowed_tools(session: str) -> tuple[str, ...]:
-    """A session's tools: its gold tools (mcp__<role>__...), Skill when its role has skills, web search and fetch."""
-    return gold_tool_ids(session) + (("Skill",) if SKILLS[role_of(session)] else ()) + WEB_TOOLS
+def allowed_tools(session: str, served: Sequence[str] = (), sub_agents: bool = False) -> tuple[str, ...]:
+    """A session's tools: its gold tools (mcp__<role>__...; `served` when a frame serves more), Skill when its role
+    has skills, the sub-agent tool when specialists are picked, web search and fetch."""
+    return (tuple(f"mcp__{role_of(session)}__{n}" for n in served) or gold_tool_ids(session)) + (
+        ("Skill",) if SKILLS[role_of(session)] else ()) + ("Agent",) * sub_agents + WEB_TOOLS
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +99,8 @@ class SessionSpec:
     on_init: Callable[[Mapping[str, Any]], list[Problem]] | None = None
     on_message: Callable[[str, Mapping[str, Any]], None] | None = None
     on_rate_limit: Callable[[Any], None] | None = None
+    agents: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)   # sub-agents: specialists.definition()
+    frame: Any = None                                                     # specialists.Frame: the hook asks it too
 
     @property
     def role(self) -> str:
@@ -104,7 +111,10 @@ class SessionSpec:
         return SKILLS[self.role]
 
     def builtin_tools(self) -> list[str]:
-        return [t for t in ("Skill", *WEB_TOOLS) if t in self.allowed_tools]
+        return [t for t in ("Skill", "Agent", *WEB_TOOLS) if t in self.allowed_tools]
+
+    def disallowed_tools(self) -> list[str]:
+        return [t for t in DISALLOWED_TOOLS if not (self.agents and t in SUB_AGENT_TOOLS)]
 
     def transcript_file(self) -> Path:
         return self.config_dir / "goldpaper-transcript.jsonl"
@@ -136,6 +146,9 @@ def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | Non
         out.append(_p(P_MODEL_MISSING, f"No model is configured for the {' and the '.join(missing)}. Set [agent] model "
                                        "(or [agent.<role>] model) in the admin config on the VPS, or GOLDPAPER_MODEL; "
                                        "the model name is never kept in the repo.", "model"))
+    if settings.specialists and not settings.fast_model:
+        out.append(_p(P_MODEL_MISSING, "Specialists are on but no fast model is configured for their surface passes. "
+                                       "Set [agent] fast_model in the admin config on the VPS.", "fast_model"))
     if bad := [f"{settings.effort_for(r)!r} ({r})" for r in ROLES if settings.effort_for(r) not in EFFORT_LEVELS]:
         out.append(_p(P_EFFORT, f"The reasoning effort {', '.join(bad)} is not one of {', '.join(EFFORT_LEVELS)}. "
                                 "Fix [agent] effort in the admin config (or GOLDPAPER_EFFORT).", "effort"))
@@ -147,7 +160,8 @@ def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | Non
 
 def _agent_home_problems(settings: Settings, uid: int) -> list[Problem]:
     home = Path(settings.agent_home)
-    missing = [f"{r}/{n}" for r in ROLES for n in home_files(r) if not (home / r / n).is_file()]
+    missing = [f"{r}/{n}" for r in (*ROLES, *settings.specialists) for n in home_files(r)
+               if not (home / r / n).is_file()]
     if not home.is_dir() or missing:
         return [_p(P_HOME_MISSING, f"The agent home {home} is incomplete; missing: "
                                    f"{', '.join(missing) or 'the folder'}.", "agent_home")]
@@ -218,11 +232,15 @@ def _deny(why: str, stop: str | None = None) -> dict:
 
 def make_pretool_hook(spec: SessionSpec, on_block: Callable[[str], int]) -> Callable[..., Awaitable[dict]]:
     """Deny-by-default PreToolUse hook: {} for an allowed tool (it never grants); else a deny and on_block(name), and
-    at the spec's blocked-tool limit continue_=False ends the session."""
+    at the spec's blocked-tool limit continue_=False ends the session. With a frame, an allowed tool is also put to
+    it (who called, the caller's own tools, an Agent call's rewrite): its refusals are plain denials."""
 
     async def deny_by_default(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
         name = str(input_data.get("tool_name") or "")
         ok, why = tool_allowed(name, input_data.get("tool_input") or {}, spec)
+        if ok and spec.frame is not None:
+            out = spec.frame.pretool(input_data, tool_use_id or input_data.get("tool_use_id"))
+            return _deny(out) if isinstance(out, str) else out
         if ok:
             return {}
         total = on_block(name)
@@ -244,7 +262,7 @@ def make_posttool_hook(log_web: Callable[..., None]) -> Callable[..., Awaitable[
 
 def policy_document(spec: SessionSpec) -> dict:
     return {"session": spec.session, "mcp_server": spec.role, "tools": spec.builtin_tools(),
-            "allowed_tools": sorted(spec.allowed_tools), "disallowed_tools": sorted(DISALLOWED_TOOLS),
+            "allowed_tools": sorted(spec.allowed_tools), "disallowed_tools": sorted(spec.disallowed_tools()),
             "permission_mode": PERMISSION_MODE, "setting_sources": list(SETTING_SOURCES), "skills": list(spec.skills),
             "max_turns": spec.max_turns,
             "timeout_seconds": spec.timeout_seconds, "blocked_tool_limit": spec.blocked_tool_limit,
@@ -253,21 +271,28 @@ def policy_document(spec: SessionSpec) -> dict:
             "flag_settings": FLAG_SETTINGS, "extra_args": EXTRA_ARGS, "env_keys": sorted(spec.env),
             "tool_search": spec.env.get(TOOL_SEARCH_ENV),
             "hooks": ["PreToolUse deny-by-default", "PostToolUse and PostToolUseFailure log WebSearch|WebFetch"],
-            "rules_hash": rules_hash()}
+            "rules_hash": rules_hash()} | ({
+                "agents": {n: {"model": a["model"], "tools": list(a["tools"]), "prompt_hash": bytes_hash(
+                    a["prompt"].encode("utf-8"))} for n, a in spec.agents.items()},
+                "sub_agent_hooks": "PreToolUse: the frame checks each caller; PostToolUse(Failure) Agent|Task: a pass "
+                                   "ends"} if spec.agents else {})
 
 
 def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[..., Awaitable[dict]],
                   posttool_hook: Callable[..., Awaitable[dict]]) -> Any:
-    from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+    from claude_agent_sdk import AgentDefinition, ClaudeAgentOptions, HookMatcher
 
-    web = [HookMatcher(matcher="|".join(WEB_TOOLS), hooks=[posttool_hook])]
+    post = [HookMatcher(matcher="|".join(WEB_TOOLS), hooks=[posttool_hook])] + (
+        [HookMatcher(matcher="|".join(SUB_AGENT_TOOLS), hooks=[spec.frame.posttool])] if spec.agents else [])
     return ClaudeAgentOptions(
         tools=spec.builtin_tools(), allowed_tools=[t for t in spec.allowed_tools if t != "Skill"],
-        disallowed_tools=list(DISALLOWED_TOOLS), permission_mode=PERMISSION_MODE,
-        setting_sources=list(SETTING_SOURCES), skills=list(spec.skills),
+        disallowed_tools=spec.disallowed_tools(),
+        permission_mode=PERMISSION_MODE, setting_sources=list(SETTING_SOURCES), skills=list(spec.skills),
         system_prompt={"type": "file", "path": str(Path(spec.agent_home) / "CLAUDE.md")},
-        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])], "PostToolUse": web,
-               "PostToolUseFailure": web}, mcp_servers={spec.role: mcp_server},
+        agents={n: AgentDefinition(description=a["description"], prompt=a["prompt"], tools=list(a["tools"]),
+                                   model=a["model"], maxTurns=spec.max_turns) for n, a in spec.agents.items()} or None,
+        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])], "PostToolUse": post,
+               "PostToolUseFailure": post}, mcp_servers={spec.role: mcp_server},
         strict_mcp_config=True, max_turns=spec.max_turns, cwd=str(spec.agent_home), env=dict(spec.env),
         model=spec.model, thinking=dict(THINKING), effort=spec.effort, continue_conversation=False, resume=None,
         verbatim_prompts=True,
@@ -282,7 +307,7 @@ def startup_check(init: Mapping[str, Any], spec: SessionSpec) -> list[Problem]:
                       "claude_code_version"))
     if init.get("model") != spec.model:
         out.append(_p(P_STARTUP, f"The session runs model {init.get('model')!r}, not the configured one.", "model"))
-    tools, expected = set(init.get("tools") or ()), set(spec.allowed_tools)
+    tools, expected = set(init.get("tools") or ()), {"Task" if t == "Agent" else t for t in spec.allowed_tools}
     if extra := sorted(tools - expected):
         out.append(_p(P_STARTUP, f"The session offers tools that are not on the list: {', '.join(extra)}.", "tools"))
     if missing := sorted(expected - tools):
@@ -306,6 +331,11 @@ def startup_check(init: Mapping[str, Any], spec: SessionSpec) -> list[Problem]:
     if init.get("skills") is not None and (lost := sorted(set(spec.skills) - {str(s).split(":")[-1]
                                                                                for s in init["skills"]})):
         out.append(_p(P_STARTUP, f"These skills did not load: {', '.join(lost)}.", "skills"))
+    agents = set(map(str, init.get("agents") or ()))
+    if spec.agents and (lost := sorted(set(spec.agents) - agents)):
+        out.append(_p(P_STARTUP, f"These specialists did not load: {', '.join(lost)}.", "agents"))
+    if spec.agents and (extra := sorted(agents - set(spec.agents) - set(BUILTIN_AGENTS))):
+        out.append(_p(P_STARTUP, f"Agents that are not on the list are loaded: {', '.join(extra)}.", "agents"))
     return out
 
 
@@ -457,7 +487,8 @@ class SdkBackend:
         async def hook(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
             with contextlib.suppress(asyncio.TimeoutError):   # fail closed: no tool runs before the startup check
                 await asyncio.wait_for(s.verified.wait(), self.init_wait_seconds)
-            s.check_effort(input_data)
+            if not input_data.get("agent_id"):   # a sub-agent runs at its own model's effort
+                s.check_effort(input_data)
             if not s.ok:
                 return _deny("The session failed its startup check.", "Startup check failed.")
             return await inner(input_data, tool_use_id, ctx)

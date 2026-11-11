@@ -7,7 +7,9 @@ decision); round 2 (the critic again, then a fresh predictor session) only when 
 gets its part of the time budget; round 2 goes first when time runs short, in degrade mode or when its critic writes
 nothing (a fresh predictor session then writes the final again): open blocking objections are then struck and open
 major ones tag the decision contested. Then the email and the archive. A failed first
-attempt is retried once when the unit restarts it 30 min later; nothing waits and nothing is backdated."""
+attempt is retried once when the unit restarts it 30 min later; nothing waits and nothing is backdated. With
+[agent] specialists on, code picks each one's pass before session 1, which asks them as sub-agents (its time and the
+cap grow by their minutes), and every predictor session's readers leave their categories to them."""
 
 from __future__ import annotations
 
@@ -23,9 +25,10 @@ from typing import Any, Callable, Mapping
 from goldpaper import RELEASE_TAG
 from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.agent.gateway import Gateway, role_of
-from goldpaper.agent.runner import (PINNED_CLI_VERSION, ModelBackend, SessionSpec, agent_env, allowed_tools,
-                                    archive_session, jsonl, manifest, policy_document, preflight, run_session,
-                                    startup_check)
+from goldpaper.agent.runner import (P_SPECIALISTS, PINNED_CLI_VERSION, ModelBackend, SessionSpec, agent_env,
+                                    allowed_tools, archive_session, jsonl, manifest, policy_document, preflight,
+                                    run_session, startup_check)
+from goldpaper.agent.specialists import Frame, pick_passes
 from goldpaper.config import Settings
 from goldpaper.contracts import Registries, bytes_hash, content_hash
 from goldpaper.data.db import SqliteStoreReader
@@ -35,11 +38,11 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import context
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.readers import Readers
-from goldpaper.knowledge.registries import session_tools
+from goldpaper.knowledge.registries import session_tools, specialist_cards
 from goldpaper.output import compose
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.write_tools import MAX_CRITIQUES, WriteTools, cited, decisions_on, next_stage
-from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, slot_at, to_utc_str
+from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, slot_at, to_pkt, to_utc_str
 from goldpaper.types import (Brief, BudgetDecision, Cutoff, DataGate, NewsItem, Problem, Run, RunState, SessionResult,
                              to_dict)
 
@@ -73,6 +76,8 @@ class Cycle:
         self.sleep, self.euid, self.kind, self.trigger = sleep or time.sleep, euid, kind, trigger
         self.specs: list[SessionSpec] = []       # the attempt's sessions, in order
         self.gateways: list[Gateway] = []
+        self.cards: dict[str, dict] = {}         # the specialists' cards ([agent] specialists)
+        self.asks = 0                            # follow-up questions allowed in this run
 
     def run(self) -> Run:
         """Runs left 'started' are closed first; a slot with a run returns it, unless its attempt 1 failed with no
@@ -182,6 +187,12 @@ class Cycle:
 
     def _prechecks(self, run: Run, log: RunLog, state: RunState) -> Run | tuple[DataGate, BudgetDecision]:
         problems = preflight(self.settings, self.environ, euid=self.euid)
+        try:
+            self.cards = specialist_cards(self.registries, self.settings.specialists) if self.settings.specialists \
+                else {}
+        except ValueError as exc:
+            problems.append(Problem(code=P_SPECIALISTS, message=f"The specialists are misconfigured: {exc}.",
+                                    field="specialists", source="runner", level="error"))
         log.log("precheck", "runner", data={"check": "preflight", "ok": not problems,
                                             "problems": [p.contract() for p in problems]})
         if problems:
@@ -226,13 +237,21 @@ class Cycle:
     def _sessions(self, run: Run, attempt: int, log: RunLog, state: RunState, gate: DataGate,
                   budget: BudgetDecision) -> Run:
         r, event = self.rules, self.kind == "event"
-        cap = r.event_cap_minutes if event else r.cycle_cap_minutes
+        review = not event and f"{to_pkt(run.scheduled_for):%H:%M}" == r.run_slots_pkt[0]
+        extra = r.specialist_minutes[0 if review else 2 if event else 1] if self.cards else 0
+        cap = r.event_cap_minutes if event else r.cycle_cap_minutes + extra
         deadline = parse_utc(run.as_of) + timedelta(minutes=cap - r.collect_minutes)
         state.critique_cap = 1 if budget.degrade or event else MAX_CRITIQUES
         self.governor.record_start(run.run_id, attempt)
         session = "predictor_1"
         part = dict(zip(("predictor_1", "critic", "predictor_2"), r.event_session_minutes if event else
                         (r.predictor_1_minutes, r.critic_minutes, r.predictor_2_minutes)))
+        part["predictor_1"] += extra
+        if self.cards:
+            state.picks = pick_passes(self.store, state, self.registries, self.cards, review=review,
+                                      degrade=budget.degrade)
+            self.asks = 0 if budget.degrade else r.asks_per_run
+            log.log("precheck", "runner", data={"check": "specialists", "picks": state.picks, "asks": self.asks})
         while session:
             n = len(self.specs) + 1
             if n == 3 and self._left(deadline) < part["predictor_2"] + r.round2_left_minutes:
@@ -272,7 +291,7 @@ class Cycle:
             return context.critic_brief(state, self.store, **kw)
         if session == "predictor_2":
             return context.answer_brief(state, self.store, goal_text=goal, **kw)
-        return context.build_brief(state, self.store, registries=self.registries, goal_text=goal, **kw)
+        return context.build_brief(state, self.store, registries=self.registries, goal_text=goal, asks=self.asks, **kw)
 
     def _session(self, run: Run, log: RunLog, state: RunState, session: str, n: int,
                  minutes: int) -> tuple[SessionResult, str]:
@@ -287,19 +306,30 @@ class Cycle:
         config_dir = self._config_dir(run.run_id) / f"{n}-{session}"
         (config_dir / "tmp").mkdir(parents=True, exist_ok=False)
         os.chmod(config_dir, 0o700)
-        spec = SessionSpec(run_id=run.run_id, session=session, prompt=brief.text, agent_home=Path(s.agent_home) / role,
-                           model=str(s.model_for(role)), allowed_tools=allowed_tools(session),
-                           effort=s.effort_for(role), max_turns=self.rules.max_turns, timeout_seconds=minutes * 60,
-                           config_dir=config_dir, env=agent_env(self.environ, config_dir=config_dir),
-                           blocked_tool_limit=self.rules.blocked_tool_limit)
-        prov = {"session_id": None, "model": spec.model, "claude_code_version": PINNED_CLI_VERSION,
-                "policy_hash": content_hash(policy_document(spec)), "release_tag": RELEASE_TAG}
+        prov = {"session_id": None, "model": str(s.model_for(role)), "claude_code_version": PINNED_CLI_VERSION,
+                "policy_hash": None, "release_tag": RELEASE_TAG}
         common = {"state": state, "store": self.store, "writer": self.writer, "registries": self.registries,
                   "clock": self.clock, "rules": self.rules}
-        gateway = Gateway(session=session, state=state, runlog=log, tool_specs=session_tools(self.registries, session),
-                          readers=Readers(**common, article_text=rp.article_text_loader(Path(s.articles_dir))),
-                          write_tools=WriteTools(**common, settings=s, provenance=prov, runlog=log), clock=self.clock,
-                          rules=self.rules)
+        readers = Readers(**common, article_text=rp.article_text_loader(Path(s.articles_dir)))
+        tools = WriteTools(**common, settings=s, provenance=prov, runlog=log)
+        frame = None
+        if role == "predictor" and state.picks:   # every predictor session leaves the specialists' categories to them
+            readers.scope = context.orchestrator_scope(state, self.registries)
+        if session == "predictor_1" and state.picks:
+            book = ledger.book_of(ledger.decisions(self.store, state.cutoff), self.rules)
+            frame = Frame(settings=s, cards=self.cards, state=state, readers=readers, write_tools=tools, runlog=log,
+                          clock=self.clock, rules=self.rules, asks=self.asks, held=(book.tolas, book.average_cost()))
+        spec = SessionSpec(run_id=run.run_id, session=session, prompt=brief.text, agent_home=Path(s.agent_home) / role,
+                           model=str(s.model_for(role)), allowed_tools=allowed_tools(
+                               session, frame.served if frame else (), bool(frame and frame.agents)),
+                           effort=s.effort_for(role), max_turns=self.rules.max_turns, timeout_seconds=minutes * 60,
+                           config_dir=config_dir, env=agent_env(self.environ, config_dir=config_dir),
+                           blocked_tool_limit=self.rules.blocked_tool_limit, agents=frame.agents if frame else {},
+                           frame=frame)
+        prov["policy_hash"] = content_hash(policy_document(spec))
+        gateway = Gateway(session=session, state=state, runlog=log, readers=readers, write_tools=tools,
+                          tool_specs=session_tools(self.registries, session, frame and frame.served),
+                          clock=self.clock, rules=self.rules, frame=frame)
 
         def on_init(init: Mapping[str, Any]) -> list[Problem]:
             problems = startup_check(init, spec)
@@ -321,6 +351,8 @@ class Cycle:
         self.specs.append(spec)
         self.gateways.append(gateway)
         result = run_session(self.backend, spec, gateway)
+        if frame:
+            frame.close()
         try:
             archive_session(Path(s.runs_dir) / run.run_id / config_dir.name, spec, gateway, result)
         except Exception as exc:
@@ -334,7 +366,8 @@ class Cycle:
             "session": session, "n": n, "ok": result.ok, "error_class": result.error_class,
             "num_turns": result.num_turns, "minutes": minutes, "blocked_tool_attempts": state.blocked_tools,
             "gateway_failures": gateway.failures, "verdict": verdict, "usage": dict(result.usage),
-            "model_usage": dict(result.model_usage), "total_cost_usd_estimate": result.total_cost_usd})
+            "model_usage": dict(result.model_usage), "total_cost_usd_estimate": result.total_cost_usd}
+            | ({"specialist_use": frame.use_estimate(result.model_usage, gateway.calls, spec.model)} if frame else {}))
         return result, verdict
 
     def _outcome(self, state: RunState, session: str | None, result: SessionResult, verdict: str) -> tuple[str, str]:

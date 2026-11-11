@@ -1,12 +1,14 @@
 """The tool specs of each session (the predictor's sessions 1 and 2, the critic) from producers.json, with the readers
-each role may ask; the build fails if a live tool or askable producer is on no list."""
+each role may ask, and the specialists' cards (kind agent: owned categories, tools); the build fails if a live tool or
+askable producer is on no list, or a card is off its rules."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping
+from typing import Any, Literal, Mapping, Sequence
 
-from goldpaper.contracts import Registries, load_schema
+from goldpaper.config import ROLES
+from goldpaper.contracts import Registries, covers, load_schema
 from goldpaper.knowledge import analysis as an
 from goldpaper.units import GRAMS, KINDS
 
@@ -18,7 +20,10 @@ SESSION_TOOLS = {   # the critic writes no view or decision; session 1 no decisi
     "predictor_2": (*_PREDICTOR, "write_view", "write_decision"),
     "critic": ("ask", *READS, "write_critique"),
 }
-TOOL_NAMES = tuple(dict.fromkeys(n for names in SESSION_TOOLS.values() for n in names))
+ORCHESTRATOR_TOOLS = (*SESSION_TOOLS["predictor_1"], "disagreement_map")   # session 1 with specialists on
+CARD_TOOLS = ("ask", *READS, "convert_units", "convert_currency", "write_report")   # all a specialist's card may hold
+TOOL_NAMES = tuple(dict.fromkeys([n for names in SESSION_TOOLS.values() for n in names] + ["disagreement_map",
+                                                                                         "write_report"]))
 ASKABLE = {"predictor": ("prices", "news", "macro", "technicals", "voices"),
            "critic": ("macro", "technicals", "voices")}
 REPORT_SECTIONS = ("summary", "findings", "metrics", "evidence", "children")
@@ -35,6 +40,28 @@ class ToolSpec:
 
 def _live(item: Mapping[str, Any]) -> bool:
     return item.get("status", "active") == "active"
+
+
+def specialist_cards(reg: Registries, names: Sequence[str] | None = None) -> dict[str, dict]:
+    """The live agent cards but the predictor's and the critic's (only `names`, each required): every one owns active
+    categories that no other one shares (one owner per category), holds write_report and only CARD_TOOLS."""
+    live = {p["name"]: p for p in reg.producers["producers"]
+            if _live(p) and p["kind"] == "agent" and p["name"] not in ROLES}
+    if missing := [n for n in names or () if n not in live]:
+        raise ValueError(f"producers.json has no live specialist card for {missing}")
+    cards, active = [live[n] for n in names or live], set(reg.active(reg.categories, "code"))
+    for c in cards:
+        if not c["categories"] or set(c["categories"]) - active:
+            raise ValueError(f"specialist {c['name']} must own active categories, not {c['categories']}")
+        if "write_report" not in c.get("tools", ()) or set(c["tools"]) - set(CARD_TOOLS):
+            raise ValueError(f"specialist {c['name']}'s tools must hold write_report and only {CARD_TOOLS}")
+    owners = {}
+    for c in live.values():
+        for code in c["categories"]:
+            if clash := [o for x, o in owners.items() if o != c["name"] and (covers(x, code) or covers(code, x))]:
+                raise ValueError(f"category {code} has two owners: {c['name']} and {clash[0]}")
+            owners[code] = c["name"]
+    return {c["name"]: c for c in cards}
 
 
 def askable_cards(reg: Registries, role: str) -> list[dict]:
@@ -126,6 +153,28 @@ def decision_input_schema() -> dict:
                        "description": "Why, in one or two plain sentences a non-trader understands."})
 
 
+def report_input_schema() -> dict:
+    """write_report's input: a specialist's judgement; code adds the ids, times, prices, builds_on and the pass."""
+    d, text = _defs(), _part("finding", "title", "statement")
+    horizon = obj("horizon", "chances", "what_would_change",
+                  **_part("horizon_view", "horizon", "chances", "counterpoints", "what_would_change"))
+    finding = obj("title", "statement", "category", "impact", "evidence", **text, category=d["code"],
+                  impact=d["impact"], evidence=d["evidence_handles"])
+    watch = obj("text", "test", text=d["watch_item"]["properties"]["text"], test=d["watch_test"],
+                carry=d["id_watch"] | {"description": "To keep an item of your last Report: its watch_id."})
+    return _inline(obj(
+        "summary", "views", "findings", "watch", "view_status",
+        summary={"type": "string", "minLength": 1, "maxLength": 1500,
+                 "description": "What you found, in plain words; the chances go in views."},
+        views={"type": "array", "minItems": 3, "maxItems": 3, "items": horizon,
+               "description": "One each for days, weeks and months."},
+        findings={"type": "array", "maxItems": 12, "items": finding,
+                  "description": "What you found, each in one of your categories."},
+        watch={"type": "array", "maxItems": 5, "items": watch},
+        view_status={"enum": ["new", "carried", "revised"]},
+        change_size={"enum": ["none", "minor", "major"], "description": "A surface pass only: how much is new."}), d)
+
+
 def _ask_spec(reg: Registries, role: str) -> ToolSpec:
     cards = askable_cards(reg, role)
     props = {"producer": {"type": "string", "enum": [c["name"] for c in cards]}}
@@ -199,11 +248,14 @@ def _specs(reg: Registries, role: str) -> dict[str, ToolSpec]:
                  critique_input_schema()),
         ToolSpec("write_decision", "write", d["write_decision"] + " Exactly one per run, after your final view. "
                  "You write only judgement: code fills in every id, time and price.", decision_input_schema()),
+        ToolSpec("disagreement_map", "read", d["disagreement_map"] + " Returns {specialists, horizons, note}.", obj()),
+        ToolSpec("write_report", "write", d["write_report"] + " Once per pass. Evidence: ids a tool answer showed you "
+                 "in this pass, or URLs you read in it; never invented.", report_input_schema()),
     ]
     return {s.name: s for s in specs}
 
 
-def session_tools(reg: Registries, session: str) -> list[ToolSpec]:
-    """The specs of one session's tools ('predictor_1', 'predictor_2' or 'critic'), in list order."""
+def session_tools(reg: Registries, session: str, names: Sequence[str] | None = None) -> list[ToolSpec]:
+    """The specs of one session's tools ('predictor_1', 'predictor_2' or 'critic'; or `names`), in list order."""
     specs = _specs(reg, session.split("_")[0])
-    return [specs[n] for n in SESSION_TOOLS[session]]
+    return [specs[n] for n in names or SESSION_TOOLS[session]]

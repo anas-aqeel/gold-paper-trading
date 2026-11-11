@@ -46,7 +46,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | Path | Does | Owner | PHASE1 section |
 | --- | --- | --- | --- |
 | `src/goldpaper/types.py` | Shared dataclasses | scaffolder | — |
-| `src/goldpaper/config.py` | Rules (the numbers, the time budget), Settings (models per role, weekly budget), secrets | scaffolder | all |
+| `src/goldpaper/config.py` | Rules (the numbers, the time budget), Settings (models per role, weekly budget, `[agent] specialists`), secrets | scaffolder | all |
 | `src/goldpaper/timeutil.py` | UTC/PKT, clocks, run slots, run days, holidays, counter and world market hours | scaffolder | Scheduler, Data checks |
 | `src/goldpaper/units.py` | Gold units, USD↔PKR, the dollar mid, parity (the price check and the conversion tools) | scaffolder | Data checks |
 | `src/goldpaper/contracts.py` | Registries, schema validation, canonical bytes, hashes, decimals | scaffolder | Registries, Store |
@@ -58,19 +58,20 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds (RSS, Atom, Zeal's essay list, Kitco's news page; ING's and Kitco's new items read once on their own page; the voices' text feeds by category), macro feeds (Treasury yields, the dollar index from ECB rates, APP interbank, CFTC positioning), voices (Kalshi odds, the LBMA survey; Kitco's gold quote, a check on world spot), source pausing | data | Price collectors, News collector |
 | `src/goldpaper/data/backfill.py` | `cli backfill`, once: world gold (gold-api daily with its key, NBP daily from 2013) and the interbank dollar (APP's archive, then the Bundesbank's twice-monthly rate) | data | — |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
-| `src/goldpaper/knowledge/registries.py` | Each session's tool specs (predictor 1 and 2, critic) from `producers.json`; the readers each role may ask | knowledge | Registries, Readers |
+| `src/goldpaper/knowledge/registries.py` | Each session's tool specs (predictor 1 and 2, critic) from `producers.json`; the readers each role may ask; the specialists' cards (one owner per category) | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, digest (twins of `reference.py`) | knowledge | Readers |
-| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices (with the premium over parity), news, macro (series, calendar events by horizon) and voices (notes with bias, odds as bands, the LBMA consensus) Reports; `ask` (kept to the reader's categories), `price_history`, `news_history`, `read_news`, `get_report` (a Report or a reasoning), `get_finding`, `move_odds`, `daily_range`, `bracket_odds`, `remaining_move_after_costs`, `strategy_signals`, `scoreboard`, `convert_units`, `convert_currency` | knowledge | Readers |
+| `src/goldpaper/knowledge/reports.py`, `readers.py` | prices (with the premium over parity), news, macro (series, calendar events by horizon) and voices (notes with bias, odds as bands, the LBMA consensus) Reports; `ask` (kept to the reader's categories), `price_history`, `news_history`, `read_news`, `get_report` (a Report or a reasoning), `get_finding`, `move_odds`, `daily_range`, `bracket_odds`, `remaining_move_after_costs`, `strategy_signals`, `scoreboard`, `convert_units`, `convert_currency`, `disagreement_map`; each caller's `Scope` (a specialist's categories, the predictor's unowned ones); watch tests | knowledge | Readers |
 | `src/goldpaper/knowledge/strategy.py` | The price rules (S1 MA 50/200, S4 volatility trend, the Dec-Jan season) over parity: states, the close that flips each, base rates on non-overlapping windows | knowledge | — |
 | `src/goldpaper/knowledge/analysis.py` | Daily closes, base rates, daily range, bracket odds (target or stop first), the rupee result after costs, the long view, the technicals Report (averages, RSI, drawdown, swing levels); Decimal | knowledge | — |
 | `src/goldpaper/knowledge/context.py` | A brief per session from code-built fields (session 1: rules, goal and trading style, prices, costs, long view, portfolio, last decisions and news by id; the critic and session 2: ids, pre-checks, portfolio), cost line, data gate | knowledge | Context builder |
-| `src/goldpaper/records/*` | Write tools (`write_reasoning`, `write_view`, `write_critique`, `write_decision`) in their order, receipts, chain verify, snapshot (the web log, both agent homes' hashes), run log | knowledge | Write tools and record chain |
+| `src/goldpaper/records/*` | Write tools (`write_reasoning`, `write_view`, `write_critique`, `write_decision`) in their order, a specialist's `write_report` (a failed one when a pass ends without it), receipts, chain verify, snapshot (the web log, both agent homes' hashes), run log | knowledge | Write tools and record chain |
 | `contracts/producers.json`, `metrics.json` | Producer cards and tools, metrics | knowledge | Registries |
-| `src/goldpaper/agent/gateway.py` | One Gateway per session, its SDK MCP server named by the role (`predictor`, `critic`); the web log | agent | Readers, Guardrails |
+| `src/goldpaper/agent/gateway.py` | One Gateway per session, its SDK MCP server named by the role (`predictor`, `critic`); each call's caller by its `_meta` toolUseId when specialists are on; the web log | agent | Readers, Guardrails |
+| `src/goldpaper/agent/specialists.py` | Specialists as sub-agents of predictor session 1: the pass picker, one definition per specialist and pass, code's fixed question, the `Frame` (who made each call, Agent-call rewrite and limits, each caller's tools, scope and state, failed Reports, the use estimate) | agent | — |
 | `src/goldpaper/agent/cycle.py` | The run: cutoff, gate, governor, the sessions in order with their time budget, round 2 by rule, retry, email, archive; the light run moved to 19:00 on US CPI and jobs days (`due`); event runs (one critique, no retry, their own slot) | agent | Session runner and budget governor |
-| `src/goldpaper/agent/runner.py`, `fake_model.py` | One session: `SessionSpec` per role, SDK options, guardrail hook, web log hook, archive; the quick check (one turn, no tools); fake model with scripted sessions per role | agent | Session runner and budget governor, Guardrails |
+| `src/goldpaper/agent/runner.py`, `fake_model.py` | One session: `SessionSpec` per role, SDK options (sub-agents when specialists are picked), guardrail hook, web log hook, archive; the quick check (one turn, no tools); fake model with scripted sessions per role and Agent steps that play a sub-agent | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor: runs a day, our own usage count per role and model over the week | agent | Session runner and budget governor |
-| `agent_home/predictor/`, `agent_home/critic/` | Predictor: system prompt, goal and trading style, skills `research`, `view`, `decide-trade`. Critic: system prompt with checks C1 to C12 | agent | Predictor v1 |
+| `agent_home/predictor/`, `agent_home/critic/` | Predictor: system prompt, goal and trading style, skills `research`, `view`, `decide-trade`. Critic: system prompt with checks C1 to C12. A specialist's home: `<name>/CLAUDE.md` and `.claude/skills/<name>/SKILL.md` | agent | Predictor v1 |
 | `src/goldpaper/decision/ledger.py` | Paper ledger from the decision records: cash, tolas, average cost, P&L, net worth, buy-and-hold | decision | Paper ledger |
 | `src/goldpaper/decision/scoreboard.py` | Every view scored at its horizon (Brier, log score, skill over the base rate; twins of `reference.py`), contested apart, levels hit, the critic's keep-or-drop line, the rules' benchmark | decision | — |
 | `src/goldpaper/decision/events.py` | The hourly check: a 2% move, a level crossed, a breaking story (word check, then the quick check); the event gate, the alert, the hand-over to `run event` | decision | — |
@@ -171,8 +172,8 @@ its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit h
 - `ClaudeAgentOptions` used: `tools`, `allowed_tools`, `disallowed_tools`, `permission_mode` (`'dontAsk'`),
   `setting_sources` (`['project']`), `skills`, `hooks`, `max_turns`, `cwd`, `env`, `model`, `mcp_servers`,
   `strict_mcp_config`, `system_prompt`, `verbatim_prompts`, `settings`, `extra_args`, `thinking` (`{'type':
-  'adaptive'}`), `effort` (`[agent] effort`, default `'high'`; the hook input's `effort.level` must match); never
-  `continue_conversation` or `resume`.
+  'adaptive'}`), `effort` (`[agent] effort`, default `'high'`; the hook input's `effort.level` must match), `agents`
+  (specialists only); never `continue_conversation` or `resume`.
 - `skills=[names]` adds `Skill(<name>)` to `allowed_tools`. The pinned CLI defers MCP tools behind ToolSearch unless
   `ENABLE_TOOL_SEARCH=false`; it answers tools the session doesn't offer "No such tool" before any hook.
 - Web tools: `WebSearch` and `WebFetch` are in `tools` (the CLI's base set, with `Skill`), in `allowed_tools` and the

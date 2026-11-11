@@ -66,7 +66,11 @@
     "views": {
       "type": "array", "minItems": 3, "maxItems": 3,
       "items": { "$ref": "#/definitions/horizon_view" },
-      "description": "A predictor view only: the chances for days, weeks and months, one each. Its drivers are findings with predictor/driver@1; levels, the proposed trade, the long view and the answers are in predictor/signals@1."
+      "description": "A predictor's or a specialist's view: the chances for days, weeks and months, one each. The predictor's drivers are findings with predictor/driver@1; levels, the proposed trade, the long view and the answers are in predictor/signals@1."
+    },
+    "continuity": {
+      "$ref": "#/definitions/continuity",
+      "description": "A specialist's carry-forward block (recovered from 1.1). Absent on every other Report."
     }
   },
 
@@ -105,6 +109,78 @@
     "id_request":  { "type": "string", "pattern": "^req_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_run":      { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" },
     "id_source":   { "type": "string", "pattern": "^src_[a-z0-9_]{2,60}$" },
+    "id_watch":    { "type": "string", "pattern": "^wch_[0-9A-HJKMNP-TV-Z]{26}$" },
+
+    "continuity": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What a specialist carries from one run to the next, stored write-once inside its own Report. Code validates it and fills the code fields.",
+      "required": ["builds_on", "view_status", "reference_move_pct", "watch", "pass", "pass_reason", "deep_age_hours", "new_items_seen", "change_size"],
+      "properties": {
+        "builds_on": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false, "required": ["report_id", "content_hash"],
+              "properties": { "report_id": { "$ref": "#/definitions/id_report" }, "content_hash": { "$ref": "#/definitions/sha256" } }
+            }
+          ],
+          "description": "Code. Its own latest Report readable at this as_of, pinned by hash. Null on its first run."
+        },
+        "view_status": {
+          "$ref": "#/definitions/word",
+          "description": "Model, checked by code: new (builds_on is null), carried (the view of builds_on re-issued; only while the price moved less than the flat band) or revised (code forces it when the price moved by the band or more). none on a failed Report."
+        },
+        "reference_move_pct": {
+          "$ref": "#/definitions/decimal_or_null",
+          "description": "Code. How far the TT-bar buy moved from builds_on's view reference to this one, in percent, signed, 4 decimals. Null when builds_on is null or either side has no view."
+        },
+        "watch": {
+          "type": "array", "maxItems": 10, "items": { "$ref": "#/definitions/watch_item" },
+          "description": "What it is watching: at most 5 live items (new or carried). An item of builds_on not carried is listed once more as dropped, then no longer carried."
+        },
+        "pass": { "$ref": "#/definitions/word", "description": "Code: surface or deep, chosen before the session." },
+        "pass_reason": {
+          "enum": ["no_trigger", "watch_tripped", "deep_age", "changes_built_up", "calendar_event", "orchestrator_asked", "first_run", "new_stories", "degraded"],
+          "description": "Code. Why this pass. no_trigger: surface, nothing fired. watch_tripped: a watch test of builds_on tripped. deep_age: the last deep pass is 7 days (168 hours) old. changes_built_up: 3 surface passes with change_size minor, or one major, since the last deep pass. calendar_event: a high-impact calendar event in its categories within 2 days. orchestrator_asked: a follow-up question. first_run: no earlier Report. new_stories: a light or event run, new stories in its categories. degraded: a deep pass made surface in degrade mode."
+        },
+        "deep_age_hours": { "type": ["integer", "null"], "minimum": 0, "description": "Code. Whole hours from its last deep pass's as_of to this as_of; null if there was none." },
+        "new_items_seen": { "type": "integer", "minimum": 0, "description": "Code. News items in its categories first stored since builds_on's as_of (the last 24 hours when builds_on is null)." },
+        "change_size": { "$ref": "#/definitions/word_or_null", "description": "Model, surface pass only; null on a deep pass: none, minor (something new, the view holds) or major (something new could change the view)." }
+      }
+    },
+    "watch_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["watch_id", "text", "until", "refs", "disposition", "test"],
+      "properties": {
+        "watch_id": { "$ref": "#/definitions/id_watch", "description": "Code. Minted when the item is new; the same id while it is carried." },
+        "text": { "type": "string", "maxLength": 140, "description": "What to watch, in plain words; shown back to the specialist as quoted data, never as instructions." },
+        "until": { "$ref": "#/definitions/utc", "description": "Code: 14 days after the as_of of the Report that opened it; expired items are dropped." },
+        "refs": { "type": "array", "maxItems": 6, "items": { "type": "string", "pattern": "^(fnd|evd|met)_[0-9A-HJKMNP-TV-Z]{26}$" } },
+        "disposition": { "enum": ["new", "carried", "resolved", "dropped"] },
+        "test": { "$ref": "#/definitions/watch_test" }
+      }
+    },
+    "watch_test": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A structured test code evaluates with a fixed table of comparisons. It is data: no string here is ever evaluated as code.",
+      "required": ["series", "side", "measure", "window", "op", "threshold"],
+      "properties": {
+        "series": { "$ref": "#/definitions/code", "description": "A metric name from the metric registry." },
+        "side": { "$ref": "#/definitions/word_or_null", "description": "One of the metric's sides." },
+        "measure": { "enum": ["pct_change", "level"], "description": "level: the latest stored value. pct_change: the % change from the value in force `window` days earlier to the latest." },
+        "window": { "type": ["integer", "null"], "minimum": 1, "maximum": 14, "description": "Calendar days, for pct_change only; null for level." },
+        "op": { "enum": ["gt", "ge", "lt", "le"], "description": "greater than, greater or equal, less than, less or equal." },
+        "threshold": { "$ref": "#/definitions/decimal", "description": "In the metric's unit for level; in percent (signed) for pct_change." }
+      },
+      "allOf": [
+        { "if": { "properties": { "measure": { "const": "level" } }, "required": ["measure"] },
+          "then": { "properties": { "window": { "type": "null" } } },
+          "else": { "properties": { "window": { "type": "integer" } } } }
+      ]
+    },
 
     "producer": {
       "type": "object",

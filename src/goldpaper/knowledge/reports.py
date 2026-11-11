@@ -3,6 +3,7 @@ Tools give no opinion; 'failed' is never 'nothing found'; every row passes the g
 
 from __future__ import annotations
 
+import operator
 from collections import Counter
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -20,7 +21,7 @@ from goldpaper.data.collectors.voices import VOICES, is_voice
 from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.dedupe import group_stories
 from goldpaper.ids import new_id
-from goldpaper.knowledge.gate import news_gate, observation_gate, readable
+from goldpaper.knowledge.gate import news_gate, observation_gate, readable, record_gate
 from goldpaper.timeutil import PKT, Clock, fmt_day, fmt_pkt, karachi_date, parse_utc, pkt_at, to_pkt, to_utc_str
 from goldpaper.types import (Cutoff, FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState,
                              StoredRecord)
@@ -55,6 +56,7 @@ LADDERS = {  # an "above X" series: (title, what settles when, strike format)
     "odds.fed.kalshi": ("Kalshi: the Fed's next decision in bands", "the Fed's upper rate bound after its next "
                         "meeting (settles {})", lambda x: f"{x:.2f}%")}
 VOICES_NOTE = "Voices are opinions: weigh each by its record and bias, never a reason alone for a direction."
+OPS = {"gt": operator.gt, "ge": operator.ge, "lt": operator.lt, "le": operator.le}   # a watch test's comparisons
 
 ArticleText = Callable[[NewsItem], "str | None"]
 
@@ -329,6 +331,38 @@ def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | Non
     return [i for i in items if i.categories and (VOICES in i.categories) == voices
             and readable(news_gate(i), c.gate_run())
             and (not categories or any(covers(s, cat) for s in categories for cat in i.categories))]
+
+
+def items_in(store: SqliteStoreReader, state: RunState, categories: Sequence[str], since: str) -> list[NewsItem]:
+    """News and voices items in any of the categories, first stored since `since`, readable at the cutoff."""
+    return [i for v in (False, True) for i in readable_news(store, state, since=since, categories=categories, voices=v)]
+
+
+def specialist_reports(store: SqliteStoreReader, cutoff: Cutoff, name: str) -> list[StoredRecord]:
+    """A specialist's Reports readable at the cutoff (this run's too), oldest first."""
+    return [r for r in store.records("report") if r.body["producer"]["name"] == name and "continuity" in r.body
+            and readable(record_gate(r), cutoff.gate_run())]
+
+
+def live_watch(report: Mapping[str, Any], as_of: str) -> list[dict]:
+    """A Report's watch items still open (new or carried) and not expired at as_of."""
+    return [w for w in report["continuity"]["watch"] if w["disposition"] in ("new", "carried") and w["until"] > as_of]
+
+
+def tripped(store: SqliteStoreReader, state: RunState, test: Mapping[str, Any]) -> bool:
+    """A watch test against the stored series at the cutoff: its latest value (level) or its % change since the value
+    in force `window` days before (pct_change), compared by a fixed table; no reading → not tripped."""
+    now = readable_latest(store, state, test["series"], test["side"])
+    if now is None:
+        return False
+    x = dec(now.value)
+    if test["measure"] == "pct_change":
+        then = readable_latest(store, state, test["series"], test["side"],
+                               to_utc_str(parse_utc(now.observed_at) - timedelta(days=test["window"])))
+        if then is None or not dec(then.value):
+            return False
+        x = (x / dec(then.value) - 1) * 100
+    return OPS[test["op"]](x, dec(test["threshold"]))
 
 
 def ordered_story_leads(items: Sequence[NewsItem], rules: Rules) -> list[tuple[NewsItem, tuple[NewsItem, ...], int]]:

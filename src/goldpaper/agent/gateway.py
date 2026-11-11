@@ -2,17 +2,20 @@
 backends call Gateway.dispatch (tool on the session's list, input checked against its schema once, refusals counted,
 reads gated); a fake-model test runs exactly the code a session runs. log_web records each built-in web search and
 fetch (the PostToolUse hook). Every number a read's answer or a web result shows goes into the run's numbers; never one
-from a write's receipt or refusal, a reasoning record or a Report the predictor or the critic wrote."""
+from a write's receipt or refusal, a reasoning record or a Report a model wrote. With specialists on (a Frame), one
+server serves the predictor and its sub-agents: each call's caller is the one the hook recorded for the call's
+toolUseId (none: refused), and it gets only its own tools, readers and state."""
 
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 from typing import Any, Callable, Mapping, Sequence
 
 from jsonschema import Draft7Validator
 
-from goldpaper.config import ROLES, RULES, Rules
+from goldpaper.config import RULES, Rules
 from goldpaper.contracts import bytes_hash
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import SESSION_TOOLS, ToolSpec
@@ -27,6 +30,7 @@ UNKNOWN_TOOL, INVALID_INPUT, INTERNAL_FAILURE = "UNKNOWN_VALUE", "LLM_OUTPUT_INV
 _ID_OR_HASH = re.compile(r"^(?:[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}|sha256:[0-9a-f]{64}|\d{4}-\d{2}-\d{2}T[\d:]+Z?)$")
 _QUOTED_FIELDS = ("title", "statement", "excerpt", "text", "wording")
 _ID_FIELDS = ("finding_id", "evidence_id", "item_id", "record_id", "report_id")
+USE_ID = contextvars.ContextVar("tool_use_id", default=None)   # the tools/call's _meta["claudecode/toolUseId"]
 
 
 def role_of(session: str) -> str:
@@ -84,12 +88,12 @@ def _problem(code: str, message: str, field: str | None = None) -> dict:
 class Gateway:
 
     def __init__(self, *, session: str, state: RunState, readers: Readers, write_tools: WriteTools, runlog: RunLog,
-                 tool_specs: Sequence[ToolSpec], clock: Clock, rules: Rules = RULES):
-        names = [s.name for s in tool_specs]
-        if sorted(names) != sorted(SESSION_TOOLS[session]):
+                 tool_specs: Sequence[ToolSpec], clock: Clock, rules: Rules = RULES, frame: Any = None):
+        names, want = [s.name for s in tool_specs], frame.served if frame else SESSION_TOOLS[session]
+        if sorted(names) != sorted(want):
             # Guardrails: the build fails if a session is given a tool not on its list.
-            raise ValueError(f"the tools of {session} must be exactly {SESSION_TOOLS[session]}, not {names}")
-        self.session, self.role = session, role_of(session)
+            raise ValueError(f"the tools of {session} must be exactly {want}, not {names}")
+        self.session, self.role, self.frame = session, role_of(session), frame
         self.state, self.readers, self.write_tools, self.runlog = state, readers, write_tools, runlog
         self.clock, self.rules = clock, rules
         self.specs = {s.name: s for s in tool_specs}
@@ -99,33 +103,38 @@ class Gateway:
         self.failures = 0                  # internal failures (a reader, write tool or the run log raised)
         self.quoted: dict[str, str] = {}   # quoted news strings seen in answers → their id marker (archive cut)
 
-    def resends_left(self, tool: str) -> int:
+    def resends_left(self, tool: str, state: RunState | None = None) -> int:
         """2 until the second refusal, then one fewer per refusal; 0 after the third (→ 'no decision (agent)')."""
-        return max(0, self.rules.write_resends + 1 - max(self.state.rejected_writes.get(tool, 0), 1))
+        return max(0, self.rules.write_resends + 1 - max((state or self.state).rejected_writes.get(tool, 0), 1))
 
-    def dispatch(self, name: str, tool_input: Mapping[str, Any]) -> dict:
-        """Run one tool call by bare name; synchronous, so one run's state sees one call at a time."""
-        if name not in self.specs:
-            self.record_block(name, reason=f"not one of the tools of {self.session}")
-            return self._done(name, tool_input, {"problems": [_problem(
-                UNKNOWN_TOOL, f"There is no tool called {name[:80]!r}. Your tools are: {', '.join(self.specs)}.",
-                "tool")]}, log=False)
-        write, refused = self.specs[name].kind == "write", self.state.rejected_writes.get(name, 0)
-        if write and refused > self.rules.write_resends:
+    def dispatch(self, name: str, tool_input: Mapping[str, Any], use_id: str | None = None) -> dict:
+        """Run one tool call by bare name (use_id: the call's tool_use_id); synchronous, so one run's state sees one
+        call at a time."""
+        who = self.frame.callers.get(use_id) if self.frame else None
+        if name not in self.specs or (self.frame and (who is None or name not in self.frame.tools(who))):
+            why = (f"There is no tool called {name[:80]!r}. Your tools are: {', '.join(self.specs)}."
+                   if name not in self.specs else "This call has no record of who made it, so it is refused."
+                   if who is None else f"{name} is not one of your tools.")
+            self.record_block(name, reason=why if self.frame else f"not one of the tools of {self.session}")
+            return self._done(name, tool_input, {"problems": [_problem(UNKNOWN_TOOL, why, "tool")]}, log=False,
+                              caller=who)
+        r, w = self.frame.parts(who) if self.frame else (self.readers, self.write_tools)
+        write, rejected = self.specs[name].kind == "write", w.state.rejected_writes
+        if write and rejected.get(name, 0) > self.rules.write_resends:
             return self._done(name, tool_input, {"problems": [_problem(INVALID_INPUT, (
-                f"No resends left for {name}: it was refused {refused} times. This run is recorded as no decision "
-                "(agent)."))]})
-        answer = self._checked_call(name, tool_input)
+                f"No resends left for {name}: it was refused {rejected[name]} times. This run is recorded as no "
+                "decision (agent)."))]}, caller=who)
+        answer = self._checked_call(name, tool_input, r, w)
         if write and answer_code(answer) == "ok":
-            self.state.rejected_writes.pop(name, None)   # each write has its own two resends: the final after the draft
+            rejected.pop(name, None)   # each write has its own two resends: the final after the draft
         elif write and answer_code(answer) != INTERNAL_FAILURE:
-            self.state.rejected_writes[name] = refused + 1
+            rejected[name] = rejected.get(name, 0) + 1
             if is_refusal(answer):
                 answer["problems"].append(_problem(INVALID_INPUT, f"Resends left for {name}: "
-                                                                  f"{self.resends_left(name)}."))
-        return self._done(name, tool_input, answer)
+                                                                  f"{self.resends_left(name, w.state)}."))
+        return self._done(name, tool_input, answer, reads=r.last_reads, caller=who)
 
-    def _checked_call(self, name: str, tool_input: Any) -> dict:
+    def _checked_call(self, name: str, tool_input: Any, r: Readers, w: WriteTools) -> dict:
         if not isinstance(tool_input, Mapping):
             return {"problems": [_problem(INVALID_INPUT, f"The input to {name} must be a JSON object.")]}
         errors = sorted(self._validators[name].iter_errors(tool_input), key=lambda e: list(map(str, e.path)))[:5]
@@ -134,9 +143,9 @@ class Gateway:
                                           + (f" at '{p}'" if (p := "/".join(map(str, e.path))) else "")
                                           + f": {_rule(e)[:300]}. Fix it and call again.", p or None)
                                  for e in errors]}
-        self.readers.last_reads = []
+        r.last_reads = []
         try:
-            return self._call(name, dict(tool_input))
+            return self._call(name, dict(tool_input), r, w)
         except Exception as exc:  # a bug or a store failure: the model is told plainly, the runner sees failures
             self.failures += 1
             self._log("error", data={"tool": name, "error": type(exc).__name__})
@@ -144,8 +153,7 @@ class Gateway:
                                           "internal error; this was not caused by your input. Do not invent the "
                                           "missing information: continue with what you have, or say what is missing.")]}
 
-    def _call(self, name: str, d: dict) -> dict:
-        r, w = self.readers, self.write_tools
+    def _call(self, name: str, d: dict, r: Readers, w: WriteTools) -> dict:
         answer = {
             "ask": lambda: r.ask(d["producer"], {k: v for k, v in d.items() if k != "producer"}),
             "price_history": lambda: r.price_history(d["series"], d["days"]),
@@ -165,6 +173,8 @@ class Gateway:
             "write_view": lambda: w.write_view(d),
             "write_critique": lambda: w.write_critique(d),
             "write_decision": lambda: w.write_decision(d),
+            "disagreement_map": r.disagreement_map,
+            "write_report": lambda: w.write_report(d),
         }[name]()
         if isinstance(answer, Receipt):
             self.receipts.append(answer := answer.contract())
@@ -173,13 +183,15 @@ class Gateway:
             self._collect_quoted(answer)
         rid = body.get("report_id")
         if self.specs[name].kind != "write" and "reasoning" not in answer and not (
-                rid and self.readers.store.record(rid).body["producer"]["name"] in ROLES):
-            self.state.numbers |= numbers_in(answer)
+                rid and r.store.record(rid).body["producer"]["kind"] != "tool"):   # a model wrote it
+            r.state.numbers |= numbers_in(answer)
         return answer
 
-    def _done(self, name: str, tool_input: Any, answer: dict, *, log: bool = True) -> dict:
+    def _done(self, name: str, tool_input: Any, answer: dict, *, log: bool = True, reads: Sequence[dict] = (),
+              caller: str | None = None) -> dict:
         code = answer_code(answer)
-        self.calls.append({"tool": name, "input": tool_input, "answer_code": code, "answer": answer})
+        self.calls.append({"tool": name, "input": tool_input, "answer_code": code, "answer": answer}
+                          | ({"caller": caller} if self.frame else {}))
         if not log:
             return answer
         receipt_id = answer.get("receipt_id") if answer.get("contract") == "receipt" else None
@@ -189,8 +201,7 @@ class Gateway:
         try:
             self.runlog.log_tool_call(
                 name, tool_input if isinstance(tool_input, Mapping) else {"input": repr(tool_input)}, answer=code,
-                reads=self.readers.last_reads if self.specs[name].kind != "write" else (), write=write,
-                receipt_id=receipt_id, refs=refs)
+                reads=reads if self.specs[name].kind != "write" else (), write=write, receipt_id=receipt_id, refs=refs)
         except Exception:
             self.failures += 1
         return answer
@@ -238,14 +249,27 @@ class Gateway:
                 self._collect_quoted(v, marker)
 
     def sdk_server(self) -> Any:
-        """One @tool per tool of the session, each calling dispatch() inline; the server is named by the role."""
+        """One @tool per tool of the session, each calling dispatch() inline; the server is named by the role. With a
+        Frame, its tools/call handler first takes the call's toolUseId from params._meta (the SDK's own handler drops
+        it), since a tool handler gets only the arguments."""
         from claude_agent_sdk import ToolAnnotations, create_sdk_mcp_server, tool
 
         def handler(name: str) -> Callable[[dict], Any]:
             async def handle(args: dict) -> dict:
-                return tool_result(self.dispatch(name, args))
+                return tool_result(self.dispatch(name, args, USE_ID.get()))
             return handle
         tools = [tool(s.name, s.description, s.input_schema, annotations=ToolAnnotations(
             readOnlyHint=s.kind != "write", destructiveHint=False, openWorldHint=False,
             maxResultSizeChars=MAX_RESULT_CHARS))(handler(s.name)) for s in self.specs.values()]
-        return create_sdk_mcp_server(self.role, "1.0.0", tools=tools)
+        config = create_sdk_mcp_server(self.role, "1.0.0", tools=tools)
+        if self.frame:   # mcp 2.3.0's Server, reached through the instance only (no import of the SDK's dependencies)
+            server, entry = config["instance"], config["instance"].get_request_handler("tools/call")
+
+            async def call(ctx: Any, params: Any) -> Any:
+                token = USE_ID.set((params.meta or {}).get("claudecode/toolUseId"))
+                try:
+                    return await entry.handler(ctx, params)
+                finally:
+                    USE_ID.reset(token)
+            server.add_request_handler("tools/call", entry.params_type, call)
+        return config

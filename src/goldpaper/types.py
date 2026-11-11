@@ -292,9 +292,10 @@ class RunEvent:
 @dataclass(slots=True, kw_only=True)
 class RunState:
     """One run's mutable state, shared by every session of the run (the gateways, readers, write tools and context
-    builder); the cycle sets role before each session."""
+    builder); the cycle sets role before each session. A specialist's calls have a state of their own (role: its name)
+    sharing picks and passes."""
     cutoff: Cutoff
-    role: Literal["predictor", "critic"] = "predictor"
+    role: str = "predictor"                            # predictor, critic or a specialist
     critique_cap: int = 2                              # the cycle lowers it to 1 in degrade mode or when time is short
     reasoning_id: RecordId | None = None
     decision_id: RecordId | None = None
@@ -308,6 +309,8 @@ class RunState:
     rejected_writes: dict[str, int] = field(default_factory=dict)
     blocked_tools: int = 0
     trigger: dict | None = None                        # an event run's trigger, code-built (brief and snapshot)
+    picks: dict[str, dict] = field(default_factory=dict)   # specialist → {pass, reason, last}; empty: Phase 2
+    passes: list[dict] = field(default_factory=list)   # each specialist pass this run, as it started and ended
 
     def gate_run(self) -> dict:
         return self.cutoff.gate_run()

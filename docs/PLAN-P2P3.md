@@ -323,6 +323,9 @@ this shape.
 - **Tests:** hand-scored fixtures; a reference twin per scoring rule (rule 10); no score before the horizon ends.
 
 ### 3.9 Specialist frame (Stage 4)
+- **Specialists are Claude Code sub-agents inside predictor session 1 (owner, 11 Nov):** code picks the pass, builds
+  `<name>_surface`/`<name>_deep`, rewrites each Agent call to the fixed template and finds each tool call's caller by
+  its toolUseId; one MCP server (`predictor`) serves them all.
 - **Producer card (`producers.json`):** kind `agent`; owned categories; tools; model per pass (surface fast, deep top).
 - **Home and gateway:** `agent_home/<name>/` with CLAUDE.md and one skill; its own MCP server name, so every call is
   attributed. The registry builds its tool list, lifting the `PREDICTOR_TOOLS`/`ASKABLE`/`phase ≤ 1` locks.

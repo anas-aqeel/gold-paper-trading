@@ -1,17 +1,19 @@
-"""The predictor's and the critic's read tools. Every read passes gate.gateway(); a record that does not exist answers
-like one past the gate. Ids returned go into state.read_ids, Digests into state.seen. The history tools return stored
-rows that pass the gate; the analysis tools compute over them (knowledge.analysis). The conversion tools use units.py,
-as the price check does, and round only their answer."""
+"""The predictor's, the critic's and the specialists' read tools. Every read passes gate.gateway(); a record that does
+not exist answers like one past the gate. Ids returned go into state.read_ids, Digests into state.seen. The history
+tools return stored rows that pass the gate; the analysis tools compute over them (knowledge.analysis). The conversion
+tools use units.py, as the price check does, and round only their answer. With specialists on, a Scope keeps each
+caller's news and asks to its categories: a specialist's own, the predictor's every one no specialist owns."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from functools import partial
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from goldpaper import units
-from goldpaper.config import RULES, Rules
+from goldpaper.config import ROLES, RULES, Rules
 from goldpaper.contracts import Registries, covers, dec, problem
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
@@ -53,6 +55,39 @@ def answer_number(x: Decimal) -> str:
     return format(x.quantize(ANSWER_PLACES, ROUND_HALF_EVEN).normalize(), "f")
 
 
+@dataclass(frozen=True, slots=True)
+class Scope:
+    """The categories a caller's readers serve: a specialist's own (`own`), else every one that neither covers nor
+    falls under a category a specialist owns (`owned`)."""
+    own: tuple[str, ...] = ()
+    owned: tuple[str, ...] = ()
+
+    def keeps(self, code: str) -> bool:
+        if self.own:
+            return any(covers(o, code) for o in self.own)
+        return not any(covers(o, code) or covers(code, o) for o in self.owned)
+
+    def any(self, codes: Iterable[str]) -> bool:
+        return any(self.keeps(c) for c in codes)
+
+
+def scoped(reg: Registries, codes: Iterable[str], scope: Scope) -> list[str]:
+    """Every active category under `codes` that the scope keeps."""
+    return [x for x in sorted(reg.active(reg.categories, "code")) if any(covers(s, x) for s in codes)
+            and scope.keeps(x)]
+
+
+def trimmed_mean(chances: list[Mapping[str, str]]) -> dict[str, str]:
+    """Up, flat and down averaged without each one's highest and lowest (from 3 views on), then scaled to sum to 1."""
+    mean = {}
+    for k in ("up", "flat", "down"):
+        xs = sorted(Decimal(c[k]) for c in chances)
+        xs = xs[1:-1] if len(xs) >= 3 else xs
+        mean[k] = sum(xs) / len(xs)
+    total = sum(mean.values()) or Decimal(1)
+    return {k: str((v / total).quantize(Decimal("0.0001"))) for k, v in mean.items()}
+
+
 class Readers:
 
     def __init__(self, *, state: RunState, store: SqliteStoreReader, writer: StoreWriter, registries: Registries,
@@ -60,6 +95,16 @@ class Readers:
         self.state, self.store, self.writer, self.registries = state, store, writer, registries
         self.clock, self.rules, self.article_text = clock, rules, article_text
         self.last_reads: list[dict] = []
+        self.scope: Scope | None = None    # None: Phase 2, every category
+
+    def _hidden(self, stored: StoredRecord) -> bool:
+        """What a specialist never reads: a predictor or critic record, another specialist's Report of this cycle."""
+        if not (self.scope and self.scope.own):
+            return False
+        b = stored.body
+        return stored.record_type != "report" or b["producer"]["name"] in ROLES or (
+            b["producer"]["kind"] != "tool" and b["producer"]["name"] != self.state.role
+            and b["run"]["root_run_id"] == self.state.cutoff.root_run_id)
 
     def _refuse(self, code: str, message: str | None = None, *, field: str | None = None) -> dict:
         return {"problems": [problem(code, message or PROBLEM_TEXT[code], field=field, reg=self.registries).contract()]}
@@ -102,6 +147,12 @@ class Readers:
         warnings = [problem("UNKNOWN_VALUE", f"Unknown category {x!r}; left out." if x not in active else
                             f"{producer} does not cover {x!r} (it covers {', '.join(serves)}); left out.",
                             field="categories", reg=self.registries).contract() for x in asked if x not in kept]
+        if self.scope and (pool := kept or serves):   # every category it covers that this caller's readers serve
+            if not (kept := scoped(self.registries, pool, self.scope)):
+                return self._refuse("UNKNOWN_VALUE", (f"{producer} serves none of your categories here."
+                                                      if self.scope.own else f"A specialist owns what {producer} "
+                                                      "covers here: ask the specialist (the Agent tool)."),
+                                    field="categories")
         request = {"request_id": new_id("req", self.clock.now()), "requested_by": self.state.role, "asset": rp.ASSET,
                    "question": tool_input.get("question"), "categories": kept,
                    "since": min(since, c.as_of) if since else None, "as_of": c.as_of,
@@ -121,7 +172,7 @@ class Readers:
         """A Report (a section of it), or a reasoning record, as of the cutoff."""
         self.last_reads = []
         stored = self.store.record(report_id)
-        if stored is None or stored.record_type not in ("report", "reasoning"):
+        if stored is None or stored.record_type not in ("report", "reasoning") or self._hidden(stored):
             return self._absent("get_report", "report")
         report = stored.record_type == "report"
         read = self._report_read(stored, "get_report") if report else {
@@ -139,7 +190,7 @@ class Readers:
         self.last_reads = []
         reports = (self.store.record(i) for i in reversed(self.state.read_ids) if i.startswith("rpt_"))
         found = next(((r, f) for r in reports for f in r.body["findings"] if f["finding_id"] == finding_id), None)
-        if found is None:
+        if found is None or self._hidden(found[0]):
             return self._absent("get_finding", "report")
         stored, finding = found
         if code := self._check(self._report_read(stored, "get_finding")):
@@ -174,8 +225,9 @@ class Readers:
         """Stored, tagged items first stored in the last `days`, newest first, at most NEWS_HISTORY_MAX."""
         self.last_reads = []
         self._check({"tool": "news_history", "record_type": "news", "days": days, "query": query})
-        items = rp.readable_news(self.store, self.state, since=self._since(days), categories=None,
-                                 query=(query or "").strip() or None)[:NEWS_HISTORY_MAX]
+        items = [i for i in rp.readable_news(self.store, self.state, since=self._since(days), categories=None,
+                                             query=(query or "").strip() or None)
+                 if self.scope is None or self.scope.any(i.categories)][:NEWS_HISTORY_MAX]
         self.state.read_ids.extend(i.item_id for i in items)
         return {"items": [self._item(i) | {"excerpt": rp.cut(self._text(i), NEWS_EXCERPT_CHARS)} for i in items],
                 "count": len(items)}
@@ -193,7 +245,7 @@ class Readers:
         is past 90 days), as of the cutoff."""
         self.last_reads = []
         item = next(iter(self.store.select(NewsItem, "news_item", [("item_id = ?", item_id)], "version")), None)
-        if item is None:
+        if item is None or (self.scope and not self.scope.any(item.categories)):
             return self._absent("read_news", "news")
         if code := self._check({"tool": "read_news", "record_type": "news", "gate": news_gate(item)}):
             return self._refuse(code)
@@ -267,6 +319,32 @@ class Readers:
         return {"series": "parity", "label": an.LABELS["parity"], "last_close": {
             "date": str(pts[-1].day), "value": an._num(pts[-1].value)}, "round_trip_pct": an._num(cost * 100, 2),
             "rules": strategy.signals(pts, cost), "note": RULES_NOTE}
+
+    def disagreement_map(self) -> dict:
+        """From each specialist's first pass of this run (its latest Report when not asked): per horizon the views'
+        chances, the pairs at 0.6 or above on opposite sides and their trimmed mean; code-built, no model text."""
+        self.last_reads, rows, views = [], [], []
+        for name, pick in self.state.picks.items():
+            first = next((p for p in self.state.passes if p["specialist"] == name and p["kind"] == "first"), None)
+            rid = first["report_id"] if first else pick["last"] if not pick["pass"] else None
+            stored = self.store.record(rid) if rid else None
+            if stored is None or self._check(self._report_read(stored, "disagreement_map")):
+                rows.append({"specialist": name, "report_id": None, "pass": pick["pass"],
+                             "status": "not asked yet" if pick["pass"] else "no Report"})
+                continue
+            b = stored.body
+            rows.append({"specialist": name, "report_id": rid, "pass": b["continuity"]["pass"], "status": b["status"],
+                         "cutoff": b["as_of"], "this_run": b["run"]["root_run_id"] == self.state.cutoff.root_run_id})
+            views += [(name, v) for v in b.get("views", [])]
+        horizons = []
+        for h, _ in rp.HORIZONS:
+            mine = [(n, v["chances"]) for n, v in views if v["horizon"] == h]
+            horizons.append({"horizon": h, "views": [{"specialist": n, **c} for n, c in mine],
+                             "opposing": [[a, b] for a, ca in mine for b, cb in mine
+                                          if Decimal(ca["up"]) >= Decimal("0.6") <= Decimal(cb["down"])],
+                             "trimmed_mean": trimmed_mean([c for _, c in mine]) if mine else None})
+        return {"specialists": rows, "horizons": horizons, "note": "Code-built from the specialists' structured "
+                "views; read each Report with get_report."}
 
     def scoreboard(self) -> dict:
         self.last_reads = []

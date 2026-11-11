@@ -150,6 +150,45 @@ def test_a_live_tool_or_askable_producer_on_no_list_fails_the_build(tmp_path, re
         kr.session_tools(Registries(tmp_path), "predictor_1")
 
 
+CARD = {"name": "alpha", "kind": "agent", "version": "1.0.0", "status": "active", "phase": 3, "description": "x",
+        "categories": ["geopolitics"], "metrics": [], "params": {}, "default_max_findings": 12,
+        "implementation": "claude_agent_sdk", "tools": ["ask", "get_report", "write_report"]}
+
+
+def with_cards(tmp_path, registries, *cards):
+    root = tmp_path / f"r{len(list(tmp_path.iterdir()))}"
+    root.mkdir()
+    for file, data in registries.raw.items():
+        d = copy.deepcopy(data)
+        if file == "producers":
+            d["producers"] += list(cards)
+        (root / f"{file}.json").write_text(json.dumps(d))
+    return Registries(root)
+
+
+@pytest.mark.parametrize("beta, words", [
+    (dict(CARD, name="beta", categories=["sentiment"]), None),
+    (dict(CARD, name="beta", categories=["geopolitics.conflict"]), "two owners"),
+    (dict(CARD, name="beta", categories=["geopolitics"]), "two owners"),
+    (dict(CARD, name="beta", categories=["sentiment"], tools=["ask", "get_report"]), "write_report"),
+    (dict(CARD, name="beta", categories=["sentiment"], tools=["write_report", "write_decision"]), "write_report"),
+    (dict(CARD, name="beta", categories=["sentiment"], tools=["write_report", "scoreboard"]), "write_report"),
+    (dict(CARD, name="beta", categories=[]), "active categories"),
+    (dict(CARD, name="beta", categories=["made.up"]), "active categories"),
+])
+def test_one_owner_per_category_and_each_specialist_card_on_its_rules(tmp_path, registries, beta, words):
+    assert kr.specialist_cards(registries) == {}, "no specialist is live yet; the critic is no specialist"
+    reg = with_cards(tmp_path, registries, CARD, beta)
+    if words is None:
+        assert list(kr.specialist_cards(reg)) == ["alpha", "beta"]
+        assert list(kr.specialist_cards(reg, ("beta",))) == ["beta"]
+        with pytest.raises(ValueError, match="no live specialist card for"):
+            kr.specialist_cards(with_cards(tmp_path, registries, CARD, dict(beta, status="planned")), ("beta",))
+        return
+    with pytest.raises(ValueError, match=words):
+        kr.specialist_cards(reg)
+
+
 def test_covers_equals_reference(reference):
     for scope, code in [("geopolitics", "geopolitics.conflict"), ("geo", "geopolitics"), ("macro.us", "macro.global")]:
         assert covers(scope, code) == reference.covers(scope, code)

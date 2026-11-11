@@ -16,7 +16,8 @@ from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import clock_offset
 from goldpaper.decision import events, ledger
 from goldpaper.knowledge import analysis, reports as rp
-from goldpaper.knowledge.registries import ASKABLE, SESSION_TOOLS
+from goldpaper.knowledge.readers import Scope, scoped
+from goldpaper.knowledge.registries import ASKABLE, ORCHESTRATOR_TOOLS, SESSION_TOOLS
 from goldpaper.records.write_tools import OBJECTION, SIGNALS, numbers_in, trade, write_stage
 from goldpaper.timeutil import fmt_pkt, parse_utc
 from goldpaper.types import Brief, DataGate, NewsItem, RunState, StoredRecord
@@ -82,10 +83,43 @@ TOOL_TEXT = {
     "write_view": "your view: the draft in session 1, the final answering the critique in session 2.",
     "write_critique": "your one critique: the objections and the checklist.",
     "write_decision": "the one decision, as your final view proposes.",
+    "disagreement_map": "code's map of the specialists' views: each one's Report id, pass and status, per horizon the "
+                        "chances, the pairs opposing at 0.6 or above and their trimmed mean.",
+    "Agent": "ask a specialist below (subagent_type as named); code gives it its fixed question.",
     "WebSearch": "trends, history and news we do not store: weeks to months of gold, why it moved, war, the Fed, the "
                  "dollar, the rupee, local demand.",
     "WebFetch": "read one page, such as a search result.",
 }
+
+
+PASS_REASONS = {
+    "first_run": "its first run", "watch_tripped": "a test on its watch list tripped",
+    "deep_age": "its last deep pass is 7 days old or more", "changes_built_up": "changes have built up since",
+    "calendar_event": "a high-impact event in its categories is due within 2 days", "no_trigger": "nothing fired",
+    "new_stories": "new stories arrived in its categories", "degraded": "weekly use is high, so no deep pass",
+    "orchestrator_asked": "a follow-up question"}
+
+
+def orchestrator_scope(state: RunState, registries: Registries) -> Scope:
+    """With specialists on, the predictor's readers serve every category no specialist owns."""
+    return Scope(owned=tuple(c for n in state.picks for c in registries.card(n)["categories"]))
+
+
+def _specialists(state: RunState, registries: Registries, asks: int) -> str:
+    """Session 1's specialists: whom to ask and how (code-built), the latest Report of each one not asked."""
+    lines = [f"- {n}: ask it with the Agent tool, subagent_type {n}_{k['pass']} ({k['pass']} pass: "
+             f"{PASS_REASONS[k['reason']]})." if k["pass"] else f"- {n}: not asked in this run; " + (
+                 f"its latest Report {k['last']} (cutoff {fmt_pkt(k['last_as_of'])}): read it with get_report."
+                 if k["last"] else "no Report yet.") for n, k in state.picks.items()]
+    return _shown(state, [k["last"] for k in state.picks.values() if k["last"] and not k["pass"]], lines,
+                  "Specialists (code chose each pass; whatever prompt you give, code sends its own fixed "
+                  "question):") + (
+        "\n- Ask each one named with a subagent_type once; write_reasoning is refused until each has answered. Then "
+        "read disagreement_map and each Report with get_report, never a specialist's reply text.\n- After every "
+        f"first pass: up to {asks} follow-up questions (the Agent tool again, your question as the prompt: at most "
+        "300 characters, never the tolas held or the average cost).\n- Your readers no longer serve the "
+        "specialists' categories: inside them, ask the specialist; use the web to check a cited source or fill a "
+        "gap no one owns.")
 
 
 def cost_line(tt_sell: Decimal, tt_buy: Decimal, rules: Rules) -> str:
@@ -134,12 +168,15 @@ def decision_line(body: Mapping[str, Any]) -> str:
     return f"{fmt_pkt(body['as_of'])}: {what} (TT-bar sell {tt['sell']}, buy {tt['buy']})"
 
 
-def _brief(state: RunState, session: str, who: str, minutes: int, rules: Rules, *parts: str) -> Brief:
-    """Header, rules, the session's limits, the parts, its tools; logs the numbers it shows."""
+def _brief(state: RunState, session: str, who: str, minutes: int, rules: Rules, *parts: str,
+           tools: tuple[str, ...] = (), readers: tuple[str, ...] | None = None) -> Brief:
+    """Header, rules, the session's limits, the parts, its tools (`tools`, else the session's; `readers` to ask);
+    logs the numbers it shows."""
     c = state.cutoff
-    ask = "a reader's Report, with ids to cite: " + "; ".join(ASK_TEXT[p] for p in ASKABLE[session.split("_")[0]]) + "."
+    ask = "a reader's Report, with ids to cite: " + "; ".join(
+        ASK_TEXT[p] for p in readers or ASKABLE[session.split("_")[0]]) + "."
     tools = "\n".join(f"- {n}: {ask if n == 'ask' else TOOL_TEXT[n]}"
-                      for n in (*SESSION_TOOLS[session], "WebSearch", "WebFetch"))
+                      for n in (*(tools or SESSION_TOOLS[session]), "WebSearch", "WebFetch"))
     text = "\n\n".join([
         f"Brief for run {c.run_id}, {who}.\nCutoff: {c.as_of} ({fmt_pkt(c.as_of)}). Nothing stored after it exists "
         f"for you.", f"{RULES}\n{SESSION_RULES[session]}\n- At most {rules.max_turns} turns and {minutes} minutes in "
@@ -174,9 +211,11 @@ def _story(item: NewsItem, registries: Registries) -> str:
 
 
 def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Registries, rules: Rules, goal_text: str,
-                minutes: int | None = None) -> Brief:
+                minutes: int | None = None, asks: int = 0) -> Brief:
     """Predictor session 1: the goal and trading style, prices with their ids, costs, the long view, the portfolio,
-    the last decisions and the news since the last run, by id."""
+    the last decisions and the news since the last run, by id; with specialists on, whom to ask, the news of the
+    categories no specialist owns and only the readers that serve them."""
+    scope = orchestrator_scope(state, registries) if state.picks else None
     c, prices, shown = state.cutoff, [], []
     for name, side, obs, q in rp.readable_quotes(state, store, registries=registries):
         if obs is None or q is None:
@@ -192,7 +231,8 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
         "not available (no TT-bar buy and sell at the cutoff)."
     recent = ledger.decisions(store, c)[::-1][: rules.recent_decisions_shown]
     since = rp.default_news_since(store, c.as_of, rules)
-    leads = rp.ordered_story_leads(rp.readable_news(store, state, since=since, categories=None), rules)
+    leads = rp.ordered_story_leads([i for i in rp.readable_news(store, state, since=since, categories=None)
+                                    if scope is None or scope.any(i.categories)], rules)
     news = leads[: rules.reader_news_default]
     more = [f"- and {len(leads) - len(news)} more: news_history lists them."] * (len(leads) > len(news))
     found = state.trigger["items"] if state.trigger else [i for t in events.recent(store, c, since) for i in t["items"]]
@@ -210,7 +250,11 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
                       [_past(d) for d in recent], "Your last decisions, newest first (read a final view with "
                       "get_report):", "- none yet"),
                _shown(state, [i.item_id for i, _, _ in news], [_story(i, registries) for i, _, _ in news] + more,
-                      "News since the last run (id, source, time, categories; read an item with read_news):"))
+                      "News since the last run (id, source, time, categories; read an item with read_news):"),
+               *[_specialists(state, registries, asks)] * bool(scope),
+               **({"tools": ORCHESTRATOR_TOOLS + ("Agent",) * any(k["pass"] for k in state.picks.values()),
+                   "readers": tuple(p for p in ASKABLE["predictor"] if not (cats := registries.card(p)["categories"])
+                                    or scoped(registries, cats, scope))} if scope else {}))
     state.brief_hash = b.pack_hash
     return b
 
@@ -237,8 +281,12 @@ def critic_brief(state: RunState, store: SqliteStoreReader, *, rules: Rules, min
            f"- {p['urls_opened']} of {p['urls_cited']} cited URLs were opened with WebFetch (one not opened was only "
            "seen in a search result).")
     state.read_ids.extend([view["report_id"], state.reasoning_id])
+    mine = [p for p in state.passes if p["report_id"]]
+    specialists = [_shown(state, [p["report_id"] for p in mine], [
+        f"- {p['specialist']}: {p['report_id']} ({p['pass']} pass, {store.record(p['report_id']).body['status']})"
+        for p in mine], "This cycle's specialist Reports, for C5 and C9 (read them with get_report):")] * bool(mine)
     return _brief(state, "critic", f"critic round {rnd}", minutes or rules.critic_minutes, rules, todo, pre,
-                  _portfolio(state, store, rules))
+                  *specialists, _portfolio(state, store, rules))
 
 
 def answer_brief(state: RunState, store: SqliteStoreReader, *, rules: Rules, goal_text: str,

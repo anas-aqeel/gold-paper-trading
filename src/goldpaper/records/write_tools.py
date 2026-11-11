@@ -1,8 +1,9 @@
 """The write tools, in the order a run writes them (next_stage, the twin of reference.next_stage): write_reasoning
 (scenarios argued for and against, a pre-mortem), write_view (the predictor's draft, then its final view answering
 the critique), write_critique (the critic's objections and checklist) and write_decision (BUY n, SELL n or HOLD as the
-final view proposes, with its decision snapshot); their Receipts. The model writes only judgement and the ids or URLs
-it cites; code fills every other id, time and price."""
+final view proposes, with its decision snapshot); their Receipts. Outside that order, write_report: a specialist's one
+Report a pass (a failed one when the pass ends without it). The model writes only judgement and the ids or URLs it
+cites; code fills every other id, time and price."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from goldpaper.config import ROLES, Rules, Settings
-from goldpaper.contracts import Registries, assert_valid, bytes_hash, content_hash, dec, dec_str
+from goldpaper.contracts import Registries, assert_valid, bytes_hash, content_hash, covers, dec, dec_str
 from goldpaper.data.collectors.voices import VOICES, is_voice
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
@@ -40,6 +41,8 @@ BLOCKING_CHECKS = ("C1", "C2", "C8", "C10", "C12")
 CATEGORY = {"world_gold": "gold.world", "usd_pkr": "local.pk.fx", "local_premium": "local.pk.gold_market"}
 DRIVER, SIGNALS, OBJECTION, CHECKLIST = ("predictor/driver@1", "predictor/signals@1", "critic/objection@1",
                                          "critic/checklist@1")
+FINDING = "specialist/finding@1"          # a specialist finding's evidence (ids or URLs)
+WATCH_DAYS = 14                           # a new watch item's life
 MAX_CRITIQUES = 2
 AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
 WRITER = {"write_reasoning": "predictor", "write_view": "predictor", "write_decision": "predictor",
@@ -183,11 +186,12 @@ def receipt(action: str, record_type: str, *, run_id: RecordId, clock: Clock, st
     return r
 
 
-def agent_file_hashes(agent_home: Path) -> list[dict]:
-    """{path, hash} of every file in each role's home (predictor/, critic/), by path relative to agent_home."""
+def agent_file_hashes(agent_home: Path, roles: Sequence[str] = ROLES) -> list[dict]:
+    """{path, hash} of every file in each role's home (predictor/, critic/, a specialist's), by path relative to
+    agent_home."""
     home = Path(agent_home).resolve()
     return sorted(({"path": p.resolve().relative_to(home).as_posix(), "hash": bytes_hash(p.read_bytes())}
-                   for r in ROLES for p in (home / r).rglob("*") if p.is_file()), key=lambda d: d["path"])
+                   for r in roles for p in (home / r).rglob("*") if p.is_file()), key=lambda d: d["path"])
 
 
 def named_file_hashes(files: Sequence[Mapping[str, str]]) -> dict:
@@ -344,6 +348,11 @@ class WriteTools:
         st, tool = self.state, "write_reasoning"
         if errors := self._gate(tool, "reasoning"):
             return self._refuse(tool, "reasoning", errors)
+        if waiting := [f"{n} (subagent_type {n}_{k['pass']})" for n, k in st.picks.items() if k["pass"] and not any(
+                p["specialist"] == n and p["kind"] == "first" and (p["report_id"] or p["status"] == "failed")
+                for p in st.passes)]:
+            return self._refuse(tool, "reasoning", [_fe("Your specialists have not all answered: ask " + ", ".join(
+                waiting) + " with the Agent tool first; write_reasoning comes after their Reports.", None)])
         scenarios, seen = tool_input["scenarios"], self._seen()
         errors = [_fe(f"No scenario has the TT-bar going {d}: argue at least one way up and one way down.",
                       "scenarios") for d in ("up", "down") if d not in {s["direction"] for s in scenarios}]
@@ -387,21 +396,24 @@ class WriteTools:
                         "here; a fresh session writes the decision.", level="warning")] if round2 else []
         return self._accept(tool, self._pending(body), "report", warn, stage=stage, round2=round2)
 
+    def _horizons(self, d: Mapping[str, Any], tt: Mapping[str, Observation], drivers: Any) -> list[dict]:
+        """The views as stored: scored on the TT-bar buy at the cutoff; drivers(view) gives each one's finding ids."""
+        c, now, buy = self.state.cutoff, {s: dec(o.value) for s, o in tt.items()}, tt["buy"]
+        return [{"horizon": v["horizon"], "days": HORIZON_DAYS[v["horizon"]],
+                 "ends_at": to_utc_str(parse_utc(c.as_of) + timedelta(days=HORIZON_DAYS[v["horizon"]])),
+                 "reference": {"series": rp.TT_SERIES, "side": "buy", "value": dec_str(buy.value, 2),
+                               "observation_id": buy.observation_id},
+                 "flat_band": dec_str(now["sell"] - now["buy"] + self.rules.packing_per_tola_pkr, 2),
+                 "chances": dict(v["chances"]), "call": call(v["chances"]), "drivers": drivers(v),
+                 "counterpoints": list(v.get("counterpoints", [])), "what_would_change": list(v["what_would_change"])}
+                for v in sorted(d["views"], key=lambda v: HORIZON_DAYS.get(v["horizon"], 0))]
+
     def _view_body(self, d: Mapping[str, Any], tt: Mapping[str, Observation]) -> dict:
-        c, stage = self.state.cutoff, d["stage"]
-        now = {s: dec(o.value) for s, o in tt.items()}
+        stage, now = d["stage"], {s: dec(o.value) for s, o in tt.items()}
         drivers = [self._finding("driver", CATEGORY[x["channel"]], x, DRIVER, {k: x[k] for k in (
             "channel", "basis", "rupees_per_tola", "horizons", "evidence")}) for x in d["drivers"]]
-        buy = tt["buy"]
-        views = [{"horizon": v["horizon"], "days": HORIZON_DAYS[v["horizon"]],
-                  "ends_at": to_utc_str(parse_utc(c.as_of) + timedelta(days=HORIZON_DAYS[v["horizon"]])),
-                  "reference": {"series": rp.TT_SERIES, "side": "buy", "value": dec_str(buy.value, 2),
-                                "observation_id": buy.observation_id},
-                  "flat_band": dec_str(now["sell"] - now["buy"] + self.rules.packing_per_tola_pkr, 2),
-                  "chances": dict(v["chances"]), "call": call(v["chances"]),
-                  "drivers": [f["finding_id"] for f in drivers if v["horizon"] in f["extensions"][DRIVER]["horizons"]],
-                  "counterpoints": list(v.get("counterpoints", [])), "what_would_change": list(v["what_would_change"])}
-                 for v in sorted(d["views"], key=lambda v: HORIZON_DAYS.get(v["horizon"], 0))]
+        views = self._horizons(d, tt, lambda v: [f["finding_id"] for f in drivers
+                                                 if v["horizon"] in f["extensions"][DRIVER]["horizons"]])
         draft, critique = (self._bodies("draft") or [None])[0], (self._bodies("critique") or [None])[-1]
         signals = {"levels": [self._level(lv, now) for lv in d.get("levels", [])], "proposed": dict(d["proposed"]),
                    "long_view": dict(d["long_view"]), "answers": [dict(a) for a in d.get("answers", [])],
@@ -547,6 +559,106 @@ class WriteTools:
                             extensions={CHECKLIST: checklist})
         return self._accept(tool, self._pending(body), "report")
 
+    # --- write_report
+    def write_report(self, d: Mapping[str, Any]) -> Receipt:
+        """A specialist's one Report for its running pass: views, findings in its own categories citing what this
+        pass was shown, watch items on known series (an item of its last Report carried by id); code fills the rest."""
+        st, tool, tt = self.state, "write_report", self._tt()
+        p = next((p for p in st.passes if p["specialist"] == st.role and p["status"] == "running"
+                  and not p["report_id"]), None)
+        if p is None or tt["sell"] is None or tt["buy"] is None:
+            return self._refuse(tool, "report", [_fe(
+                "No TT-bar buy and sell were stored by the cutoff, so no view can be priced in this run." if p else
+                "No pass of yours is waiting for a Report: it is stored, or its time is up. Stop now.", None)])
+        card, seen, c = self.registries.card(st.role), self._seen(), st.cutoff
+        mine = rp.specialist_reports(self.store, c, st.role)
+        last = next((r.body for r in reversed(mine) if r.body["status"] != "failed"), None)
+        live = {w["watch_id"]: w for w in (rp.live_watch(last, c.as_of) if last else [])}
+        carry = [w["carry"] for w in d["watch"] if w.get("carry")]
+        errors = [] if sorted(v["horizon"] for v in d["views"]) == sorted(HORIZON_DAYS) else [
+            _fe("views must hold one each for days, weeks and months.", "views")]
+        errors += [_fe(f"The {v['horizon']} chances sum to {t}, not 1.", f"views/{i}/chances")
+                   for i, v in enumerate(d["views"]) if (t := sum(dec(x) for x in v["chances"].values())) != 1]
+        errors += [_fe(f"Finding {i + 1} is in {f['category']}, not one of your categories: "
+                       f"{', '.join(card['categories'])}.", f"findings/{i}/category")
+                   for i, f in enumerate(d["findings"])
+                   if f["category"] not in self.registries.active(self.registries.categories, "code")
+                   or not any(covers(o, f["category"]) for o in card["categories"])]
+        errors += [_fe(f"Finding {i + 1} cites {h[:200]}, which this pass did not show you: cite only ids a tool "
+                       "answer showed you, or URLs you read.", f"findings/{i}/evidence")
+                   for i, f in enumerate(d["findings"]) for h in f["evidence"] if h not in seen]
+        errors += [_fe(f"Watch item {i + 1}: {w['test']['series']} {w['test']['side']} is not a stored series and "
+                       "side.", f"watch/{i}/test") for i, w in enumerate(d["watch"]) if not w.get("carry") and (
+                           (m := self.registries.metric(w["test"]["series"])) is None or m.get("status") != "active"
+                           or w["test"]["side"] not in m["sides"])]
+        errors += [_fe(f"{w} is not an open watch item of your last Report (carry each once).", "watch")
+                   for w in dict.fromkeys(carry) if w not in live or carry.count(w) > 1]
+        errors += [_fe("A surface pass says how much is new: change_size none, minor or major.", "change_size")
+                   ] * (p["pass"] == "surface" and not d.get("change_size"))
+        if errors:
+            return self._refuse(tool, "report", errors)
+        findings = [self._finding("analysis", f["category"], f, FINDING, {"evidence": list(f["evidence"])})
+                    | {"impact": dict(f["impact"])} for f in d["findings"]]
+        views = self._horizons(d, tt, lambda v: [f["finding_id"] for f in findings
+                                                 if f["impact"]["direction"] == call(v["chances"])])
+        until = to_utc_str(parse_utc(c.as_of) + timedelta(days=WATCH_DAYS))
+        watch = [live.pop(w["carry"]) | {"disposition": "carried"} if w.get("carry") else {
+            "watch_id": new_id("wch", self.clock.now()), "text": w["text"], "until": until, "refs": [],
+            "disposition": "new", "test": dict(w["test"])} for w in d["watch"]]
+        body = self._specialist_report(p, d["summary"], findings=findings, views=views, continuity=self._continuity(
+            p, mine, views, d["view_status"], watch + [w | {"disposition": "dropped"} for w in live.values()],
+            d.get("change_size")))
+        (stored,) = self.writer.append_records([self._pending(body)])
+        r = self._store_receipt(receipt(tool, "report", run_id=c.run_id, clock=self.clock, stored=stored))
+        p["report_id"] = stored.record_id
+        self.runlog.log("report", st.role, data={"tool": tool, "record_id": stored.record_id, "pass": p["pass"],
+                                                 "receipt_id": r.receipt_id, "hash": stored.hash},
+                        refs=[stored.record_id, r.receipt_id])
+        return r
+
+    def fail_report(self, p: dict, why: str) -> str:
+        """A failed Report for a pass that ended without one (an error, its time cap, the session's end); the run goes
+        on. Returns its id."""
+        mine = rp.specialist_reports(self.store, self.state.cutoff, p["specialist"])
+        body = self._specialist_report(p, "", status="failed", status_reason=why[:500],
+                                       continuity=self._continuity(p, mine))
+        (stored,) = self.writer.append_records([self._pending(body)])
+        p.update(report_id=stored.record_id, status="failed")
+        self.runlog.log("report", p["specialist"], data={"tool": "write_report", "record_id": stored.record_id,
+                                                         "pass": p["pass"], "status": "failed", "why": why[:300]},
+                        refs=[stored.record_id])
+        return stored.record_id
+
+    def _specialist_report(self, p: Mapping[str, Any], summary: str, **fields: Any) -> dict:
+        body = self._report(p["specialist"], fields.pop("findings", []), summary, **fields)
+        body["producer"]["model"] = p["model"]
+        if p["question"]:
+            body["request"] |= {"requested_by": "predictor", "question": p["question"]}
+        return body
+
+    def _continuity(self, p: Mapping[str, Any], mine: Sequence[StoredRecord], views: Sequence[Mapping] = (),
+                    status: str = "none", watch: Sequence[Mapping] = (), change: str | None = None) -> dict:
+        """Code's part: what it builds on (its latest Report not failed, by hash), the move since, the view status as
+        checked (new with nothing to build on; revised when the price moved by the flat band), the pass and why, its
+        last deep pass's age, the items new in its categories."""
+        c, good = self.state.cutoff, [r for r in mine if r.body["status"] != "failed"]
+        last, move = good[-1] if good else None, None
+        if views and last is None:
+            status = "new"
+        elif views and last.body.get("views"):
+            then, now = dec(last.body["views"][0]["reference"]["value"]), dec(views[0]["reference"]["value"])
+            move = dec_str((now / then - 1) * 100)
+            status = "revised" if status == "new" or abs(now - then) >= dec(views[0]["flat_band"]) else status
+        deep = [r.body["as_of"] for r in good if r.body["continuity"]["pass"] == "deep"]
+        since = last.body["as_of"] if last else to_utc_str(parse_utc(c.as_of)
+                                                           - timedelta(hours=self.rules.first_run_news_hours))
+        return {"builds_on": last and {"report_id": last.record_id, "content_hash": rp.body_hash(last)},
+                "view_status": status, "reference_move_pct": move, "watch": list(watch), "pass": p["pass"],
+                "pass_reason": p["reason"], "new_items_seen": len(rp.items_in(
+                    self.store, self.state, self.registries.card(p["specialist"])["categories"], since)),
+                "deep_age_hours": int((parse_utc(c.as_of) - parse_utc(deep[-1])).total_seconds() // 3600)
+                if deep else None, "change_size": change if p["pass"] == "surface" else None}
+
     # --- write_decision
     def write_decision(self, tool_input: Mapping[str, Any]) -> Receipt:
         """One decision per run slot, after the final view and as it proposes (the view checked the TT-bar prices
@@ -599,7 +711,8 @@ class WriteTools:
         } | ({"slot": "event"} if st.trigger else {})
         snap = build_snapshot(st, snapshot_id=ids[1], decision_id=ids[0], decision_kind=action,
                               market_values=body["market_conditions"], provenance=body["provenance"],
-                              files=agent_file_hashes(Path(self.settings.agent_home)))
+                              files=agent_file_hashes(Path(self.settings.agent_home),
+                                                      ROLES + tuple(self.settings.specialists)))
         stored, _ = self.writer.append_records([PendingRecord(
             record_type="decision", record_id=ids[0], body=body, run=c.ref(), as_of=c.as_of), snap])
         st.decision_id = ids[0]   # the decision is stored; a failed receipt write below must not hide it
