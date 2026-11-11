@@ -171,6 +171,9 @@ def test_numbers_in_the_text_come_from_the_run():
         assert wt.found(wt.claims([w])[0], seen), w           # rounded or cut to the places written
     for w in ("20%", "23%", "Rs 422,000", "2.15", "Rs 4,063"):
         assert not wt.found(wt.claims([w])[0], seen), w
+    # a name's digits are no claim (a live reasoning naming the KSE-100 was refused 3 times): its numbers still are
+    names = "KSE-100 rallied, S&P 500, FTSE 100, Nikkei 225, G-7 and G20 met, COVID-19; KSE-100 at 160,000, up 3%"
+    assert [c[0] for c in wt.claims([names])] == ["160,000", "3%"]
 
 
 def test_a_number_from_a_tool_answer_or_the_view_itself_may_be_claimed(rig):

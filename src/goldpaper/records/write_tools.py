@@ -56,6 +56,9 @@ NEXT_TEXT = {
 _SENTENCE = re.compile(r"(?<=[a-z0-9%)][.!?])\s+(?=[A-Z\"])")
 _NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
 _CLAIM = re.compile(rf"(?<![\w.,])(Rs\.?\s*|PKR\s*|\$\s*|USD\s*)?({_NUMBER})(\s*%)?")
+# digits that are part of a name, not a claim: after 'letter-' (KSE-100, G-7, COVID-19) or an index name (S&P 500)
+_NAMED = re.compile(r"(?<=[A-Za-z])-\d+|\b(?:S&P|FTSE|Nikkei|Russell|Hang Seng|Stoxx|STOXX|CAC|DAX|ASX|Nifty|Sensex"
+                    r"|KSE|KMI|MSCI|G)\s?\d+\b")
 
 
 def _fe(message: str, field: str | None) -> Problem:
@@ -100,7 +103,7 @@ def claims(texts: Sequence[str]) -> list[tuple[str, Decimal, bool]]:
     anything of 100 or more; small whole counts ('3 days', 'C4') are not claims."""
     out = []
     for t in texts:
-        for m in _CLAIM.finditer(t):
+        for m in _CLAIM.finditer(_NAMED.sub(lambda n: re.sub(r"[-\s\d]", "", n.group(0)), t)):
             cur, num, pct = m.groups()
             x = Decimal(num.replace(",", ""))
             if cur or pct or "." in num or x >= 100:
