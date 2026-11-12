@@ -104,6 +104,9 @@ class Readers:
             return self._refuse("LLM_OUTPUT_INVALID", f"since {tool_input.get('since')!r} is not a real date or time; "
                                 "use YYYY-MM-DD (Karachi time) or a date-time with its zone.", field="since")
         params = dict(tool_input.get("params") or {})
+        price_only = self.scope and self.scope.own and self.scope.keeps(rp.TECHNICALS)
+        if price_only and producer not in ("prices", "technicals"):
+            return self._refuse("UNKNOWN_VALUE", "A price-only view asks only prices and technicals.", field="producer")
         if producer == "technicals" and (params.get("series") or "tt_bar_buy") not in an.SERIES:
             return self._refuse("LLM_OUTPUT_INVALID", f"params.series must be one of {', '.join(an.SERIES)}.",
                                 field="params")

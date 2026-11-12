@@ -106,7 +106,7 @@ def orchestrator_scope(state: RunState, registries: Registries) -> Scope:
                  tags=tuple(t for k in cards for t in k.get("parent_tags", ())), own=False)
 
 
-def _specialists(state: RunState, asks: int) -> str:
+def _specialists(state: RunState, asks: int, parallel: int) -> str:
     """Session 1's specialists: whom to ask and how (code-built), the latest Report of each one not asked."""
     lines = [f"- {n}: ask it with the Agent tool, subagent_type {n}_{k['pass']} ({k['pass']} pass: "
              f"{PASS_REASONS[k['reason']]})." if k["pass"] else f"- {n}: not asked in this run; " + (
@@ -114,7 +114,7 @@ def _specialists(state: RunState, asks: int) -> str:
                  if k["last"] else "no Report yet.") for n, k in state.picks.items()]
     return _shown(state, [k["last"] for k in state.picks.values() if k["last"] and not k["pass"]], lines,
                   "Specialists (code chose each pass; whatever prompt you give, code sends its own fixed question; "
-                  "ask them in this order, at most two at a time, then read the disagreement_map):") + \
+                  f"ask them in this order, at most {parallel} at a time):") + \
         f"\n- Follow-up questions allowed in this run: {asks}."
 
 
@@ -247,7 +247,7 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
                       "get_report):", "- none yet"),
                _shown(state, [i.item_id for i, _, _ in news], [_story(i, registries) for i, _, _ in news] + more,
                       "News since the last run (id, source, time, categories; read an item with read_news):"),
-               *[_specialists(state, asks)] * bool(scope),
+               *[_specialists(state, asks, rules.specialist_parallel)] * bool(scope),
                **({"tools": ORCHESTRATOR_TOOLS + ("Agent",) * any(k["pass"] for k in state.picks.values()),
                    "readers": tuple(p for p in ASKABLE["predictor"] if not (
                        cats := registries.card(p, "tool")["categories"]) or scoped(registries, cats, scope))}

@@ -24,7 +24,6 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.context import orchestrator_scope
 from goldpaper.knowledge.registries import ORCHESTRATOR_TOOLS, SESSION_TOOLS, session_tools, specialist_cards
-from goldpaper.records.write_tools import numbers_in
 from goldpaper.timeutil import parse_utc
 from goldpaper.types import NewsItem, PendingRecord, RunRef
 
@@ -227,9 +226,11 @@ def test_no_follow_up_after_the_reasoning_or_without_time_none_in_degrade_mode_a
     ask(frame, "news_deep", use_id="n1")
     end(frame, "n1")
     rig.clock.advance(minutes=36)                     # past deadline − 25 min: voices was never asked
-    assert ask(frame, "voices_deep") == "voices was not asked in time: its latest Report is reused."
+    assert ask(frame, "voices_deep")["hookSpecificOutput"]["permissionDecisionReason"] == \
+        "voices was not asked in time: its latest Report is reused."
     assert frame.state.picks["voices"]["pass"] is None and len(frame.state.passes) == 1
-    assert ask(frame, "news_deep", "(Illustrative) And the rupee?") == "No time is left for a follow-up question."
+    assert ask(frame, "news_deep", "(Illustrative) And the rupee?")["hookSpecificOutput"][
+        "permissionDecisionReason"] == "No time is left for a follow-up question."
     rig.state.reasoning_id = "rsn_01M5Z80K90M4Y44N9C69NTYZYP"
     assert ask(frame, "news_deep", "(Illustrative) And the rupee?") == \
         "Follow-up questions come before your reasoning."
@@ -465,6 +466,12 @@ def history(kstore, base, rows, name="news"):
     return roots
 
 
+def cards_of(registries, *names):
+    """Some of the five cards, in the given order (a subset alone may orphan a parent tag: the picker does not care)."""
+    cards = specialist_cards(registries)
+    return {n: cards[n] for n in names}
+
+
 def picked(kstore, registries, at=T, **kw):
     state = make_state(run_id=new_id("run", parse_utc(at)), as_of=at)
     (pick,) = pick_passes(kstore.reader, state, specialist_cards(registries, ("news",)), rules=RULES,
@@ -529,10 +536,25 @@ def test_a_calendar_event_in_its_categories_within_two_days_is_a_deep_pass_and_d
     for name in ("local", "macro"):
         history(kstore, base, [(days, "deep", None, ())], name)   # each one's last deep pass at this cutoff
     state = make_state(run_id=new_id("run", parse_utc(at)), as_of=at)
-    picks = pick_passes(kstore.reader, state, specialist_cards(registries, ("local", "macro")), registries=registries,
+    picks = pick_passes(kstore.reader, state, cards_of(registries, "local", "macro"), registries=registries,
                         review=True, degrade=False, rules=RULES)
     assert [(n, k["pass"], k["reason"]) for n, k in picks.items()] == [
         (due, "deep", "calendar_event"), (({"local", "macro"} - {due}).pop(), "surface", "no_trigger")]
+
+
+@pytest.mark.parametrize("name, at, degrade, expected", [
+    ("macro", "2026-12-07T19:00:00Z", False, ("deep", "calendar_event")),    # the FOMC 48 hours ahead
+    ("macro", "2026-12-07T18:59:00Z", False, ("surface", "no_trigger")),     # 48 hours and a minute
+    ("macro", "2026-12-10T14:00:00Z", False, ("surface", "no_trigger")),     # the FOMC and US CPI just past
+    ("local", "2026-12-24T07:00:00Z", False, ("surface", "no_trigger")),     # a holiday 12 hours ahead is no event
+    ("macro", "2026-12-07T19:00:00Z", True, ("surface", "degraded")),
+])
+def test_the_calendar_event_reason_at_its_edges(kstore, base, registries, name, at, degrade, expected):
+    history(kstore, base, [((parse_utc(at) - parse_utc(T)).total_seconds() / 86400 - 0.5, "deep", None, ())], name)
+    state = make_state(run_id=new_id("run", parse_utc(at)), as_of=at)
+    (pick,) = pick_passes(kstore.reader, state, cards_of(registries, name), registries=registries,
+                          review=True, degrade=degrade, rules=RULES).values()
+    assert (pick["pass"], pick["reason"]) == expected
 
 
 def test_watch_tests_are_data_that_code_evaluates(rig, kstore):
@@ -930,11 +952,13 @@ def test_with_the_switch_empty_the_run_is_phase_2s(make_cycle, scripts, registri
     assert cycle.gateways[0].state.picks == {} and orchestrator_scope(cycle.gateways[0].state, registries).trees == ()
 
 
-def test_a_specialist_with_no_card_aborts_the_run(nv_cycle, scripts, day):
+@pytest.mark.parametrize("names, words", [(("news", "gamma"), "no live specialist card for ['gamma']"),
+                                          (("macro",), "macro needs news: it holds the tags gold, markets")])
+def test_a_specialist_with_no_card_or_a_subset_orphaning_a_tag_aborts_the_run(nv_cycle, scripts, day, names, words):
     cycle, ns = nv_cycle(FakeCycle())
-    cycle.settings = replace(cycle.settings, specialists=("news", "gamma"))
+    cycle.settings = replace(cycle.settings, specialists=names)
     run = cycle.run()
-    assert run.status == "aborted" and "no live specialist card for ['gamma']" in run.reason
+    assert run.status == "aborted" and words in run.reason
     assert ns.notifier.sent[0].dedupe_key == "agent-preflight"
 
 
@@ -1000,23 +1024,16 @@ def test_voice_calls_are_scorable_only_from_stored_text_with_their_levels_and_pr
 
 # --- Stage 5: all five specialists
 
-def level_steps(st):
-    """technicals' levels: support at the sarafa card and resistance at the TT-bar sell, both shown by ask prices."""
-    return {"support": "418800", "resistance": "422156", "evidence": [st.read_ids[-1]]}
-
-
 CHANCES = {"news": ("0.6", "0.2", "0.2"), "voices": ("0.1", "0.2", "0.7"), "macro": ("0.5", "0.3", "0.2"),
            "local": ("0.4", "0.4", "0.2"), "technicals": ("0.8", "0.1", "0.1")}
 
 
-def agent_step(name, kind="deep", **kw):
-    """An Agent call to `name` whose sub-agent writes a valid Report (no findings; voices a digest, technicals its
-    levels from ask prices), its chances on every horizon CHANCES[name]."""
-    extra = {"voices": lambda st: {"digest": DIGEST}, "technicals": lambda st: {"levels": level_steps(st)}}.get(
-        name, lambda st: {})
-    steps = [FakeStep("ask", {"producer": "prices"})] * (name == "technicals") + [FakeStep(
-        "write_report", lambda st: report(chances=CHANCES[name], **({"change_size": "minor"} if kind == "surface"
-                                                                     else {})) | extra(st), expect=accepted)]
+def agent_step(name, kind="deep", before=(), **kw):
+    """An Agent call to `name` whose sub-agent writes a valid Report (no findings; voices a digest), its chances on
+    every horizon CHANCES[name]; `before`: steps it plays first."""
+    steps = [*before, FakeStep("write_report", lambda st: report(chances=CHANCES[name], **(
+        {"change_size": "minor"} if kind == "surface" else {}) | ({"digest": DIGEST} if name == "voices" else {})),
+        expect=accepted)]
     return FakeStep("Agent", {"subagent_type": f"{name}_{kind}", "description": "x", "prompt": "x"}, steps=steps,
                     **kw)
 
@@ -1030,7 +1047,8 @@ def five_cycle(make_cycle, on):
     return make
 
 
-def test_exactly_one_owner_and_the_predictors_readers_withdrawn_with_all_five(framed, rig, kstore, registries):
+def test_with_all_five_the_predictor_asks_only_prices_and_the_brief_lists_them_in_order(framed, rig, kstore,
+                                                                                       registries):
     from goldpaper.knowledge import context
     frame = framed(dict.fromkeys(FIVE, DEEP))
     me = frame.parts("predictor")[0]
@@ -1043,45 +1061,76 @@ def test_exactly_one_owner_and_the_predictors_readers_withdrawn_with_all_five(fr
     ask_line = next(x for x in brief.split("Your tools")[1].splitlines() if x.startswith("- ask: "))
     assert "prices (" in ask_line and not any(f"{p} (" in ask_line for p in ("news", "macro", "technicals", "voices"))
     assert ("Specialists (code chose each pass; whatever prompt you give, code sends its own fixed question; ask them "
-            "in this order, at most two at a time, then read the disagreement_map):") in brief
+            "in this order, at most 2 at a time):") in brief
     asked = [x.split(":")[0] for x in brief.splitlines() if "ask it with the Agent tool" in x]
     assert asked == [f"- {n}" for n in FIVE], "in the picker's order"
 
 
-def test_technicals_has_no_web_and_writes_its_levels_as_a_tool_showed_them(framed, rig, on):
+@pytest.mark.parametrize("name, own, other", [("news", "markets.equities.us", "sentiment.voices"),
+                                              ("voices", "sentiment.analysts", "macro.us.inflation"),
+                                              ("macro", "gold.flows.central_banks", "local.pk.fx"),
+                                              ("local", "local.pk.demand", "technicals.world"),
+                                              ("technicals", "gold.world", "markets.equities")])
+def test_each_specialist_writes_findings_in_its_own_categories_only(framed, rig, name, own, other):
+    frame = framed(dict.fromkeys(FIVE, DEEP))
+    ask(frame, f"{name}_deep", use_id="s1")
+    w, extra = frame.parts(f"{name}_deep")[1], {"digest": DIGEST} if name == "voices" else {}
+    tt = frame.fact_ids[0]                                # the TT-bar buy the question showed
+    assert f"Finding 1 is in {other}, not one of your categories" in json.dumps(w.write_report(report(
+        [tt], category=other) | extra).contract())
+    assert w.write_report(report([tt], category=own) | extra).status == "accepted"
+
+
+def test_technicals_has_no_web_asks_only_prices_and_technicals_and_keeps_no_web_result(framed, rig, registries):
     frame = framed(dict.fromkeys(FIVE, DEEP))
     assert not {"WebSearch", "WebFetch"} & set(frame.agents["technicals_deep"]["tools"])
     assert {"WebSearch", "WebFetch"} <= set(frame.agents["macro_deep"]["tools"]) & set(frame.agents["local_deep"][
         "tools"])
     ask(frame, "technicals_deep", use_id="t1")
     assert call(frame, "WebSearch", agent="technicals_deep") == "WebSearch is not one of your tools."
-    r, w = frame.parts("technicals_deep")
-    answer_ = r.ask("prices", {})
-    r.state.numbers |= numbers_in(answer_)   # as the gateway records what an answer showed
-    prices = answer_["digest"]["report_id"]
-    for levels, words in (({"support": "421000", "resistance": "422156", "evidence": [prices]}, "not below"),
-                          ({"support": "418800", "resistance": "420000", "evidence": [prices]}, "not above"),
-                          ({"support": "415000", "resistance": None, "evidence": [prices]}, "415000 is in no brief"),
-                          ({"support": None, "resistance": None, "evidence": ["rpt_01M5Z80K90M4Y44N9C69NTYZYP"]},
-                           "did not show you"), (None, "Write your levels")):
-        assert words in json.dumps(w.write_report(report(**{"levels": levels} if levels else {})).contract()), words
-    body = rig.store.reader.record(w.write_report(report(levels={"support": "418800", "resistance": None,
-                                                                 "evidence": [prices]})).record_id).body
-    assert body["extensions"]["technicals/levels@1"] == {"support": "418800", "resistance": None, "evidence": [prices]}
+    r = frame.parts("technicals_deep")[0]
+    for producer in ("news", "macro", "voices"):
+        assert r.ask(producer, {})["problems"][0]["message"] == "A price-only view asks only prices and technicals."
+    assert "digest" in r.ask("prices", {}) and "digest" in r.ask("technicals", {})
+    g = Gateway(session="predictor_1", state=rig.state, readers=rig.readers, write_tools=rig.tools, runlog=rig.runlog,
+                tool_specs=session_tools(registries, "predictor_1", frame.served, voices=True), clock=rig.clock,
+                frame=frame)
+    url = "https://example.org/illustrative/chart"
+    g.log_web("WebFetch", {"url": url, "prompt": "x"}, {"code": 200, "result": "Rs 999,999", "url": url},
+              agent="technicals_deep")
+    st = frame.parts("technicals_deep")[0].state
+    assert (st.web, "999999" in st.numbers, rig.state.blocked_tools) == ([], False, 1)
+
+
+def test_technicals_levels_are_codes_the_nearest_swings_a_daily_range_away(framed, rig, kstore, on):
+    """The swing low at Rs 415,000 and the swing high at 425,000 are inside the average daily range (about Rs 7,250) of
+    the TT-bar buy at 420,956: support is the low at 400,000, resistance the high at 435,000."""
+    path = [410, 412, 400, 411, 414, 435, 426, 428, 415, 419, 425, 422]   # thousands, one close a day to 26 Oct
+    for i, v in enumerate(path):
+        kstore.obs(TT, "buy", f"{v}000", shift(RUN_AT, days=i - len(path), hours=-1))
+    kstore.prices()   # 27 Oct: buy 420,956
+    later = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
+                                                  as_of=shift(RUN_AT, minutes=1)))
+    frame = framed(dict.fromkeys(FIVE, DEEP), at=later)
+    ask(frame, "technicals_deep", use_id="t1")
+    body = later.store.reader.record(frame.parts("technicals_deep")[1].write_report(report()).record_id).body
+    lv = body["extensions"]["technicals/levels@1"]
+    assert (lv["support"], lv["resistance"], len(lv["evidence"])) == ("400000.00", "435000.00", 2)
+    assert frame.parts("technicals_deep")[1].write_report(report()).status == "rejected", "one Report a pass"
     ask(frame, "macro_deep", use_id="m1")
-    assert "Only the technicals specialist writes levels" in json.dumps(frame.parts("macro_deep")[1].write_report(
-        report(levels={"support": None, "resistance": None, "evidence": [prices]})).contract())
+    macro = frame.parts("macro_deep")[1].write_report(report())
+    assert "technicals/levels@1" not in later.store.reader.record(macro.record_id).body["extensions"]
 
 
-def test_at_most_two_passes_run_at_once_and_the_third_waits_without_a_breach(framed, rig, on, tmp_path, agent):
+def test_at_most_two_passes_run_at_once_and_a_late_start_is_no_breach(framed, rig, on, tmp_path, agent):
     frame = framed(dict.fromkeys(FIVE, DEEP))
     blocks = []
     hook = rn.make_pretool_hook(frame_spec(frame, on, tmp_path, agent),
                                 lambda n, why=None: blocks.append((n, why)) or len(blocks))
 
-    def start(name, use_id):
+    def start(name, use_id, prompt="x"):
         return asyncio.run(hook({"tool_name": "Agent", "tool_input": {"subagent_type": f"{name}_deep",
-                                                                      "prompt": "x"}}, use_id, {}))
+                                                                      "prompt": prompt}}, use_id, {}))
     assert "updatedInput" in start("news", "n1")["hookSpecificOutput"]
     assert "updatedInput" in start("voices", "v1")["hookSpecificOutput"]
     for name, use_id in (("technicals", "t1"), ("macro", "m1"), ("local", "l1")):
@@ -1089,9 +1138,44 @@ def test_at_most_two_passes_run_at_once_and_the_third_waits_without_a_breach(fra
         assert (out["permissionDecision"], out["permissionDecisionReason"]) == (
             "deny", "Two specialists are running: ask macro when one returns."), "the picker's order"
     assert blocks == [] and len(rig.state.passes) == 2 and set(frame.callers) == {"n1", "v1"}
+    rig.clock.advance(minutes=14)
     end(frame, "n1")
     assert "updatedInput" in start("macro", "m1")["hookSpecificOutput"]
-    assert [p["specialist"] for p in rig.state.passes if p["status"] == "running"] == ["voices", "macro"]
+    rig.clock.advance(minutes=22)                     # 36 minutes: past the cut point (deadline − 25)
+    end(frame, "v1")
+    end(frame, "m1")
+    for name in ("local", "technicals"):
+        assert start(name, f"{name}2")["hookSpecificOutput"]["permissionDecisionReason"] == (
+            f"{name} was not asked in time: its latest Report is reused.")
+    assert start("news", "n2", "(Illustrative) And the rupee?")["hookSpecificOutput"][
+        "permissionDecisionReason"] == "No time is left for a follow-up question."
+    assert blocks == [], "a late start or a late question waits: never a breach"
+
+
+def test_a_pass_past_its_cap_frees_its_slot_and_code_drops_any_flag_of_the_agent_call(framed, rig):
+    frame = framed(dict.fromkeys(FIVE, DEEP))
+    out = call(frame, "Agent", {"subagent_type": "news_deep", "prompt": "x", "run_in_background": True}, "n1")
+    assert set(out["hookSpecificOutput"]["updatedInput"]) == {"subagent_type", "description", "prompt"}, \
+        "a background sub-agent would outlive its pass"
+    ask(frame, "voices_deep", use_id="v1")
+    rig.clock.advance(minutes=15)
+    assert "updatedInput" in ask(frame, "macro_deep", use_id="m1")["hookSpecificOutput"], "the sweep freed two slots"
+    assert [(p["specialist"], p["status"]) for p in rig.state.passes] == [("news", "failed"), ("voices", "failed"),
+                                                                           ("macro", "running")]
+    assert call(frame, "mcp__predictor__ask", {"producer": "prices"}, "x9", agent="news_deep")[
+        "hookSpecificOutput"]["permissionDecisionReason"] == "Your pass is over: stop now."
+
+
+def test_local_reaches_the_rupee_the_premium_and_the_local_calendar(framed, rig):
+    frame = framed(dict.fromkeys(FIVE, DEEP))
+    for n in ("local", "macro"):
+        ask(frame, f"{n}_deep", use_id=n)
+    local, macro = (frame.parts(f"{n}_deep")[0] for n in ("local", "macro"))
+    asked = rig.store.reader.record(local.ask("macro", {})["digest"]["report_id"]).body["request"]["categories"]
+    assert set(asked) == {"local.pk.fx", "local.pk.monetary_policy", "local.pk.market_calendar"}
+    assert "premium over parity" in json.dumps(local.ask("prices", {})).lower()
+    mine = rig.store.reader.record(macro.ask("macro", {})["digest"]["report_id"]).body["request"]["categories"]
+    assert "markets.rates" in mine and not [c for c in mine if c.startswith(("local", "sentiment"))]
 
 
 def test_a_review_with_all_five_fits_three_waves_and_two_follow_ups_in_its_cap():
@@ -1105,16 +1189,10 @@ def test_a_review_with_all_five_fits_three_waves_and_two_follow_ups_in_its_cap()
 
 
 def five_steps(scripts):
-    """A review's session 1 with all five: three asked together (two start, the third waits), then the other two and
-    the third again; the map, every Report by id, then the session as usual with the voices table."""
-    def waits(name):
-        return must(lambda a: a["answers"][2] == {"denied": True, "reason": f"Two specialists are running: ask {name} "
-                                                                             "when one returns."})
+    """A review's session 1 with all five, asked in the brief's order; the map (its trimmed mean leaves technicals
+    out), every Report by id, then the session as usual with the voices table."""
     mean = {"up": "0.5000", "flat": "0.2778", "down": "0.2222"}   # news, voices, macro, local: technicals apart
-    return [FakeStep("batch", steps=[agent_step(n) for n in ("news", "voices", "macro")], expect=waits("macro")),
-            FakeStep("batch", steps=[agent_step(n) for n in ("macro", "local", "technicals")],
-                     expect=waits("technicals")),
-            agent_step("technicals"),
+    return [*[agent_step(n) for n in FIVE],
             FakeStep("disagreement_map", {}, expect=must(lambda a: all(h["trimmed_mean"] == mean
                                                                        for h in a["horizons"]))),
             *[FakeStep("get_report", lambda st, i=i: {"report_id": st.passes[i]["report_id"]},
@@ -1132,11 +1210,9 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
     assert run.status == "decided", run.reason
     assert not any(m.expect_failures for q in fake.sessions.values() for m in q)
     one, critic, _ = cycle.specs
-    assert set(one.agents) == {f"{n}_deep" for n in FIVE} and one.timeout_seconds == 70 * 60
+    assert set(one.agents) == {f"{n}_{k}" for n in FIVE for k in ("deep",)} and one.timeout_seconds == 70 * 60
     st = cycle.gateways[0].state
-    assert [(p["specialist"], p["status"]) for p in st.passes] == [
-        ("news", "done"), ("voices", "done"), ("macro", "done"), ("local", "done"), ("technicals", "done")]
-    assert st.blocked_tools == 0, "a pass that waits is no breach"
+    assert [(p["specialist"], p["status"]) for p in st.passes] == [(n, "done") for n in FIVE]
     assert all(p["report_id"] in critic.prompt for p in st.passes), "the critic reads every Report of this cycle"
     w = len("technicals") + 3
     assert ("POINTS OF VIEW (specialists)\n"
@@ -1144,8 +1220,8 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
             f"  {'voices':<{w}}days down 70% · weeks down 70% · months down 70%   (as of Wed 28 Oct, 12 PM)\n"
             f"  {'macro':<{w}}days up 50% · weeks up 50% · months up 50%   (as of Wed 28 Oct, 12 PM)\n"
             f"  {'local':<{w}}days flat 40% · weeks flat 40% · months flat 40%   (as of Wed 28 Oct, 12 PM)\n"
-            f"  {'technicals':<{w}}price only: days up 80% · weeks up 80% · months up 80%; levels: Rs 418,800 / "
-            "Rs 422,156   (as of Wed 28 Oct, 12 PM)\n\nWOULD CHANGE ITS MIND") in ns.notifier.sent[0].text
+            f"  {'technicals':<{w}}price only: days up 80% · weeks up 80% · months up 80%   (as of Wed 28 Oct, 12 PM)"
+            "\n\nWOULD CHANGE ITS MIND") in ns.notifier.sent[0].text
 
     fresh(day, LIGHT)   # nothing new in anyone's categories: all five Reports reused
     cycle.backend = FakeCycle(predictor_1=FakeModel(answered(scripts.predictor_1("HOLD", 0))),
@@ -1158,18 +1234,44 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
     assert f"  {'technicals':<{w}}price only: days up 80%" in ns.notifier.sent[-1].text
 
 
-@pytest.mark.parametrize("kind, owner, categories", [("story", "news", ["geopolitics.conflict", "gold"]),
-                                                     ("move", "local", ["local.pk.gold_market"]),
-                                                     ("level", "technicals", ["technicals"])])
-def test_an_event_run_asks_the_owner_of_its_trigger_for_a_deep_pass(five_cycle, scripts, day, kind, owner,
+def test_five_twelve_minute_asks_in_a_row_do_not_end_session_1(five_cycle, scripts, day):
+    """Asked one at a time, 12 minutes each, the fifth comes after the cut point (minute 45 of session 1's 70) and the
+    follow-ups too late: each is plainly denied, and the run decides with the Reports it has."""
+    seed(day)
+    fresh(day, REVIEW)
+    slow = [FakeStep("price_history", {"series": "tt_bar_buy", "days": 7},
+                     expect=lambda a: day.clock.advance(minutes=12))]
+    follow = [FakeStep("Agent", {"subagent_type": f"{n}_deep", "description": "x", "prompt": "(Illustrative) And?"},
+                       expect=must(lambda a: a["reason"] == "No time is left for a follow-up question."))
+              for n in ("news", "macro")]
+    p1 = [agent_step(n, before=slow) for n in ("news", "voices", "macro", "local")] + [
+        FakeStep("Agent", {"subagent_type": "technicals_deep", "description": "x", "prompt": "x"}, expect=must(
+            lambda a: a["reason"] == "technicals was not asked in time: its latest Report is reused."))] + follow + [
+        FakeStep("get_report", lambda st: {"report_id": st.passes[1]["report_id"]})] + answered(scripts.predictor_1())
+    fake = FakeCycle(predictor_1=FakeModel(p1), critic=FakeModel(scripts.critic()),
+                     predictor_2=FakeModel(answered(scripts.predictor_2())))
+    cycle, ns = five_cycle(fake)
+    run = cycle.run()
+    assert run.status == "decided", run.reason
+    st = cycle.gateways[0].state
+    assert st.blocked_tools == 0 and [p["specialist"] for p in st.passes] == ["news", "voices", "macro", "local"]
+    assert st.picks["technicals"]["pass"] is None
+
+
+@pytest.mark.parametrize("kind, owners, categories", [("story", ["news"], ["geopolitics.conflict", "gold"]),
+                                                      ("move", ["local", "technicals"],
+                                                       ["local.pk.gold_market", "technicals"]),
+                                                      ("level", ["technicals"], ["technicals"])])
+def test_an_event_run_asks_the_owners_of_its_trigger_for_deep_passes(five_cycle, scripts, day, kind, owners,
                                                                      categories):
     seed(day)
     trigger = {"at": RUN_AT, "items": [{"kind": kind, "text": "(Illustrative) A trigger.",
                                         "ids": [item(day, GEO)] * (kind == "story")}]}
     assert trigger_categories(day.reader, trigger) == categories
-    other = "voices" if owner != "voices" else "news"
-    p1 = [agent_step(owner), FakeStep("Agent", {"subagent_type": f"{other}_deep", "description": "x", "prompt": "x"},
-                                      expect=must(lambda a: f"ask only {owner}_deep." in a["reason"]))]
+    other = "voices"
+    p1 = [agent_step(n) for n in owners] + [FakeStep(
+        "Agent", {"subagent_type": f"{other}_deep", "description": "x", "prompt": "x"},
+        expect=must(lambda a: f"ask only {', '.join(f'{n}_deep' for n in owners)}." in a["reason"]))]
     day.clock.set(shift(RUN_AT, minutes=3))
     cycle, ns = five_cycle(FakeCycle(predictor_1=FakeModel(p1 + scripts.predictor_1()),
                                      critic=FakeModel(scripts.critic()), predictor_2=FakeModel(scripts.predictor_2())))
@@ -1177,9 +1279,55 @@ def test_an_event_run_asks_the_owner_of_its_trigger_for_a_deep_pass(five_cycle, 
     run = cycle.run()
     assert (run.kind, run.status) == ("event", "decided"), run.reason
     st = cycle.gateways[0].state
-    assert {n: (k["pass"], k["reason"]) for n, k in st.picks.items() if k["pass"]} == {owner: ("deep",
-                                                                                                "event_trigger")}
-    assert list(st.picks)[0] == owner and cycle.specs[0].timeout_seconds == (12 + 15) * 60
+    assert {n: (k["pass"], k["reason"]) for n, k in st.picks.items() if k["pass"]} == dict.fromkeys(
+        owners, ("deep", "event_trigger"))
+    assert list(st.picks)[:len(owners)] == owners and cycle.specs[0].timeout_seconds == (12 + 15) * 60
     assert "Follow-up questions allowed in this run: 0." in cycle.specs[0].prompt
-    assert ns.store.record(st.passes[0]["report_id"]).body["continuity"]["pass_reason"] == "event_trigger"
-    assert ns.notifier.sent[0].text.count("no Report yet") == 4
+    assert ns.notifier.sent[0].text.count("no Report yet") == 5 - len(owners)
+
+
+def test_outside_a_review_at_most_two_passes_run_and_the_rest_reuse_their_reports(kstore, registries):
+    """An event story in news', macro's and local's categories plus a 2% move (local, technicals): one wave of two,
+    in the picker's order; a light run's first passes likewise."""
+    seed(kstore)
+    kstore.news("(Illustrative) Strikes; the Fed holds; the rupee slides", categories=(
+        "geopolitics.conflict", "macro.us.monetary_policy", "local.pk.fx"), text="(Illustrative) z")
+    kstore.at(RUN_AT)
+    state = make_state(run_id=new_id("run", parse_utc(RUN_AT)), as_of=RUN_AT)
+    state.trigger = {"at": RUN_AT, "items": [{"kind": "move", "text": "(Illustrative) 2%", "ids": []}, {
+        "kind": "story", "text": "(Illustrative) x", "ids": [item(kstore, "(Illustrative) Strikes; the Fed holds; the "
+                                                                            "rupee slides")]}]}
+    cards = specialist_cards(registries, FIVE)
+    picks = pick_passes(kstore.reader, state, cards, registries=registries, review=False, degrade=False, rules=RULES)
+    assert {n: k["pass"] for n, k in picks.items()} == {"news": "deep", "macro": "deep", "voices": None,
+                                                        "local": None, "technicals": None}
+    state.trigger = None
+    light = pick_passes(kstore.reader, state, cards, registries=registries, review=False, degrade=False, rules=RULES)
+    assert [(n, k["pass"]) for n, k in light.items() if k["pass"]] == [("news", "surface"), ("voices", "surface")]
+
+
+def test_a_move_or_level_cross_the_hourly_check_kept_is_no_new_story_for_a_light_run(kstore, base, registries):
+    for n in ("local", "technicals"):
+        history(kstore, base, [(-1, "deep", None, ())], n)
+    kstore.at("2026-10-28T20:30:00Z")
+    kstore.writer.append_state(events.KIND, events.KEY, {"at": "2026-10-28T20:30:00Z", "triggers": [{
+        "at": "2026-10-28T20:30:00Z", "items": [{"kind": "move", "text": "(Illustrative) 2%", "ids": []},
+                                                {"kind": "level", "text": "(Illustrative) cross", "ids": []}]}]})
+    state = make_state(run_id=new_id("run", parse_utc(T)), as_of=T)
+    picks = pick_passes(kstore.reader, state, cards_of(registries, "local", "technicals"),
+                        registries=registries, review=False, degrade=False, rules=RULES)
+    assert {n: (k["pass"], k["reason"]) for n, k in picks.items()} == {"local": (None, None),
+                                                                       "technicals": (None, None)}
+
+
+@pytest.mark.parametrize("chances, expected", [
+    ([], None),
+    ([("0.2", "0.3", "0.5")], {"up": "0.2000", "flat": "0.3000", "down": "0.5000"}),
+    ([("0.6", "0.2", "0.2"), ("0.1", "0.2", "0.7"), ("0.5", "0.3", "0.2")],   # the median of each, scaled to 1
+     {"up": "0.5556", "flat": "0.2222", "down": "0.2222"}),
+    ([("0.6", "0.2", "0.2"), ("0.1", "0.2", "0.7"), ("0.5", "0.3", "0.2"), ("0.4", "0.4", "0.2")],
+     {"up": "0.5000", "flat": "0.2778", "down": "0.2222"}),
+])
+def test_the_trimmed_mean_drops_each_ones_highest_and_lowest_from_three_views_and_sums_to_one(chances, expected):
+    from goldpaper.knowledge.readers import trimmed_mean
+    assert trimmed_mean([dict(zip(("up", "flat", "down"), c)) for c in chances]) == expected

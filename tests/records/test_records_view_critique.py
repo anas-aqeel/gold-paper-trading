@@ -44,6 +44,21 @@ def test_the_macro_reader_is_fundamental_evidence_and_the_technicals_report_is_n
     ok(rig.tools.write_view(view(evidence=[rig.readers.ask("macro", {})["digest"]["report_id"]])))
 
 
+def test_the_local_specialists_report_is_fundamental_evidence_and_technicals_is_not(rig):
+    """The same Report as the technicals tool's is refused as evidence of direction; as local's (the local specialist
+    owns the rupee, the premium and local demand) it is accepted."""
+    from goldpaper.ids import new_id
+    from goldpaper.types import PendingRecord
+    reasoned(rig)
+    body = rig.store.reader.record(rig.readers.ask("technicals", {})["digest"]["report_id"]).body
+    assert "no fundamental driver acts on it" in first(rig.tools.write_view(view(evidence=[body["report_id"]])))
+    local = body | {"report_id": new_id("rpt", rig.clock.now()), "producer": body["producer"] | {"name": "local"}}
+    rig.store.writer.append_records([PendingRecord(record_type="report", record_id=local["report_id"], body=local,
+                                                   run=rig.state.cutoff.ref(), as_of=local["as_of"])])
+    rig.state.read_ids.append(local["report_id"])
+    ok(rig.tools.write_view(view(evidence=[local["report_id"]])))
+
+
 def test_a_draft_is_a_predictor_report_with_three_horizons_and_its_drivers(rig):
     d = drafted(rig)
     assert validate(d) == [] and d["opinion_stage"] == "draft" and d["as_of"] == RUN_AT
@@ -88,7 +103,7 @@ def _driver(**kw):
      "The days chances sum to 0.9, not 1."),
     (lambda st: view(views=[view()["views"][0]] * 3), "views", "views must hold one each for days, weeks and months."),
     (lambda st: view(evidence=[st.read_ids[0]]), "views/0", "The days view is called up, but no fundamental driver "
-     "acts on it with a news item, the macro reader or a web page as evidence"),         # a price is not a reason
+     "acts on it with a news item, a news, macro or local Report or a web page as evidence"),   # a price is no reason
     (lambda st: view(drivers=_driver(basis="price")), "views/0", "no fundamental driver acts on it"),
     (lambda st: view(drivers=_driver(horizons=["days"])), "views/1", "The weeks view is called up"),
     (lambda st: view(evidence=["https://example.org/never-fetched"]), "evidence",

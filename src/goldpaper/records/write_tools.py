@@ -8,7 +8,6 @@ cites; code fills every other id, time and price."""
 from __future__ import annotations
 
 import json
-import operator
 import re
 from bisect import bisect_right
 from datetime import timedelta
@@ -464,12 +463,13 @@ class WriteTools:
                 errors.append(_fe(f"The {v['horizon']} chances sum to {total}, not 1.", f"views/{i}/chances"))
             if v["call"] != "flat" and not any(
                     x["basis"] == "fundamental" and v["horizon"] in x["horizons"]
-                    and any((h.startswith(("nws_", "http")) and h not in voice) or shown.get(h) in ("news", "macro")
+                    and any((h.startswith(("nws_", "http")) and h not in voice) or shown.get(h) in ("news", "macro",
+                                                                                                  "local")
                             for h in x["evidence"]) for x in d["drivers"]):
                 errors.append(_fe(f"The {v['horizon']} view is called {v['call']}, but no fundamental driver acts on "
-                                  "it with a news item, the macro reader or a web page as evidence: direction rests on "
-                                  "news, policy, macro or local factors; prices, voices' notes and our own records "
-                                  "only time the entry and set levels.", f"views/{i}"))
+                                  "it with a news item, a news, macro or local Report or a web page as evidence: "
+                                  "direction rests on news, policy, macro or local factors; prices, voices' notes and "
+                                  "our own records only time the entry and set levels.", f"views/{i}"))
         errors += [_fe(f"{h[:200]} is cited, but this run did not show it: cite only ids from the brief or a tool "
                        "answer, or URLs you searched or fetched in this run.", "evidence")
                    for h in cited(body) if h not in seen]
@@ -631,22 +631,11 @@ class WriteTools:
                        "and lowest dated target.", "digest")] * (voices and not d.get("digest"))
         errors += [_fe(f"The digest's {k} cites {h[:200]}, which this pass did not show you.", f"digest/{k}")
                    for k, line in (d.get("digest") or {}).items() if line for h in line["evidence"] if h not in seen]
-        price_only, lv = own.keeps(rp.TECHNICALS), d.get("levels")
-        errors += [_fe("Only the technicals specialist writes levels." if lv else "Write your levels: the nearest "
-                       "support below the TT-bar buy and resistance above it (null where none).", "levels")] * (
-            price_only != bool(lv))
-        errors += [_fe(f"The {k} Rs {lv[k]} is not {side} the TT-bar buy of {rp.fmt_rs(tt['buy'].value)}.",
-                       f"levels/{k}") for k, side, ok in (("support", "below", operator.lt),
-                                                          ("resistance", "above", operator.gt))
-                   if lv and price_only and lv[k] is not None and not ok(dec(lv[k]), dec(tt["buy"].value))]
-        errors += [_fe(f"The levels cite {h[:200]}, which this pass did not show you.", "levels/evidence")
-                   for h in (lv or {}).get("evidence", ()) if h not in seen]
         calls, problems = self._calls(d.get("calls", ()), own, seen)
         texts = [d["summary"]] + [t for f in d["findings"] for t in (f["title"], f["statement"],
                                                                      f["impact"]["rationale"])] + [
             t for v in d["views"] for t in v.get("counterpoints", []) + v["what_would_change"]] + [
-            x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())] + [
-            f"Rs {lv[k]}" for k in ("support", "resistance") if lv and lv[k] is not None]
+            x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())]
         own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {
             dec(lv) for x in d.get("calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None}
         shown = sorted({Decimal(n) for n in st.numbers} | own_numbers)
@@ -666,7 +655,8 @@ class WriteTools:
         watch = [live.pop(w["carry"]) | {"disposition": "carried"} if w.get("carry") else {
             "watch_id": new_id("wch", self.clock.now()), "text": w["text"], "until": until, "refs": [],
             "disposition": "new", "test": dict(w["test"])} for w in d["watch"]]
-        extra = {DIGEST: dict(d["digest"])} if voices else {LEVELS: dict(lv)} if price_only else {}
+        extra = {DIGEST: dict(d["digest"])} if voices else {LEVELS: self._swing_levels(tt["buy"])} if own.keeps(
+            rp.TECHNICALS) else {}
         body = self._specialist_report(p, d["summary"], findings=findings + calls, views=views, extensions=extra,
                                        continuity=self._continuity(p, good, views, d["view_status"], watch + [
                                            w | {"disposition": "dropped"} for w in live.values()],
@@ -678,6 +668,18 @@ class WriteTools:
                                                  "receipt_id": r.receipt_id, "hash": stored.hash},
                         refs=[stored.record_id, r.receipt_id])
         return r
+
+    def _swing_levels(self, buy: Observation) -> dict:
+        """Technicals' level candidates, code's: the nearest swing low below the TT-bar buy and swing high above it
+        (the technicals reader's tt_bar_buy swings), each at least its average daily range away, as a view's levels."""
+        c, now, rng = self.state.cutoff, dec(buy.value), self._daily_range("buy") or Decimal(0)
+        highs, lows = analysis.swings([p for p in analysis.points(self.store, c, "tt_bar_buy") if not p.monthly],
+                                      karachi_date(c.as_of))
+        support = max((p for p in lows if now - p.value >= rng and p.value < now), key=lambda p: p.value, default=None)
+        resistance = min((p for p in highs if p.value - now >= rng and p.value > now), key=lambda p: p.value,
+                         default=None)
+        return {"support": support and dec_str(support.value, 2), "resistance": resistance and dec_str(
+            resistance.value, 2), "evidence": list(dict.fromkeys(i for p in (support, resistance) if p for i in p.ids))}
 
     def fail_report(self, p: dict, why: str) -> str:
         """A failed Report for a pass that ended without one (an error, its time cap, the session's end); the run goes

@@ -106,7 +106,7 @@ class Rules:
     @property
     def run_cap_minutes(self) -> int:
         """The longest run's cap: a review with specialists (the run unit's timeout is this plus 10 minutes)."""
-        return max(self.cycle_cap_minutes, self.review_cap_minutes, self.light_cap_minutes, self.event_cap_minutes)
+        return max(self.review_cap_minutes, self.light_cap_minutes, self.event_cap_minutes)
 
 
 RULES = Rules()

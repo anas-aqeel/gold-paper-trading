@@ -36,7 +36,8 @@ ORCHESTRATOR = "predictor"
 SUB_AGENT_TOOLS = ("Agent", "Task")   # CLI 2.1.316: calls arrive as Agent; init lists the tool as Task
 BUILTIN_AGENTS = ("claude", "Explore", "general-purpose", "Plan", "statusline-setup")   # 2.1.316's init; all denied
 DEEP_AGE_HOURS, AHEAD_DAYS, EVENT_DAYS = 168, 91, 2
-TRIGGER_CATEGORIES = {"move": ("local.pk.gold_market",), "level": ("technicals",)}   # a story: its items' own
+TRIGGER_CATEGORIES = {"move": ("local.pk.gold_market", "technicals"), "level": ("technicals",)}   # a story: its items'
+
 QUESTION = ("As of the cutoff: your all-things-considered chances for the TT-bar price over days, weeks and months, "
             "from your domain's evidence (chances, size, evidence); what changed since your last Report; who "
             "disagrees and why; up to 5 things to watch.")
@@ -53,19 +54,25 @@ def amounts(text: str) -> list[Decimal]:
             for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(k|thousand|lakh|lac)?\b", text)]
 
 
+def story_categories(store: Any, trigger: Mapping[str, Any]) -> list[str]:
+    """A trigger's stories' items' categories."""
+    return [c for i in trigger["items"] if i["kind"] == "story" for x in i["ids"]
+            for item in [rp.news_item(store, x)] if item for c in item.categories]
+
+
 def trigger_categories(store: Any, trigger: Mapping[str, Any]) -> list[str]:
-    """An event run's categories: a price move is local's, a level cross technicals', a story its items'."""
-    return [c for i in trigger["items"] for c in TRIGGER_CATEGORIES.get(i["kind"], ())] + [
-        c for i in trigger["items"] if i["kind"] == "story" for x in i["ids"]
-        for item in [rp.news_item(store, x)] if item for c in item.categories]
+    """An event run's categories: a price move is local's and technicals', a level cross technicals', a story its
+    items'."""
+    return [c for i in trigger["items"] for c in TRIGGER_CATEGORIES.get(i["kind"], ())] + story_categories(store,
+                                                                                                         trigger)
 
 
 def new_stories(store: Any, state: RunState, scope: rp.Scope, since: str, rules: Rules) -> bool:
     """A story group in the scope's categories that began after `since` (a new item of an older story is not one), or
-    a breaking-story candidate the hourly check kept since then."""
+    a breaking-story candidate the hourly check kept since then (a move or a level cross is no story)."""
     window = to_utc_str(parse_utc(since) - timedelta(hours=rules.story_window_hours))
     return any(g.lead.first_stored_at > since for g in group_stories(rp.items_in(store, state, scope, window), rules)
-               ) or any(scope.any(trigger_categories(store, t)) for t in events.recent(store, state.cutoff, since))
+               ) or any(scope.any(story_categories(store, t)) for t in events.recent(store, state.cutoff, since))
 
 
 def pick_passes(store: Any, state: RunState, cards: Mapping[str, dict], *, registries: Any, review: bool,
@@ -74,8 +81,9 @@ def pick_passes(store: Any, state: RunState, cards: Mapping[str, dict], *, regis
     passes first: the order the orchestrator asks them in. A retry reuses a Report an earlier attempt of its slot wrote
     (root in `reuse`). A review: deep on its first run, a tripped watch test, a last deep pass 7+ days old, 3 minor or
     1 major change since it, or a calendar event in its categories within 2 days (surface in degrade mode); else
-    surface. A light run: surface on its first run, a tripped test or a new story in its categories; else reused. An
-    event run: deep for each one owning a category of its trigger; the others reused."""
+    surface. A light run: surface on its first run, a tripped test or a new story in its categories. An event run:
+    deep for each one owning a category of its trigger. Outside a review at most two passes (one wave), the first in
+    order; the others reuse their latest Report."""
     c, out, now = state.cutoff, {}, parse_utc(state.cutoff.as_of)
     event = trigger_categories(store, state.trigger) if state.trigger else None
     due = [rp.EVENT_CATEGORY[e["kind"]] for e in rp.calendar_events(registries) if e["kind"] != "holiday"
@@ -104,7 +112,11 @@ def pick_passes(store: Any, state: RunState, cards: Mapping[str, dict], *, regis
                              else ("deep", reason))
         out[name] = {"pass": pass_, "reason": reason, "last": last and last["report_id"],
                      "last_as_of": last and last["as_of"]}
-    return dict(sorted(out.items(), key=lambda kv: (None, "surface", "deep").index(kv[1]["pass"]), reverse=True))
+    picks = dict(sorted(out.items(), key=lambda kv: ("deep", "surface", None).index(kv[1]["pass"])))
+    if not review:   # one wave: the rest reuse their latest Report
+        for k in [k for k in picks.values() if k["pass"]][rules.specialist_parallel:]:
+            k.update({"pass": None, "reason": None})
+    return picks
 
 
 def definition(settings: Settings, card: Mapping[str, Any], pass_: str) -> dict:
@@ -228,8 +240,8 @@ class Frame:
     def _ask(self, tin: Mapping[str, Any], use_id: str | None) -> dict | str:
         """An Agent call: a sub-agent of this run, not already answering. A first pass on its picked definition, in
         time; a follow-up on its deep one, before the reasoning, once every first pass has answered, in time, at most
-        `asks`, a question of 1 to 300 characters naming no position. At most two passes run at once (D18): one more
-        waits, plainly denied, never a breach."""
+        `asks`, a question of 1 to 300 characters naming no position. At most two passes run at once (D18). A start
+        too late, or one more than may run at once, is plainly denied, never a breach."""
         t, q, why = str(tin.get("subagent_type") or ""), None, None
         if t not in self.agents:
             return (f"{t[:60] or 'That agent'} is not a specialist of this run: ask only "
@@ -239,7 +251,7 @@ class Frame:
         if self._running(t):
             return f"{t} is still answering: wait for its Report."
         if not any(p["specialist"] == name for p in self.state.passes):   # its first pass
-            why = (f"{name} was not asked in time: its latest Report is reused." if not pick["pass"] else
+            why = (_wait(f"{name} was not asked in time: its latest Report is reused.") if not pick["pass"] else
                    f"Ask {name} first, with {name}_{pick['pass']}." if t != f"{name}_{pick['pass']}" else None)
         else:
             q = str(tin.get("prompt") or "").strip()
@@ -249,7 +261,7 @@ class Frame:
                    else "Follow-up questions come after every first pass: waiting for " + ", ".join(waiting) + "."
                    if waiting else f"No follow-up questions are left in this run (at most {self.asks})."
                    if sum(p["kind"] == "followup" for p in self.state.passes) >= self.asks
-                   else "No time is left for a follow-up question." if self.clock.now() > self.start_by
+                   else _wait("No time is left for a follow-up question.") if self.clock.now() > self.start_by
                    else f"A follow-up question runs {name}_deep." if t != f"{name}_deep"
                    else "A follow-up question is 1 to 300 characters." if not 0 < len(q) <= 300
                    else "A follow-up question may not name the position: ask about the market only."

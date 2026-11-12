@@ -214,6 +214,9 @@ class Gateway:
         """One web search or fetch: when, what was asked, a hash of what came back, the URLs it named (none when it
         failed: a page never read is not evidence); a sub-agent's (agent: its type) on its own state."""
         mine = self.frame is not None and agent in self.frame.agents
+        if mine and tool not in self.frame.agents[agent]["tools"]:   # its definition has no web: nothing is evidence
+            self.record_block(tool, reason=f"{agent} has no {tool}: its result is not kept")
+            return
         state, actor = (self.frame.parts(agent)[0].state, self.frame.agents[agent]["specialist"]) if mine else (
             self.state, self.role)
         asked = tool_input.get("url" if tool == "WebFetch" else "query")

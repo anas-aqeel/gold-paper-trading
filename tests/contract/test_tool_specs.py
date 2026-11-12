@@ -178,6 +178,28 @@ def test_every_category_has_exactly_one_owner_with_all_five(registries):
     assert not {"WebSearch", "WebFetch"} & set(cards["technicals"]["tools"]), "technicals has no web"
 
 
+def test_a_subset_must_hold_the_owner_of_each_parent_tag_its_cards_reach_below(registries):
+    """With news (which holds the tags gold and markets) off, macro's gold.flows or technicals' gold.world would leave
+    the tag gold to no one: such a subset is refused; every other leaves each category exactly one reader."""
+    from itertools import combinations
+    from goldpaper.knowledge import reports as rp
+    from goldpaper.knowledge.context import orchestrator_scope
+    from kfixtures import make_state
+    five, active, allowed = list(kr.specialist_cards(registries)), registries.active(registries.categories, "code"), 0
+    for sub in [c for k in range(1, 6) for c in combinations(five, k)]:
+        try:
+            cards = kr.specialist_cards(registries, sub)
+        except ValueError as e:
+            assert "news: it holds the tags gold, markets" in str(e) and "news" not in sub
+            continue
+        st = make_state()
+        st.picks = dict.fromkeys(sub, {})
+        me = orchestrator_scope(st, registries)
+        assert all(sum(rp.card_scope(cards[n]).keeps(c) for n in sub) + me.keeps(c) == 1 for c in active), sub
+        allowed += 1
+    assert allowed == 19
+
+
 @pytest.mark.parametrize("beta, words", [
     (dict(CARD, name="beta", categories=["local.pk"]), None),
     (dict(CARD, name="beta", categories=["macro.us"]), "two owners"),

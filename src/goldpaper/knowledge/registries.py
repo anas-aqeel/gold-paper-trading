@@ -46,7 +46,8 @@ def _live(item: Mapping[str, Any]) -> bool:
 def specialist_cards(reg: Registries, names: Sequence[str] | None = None) -> dict[str, dict]:
     """The live agent cards but the predictor's and the critic's (only `names`, each required): every one owns active
     categories (each with all under it) and parent tags (exactly), and no category has two owners; each holds
-    write_report and only CARD_TOOLS."""
+    write_report and only CARD_TOOLS; one owning a category under another's parent tag comes with it (else the tag
+    would have no reader)."""
     live = {p["name"]: p for p in reg.producers["producers"]
             if _live(p) and p["kind"] == "agent" and p["name"] not in ROLES}
     if missing := [n for n in names or () if n not in live]:
@@ -63,6 +64,9 @@ def specialist_cards(reg: Registries, names: Sequence[str] | None = None) -> dic
             if (code in c.get("parent_tags", ()) or any(covers(o, code) for o in c["categories"])) and \
                     owners.setdefault(code, c["name"]) != c["name"]:
                 raise ValueError(f"category {code} has two owners: {owners[code]} and {c['name']}")
+    for c, u in [(c, u) for c in cards for u in live.values() if u not in cards]:   # a tag's children need its holder
+        if any(covers(t, o) for t in u.get("parent_tags", ()) for o in c["categories"]):
+            raise ValueError(f"{c['name']} needs {u['name']}: it holds the tags {', '.join(u['parent_tags'])}")
     return {c["name"]: c for c in cards}
 
 
@@ -185,9 +189,7 @@ def report_input_schema() -> dict:
         calls={"type": "array", "maxItems": 10, "items": call, "description": "The voices specialist only: dated calls "
                "(voice/call@1); code stamps the price at the claim and whether it can be scored."},
         digest=obj(*(lines := d["voices_digest"]["required"]), **dict.fromkeys(lines, d["digest_line"])) | {
-            "description": "The voices specialist only: what others say, in six lines (null: nothing found)."},
-        levels=d["technicals_levels"] | {"description": "The technicals specialist only: the nearest support below the "
-                                         "TT-bar buy and resistance above it, rupees a tola, as a tool showed them."}),
+            "description": "The voices specialist only: what others say, in six lines (null: nothing found)."}),
         d)
 
 

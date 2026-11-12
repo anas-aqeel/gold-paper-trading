@@ -1,4 +1,4 @@
-# Phases 2 and 3: approved build plan (Stages 1–3 built; Stage 4 next)
+# Phases 2 and 3: approved build plan (Stages 1–5 built; the specialists are switched on after Gate G)
 
 Paper only. Research, not advice. Money in Decimal, times in UTC (shown in PKT). Every claim cites a stored id or a URL
 read in the run.
@@ -161,7 +161,8 @@ this shape.
 
 ### 3.2 Analysis tools and the long view (Stage 1)
 - **Built:** `knowledge/analysis.py`, stdlib Decimal over `price_history`. Called by the predictor and the critic; in
-  Phase 3 by technicals and the critic, and by the orchestrator for `remaining_move_after_costs` only.
+  Phase 3 also by technicals. The orchestrator keeps them all, with prices, `get_report`, `scoreboard`, the conversions
+  and the web: they read prices and records, not a specialist's categories.
   - `move_odds(series, days, move)`: base rates ("TT-bar parity rose 3%+ within 7 days in 22% of windows");
   - `daily_range(series, days)`: the average daily range, for level spacing and C4;
   - `bracket_odds(target, stop, entry?)`: if we buy now (or hold) with a target above and a stop below on the TT-bar
@@ -247,8 +248,8 @@ this shape.
 A review's parts add up to 115: its cap stays 105, so when every wave of specialists runs long, round 2 gives way.
 
 - **Cut first when time runs short:** (1) round 2: open blocking items are struck, majors tagged contested; (2) asks:
-  the tool answers "no time left"; (3) waiting specialists run surface passes, and one not started by minute 50 is
-  skipped, its last Report reused with its own cutoff.
+  the tool answers "no time left"; (3) a specialist not started by minute 50 is skipped, its last Report reused with
+  its own cutoff.
 - **Memory:** `OOMPolicy=continue`, so a session killed for memory fails alone and the cycle goes on.
 - **Governor (`agent/budget.py`):**
   - counts runs (≤3 a day, ≤1 event; retries not counted) and sessions (≤12 a run);
@@ -488,7 +489,7 @@ News and voices come first: you asked above all for news, geopolitics and what t
 | `output/compose.py`, `cli.py` | New email sections; `run review\|light\|event`, `check`, `backfill` |
 | `contracts/` | `report.schema.json` gains recovered `views`, `opinion_stage`, `continuity` (and `case_actions` in Stage 6), all optional (Q19); `snapshot.schema.json` gains `trigger`; rows added to `producers`, `feeds`, `sources`, `metrics`, `calendar`; finding types `objection`, `tool_request`; new refusal codes |
 | `deploy/` | `run@` MemoryMax from measurement, TimeoutStartSec = cap + 10 min, `OOMPolicy=continue`; a timer per run kind (light fires at 18:00 and 19:00, the calendar picks one) |
-| `agent_home/` | One folder per role; today's files move to `predictor/`; skills become `view` and `decide-trade`; `research` stays until Stage 5 |
+| `agent_home/` | One folder per role; today's files move to `predictor/`; skills become `view` and `decide-trade`; `research` stays until Stage 5 is switched on |
 | Docs | `ARCHITECTURE.md`, the `DEV.md` §3 map; `PHASE2.md` and `PHASE3.md` as each phase starts |
 
 **New:** `agent/cycle.py`, `knowledge/analysis.py`, `decision/scoreboard.py`, `decision/events.py`;
@@ -500,7 +501,8 @@ homes; `deploy/systemd/goldpaper-check.{service,timer}`, plus `goldpaper-inbox.*
 and extensions; injection tests for both model-text paths; integration days for review, light and event runs.
 
 **Deleted:** `DailyRunner` (into the cycle); the hard-coded `PREDICTOR_TOOLS`, `ASKABLE` and phase lock;
-`challenge-premises` (into `view`); in Stage 5, the `research` skill and the predictor's readers for owned categories;
+`challenge-premises` (into `view`); when Stage 5 is switched on, the `research` skill (the predictor's readers already
+leave owned categories);
 the one-tool-set and one-gateway tests (rewritten); PHASE1.md's Q13 "no targets, stops or horizon".
 
 **Kept:** the Agent/Task deny (lifted only for this run's specialists in session 1) and never-resume tests, the

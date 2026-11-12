@@ -147,19 +147,14 @@ def _sources(web: Sequence[Mapping[str, Any]], news: Sequence[NewsItem]) -> str:
 
 
 def _points_of_view(specialists: Sequence[tuple[str, Mapping | None]], cited: Sequence[NewsItem]) -> list[str]:
-    """Each specialist's call and chance per horizon as of its Report's cutoff (or failed, or none yet), technicals'
-    price-only view with its level candidates; the voices' highest and lowest dated target, with the outlet its first
-    evidence is from."""
+    """Each specialist's call and chance per horizon as of its Report's cutoff (or failed, or none yet; technicals'
+    marked price only); the voices' highest and lowest dated target, with the outlet its first evidence is from."""
     items, rows = {i.item_id: i for i in cited}, ["", "POINTS OF VIEW (specialists)"]
     width = max(len(n) for n, _ in specialists) + 3
     for name, r in specialists:
-        if r is None or r["status"] == "failed":
-            rows.append(f"  {name:<{width}}" + ("no Report yet" if r is None else f"failed (as of {_at(r['as_of'])})"))
-            continue
-        lv = r["extensions"].get(LEVELS)
-        levels = lv and "; levels: " + " / ".join(_rs(lv[k]) if lv[k] else "none" for k in ("support", "resistance"))
-        rows.append(f"  {name:<{width}}{'price only: ' * bool(lv)}{horizons_line(r)}{levels or ''}   "
-                    f"(as of {_at(r['as_of'])})")
+        when = r and f"(as of {_at(r['as_of'])})"
+        rows.append(f"  {name:<{width}}" + ("no Report yet" if r is None else f"failed {when}" if r["status"] ==
+                    "failed" else f"{'price only: ' * (LEVELS in r['extensions'])}{horizons_line(r)}   {when}"))
     for _, r in specialists:
         digest = r and r["extensions"].get(DIGEST) or {}
         for k in ("highest", "lowest"):

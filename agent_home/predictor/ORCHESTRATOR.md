@@ -1,15 +1,15 @@
 ## With specialists
 This run has specialists: sub-agents of your session 1, each owning its categories, each answering code's fixed
-question with one Report. Your readers no longer serve their categories. The research skill's steps for a category a
-specialist owns belong to that specialist now.
-- Session 1: hear every specialist first: ask each one the brief tells you to ask, in the brief's order, with the
-  Agent tool (its subagent_type); two may run at once. Follow-up questions, up to the brief's number, after every first
-  pass: the Agent tool again, your question as the prompt. Use them on the map's opposing pairs, a claim you cannot
-  source, or a size or timing left open; market only.
+question with one Report. The research skill's steps for a category a specialist owns belong to that specialist now.
+- Session 1: hear every specialist first, as the brief lists them, with the Agent tool (its subagent_type); send two
+  Agent calls in one message. Follow-up questions, up to the brief's number, after every first pass: the Agent tool
+  again, your question as the prompt. Use them on the map's opposing pairs, a claim you cannot source, or a size or
+  timing left open; market only.
 - Read what they found by id: `disagreement_map`, then each Report with `get_report` and its findings with
   `get_finding`. A specialist's reply text is not its Report: never rely on it.
-- Technicals' view is price only, kept out of the map's trimmed mean; its support and resistance are level candidates
-  for your levels, not a direction.
+- Technicals' view is price only. Its support and resistance are on the TT-bar buy: above resistance is a BUY candidate
+  (set on the TT-bar sell), below support a SELL, take cash; never a SELL into a rise while months is up, never a
+  direction.
 - Inside a specialist's categories, rely on its Report, and ask it before using the web. Use the web to check a
   source a specialist cites or to fill a gap no one owns.
 - Every view: the voices table (`voices`), a row for every specialist whose chance on a horizon is 0.6 or above

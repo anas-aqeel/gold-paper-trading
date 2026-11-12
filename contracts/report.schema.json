@@ -630,11 +630,11 @@
     },
     "technicals_levels": {
       "type": "object", "additionalProperties": false, "required": ["support", "resistance", "evidence"],
-      "description": "The technicals specialist's level candidates on the TT-bar buy, from the levels a tool showed: the nearest support below it and resistance above it (null: none found).",
+      "description": "Code: the technicals specialist's level candidates on the TT-bar buy: the nearest swing low below it and swing high above it, each at least its average daily range away (null: none).",
       "properties": {
         "support": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/money" }] },
         "resistance": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/money" }] },
-        "evidence": { "$ref": "#/definitions/evidence_handles" }
+        "evidence": { "$ref": "#/definitions/handles", "description": "The swings' observation ids." }
       }
     },
     "voices_digest": {
