@@ -255,7 +255,7 @@ SMTP_TIMEOUT_SECONDS = 30.0
 APP_PASSWORD_SECRET = "gmail_app_password"
 APP_PASSWORD = re.compile(r"[A-Za-z]{16}")
 SUBJECTS = {"alert": "goldpaper ALERT", "alert_cleared": "goldpaper alert cleared", "event": "goldpaper EVENT",
-            "test": "goldpaper test", "report": "goldpaper report"}
+            "test": "goldpaper test"}
 OWN_SUBJECT = ("run", "no_decision")   # kinds whose first line is the subject, left out of the body
 SUBJECT_MAX_CHARS, EMAIL_MAX_CHARS = 120, 254
 EMAIL_ADDRESS = re.compile(

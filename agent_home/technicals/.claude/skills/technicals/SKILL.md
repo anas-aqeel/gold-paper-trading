@@ -1,6 +1,6 @@
 ---
 name: technicals
-description: Answer code's fixed question from the price alone - trend per horizon, volatility, base rates and level candidates - with a price-only view and one Report.
+description: Answer code's fixed question from the price alone - trend per horizon, volatility, base rates and which of code's levels comes first - in one Report.
 ---
 
 # Technicals
@@ -14,10 +14,12 @@ Your categories, exactly as named: `technicals`, `technicals.world`, `technicals
    `daily_range` for a usual day's move; `price_history` for the path.
 4. Trend per horizon: the averages and the swings for days and weeks, the 200-day average and the year's path for
    months; volatility from the daily range.
-5. Your view, price only: chances up, flat and down for days, weeks and months (summing to 1). Start from the base
-   rate (`move_odds`); move it only as far as `strategy_signals`' base rates for the rules' current IN or OUT state
-   differ from it, citing their counts; else keep the base rate.
-6. Your levels are code's: the nearest swing low below the TT-bar buy and swing high above it, stored with your Report.
+5. Your levels are code's, given in the question: its resistance and support on the TT-bar buy (from its own swings
+   or the parity proxy), stored with your Report as shown.
+6. Your view, for days, weeks and months by each one's end (summing to 1): up is the resistance reached first, flat
+   neither, down the support first; not direction. Start from the base rate the question gives for each horizon; move
+   it only for chart reasons (trend, momentum, how the price met these levels before), citing the counts behind
+   them; else keep the base rate.
 7. Findings, each in one of your categories, with its impact and evidence.
 8. Up to 5 things to watch: what would prove your view wrong, each a test on a stored series; keep an open one by its
    watch_id.

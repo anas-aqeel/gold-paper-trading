@@ -431,15 +431,19 @@ class Cycle:
         except Exception as exc:
             log.log("error", "notifier", data={"error": type(exc).__name__})
 
-    def _score(self, state: RunState) -> tuple[str | None, str | None]:
-        """The scoreboard's first skill line, once a view is scored, and on the week's first review (Monday 12:00
-        PKT) the specialists' skill; a broken scoreboard never stops the message."""
+    def _score(self, state: RunState) -> tuple[str | None, list[str]]:
+        """The scoreboard's score line, once a view is scored, and with specialists on, in the week's first 12:00
+        review (a Monday holiday moves it on), their weekly lines; a broken scoreboard never stops the message."""
         try:
             s = scoreboard.compute(self.store, state.cutoff, self.rules, self.calendar)
         except Exception:
-            return None, None
-        week = f"{to_pkt(state.cutoff.slot):%a %H:%M}" == f"Mon {self.rules.run_slots_pkt[0]}" and not state.trigger
-        return next((x for x in s["lines"] if "skill over the base rate" in x), None), week and s["specialists"] or None
+            return None, []
+        slot, review = to_pkt(state.cutoff.slot), self.rules.run_slots_pkt[0]
+        monday = to_utc_str(slot.replace(hour=0, minute=0, second=0) - timedelta(days=slot.weekday()))
+        first = bool(self.cards) and not state.trigger and f"{slot:%H:%M}" == review and not any(
+            r.kind == "daily" and r.status == "decided" and r.scheduled_for < state.cutoff.slot
+            and f"{to_pkt(r.scheduled_for):%H:%M}" == review for r in self.store.runs(since=monday))
+        return s["score"], s["weekly"] if first else []
 
     def _ledger(self, state: RunState) -> list[str]:
         try:
@@ -467,8 +471,7 @@ class Cycle:
                                        slot=state.cutoff.slot, clock=self.clock, web=snap["web"],
                                        news=sorted(items, key=lambda i: news.index(i.item_id)),
                                        trigger=state.trigger, score=score, weekly=weekly, specialists=pov,
-                                       tool_requests=[(b["producer"]["name"], f["extensions"][TOOL_REQUEST])
-                                                      for b in mine for f in b["findings"]
+                                       tool_requests=[(b["producer"]["name"], f) for b in mine for f in b["findings"]
                                                       if TOOL_REQUEST in f["extensions"]],
                                        cited=[i for _, b in pov if b for x in (b["extensions"].get(DIGEST) or {})
                                               .values() if x and (i := rp.news_item(self.store, x["evidence"][0]))])

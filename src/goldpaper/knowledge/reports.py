@@ -61,7 +61,7 @@ VOICES_NOTE = "Voices are opinions: weigh each by its record and bias, never a r
 OPS = {"gt": operator.gt, "ge": operator.ge, "lt": operator.lt, "le": operator.le}   # a watch test's comparisons
 OPPOSING = Decimal("0.6")   # a specialist's chance at or above this, against a call, is dissent to answer
 BCP47 = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")   # an evidence's language; GDELT gives names ("spanish")
-TECHNICALS = "technicals"   # its owner's view is price-only (with level candidates), kept out of the trimmed mean
+TECHNICALS = "technicals"   # price only; its chances are which of its levels comes first, kept out of the map
 
 ArticleText = Callable[[NewsItem], "str | None"]
 

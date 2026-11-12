@@ -322,13 +322,16 @@ A review's parts add up to 115: its cap stays 105, so when every wave of special
   in Stage 3. The gate report comes by email.
 - **Track records (Stage 6):** each scorable `voice/call@1` (§3.10) is scored at `resolve_by` on direction (dead band),
   target reached and level error, per forecaster and horizon; nothing counts until n ≥ 5.
-- **Built (Stage 6):** each specialist's views and the trimmed mean of the first passes of news, voices, macro and local
-  scored like the predictor's; technicals on which of its code-filled levels the TT-bar buy reached first, against the
-  base rate of reaching it. One keep-or-drop line each, one for Phase 3; code reports, you decide, nothing is switched
-  off by code. `cli gate-report` emails Gate G, each condition met or not with its numbers. Track records show in the
-  `forecasters` reader.
-- **Read by:** the predictor's `scoreboard` tool and the email (the score line every run; the specialists' skill once a
-  week, in Monday's review).
+- **Built (Stage 6):** each specialist's first passes (one a run, never a follow-up's answer) and their plain average
+  (the trimmed mean of news, voices, macro and local, in runs where all four answered) scored like the predictor's.
+  Technicals forecasts what it is judged on: its question shows code's levels and, per horizon, the base rate of each
+  reached first; its chances are resistance first, neither, support first. One keep-or-drop line each, one for Phase 3
+  (on the runs it shares with the plain average); code reports, you decide, nothing is switched off by code. A rewrite
+  bumps the card's version in `producers.json`: that is how the rule knows it. `cli gate-report` emails Gate G, each
+  condition met or not with its numbers (weekly use: our own count against `[budget.weekly]`). Track records show in
+  the `forecasters` reader and the voices digest.
+- **Read by:** the predictor's `scoreboard` tool and the email (the score line every run; with specialists on, the
+  week's first 12:00 review adds their count before 40 views, then their keep-or-drop lines).
 - **Tests:** hand-scored fixtures; a reference twin per scoring rule (rule 10); no score before the horizon ends.
 
 ### 3.9 Specialist frame (Stage 4)

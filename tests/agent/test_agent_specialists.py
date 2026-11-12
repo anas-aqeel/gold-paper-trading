@@ -16,16 +16,17 @@ import pytest
 from goldpaper.agent import runner as rn
 from goldpaper.agent.fake_model import FakeCycle, FakeModel, FakeStep, default_init
 from goldpaper.agent.gateway import Gateway
-from goldpaper.agent.specialists import BUILTIN_AGENTS, QUESTION, Frame, pick_passes, trigger_categories
+from goldpaper.agent.specialists import (BUILTIN_AGENTS, QUESTION, Frame, level_facts, pick_passes,
+                                         trigger_categories)
 from goldpaper.config import RULES
 from goldpaper.contracts import content_hash
-from goldpaper.decision import events
+from goldpaper.decision import events, scoreboard
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.context import orchestrator_scope
 from goldpaper.knowledge.registries import ORCHESTRATOR_TOOLS, SESSION_TOOLS, session_tools, specialist_cards
 from goldpaper.timeutil import parse_utc
-from goldpaper.types import NewsItem, PendingRecord, RunRef
+from goldpaper.types import NewsItem, PendingRecord, Run, RunRef
 
 from kfixtures import RUN_AT, decide, fetched, make_rig, make_state, must, shift
 
@@ -702,7 +703,7 @@ def test_the_disagreement_map_from_the_first_passes(framed, rig):
     ask(frame, "news_deep", "(Illustrative) And the rupee?", use_id="n2")
     answer(frame, "news_deep", report(chances=("0.1", "0.1", "0.8")))   # a follow-up: not in the map
     m = frame.parts("predictor")[0].disagreement_map()
-    assert [(r["specialist"], r["pass"], r["status"], r["this_run"], r["price_only"]) for r in m["specialists"]] == [
+    assert [(r["specialist"], r["pass"], r["status"], r["this_run"], r["level_first"]) for r in m["specialists"]] == [
         ("news", "deep", "complete", True, False), ("voices", "deep", "complete", True, False)]
     days = m["horizons"][0]
     assert days["horizon"] == "days" and days["opposing"] == [["news", "voices"]]
@@ -931,8 +932,9 @@ def test_a_full_review_with_news_and_voices_then_a_light_run_reusing_their_repor
             "  Highest target: $4,500 by end-March, ING (Kitco NEWS)\n"
             "  Lowest target: $3,800 by 30 Jun, CPM Group (cpmgroup.substack.com)\n\nWOULD CHANGE ITS MIND\n") in \
         ns.notifier.sent[0].text, "between the outlook and what would change its mind"
-    assert ("\n\nTOOL REQUESTS (yours to approve or reject; nothing is built till then)\n"
-            f"  voices: cot_net_long: {cot_tool(note)['purpose']}\n\n") in ns.notifier.sent[0].text
+    (asked,) = [f["finding_id"] for f in voices["findings"] if f["type"] == "tool_request"]
+    assert ("\n\nTOOL REQUESTS (to have one built, send its id to your developer; nothing runs until then)\n"
+            f"  voices asks for cot_net_long ({asked}): {cot_tool(note)['purpose']}\n\n") in ns.notifier.sent[0].text
 
     # the light run at 18:00: nothing new in either's categories, so both latest Reports are reused
     fresh(day, LIGHT)
@@ -1090,9 +1092,10 @@ def test_voice_calls_are_scorable_only_from_stored_text_with_their_levels_and_pr
         frame.parts("news_deep")[1].write_report(report(calls=cases[:1], digest=DIGEST)).contract())
 
 
-def test_a_listed_voices_calls_are_scored_at_resolve_by_and_its_record_counts_from_five(framed, rig, kstore, settings):
+def test_a_listed_voices_calls_are_scored_at_resolve_by_and_its_record_counts_from_five(framed, rig, kstore, settings,
+                                                                                         calendar):
     """ING's calls from its note, said at 10:00 UTC on 27 Oct with world spot at $4,050 (a dead band of 1%, $40.50);
-    spot is $4,100 on 28 Oct, $4,510 on 29 Oct and $4,060 on 30 Oct."""
+    spot is $4,100 on 28 Oct, $4,510 on 29 Oct and $4,060 on 30 Oct, then a suspect $4,600 that never counts."""
     frame = framed()
     ask(frame, "voices_deep", use_id="v1")
     r, w = frame.parts("voices_deep")
@@ -1103,19 +1106,24 @@ def test_a_listed_voices_calls_are_scored_at_resolve_by_and_its_record_counts_fr
              call_of(evidence=note, resolve_by="2026-10-30", direction="down", target="3900", invalidation="4500"),
              call_of(evidence=note, resolve_by="2026-10-30", direction="flat"),   # $4,060 is inside the band: the
              call_of(evidence=note, resolve_by="2026-10-31"),    # down call wrong (4.1% off), flat right (9.8% off),
-             call_of(evidence=note, resolve_by="2026-10-31"),    # this up call wrong though it reached $4,500 (9.8%);
-             call_of(evidence=note, resolve_by="2026-11-30")]    # the same call twice counts once; not yet due
+             call_of(evidence=note, resolve_by="2026-10-31", target="4500.00"),   # this up call wrong though it
+             call_of(evidence=note, resolve_by="2026-11-10"),    # reached $4,500 (9.8%); the same call twice counts
+             call_of(evidence=note, resolve_by="2026-11-30")]    # once; no reading near 10 Nov; not yet due
     assert w.write_report(report(calls=calls, digest=DIGEST)).status == "accepted"
     for day, value in ((28, "4100.00"), (29, "4510.00"), (30, "4060.00")):
         kstore.obs("gold.world.spot.usd_oz", "spot", value, f"2026-10-{day}T10:00:00Z")
+    assert kstore.obs("gold.world.spot.usd_oz", "spot", "4600.00", "2026-10-30T12:00:00Z",
+                      source_ts="2026-12-30T12:00:00Z").status == "suspect"
 
     def records(at):
         later = make_rig(kstore, settings, state=make_state(run_id=new_id("run", parse_utc(at)), as_of=at))
         return {f["forecaster_id"]: f["record"] for f in later.readers.forecasters()["forecasters"]}
-    assert records("2026-10-31T12:00:00Z")["fcr_ing"] == "no record yet (4 scored)"
-    out = records("2026-11-02T12:00:00Z")
+    assert records("2026-10-31T12:00:00Z")["fcr_ing"] == "no horizon has 5 scored calls yet"
+    out = records("2026-11-11T12:00:00Z")
     assert (out["fcr_ing"], out["fcr_ubs"]) == ("days: 3 of 5 right, target reached 2 of 4, mean level error 6.6%",
-                                                "no record yet (0 scored)")
+                                                "no horizon has 5 scored calls yet")
+    assert list(scoreboard.track_records(kstore.reader, make_state(as_of="2026-11-11T12:00:00Z").cutoff, RULES,
+                                         calendar)["fcr_ing"]) == ["days"], "a stale end is not scored"
 
 
 def cot_tool(evidence):
@@ -1127,7 +1135,7 @@ def cot_tool(evidence):
                        "evidence": [evidence]}]}
 
 
-def test_a_tool_request_is_checked_and_stored_for_the_owner_never_built(framed, rig):
+def test_a_tool_request_is_checked_and_stored_for_the_owner_once_never_built(framed, rig, kstore, on):
     from jsonschema import Draft7Validator
     from goldpaper.knowledge.registries import report_input_schema
     frame = framed()
@@ -1137,13 +1145,24 @@ def test_a_tool_request_is_checked_and_stored_for_the_owner_never_built(framed, 
     assert not list(schema.iter_errors(report(tool_requests=[want])))
     for bad in (want | {"name": "Run shell"}, {k: v for k, v in want.items() if k != "tests"}, want | {"tests": []}):
         assert list(schema.iter_errors(report(tool_requests=[bad]))), bad
-    unseen = want | {"tests": [want["tests"][0] | {"evidence": ["obs_01M5Z80K90M4Y44N9C69NTYZYP"]}]}
-    assert ("Tool request cot_net_long's test 1 cites obs_01M5Z80K90M4Y44N9C69NTYZYP, which this pass did not show "
-            "you.") in json.dumps(w.write_report(report(tool_requests=[unseen])).contract())
+    fetched(frame.parts("news_deep")[0].state, FETCHED)
+    for evidence, words in ((["obs_01M5Z80K90M4Y44N9C69NTYZYP"], "cites obs_01M5Z80K90M4Y44N9C69NTYZYP, which this "
+                                                                "pass did not show you."),
+                            ([FETCHED], "cites no stored id: a test case comes from stored data.")):
+        asked = want | {"tests": [want["tests"][0] | {"evidence": evidence}]}
+        assert f"Tool request cot_net_long's test 1 {words}" in json.dumps(
+            w.write_report(report(tool_requests=[asked])).contract())
     body = rig.store.reader.record(w.write_report(report(tool_requests=[want])).record_id).body
     (f,) = [f for f in body["findings"] if f["type"] == "tool_request"]
     assert (f["title"], f["statement"], f["extensions"]) == ("Tool request: cot_net_long", want["purpose"],
                                                              {"specialist/tool_request@1": want})
+    later = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
+                                                  as_of=shift(RUN_AT, hours=1)))
+    frame2 = framed(at=later)
+    ask(frame2, "news_deep", use_id="n2")
+    again = later.store.reader.record(frame2.parts("news_deep")[1].write_report(report(tool_requests=[
+        cot_tool(frame2.fact_ids[0])])).record_id).body
+    assert [f["type"] for f in again["findings"]] == [], "asked in an earlier run: stored and emailed once"
 
 
 # --- Stage 5: all five specialists
@@ -1237,15 +1256,38 @@ def test_technicals_levels_are_codes_the_nearest_swings_a_daily_range_away(frame
     later = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
                                                   as_of=shift(RUN_AT, minutes=1)))
     frame = framed(dict.fromkeys(FIVE, DEEP), at=later)
-    ask(frame, "technicals_deep", use_id="t1")
+    text = ask(frame, "technicals_deep", use_id="t1")["hookSpecificOutput"]["updatedInput"]["prompt"]
+    assert ("Code's levels on the TT-bar buy (Rs 420,956), from the TT-bar buy's own swings. Your chances on each "
+            "horizon are not direction: up is resistance reached first, flat neither by the horizon's end, down "
+            "support first.") in text
+    assert ("- days, by 3 Nov 2026, 18:01 PKT: resistance Rs 435,000, support Rs 400,000; base rate: too little "
+            "history.") in text, "12 closes are fewer than 20 windows"
     body = later.store.reader.record(frame.parts("technicals_deep")[1].write_report(report()).record_id).body
     lv = body["extensions"]["technicals/levels@1"]
     assert (lv["basis"], lv["support"], lv["resistance"], len(lv["evidence"])) == ("tt_bar_buy", "400000.00",
                                                                                   "435000.00", 2)
+    assert lv == frame.state.passes[0]["levels"], "stored as shown: one computation"
     assert frame.parts("technicals_deep")[1].write_report(report()).status == "rejected", "one Report a pass"
     ask(frame, "macro_deep", use_id="m1")
     macro = frame.parts("macro_deep")[1].write_report(report())
     assert "technicals/levels@1" not in later.store.reader.record(macro.record_id).body["extensions"]
+
+
+def test_technicals_question_gives_the_scoreboards_base_rate_of_each_level_first(kstore):
+    """40 flat closes before the run: no 7-day window reaches either level; weeks and months have too few windows."""
+    for day in range(40):
+        kstore.obs(TT, "buy", "420956", shift("2026-09-17T10:00:00Z", days=day))
+    kstore.prices()
+    text = level_facts(kstore.reader, make_state().cutoff, {"basis": "parity proxy", "support": "415000.00",
+                                                           "resistance": "424000.00"}, Decimal("420956"))
+    assert text.startswith("Code's levels on the TT-bar buy (Rs 420,956), from parity's swings scaled to the TT-bar "
+                           "buy by today's premium (a proxy while its own closes are few).")
+    assert text.splitlines()[1:] == [
+        "- days, by 3 Nov 2026, 18:00 PKT: resistance Rs 424,000, support Rs 415,000; base rate: resistance first 0%, "
+        "neither 100%, support first 0%.",
+        "- weeks, by 24 Nov 2026, 18:00 PKT: resistance Rs 424,000, support Rs 415,000; base rate: too little history.",
+        "- months, by 26 Jan 2027, 18:00 PKT: resistance Rs 424,000, support Rs 415,000; base rate: too little "
+        "history."]
 
 
 def test_while_the_tt_bars_closes_are_too_few_its_levels_come_from_parity_scaled_by_todays_premium(framed, rig,
@@ -1340,12 +1382,13 @@ def test_a_review_with_all_five_fits_three_waves_and_two_follow_ups_in_its_cap()
 
 
 def five_steps(scripts):
-    """A review's session 1 with all five, asked in the brief's order; the map (its trimmed mean leaves technicals
+    """A review's session 1 with all five, asked in the brief's order; the map (technicals' level-first chances left
     out), every Report by id, then the session as usual with the voices table."""
     mean = {"up": "0.5000", "flat": "0.2778", "down": "0.2222"}   # news, voices, macro, local: technicals apart
     return [*[agent_step(n) for n in FIVE],
-            FakeStep("disagreement_map", {}, expect=must(lambda a: all(h["trimmed_mean"] == mean
-                                                                       for h in a["horizons"]))),
+            FakeStep("disagreement_map", {}, expect=must(lambda a: all(
+                h["trimmed_mean"] == mean and "technicals" not in [v["specialist"] for v in h["views"]]
+                for h in a["horizons"]))),
             *[FakeStep("get_report", lambda st, i=i: {"report_id": st.passes[i]["report_id"]},
                        expect=must(lambda a: "report" in a)) for i in range(5)],
             *answered(scripts.predictor_1())]
@@ -1375,7 +1418,8 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
             f"  {'voices':<{w}}days down 70% · weeks down 70% · months down 70%   (as of Wed 28 Oct, 12 PM)\n"
             f"  {'macro':<{w}}days up 50% · weeks up 50% · months up 50%   (as of Wed 28 Oct, 12 PM)\n"
             f"  {'local':<{w}}days flat 40% · weeks flat 40% · months flat 40%   (as of Wed 28 Oct, 12 PM)\n"
-            f"  {'technicals':<{w}}price only: days up 80% · weeks up 80% · months up 80%   (as of Wed 28 Oct, 12 PM)"
+            f"  {'technicals':<{w}}days resistance first 80% · weeks resistance first 80% · months resistance first "
+            "80%   (as of Wed 28 Oct, 12 PM)"
             "\n\nWOULD CHANGE ITS MIND") in ns.notifier.sent[0].text
 
     fresh(day, LIGHT)   # nothing new in anyone's categories: all five Reports reused
@@ -1386,22 +1430,26 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
     assert light.status == "decided", light.reason
     assert cycle.specs[0].agents == {} and cycle.specs[0].timeout_seconds == 15 * 60
     assert {k["pass"] for k in cycle.gateways[0].state.picks.values()} == {None}
-    assert f"  {'technicals':<{w}}price only: days up 80%" in ns.notifier.sent[-1].text
+    assert f"  {'technicals':<{w}}days resistance first 80%" in ns.notifier.sent[-1].text
 
 
-def test_the_specialists_skill_line_goes_only_in_the_weeks_first_review(make_cycle, monkeypatch):
-    from goldpaper.decision import scoreboard
-    weekly = "Specialists' 7-day skill over base rate: news 0.05 (12)."
-    monkeypatch.setattr(scoreboard, "compute", lambda *a: {"lines": ["days, final: (skill over the base rate)"],
-                                                           "specialists": weekly})
+def test_the_specialists_weekly_lines_go_in_the_weeks_first_review_while_they_are_on(make_cycle, day, monkeypatch):
+    weekly = ["Specialists: 12 of 40 scored 7-day views before keep-or-drop."]
+    monkeypatch.setattr(scoreboard, "compute", lambda *a: {"score": "days, final: (its line)", "weekly": weekly})
     cycle, _ = make_cycle(None)
-    for slot, trigger, want in (("2026-11-02T07:00:00Z", None, weekly),          # Mon 2 Nov, 12:00 PKT
-                                ("2026-11-02T13:00:00Z", None, None),            # its 18:00 run
-                                ("2026-11-04T07:00:00Z", None, None),            # Wednesday's review
-                                ("2026-11-02T07:00:00Z", {"items": []}, None)):  # an event run
+
+    def lines(slot, trigger=None):
         st = make_state(as_of=slot, slot=slot)
         st.trigger = trigger
-        assert cycle._score(st) == ("days, final: (skill over the base rate)", want), slot
+        return cycle._score(st)[1]
+    assert lines("2026-11-02T07:00:00Z") == [], "specialists off: no weekly lines"
+    cycle.cards = {"news": {}}
+    assert lines("2026-11-02T07:00:00Z") == weekly, "Mon 2 Nov, 12:00 PKT"
+    assert lines("2026-11-02T13:00:00Z") == lines("2026-11-02T07:00:00Z", {"items": []}) == [], "18:00; an event run"
+    assert lines("2026-11-03T07:00:00Z") == weekly, "Monday's review did not decide (a holiday): Tuesday's has them"
+    day.writer.append_run(Run(run_id="run_01M8000000E4M2JBPP4EF0ZKYE", root_run_id="run_01M8000000E4M2JBPP4EF0ZKYE",
+                              mode="live", kind="daily", scheduled_for="2026-11-02T07:00:00Z", status="decided"))
+    assert lines("2026-11-03T07:00:00Z") == [], "once a week"
 
 
 def test_five_twelve_minute_asks_in_a_row_do_not_end_session_1(five_cycle, scripts, day):
@@ -1488,15 +1536,3 @@ def test_a_move_or_level_cross_the_hourly_check_kept_is_no_new_story_for_a_light
                         registries=registries, review=False, degrade=False, rules=RULES)
     assert {n: (k["pass"], k["reason"]) for n, k in picks.items()} == {"local": (None, None),
                                                                        "technicals": (None, None)}
-
-
-@pytest.mark.parametrize("chances, expected", [
-    ([], None),
-    ([("0.2", "0.3", "0.5")], {"up": "0.2000", "flat": "0.3000", "down": "0.5000"}),
-    ([("0.6", "0.2", "0.2"), ("0.1", "0.2", "0.7"), ("0.5", "0.3", "0.2")],   # the median of each, scaled to 1
-     {"up": "0.5556", "flat": "0.2222", "down": "0.2222"}),
-    ([("0.6", "0.2", "0.2"), ("0.1", "0.2", "0.7"), ("0.5", "0.3", "0.2"), ("0.4", "0.4", "0.2")],
-     {"up": "0.5000", "flat": "0.2778", "down": "0.2222"}),
-])
-def test_the_trimmed_mean_drops_each_ones_highest_and_lowest_from_three_views_and_sums_to_one(chances, expected):
-    assert rp.trimmed_mean([dict(zip(("up", "flat", "down"), c)) for c in chances]) == expected

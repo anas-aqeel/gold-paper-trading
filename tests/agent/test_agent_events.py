@@ -25,7 +25,8 @@ def test_an_event_run_decides_in_its_own_slot_with_one_critique(make_cycle, scri
     event, ns = make_cycle(scripts.cycle(decide("SELL", 1)))
     event.kind, event.trigger = "event", TRIGGER
     skill = "days, final: mean Brier 0.380, log score -0.693 (1 scored); skill over the base rate n/a"
-    monkeypatch.setattr(scoreboard, "compute", lambda *a: {"lines": ["Views scored: 1 horizon calls.", skill]})
+    monkeypatch.setattr(scoreboard, "compute", lambda *a: {"lines": ["Views scored: 1 horizon calls.", skill],
+                                                           "score": skill, "weekly": []})
     run = event.run()
     assert (run.kind, run.status, run.scheduled_for) == ("event", "decided", shift(RUN_AT, minutes=-2)), run.reason
     state = event.gateways[0].state

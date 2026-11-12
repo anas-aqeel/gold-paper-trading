@@ -12,7 +12,7 @@
 | 1 Data | Collectors, history backfill, data checks, news dedupe, single writer, store | `data/` |
 | 2 Tools | Readers (prices, news, macro and calendar, voices; price and news history, article text), analysis (base rates, daily range, rupee result after costs, long view, technicals), unit and currency conversion, time gate, digest, a brief per session | `knowledge/`, `units.py` |
 | 3 Agents | Cycle runner (scheduled and event runs), a gateway per session, web log, session runner, the quick story check, budget governor (our own usage count), predictor and critic; with `[agent] specialists`, news, voices, macro, local and technicals as sub-agents of predictor session 1 (pass picker, frame: at most two at once) | `agent/`, `agent_home/<role>/` |
-| 4 Decisions and records | Write tools in their order (reasoning, draft view, critique, final view, decision), receipts, hash chain, snapshot, run log, paper ledger, scoreboard (every view, each specialist's and their trimmed mean, keep-or-drop lines, Gate G, the voices' track records), the hourly check | `records/`, `decision/` |
+| 4 Decisions and records | Write tools in their order (reasoning, draft view, critique, final view, decision), receipts, hash chain, snapshot, run log, paper ledger, scoreboard (every view, each specialist's and their plain average, keep-or-drop lines, Gate G, the voices' track records), the hourly check | `records/`, `decision/` |
 | 5 Interfaces | Messages (each run's; the Gate G report), outbox, Gmail sender | `output/` |
 | Shared | Rules and settings, contracts and registries, time, ids, types | `config.py`, `contracts.py`, `timeutil.py`, `ids.py`, `types.py` |
 
@@ -22,7 +22,7 @@
 | Observation | One price reading with source, times, status and flags | `observation` table |
 | NewsItem | One version of a news item: fixed id, fingerprint, times, categories | `news_item` table |
 | FetchLog | One request: outcome, HTTP status, ETag, Last-Modified, counts | `fetch_log` table |
-| Report | A tool's output: status, findings, metrics, `stored_at`. Also the predictor's view (`views` for days, weeks and months; drivers; `predictor/signals@1`: levels, proposed trade, long view, answers) and the critic's critique (objections, checklist), and a specialist's Report (views, findings, `continuity`; voices: dated calls `voice/call@1` and a digest; technicals: a price-only view and level candidates; any: a `tool_request`, stored for you, never built) | `report` |
+| Report | A tool's output: status, findings, metrics, `stored_at`. Also the predictor's view (`views` for days, weeks and months; drivers; `predictor/signals@1`: levels, proposed trade, long view, answers) and the critic's critique (objections, checklist), and a specialist's Report (views, findings, `continuity`; voices: dated calls `voice/call@1` and a digest; technicals: which of code's levels comes first, and the levels; any: a `tool_request`, stored for you, never built) | `report` |
 | Decision | BUY n, SELL n or HOLD as the final view proposes, its fill at the stored TT-bar price, reason, snapshot ref, view ref, contested | `decision` |
 | Reasoning | The self-questioning before the draft view: 3 to 5 scenarios with evidence (ids or URLs), a pre-mortem | `reasoning` |
 | Snapshot | What the model saw at the decision: the brief's hash, seen reports, read ids, the web log, both agent homes' hashes | `snapshot` |

@@ -70,6 +70,12 @@ class BudgetGovernor:
                if self.weekly_budget.get(m)]
         return max([*own, *filter(None, [self.plan_weekly_pct()])], default=None)
 
+    def own_weekly_pct(self) -> float | None:
+        """Our own count against [budget.weekly] (Gate G): the budgeted model nearest its budget, in percent; None
+        without a budget line."""
+        use = self.week_use()
+        return max((float(use.get(m, 0) / b * 100) for m, b in self.weekly_budget.items() if b), default=None)
+
     def plan_weekly_pct(self) -> float | None:
         """The highest weekly-window use the plan reported this week, in percent, else None."""
         now, pcts = self.clock.now(), []

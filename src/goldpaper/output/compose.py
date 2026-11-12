@@ -11,7 +11,8 @@ from goldpaper.contracts import dec, registries
 from goldpaper.decision.ledger import Book
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import TT_SERIES, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
-from goldpaper.records.write_tools import CHECKS, DIGEST, DRIVER, LEVELS, OBJECTION, SIGNALS, horizons_line, sentences
+from goldpaper.records.write_tools import (CHECKS, DIGEST, DRIVER, LEVELS, OBJECTION, SIGNALS, TOOL_REQUEST,
+                                           horizons_line, sentences)
 from goldpaper.timeutil import Clock, fmt_pkt, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
@@ -146,15 +147,25 @@ def _sources(web: Sequence[Mapping[str, Any]], news: Sequence[NewsItem]) -> str:
         "only the stored prices and news"
 
 
+LEVEL_FIRST = {"up": "resistance first", "flat": "neither", "down": "support first"}   # technicals' chances
+
+
+def _calls(r: Mapping[str, Any]) -> str:
+    """'days up 60% · weeks up 60% · months up 60%'; technicals' which of its levels comes first."""
+    return horizons_line(r) if LEVELS not in r["extensions"] else " · ".join(
+        f"{v['horizon']} {LEVEL_FIRST[v['call']]} {fmt_pct(v['chances'][v['call']])}" for v in r["views"])
+
+
 def _points_of_view(specialists: Sequence[tuple[str, Mapping | None]], cited: Sequence[NewsItem]) -> list[str]:
     """Each specialist's call and chance per horizon as of its Report's cutoff (or failed, or none yet; technicals'
-    marked price only); the voices' highest and lowest dated target, with the outlet its first evidence is from."""
+    which of its levels comes first); the voices' highest and lowest dated target, with the outlet its first evidence
+    is from."""
     items, rows = {i.item_id: i for i in cited}, ["", "POINTS OF VIEW (specialists)"]
     width = max(len(n) for n, _ in specialists) + 3
     for name, r in specialists:
         when = r and f"(as of {_at(r['as_of'])})"
         rows.append(f"  {name:<{width}}" + ("no Report yet" if r is None else f"failed {when}" if r["status"] ==
-                    "failed" else f"{'price only: ' * (LEVELS in r['extensions'])}{horizons_line(r)}   {when}"))
+                                            "failed" else f"{_calls(r)}   {when}"))
     for _, r in specialists:
         digest = r and r["extensions"].get(DIGEST) or {}
         for k in ("highest", "lowest"):
@@ -185,12 +196,13 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
                 slot: str, clock: Clock, web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = (),
                 trigger: Mapping | None = None, score: str | None = None,
                 specialists: Sequence[tuple[str, Mapping | None]] = (), cited: Sequence[NewsItem] = (),
-                weekly: str | None = None, tool_requests: Sequence[tuple[str, Mapping[str, Any]]] = ()
+                weekly: Sequence[str] = (), tool_requests: Sequence[tuple[str, Mapping[str, Any]]] = ()
                 ) -> Notification:
     """The subject line, then the decision, why, the levels, the outlook, what would change its mind, the risk while
     tolas are held, the account, the score once views are scored, and the footer: prices, sources, critic. With
     specialists on, their points of view follow the outlook (cited: the stored items their target lines cite); the
-    week's first review adds their skill (weekly), and a run's new tool requests (specialist, request) come last.
+    week's first review adds their keep-or-drop lines (weekly), and a run's new tool requests (specialist, finding)
+    come last.
     views and critiques: the run's, in order; account: ledger.summary() after the decision."""
     d, f, n, book = decision, decision["fill"], decision["tolas"], account["book"]
     final, tt = views[-1], {q.side: q for q in prices if q.name == TT_SERIES}
@@ -212,10 +224,11 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
     lines += [""] + _outlook(final) + (_points_of_view(specialists, cited) if specialists else [])
     if change := _would_change(final, d["action"]):
         lines += ["", "WOULD CHANGE ITS MIND", *(f"- {c}" for c in change)]
-    scored = [f"Score: {score}"] * bool(score) + [weekly] * bool(weekly)
+    scored = [f"Score: {score}"] * bool(score) + list(weekly)
     lines += (_risk(book, levels) if book.tolas else []) + _account(account) + ([""] + scored) * bool(scored)
-    lines += (["", "TOOL REQUESTS (yours to approve or reject; nothing is built till then)"]
-              + [f"  {n}: {x['name']}: {_one_line(x['purpose'], 160)}" for n, x in tool_requests]) * bool(tool_requests)
+    lines += (["", "TOOL REQUESTS (to have one built, send its id to your developer; nothing runs until then)"]
+              + [f"  {n} asks for {x['name']} ({f['finding_id']}): {_one_line(x['purpose'], 160)}"
+                 for n, f in tool_requests for x in [f["extensions"][TOOL_REQUEST]]]) * bool(tool_requests)
     sell, buy = tt["sell"], tt.get("buy")
     lines += ["", FOOTER, f"Prices: {source_name(registries(), sell.source_id)}, {_at(sell.observed_at, exact=True)} "
                           f"(sell {_rs(sell.value).removeprefix('Rs ')} / buy "
@@ -255,12 +268,13 @@ def alert_message(*, key: str, text: str, cleared: bool, clock: Clock) -> Notifi
                          clock, dedupe_key=key, priority="high")
 
 
-def gate_report(conditions: Sequence[tuple[str, bool, str]], lines: Sequence[str], *, clock: Clock) -> Notification:
-    """Gate G (plan §3.8): each condition met or not, with its numbers, then the scoreboard's keep-or-drop lines; the
-    owner decides go or no-go."""
+def gate_report(conditions: Sequence[tuple[str, bool, str]], *, clock: Clock) -> Notification:
+    """Gate G (plan §3.8): each condition met or not, with its numbers; the owner decides go or no-go."""
     met = sum(ok for _, ok, _ in conditions)
     text = [f"Gate G: {met} of {len(conditions)} conditions met ({_at(to_utc_str(clock.now()))})", ""] + [
-        f"- {name}: {'met' if ok else 'not met'}. {why}" for name, ok, why in conditions] + (
-        ["", "Keep or drop:"] + [f"- {x}" for x in lines]) * bool(lines) + [
-        "", "You decide go or no-go for the specialists.", DISCLAIMER]
+        f"- {name}: {'met' if ok else 'not met'}. {why.removeprefix('Critic: ')}" for name, ok, why in conditions] + [
+        "", "Brier: 0 perfect, 2 worst, lower is better. Skill: above 0 beats past frequencies alone. "
+        "40 views detect only large differences.",
+        "Go switches the specialists on (Stage 4: news and voices, 2 live weeks); no-go stays on Phase 2. Your call.",
+        DISCLAIMER]
     return _notification("report", text, clock, dedupe_key=None)

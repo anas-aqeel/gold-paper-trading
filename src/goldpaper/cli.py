@@ -552,9 +552,9 @@ def cmd_gate_report(args: argparse.Namespace, settings: Settings) -> int:
     store, clock = _store(settings), _clock()
     now, run_id = to_utc_str(clock.now()), new_id("run", clock.now())
     cutoff = Cutoff(run_id=run_id, root_run_id=run_id, mode=settings.mode, as_of=now, slot=now)
-    conditions, lines = scoreboard.gate_g(store, cutoff, settings.rules, _calendar(),
-                                          _governor(settings, store, None, clock).weekly_utilization_pct())
-    message = compose.gate_report(conditions, lines, clock=clock)
+    gov = _governor(settings, store, None, clock)
+    message = compose.gate_report(scoreboard.gate_g(store, cutoff, settings.rules, _calendar(), gov.own_weekly_pct(),
+                                                    gov.plan_weekly_pct()), clock=clock)
     _outbox(settings, clock).send(message)
     say(message.text)
     return OK

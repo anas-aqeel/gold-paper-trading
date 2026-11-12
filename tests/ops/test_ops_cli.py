@@ -162,12 +162,12 @@ def test_gate_report_emails_each_gate_g_condition_met_or_not(env, capsys):
     [text] = _queued(env.settings)
     assert text.splitlines()[:6] == [
         "Gate G: 1 of 4 conditions met (Tue 27 Oct, 6 PM)", "",
-        "- The critic: not met. Critic: 0 scored 7-day draft and final pairs (the rule needs 40); final mean Brier n/a "
-        "against the draft's n/a; 0 of 0 objections accepted.",
-        "- Phase 2 baseline: not met. 0 scored 7-day final views; 40 are needed.",
-        "- Weekly use: not met. No weekly use is known: no weekly budget or plan reading.",
-        "- Chain and data gate: met. The record chain checked out (0 records, 27 Oct 2026, 18:00 PKT); 0 runs stopped "
-        "by the data gate."]
+        "- The critic: not met. 0 scored 7-day draft and final pairs (the rule needs 40); final mean Brier n/a against "
+        "the draft's n/a; 0 of 0 objections accepted.",
+        "- Phase 2 baseline: not met. 0 uncontested scored 7-day final views (40 needed); skill n/a.",
+        "- Weekly use: not met. Not known: no [budget.weekly] line in the admin config.",
+        "- Chain and data gate: met. The record chain checks out (0 records, 27 Oct 2026, 18:00 PKT); 0 runs stopped "
+        "by the data gate since the first Phase 2 view."]
     assert text in capsys.readouterr().err
 
 

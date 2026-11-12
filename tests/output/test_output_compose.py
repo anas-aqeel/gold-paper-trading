@@ -169,23 +169,32 @@ def test_the_owners_buy_example_line_by_line(msg_clock):
     skill = "days, final: mean Brier 0.380, log score -0.693 (1 scored); skill over the base rate 0.12 (1 with one)"
     scored = _message(msg_clock, score=skill).text.splitlines()
     assert scored == buy[:-5] + ["", f"Score: {skill}"] + buy[-5:], "one score line before the footer, once scored"
-    weekly = "Specialists' 7-day skill over base rate: news 0.05 (12), technicals n/a (0)."
-    asked = {"name": "cot_net_long", "purpose": "(Illustrative) Managed money's net long in gold futures."}
+    weekly = ["Specialists: 12 of 40 scored 7-day views before keep-or-drop."]
+    asked = {"finding_id": "fnd_01M5Z80K90M4Y44N9C69NTYZYP", "extensions": {"specialist/tool_request@1": {
+        "name": "cot_net_long", "purpose": "(Illustrative) Managed money's net long in gold futures."}}}
     more = _message(msg_clock, score=skill, weekly=weekly, tool_requests=[("macro", asked)]).text.splitlines()
-    assert more == buy[:-5] + ["", f"Score: {skill}", weekly, "",
-                               "TOOL REQUESTS (yours to approve or reject; nothing is built till then)",
-                               f"  macro: cot_net_long: {asked['purpose']}"] + buy[-5:], \
-        "the week's first review adds the specialists' skill; a run's new tool requests come last"
+    assert more == buy[:-5] + [
+        "", f"Score: {skill}", *weekly, "",
+        "TOOL REQUESTS (to have one built, send its id to your developer; nothing runs until then)",
+        "  macro asks for cot_net_long (fnd_01M5Z80K90M4Y44N9C69NTYZYP): (Illustrative) Managed money's net long in "
+        "gold futures."] + buy[-5:], \
+        "the week's first review adds the specialists' lines; a run's new tool requests come last"
 
 
 def test_the_gate_g_report_line_by_line(msg_clock):
-    n = compose.gate_report([("The critic", True, "Critic: (its line). It was rewritten."),
-                             ("Weekly use", False, "24% of the weekly budget now, × 2.5 = 60%; under 60% is needed.")],
-                            ["news: (its line)."], clock=msg_clock)
+    n = compose.gate_report([
+        ("The critic", True, "Critic: (its line). It was rewritten."),
+        ("Weekly use", False, "Phase 2 uses 24.0% of the weekly budget; the specialists need about 2.5× that, "
+                              "60.0%; it must stay under 60%, where runs start cutting back.")], clock=msg_clock)
     assert n.kind == "report" and n.text.splitlines() == [
-        "Gate G: 1 of 2 conditions met (Wed 11 Nov, 6:30 PM)", "", "- The critic: met. Critic: (its line). It was "
-        "rewritten.", "- Weekly use: not met. 24% of the weekly budget now, × 2.5 = 60%; under 60% is needed.", "",
-        "Keep or drop:", "- news: (its line).", "", "You decide go or no-go for the specialists.", DISCLAIMER]
+        "Gate G: 1 of 2 conditions met (Wed 11 Nov, 6:30 PM)", "",
+        "- The critic: met. (its line). It was rewritten.",
+        "- Weekly use: not met. Phase 2 uses 24.0% of the weekly budget; the specialists need about 2.5× that, 60.0%; "
+        "it must stay under 60%, where runs start cutting back.", "",
+        "Brier: 0 perfect, 2 worst, lower is better. Skill: above 0 beats past frequencies alone. 40 views detect only "
+        "large differences.",
+        "Go switches the specialists on (Stage 4: news and voices, 2 live weeks); no-go stays on Phase 2. Your call.",
+        DISCLAIMER]
 
 
 @pytest.mark.parametrize("action, tolas, account, levels, layout", [

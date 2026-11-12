@@ -268,6 +268,12 @@ class SqliteStoreReader:
                           "ORDER BY row_id DESC LIMIT 1", (kind, key, stored_by, stored_by))
         return json.loads(rows[0]["data"]) if rows else None
 
+    def state_rows(self, kind: str, key: str, since: UtcStr | None) -> list[Mapping[str, Any]]:
+        """Every state row of (kind, key) stored since `since` (None: ever), oldest first."""
+        return [json.loads(r["data"]) for r in self._rows(
+            "SELECT data FROM state WHERE kind = ? AND key = ? AND (? IS NULL OR stored_at >= ?) ORDER BY row_id",
+            (kind, key, since, since))]
+
     def states(self, kind: str) -> dict[str, Mapping[str, Any]]:
         rows = self._rows("SELECT s.key, s.data FROM state s WHERE s.kind = ? AND s.row_id = (SELECT MAX(t.row_id) "
                           "FROM state t WHERE t.kind = s.kind AND t.key = s.key) ORDER BY s.key", (kind,))

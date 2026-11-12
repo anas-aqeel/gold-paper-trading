@@ -136,6 +136,12 @@ def test_the_level_call_voice_call_and_trimmed_mean_rules_are_the_reference_twin
     views = [{"up": u, "flat": "0.2", "down": str(d("0.8") - d(u))} for u in ("0.6", "0.1", "0.5", "0.3")]
     for n in range(5):
         assert rp.trimmed_mean(views[:n]) == reference.trimmed_mean(views[:n]), n
+    # news, voices, macro, local: each chance's highest and lowest dropped from three views on, scaled to sum to 1
+    four = [dict(zip(("up", "flat", "down"), c)) for c in (("0.6", "0.2", "0.2"), ("0.1", "0.2", "0.7"),
+                                                           ("0.5", "0.3", "0.2"), ("0.4", "0.4", "0.2"))]
+    assert [rp.trimmed_mean(four[:n]) for n in (0, 1, 3, 4)] == [
+        None, {"up": "0.6000", "flat": "0.2000", "down": "0.2000"},
+        {"up": "0.5556", "flat": "0.2222", "down": "0.2222"}, {"up": "0.5000", "flat": "0.2778", "down": "0.2222"}]
 
 
 def test_canonical_bytes_unicode_and_order():

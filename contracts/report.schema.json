@@ -297,7 +297,7 @@
       ],
       "properties": {
         "finding_id": { "$ref": "#/definitions/id_finding", "description": "Unique across the store; a finding belongs to exactly one report." },
-        "type": { "$ref": "#/definitions/word", "description": "event, scheduled, analysis or sentiment." },
+        "type": { "$ref": "#/definitions/word", "description": "event, scheduled, analysis, sentiment, driver (a view's), objection (a critique's), call (a voice's dated call) or tool_request (a specialist's request for a tool)." },
         "category": { "$ref": "#/definitions/code", "description": "Main category from the category registry." },
         "also_categories": { "type": "array", "items": { "$ref": "#/definitions/code" }, "maxItems": 5 },
         "title": { "type": "string", "maxLength": 160 },
@@ -488,7 +488,7 @@
         "flat_band": { "$ref": "#/definitions/money", "description": "Code: a round trip a tola (TT-bar sell minus buy plus packing). Flat: the TT-bar buy at ends_at within this of the reference." },
         "chances": {
           "type": "object", "additionalProperties": false, "required": ["up", "flat", "down"],
-          "description": "Up, flat and down at ends_at; they sum to 1.",
+          "description": "Up, flat and down at ends_at; they sum to 1. Technicals' are not direction: up is its resistance reached first, flat neither by ends_at, down its support first.",
           "properties": { "up": { "$ref": "#/definitions/chance" }, "flat": { "$ref": "#/definitions/chance" }, "down": { "$ref": "#/definitions/chance" } }
         },
         "call": { "enum": ["up", "flat", "down"], "description": "Code: the largest chance; a tie is flat." },

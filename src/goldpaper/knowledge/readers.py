@@ -282,11 +282,9 @@ class Readers:
 
     def disagreement_map(self) -> dict:
         """From each specialist's first pass of this run (its latest Report when not asked): per horizon the views'
-        chances, the pairs at 0.6 or above on opposite sides and the trimmed mean of the all-things-considered views
-        (technicals' price-only view apart); code-built, no model text."""
+        chances, the pairs at 0.6 or above on opposite sides and the trimmed mean; technicals' chances (which of its
+        levels comes first, not direction) stay out. Code-built, no model text."""
         self.last_reads, rows, views = [], [], []
-        price_only = {n for n in self.state.picks if rp.card_scope(self.registries.card(n, "agent")).keeps(
-            rp.TECHNICALS)}
         for name, stored in rp.specialist_firsts(self.store, self.state).items():
             if stored is None or self._check(self._report_read(stored, "disagreement_map")):
                 rows.append({"specialist": name, "report_id": None, "pass": self.state.picks[name]["pass"],
@@ -295,22 +293,23 @@ class Readers:
             b = stored.body
             self.state.read_ids.append(b["report_id"])   # shown: the orchestrator may cite it
             rows.append({"specialist": name, "report_id": b["report_id"], "pass": b["continuity"]["pass"],
-                         "status": b["status"], "cutoff": b["as_of"], "price_only": name in price_only,
+                         "status": b["status"], "cutoff": b["as_of"], "level_first": name == rp.TECHNICALS,
                          "this_run": b["run"]["root_run_id"] == self.state.cutoff.root_run_id})
-            views += [(name, v) for v in b.get("views", [])]
+            views += [(name, v) for v in b.get("views", []) if name != rp.TECHNICALS]
         horizons = []
         for h, _ in rp.HORIZONS:
             mine = [(n, v["chances"]) for n, v in views if v["horizon"] == h]
             horizons.append({"horizon": h, "views": [{"specialist": n, **c} for n, c in mine],
                              "opposing": [[a, b] for a, ca in mine for b, cb in mine
                                           if Decimal(ca["up"]) >= rp.OPPOSING <= Decimal(cb["down"])],
-                             "trimmed_mean": rp.trimmed_mean([c for n, c in mine if n not in price_only])})
+                             "trimmed_mean": rp.trimmed_mean([c for _, c in mine])})
         return {"specialists": rows, "horizons": horizons}
 
     def forecasters(self) -> dict:
         """forecasters.json's active entries: whom a call may name, each with its track record."""
         self.last_reads = []
-        records = scoreboard.track_records(self.store, self.state.cutoff, self.rules)
+        records = scoreboard.track_records(self.store, self.state.cutoff, self.rules,
+                                           MarketCalendar.from_registry(self.registries.root))
         return {"forecasters": [{k: f[k] for k in ("forecaster_id", "name", "kind", "note")} | {
             "record": scoreboard.track_record(records.get(f["forecaster_id"], {}), self.rules.track_min_calls)}
                                 for f in self.registries.raw["forecasters"]["items"] if f["status"] == "active"],
@@ -320,8 +319,9 @@ class Readers:
     def scoreboard(self) -> dict:
         self.last_reads = []
         self._check({"tool": "scoreboard", "record_type": "report"})
-        return scoreboard.compute(self.store, self.state.cutoff, self.rules,
-                                  MarketCalendar.from_registry(self.registries.root))
+        s = scoreboard.compute(self.store, self.state.cutoff, self.rules,
+                               MarketCalendar.from_registry(self.registries.root))
+        return {k: s[k] for k in ("as_of", "scored", "open", "unresolved", "lines")}
 
     # --- convert_units and convert_currency
     def convert_units(self, d: Mapping[str, Any]) -> dict:
