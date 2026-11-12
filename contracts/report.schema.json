@@ -499,7 +499,7 @@
       "properties": {
         "channel": { "enum": ["world_gold", "usd_pkr", "local_premium"], "description": "world_gold: the dollar gold price; usd_pkr: the rupee; local_premium: the local price over parity." },
         "basis": { "enum": ["fundamental", "positioning", "price"], "description": "fundamental: news, policy, macro, demand; positioning: who holds what; price: the price or indicators only." },
-        "rupees_per_tola": { "$ref": "#/definitions/money", "description": "Its expected effect on the TT-bar, rupees a tola, signed." },
+        "rupees_per_tola": { "$ref": "#/definitions/money", "description": "The move this driver alone would cause on the TT-bar, rupees a tola, signed, worked from its evidence (a world-gold or rupee move on today's price); never a distance to a level or a target." },
         "horizons": { "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": { "$ref": "#/definitions/horizon" } },
         "evidence": { "$ref": "#/definitions/evidence_handles" }
       }

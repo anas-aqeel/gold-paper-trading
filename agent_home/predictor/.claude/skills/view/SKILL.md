@@ -22,8 +22,8 @@ Try to prove your own case wrong, then write what survives.
   away from it only as far as your evidence carries you. Add up to 3 counterpoints and what
   would change the view.
 - drivers: each one thing that moves the TT-bar: its channel (world_gold, usd_pkr or local_premium), its basis
-  (fundamental: news, policy, macro or demand; positioning; price), its effect in rupees a tola (signed), the horizons
-  it acts on and its evidence. A horizon called up or down needs a fundamental driver citing a news item or a web
+  (fundamental: news, policy, macro or demand; positioning; price), its own effect in rupees a tola (signed, worked
+  from its evidence; never a distance to a level or target), the horizons it acts on and its evidence. A horizon called up or down needs a fundamental driver citing a news item or a web
   page: prices and our own records (reasoning, views, critiques, decisions) are not reasons.
 - levels (1 to 4, at least one in every view): the prices at which the owner should act, never trades. In cash give
   BUY levels, on the TT-bar sell (what you pay, plus packing); holding, give SELL levels, on the TT-bar buy (what you

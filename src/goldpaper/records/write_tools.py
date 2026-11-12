@@ -473,6 +473,12 @@ class WriteTools:
                        "answer, or URLs you searched or fetched in this run.", "evidence")
                    for h in cited(body) if h not in seen]
         errors += self._unsourced(view_texts(body), self._numbers(body))
+        gaps = {abs(dec(lv["distance"])) for lv in s["levels"]}   # a live view gave a level's distance as an effect
+        errors += [_fe(f"Driver {i + 1}'s {rp.fmt_rs(dec(f['extensions'][DRIVER]['rupees_per_tola']))} a tola is a "
+                       "level's distance from the price now, not this driver's own effect: work it from its evidence "
+                       "(a world-gold or rupee move on today's price), or 0 if no source sizes it.", f"drivers/{i}")
+                   for i, f in enumerate(body["findings"]) if f["type"] == "driver"
+                   and abs(dec(f["extensions"][DRIVER]["rupees_per_tola"])) in gaps - {0}]
         for i, lv in enumerate(s["levels"]):
             gap, rng = abs(dec(lv["distance"])), self._daily_range(lv["board"]["side"])
             where = f"Level {i + 1} ({lv['label']}) is {rp.fmt_rs(gap)} from the TT-bar {lv['board']['side']} " \
