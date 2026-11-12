@@ -65,7 +65,12 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   sub-agents in the orchestrator's session (owner, 11 Nov), each with its skill, tools and categories; code's fixed
   task text; follow-ups that never carry the position; voice calls scorable only on stored text. Smoke-tested on the
   real CLI on a live copy (12 Nov): three decided runs, 322 MCP calls all attributed, 373 MB peak, $2.05-5.75 a run.
-  It is switched on only after Gate G; then Stage 5 (macro, local, technicals) and Stage 6.
+  It is switched on only after Gate G, before a 12:00 review.
+- **Stage 5 is built and merged, switched off:** macro, local and technicals specialists; the predictor orchestrates
+  all five, at most two at a time; one owner per category; technicals price-only, its levels code-filled (parity
+  proxy until the TT-bar has history). Smoke-tested twice on the real CLI (12-13 Nov): all runs decided; a full
+  review with five deep passes about $9 at API prices (3.5x a Phase 2 run). Next: Stage 6 (per-specialist scoring,
+  forecaster track records, tool requests, open cases).
 
 ## 5. Decisions
 - In force: levels are signals, never automatic fills; critic on the top model; hourly checks with the quick AI
