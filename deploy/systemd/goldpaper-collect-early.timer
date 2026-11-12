@@ -1,0 +1,13 @@
+[Unit]
+# Business Recorder posts its print batch about 04:30 PKT; its feed keeps only the newest 30 items
+Description=goldpaper timer: one collection at 04:50 PKT daily, for the print batch
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=*-*-* 04:50:00 Asia/Karachi
+Unit=goldpaper-collect-hourly.service
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=goldpaper.target
