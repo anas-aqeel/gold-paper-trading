@@ -169,6 +169,23 @@ def test_the_owners_buy_example_line_by_line(msg_clock):
     skill = "days, final: mean Brier 0.380, log score -0.693 (1 scored); skill over the base rate 0.12 (1 with one)"
     scored = _message(msg_clock, score=skill).text.splitlines()
     assert scored == buy[:-5] + ["", f"Score: {skill}"] + buy[-5:], "one score line before the footer, once scored"
+    weekly = "Specialists' 7-day skill over base rate: news 0.05 (12), technicals n/a (0)."
+    asked = {"name": "cot_net_long", "purpose": "(Illustrative) Managed money's net long in gold futures."}
+    more = _message(msg_clock, score=skill, weekly=weekly, tool_requests=[("macro", asked)]).text.splitlines()
+    assert more == buy[:-5] + ["", f"Score: {skill}", weekly, "",
+                               "TOOL REQUESTS (yours to approve or reject; nothing is built till then)",
+                               f"  macro: cot_net_long: {asked['purpose']}"] + buy[-5:], \
+        "the week's first review adds the specialists' skill; a run's new tool requests come last"
+
+
+def test_the_gate_g_report_line_by_line(msg_clock):
+    n = compose.gate_report([("The critic", True, "Critic: (its line). It was rewritten."),
+                             ("Weekly use", False, "24% of the weekly budget now, × 2.5 = 60%; under 60% is needed.")],
+                            ["news: (its line)."], clock=msg_clock)
+    assert n.kind == "report" and n.text.splitlines() == [
+        "Gate G: 1 of 2 conditions met (Wed 11 Nov, 6:30 PM)", "", "- The critic: met. Critic: (its line). It was "
+        "rewritten.", "- Weekly use: not met. 24% of the weekly budget now, × 2.5 = 60%; under 60% is needed.", "",
+        "Keep or drop:", "- news: (its line).", "", "You decide go or no-go for the specialists.", DISCLAIMER]
 
 
 @pytest.mark.parametrize("action, tolas, account, levels, layout", [

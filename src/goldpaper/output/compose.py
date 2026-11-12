@@ -184,11 +184,13 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
                 critiques: Sequence[Mapping[str, Any]], prices: Sequence[PriceQuote], account: Mapping[str, Any],
                 slot: str, clock: Clock, web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = (),
                 trigger: Mapping | None = None, score: str | None = None,
-                specialists: Sequence[tuple[str, Mapping | None]] = (), cited: Sequence[NewsItem] = ()
+                specialists: Sequence[tuple[str, Mapping | None]] = (), cited: Sequence[NewsItem] = (),
+                weekly: str | None = None, tool_requests: Sequence[tuple[str, Mapping[str, Any]]] = ()
                 ) -> Notification:
     """The subject line, then the decision, why, the levels, the outlook, what would change its mind, the risk while
     tolas are held, the account, the score once views are scored, and the footer: prices, sources, critic. With
-    specialists on, their points of view follow the outlook (cited: the stored items their target lines cite).
+    specialists on, their points of view follow the outlook (cited: the stored items their target lines cite); the
+    week's first review adds their skill (weekly), and a run's new tool requests (specialist, request) come last.
     views and critiques: the run's, in order; account: ledger.summary() after the decision."""
     d, f, n, book = decision, decision["fill"], decision["tolas"], account["book"]
     final, tt = views[-1], {q.side: q for q in prices if q.name == TT_SERIES}
@@ -210,7 +212,10 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
     lines += [""] + _outlook(final) + (_points_of_view(specialists, cited) if specialists else [])
     if change := _would_change(final, d["action"]):
         lines += ["", "WOULD CHANGE ITS MIND", *(f"- {c}" for c in change)]
-    lines += (_risk(book, levels) if book.tolas else []) + _account(account) + (["", f"Score: {score}"] * bool(score))
+    scored = [f"Score: {score}"] * bool(score) + [weekly] * bool(weekly)
+    lines += (_risk(book, levels) if book.tolas else []) + _account(account) + ([""] + scored) * bool(scored)
+    lines += (["", "TOOL REQUESTS (yours to approve or reject; nothing is built till then)"]
+              + [f"  {n}: {x['name']}: {_one_line(x['purpose'], 160)}" for n, x in tool_requests]) * bool(tool_requests)
     sell, buy = tt["sell"], tt.get("buy")
     lines += ["", FOOTER, f"Prices: {source_name(registries(), sell.source_id)}, {_at(sell.observed_at, exact=True)} "
                           f"(sell {_rs(sell.value).removeprefix('Rs ')} / buy "
@@ -248,3 +253,14 @@ def alert_message(*, key: str, text: str, cleared: bool, clock: Clock) -> Notifi
         return _notification("alert_cleared", [f"Cleared: {body}", f"At {now}."], clock, dedupe_key=key)
     return _notification("alert", [f"Alert: {body}", f"Since {now}. You will get another message when it clears."],
                          clock, dedupe_key=key, priority="high")
+
+
+def gate_report(conditions: Sequence[tuple[str, bool, str]], lines: Sequence[str], *, clock: Clock) -> Notification:
+    """Gate G (plan §3.8): each condition met or not, with its numbers, then the scoreboard's keep-or-drop lines; the
+    owner decides go or no-go."""
+    met = sum(ok for _, ok, _ in conditions)
+    text = [f"Gate G: {met} of {len(conditions)} conditions met ({_at(to_utc_str(clock.now()))})", ""] + [
+        f"- {name}: {'met' if ok else 'not met'}. {why}" for name, ok, why in conditions] + (
+        ["", "Keep or drop:"] + [f"- {x}" for x in lines]) * bool(lines) + [
+        "", "You decide go or no-go for the specialists.", DISCLAIMER]
+    return _notification("report", text, clock, dedupe_key=None)

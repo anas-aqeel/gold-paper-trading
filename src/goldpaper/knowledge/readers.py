@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from functools import partial
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping
 
 from goldpaper import units
 from goldpaper.config import ROLES, RULES, Rules
@@ -42,17 +42,6 @@ RULES_NOTE = ("Context only, never a decision: price rules are evidence of basis
 def answer_number(x: Decimal) -> str:
     """A conversion's answer: half-even to 10 decimal places, trailing zeros dropped."""
     return format(x.quantize(ANSWER_PLACES, ROUND_HALF_EVEN).normalize(), "f")
-
-
-def trimmed_mean(chances: Sequence[Mapping[str, str]]) -> dict[str, str] | None:
-    """Up, flat and down averaged without each one's highest and lowest (from 3 views on), then scaled to sum to 1."""
-    if not chances:
-        return None
-    trim, mean = len(chances) >= 3, {}
-    for k in ("up", "flat", "down"):
-        xs = sorted(Decimal(c[k]) for c in chances)[trim:len(chances) - trim]
-        mean[k] = sum(xs) / len(xs)
-    return {k: str((v / sum(mean.values())).quantize(Decimal("0.0001"))) for k, v in mean.items()}
 
 
 class Readers:
@@ -315,15 +304,18 @@ class Readers:
             horizons.append({"horizon": h, "views": [{"specialist": n, **c} for n, c in mine],
                              "opposing": [[a, b] for a, ca in mine for b, cb in mine
                                           if Decimal(ca["up"]) >= rp.OPPOSING <= Decimal(cb["down"])],
-                             "trimmed_mean": trimmed_mean([c for n, c in mine if n not in price_only])})
+                             "trimmed_mean": rp.trimmed_mean([c for n, c in mine if n not in price_only])})
         return {"specialists": rows, "horizons": horizons}
 
     def forecasters(self) -> dict:
-        """forecasters.json's active entries: whom a call may name."""
+        """forecasters.json's active entries: whom a call may name, each with its track record."""
         self.last_reads = []
-        return {"forecasters": [{k: f[k] for k in ("forecaster_id", "name", "kind", "note")}
+        records = scoreboard.track_records(self.store, self.state.cutoff, self.rules)
+        return {"forecasters": [{k: f[k] for k in ("forecaster_id", "name", "kind", "note")} | {
+            "record": scoreboard.track_record(records.get(f["forecaster_id"], {}), self.rules.track_min_calls)}
                                 for f in self.registries.raw["forecasters"]["items"] if f["status"] == "active"],
-                "note": "No voice has a track record yet. A voice not listed is unlisted: leave forecaster_id out."}
+                "note": f"A record counts from {self.rules.track_min_calls} scored calls in a horizon. A voice not "
+                        "listed is unlisted: leave forecaster_id out."}
 
     def scoreboard(self) -> dict:
         self.last_reads = []

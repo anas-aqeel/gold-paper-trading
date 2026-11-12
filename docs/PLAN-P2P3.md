@@ -1,4 +1,4 @@
-# Phases 2 and 3: approved build plan (Stages 1–5 built; the specialists are switched on after Gate G)
+# Phases 2 and 3: approved build plan (Stages 1–6 built but open cases; specialists on after Gate G)
 
 Paper only. Research, not advice. Money in Decimal, times in UTC (shown in PKT). Every claim cites a stored id or a URL
 read in the run.
@@ -302,7 +302,7 @@ A review's parts add up to 115: its cap stays 105, so when every wave of special
 - **Called by** the predictor and the critic in Phase 2; in Phase 3 each moves to the specialist owning its categories.
 - **Tests:** each Report on fixtures; the time gate; category scoping.
 
-### 3.8 Scoreboard and keep-or-drop rules (Stage 3; voices in Stage 6)
+### 3.8 Scoreboard and keep-or-drop rules (Stage 3; specialists, Gate G and voices in Stage 6)
 - **Built:** `decision/scoreboard.py`, recovered; code only, folded from records at each cutoff like the ledger. It
   scores every view stored since Stage 1, so nothing is lost by building it in Stage 3.
 - **Scores:** every view (draft and final; predictor and specialists) at its horizon by Brier and log score under the
@@ -322,7 +322,13 @@ A review's parts add up to 115: its cap stays 105, so when every wave of special
   in Stage 3. The gate report comes by email.
 - **Track records (Stage 6):** each scorable `voice/call@1` (§3.10) is scored at `resolve_by` on direction (dead band),
   target reached and level error, per forecaster and horizon; nothing counts until n ≥ 5.
-- **Read by:** the predictor's `scoreboard` tool and the email.
+- **Built (Stage 6):** each specialist's views and the trimmed mean of the first passes of news, voices, macro and local
+  scored like the predictor's; technicals on which of its code-filled levels the TT-bar buy reached first, against the
+  base rate of reaching it. One keep-or-drop line each, one for Phase 3; code reports, you decide, nothing is switched
+  off by code. `cli gate-report` emails Gate G, each condition met or not with its numbers. Track records show in the
+  `forecasters` reader.
+- **Read by:** the predictor's `scoreboard` tool and the email (the score line every run; the specialists' skill once a
+  week, in Monday's review).
 - **Tests:** hand-scored fixtures; a reference twin per scoring rule (rule 10); no score before the horizon ends.
 
 ### 3.9 Specialist frame (Stage 4)
@@ -393,6 +399,7 @@ News and voices come first: you asked above all for news, geopolitics and what t
   limits and order; integration full, light and event runs.
 
 ### 3.12 Open cases, Idea 7 (Stage 6)
+- **Not built yet:** waits for 4 weeks of live specialists (D21).
 - **Recovered as designed:** the `case` and `case_event` schemas, the Report's `case_actions`, the reference functions.
 - **Rules:** only the owning specialist opens or updates a case, only on a deep pass, at most 5 open at once. Code
   stamps the TT-bar and world price at open and a deadline 1–24 sessions away that never moves. The specialist gives
@@ -405,6 +412,8 @@ News and voices come first: you asked above all for news, geopolitics and what t
 - Agents have no shell or files. A specialist asks for a tool with a finding of the new type `tool_request` (name,
   purpose, inputs, outputs, test cases from stored data). The email lists new requests; you approve; a developer builds
   the tool with tests into a reviewed release, and only then does it join the specialist's card.
+- **Built:** `write_report`'s `tool_requests`; code checks the shape and that each test cites what the pass saw, then
+  stores it. Nothing is built or run.
 
 ### 3.14 Ledger and email
 - **Ledger:** unchanged except a new `event` slot in `decisions_on`. Level crosses never fill.
@@ -521,7 +530,7 @@ is switched on only when the stage before it is done.
 | G | Gate report by email | D16 | §3.8's gate conditions met |
 | 4 | Specialist frame (sub-agents of session 1); news and voices; follow-up questions; voice-call extraction | D17–D20 | Memory and use per review measured; ownership test green; 2 live weeks within budget |
 | 5 | Macro, local, technicals; the predictor becomes the orchestrator | — | Full, light and event runs live 2 weeks within budget |
-| 6 | Forecaster track records, tool requests, open cases | D21 | First voice calls scored; cases pass the twins; Phase 3 keep rule checked |
+| 6 | Forecaster track records, tool requests, open cases (after 4 live weeks of specialists) | D21 | First voice calls scored; cases pass the twins; Phase 3 keep rule checked |
 
 ## 7. Your decisions D1–D21 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.

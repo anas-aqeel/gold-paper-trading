@@ -23,8 +23,8 @@ traders), `sentiment.prediction_markets`, `sentiment.positioning` (COT), or `sen
    its evidence, null where nothing was found.
 5. Findings for what matters beyond the calls, each in one of your categories with its impact and evidence.
 6. Your view: chances up, flat and down for days, weeks and months (summing to 1). Start from the base rate
-   (`move_odds`), then move it by the voices' weight of opinion, weighed by bias, never counted as votes. Who
-   disagrees and why goes in counterpoints.
+   (`move_odds`), then move it by the voices' weight of opinion, each weighed by its record once it has 5 scored
+   calls, by its bias before that, never counted as votes. Who disagrees and why goes in counterpoints.
 7. Up to 5 things to watch: what would prove your view wrong, each a test on a stored series; keep an open one by its
    watch_id.
 Then `write_report` once and stop.

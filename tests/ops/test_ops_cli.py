@@ -155,6 +155,22 @@ def test_no_unit_failed_alert_while_its_retry_is_pending(env, monkeypatch):
     assert cli.main(["notify", "unit-failed", "goldpaper-run@daily.service"]) == 0 and len(_queued(env.settings)) == 1
 
 
+def test_gate_report_emails_each_gate_g_condition_met_or_not(env, capsys):
+    assert cli.main(["verify-chain"]) == 0
+    capsys.readouterr()
+    assert cli.main(["gate-report"]) == 0
+    [text] = _queued(env.settings)
+    assert text.splitlines()[:6] == [
+        "Gate G: 1 of 4 conditions met (Tue 27 Oct, 6 PM)", "",
+        "- The critic: not met. Critic: 0 scored 7-day draft and final pairs (the rule needs 40); final mean Brier n/a "
+        "against the draft's n/a; 0 of 0 objections accepted.",
+        "- Phase 2 baseline: not met. 0 scored 7-day final views; 40 are needed.",
+        "- Weekly use: not met. No weekly use is known: no weekly budget or plan reading.",
+        "- Chain and data gate: met. The record chain checked out (0 records, 27 Oct 2026, 18:00 PKT); 0 runs stopped "
+        "by the data gate."]
+    assert text in capsys.readouterr().err
+
+
 def test_notify_list_retry_and_unit_failed(env, capsys):
     assert cli.main(["notify", "unit-failed", "goldpaper-backup.service"]) == 0
     assert cli.main(["notify", "unit-failed", "goldpaper-backup.service"]) == 0   # once a day

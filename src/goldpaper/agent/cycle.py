@@ -41,7 +41,8 @@ from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import session_tools, specialist_cards
 from goldpaper.output import compose
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.write_tools import DIGEST, MAX_CRITIQUES, WriteTools, cited, decisions_on, next_stage
+from goldpaper.records.write_tools import (DIGEST, MAX_CRITIQUES, TOOL_REQUEST, WriteTools, cited, decisions_on,
+                                           next_stage)
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, slot_at, to_pkt, to_utc_str
 from goldpaper.types import (Brief, BudgetDecision, Cutoff, DataGate, NewsItem, Problem, Run, RunState, SessionResult,
                              to_dict)
@@ -430,13 +431,15 @@ class Cycle:
         except Exception as exc:
             log.log("error", "notifier", data={"error": type(exc).__name__})
 
-    def _score(self, state: RunState) -> str | None:
-        """The scoreboard's first skill line, once a view is scored; a broken scoreboard never stops the message."""
+    def _score(self, state: RunState) -> tuple[str | None, str | None]:
+        """The scoreboard's first skill line, once a view is scored, and on the week's first review (Monday 12:00
+        PKT) the specialists' skill; a broken scoreboard never stops the message."""
         try:
-            lines = scoreboard.compute(self.store, state.cutoff, self.rules, self.calendar)["lines"]
+            s = scoreboard.compute(self.store, state.cutoff, self.rules, self.calendar)
         except Exception:
-            return None
-        return next((x for x in lines if "skill over the base rate" in x), None)
+            return None, None
+        week = f"{to_pkt(state.cutoff.slot):%a %H:%M}" == f"Mon {self.rules.run_slots_pkt[0]}" and not state.trigger
+        return next((x for x in s["lines"] if "skill over the base rate" in x), None), week and s["specialists"] or None
 
     def _ledger(self, state: RunState) -> list[str]:
         try:
@@ -457,12 +460,16 @@ class Cycle:
             items = self.store.select(NewsItem, "news_item", [(f"item_id IN ({','.join('?' * len(news))})", news)],
                                       "item_id") if news else []
             pov = [(n, rec and rec.body) for n, rec in rp.specialist_firsts(self.store, state).items()]
+            score, weekly = self._score(state)
             return compose.run_message(decision=decision, views=views,
                                        critiques=[b for b in mine if b["producer"]["name"] == "critic"],
                                        prices=list(quotes), account=ledger.summary(state, self.store, self.rules),
                                        slot=state.cutoff.slot, clock=self.clock, web=snap["web"],
                                        news=sorted(items, key=lambda i: news.index(i.item_id)),
-                                       trigger=state.trigger, score=self._score(state), specialists=pov,
+                                       trigger=state.trigger, score=score, weekly=weekly, specialists=pov,
+                                       tool_requests=[(b["producer"]["name"], f["extensions"][TOOL_REQUEST])
+                                                      for b in mine for f in b["findings"]
+                                                      if TOOL_REQUEST in f["extensions"]],
                                        cited=[i for _, b in pov if b for x in (b["extensions"].get(DIGEST) or {})
                                               .values() if x and (i := rp.news_item(self.store, x["evidence"][0]))])
         self._send(log, make)

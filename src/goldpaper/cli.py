@@ -31,15 +31,15 @@ from goldpaper.contracts import Registries
 from goldpaper.data import backfill, db, writer as wr
 from goldpaper.data.collectors import base, macro, news, prices, voices
 from goldpaper.data.http import HostThrottle, urllib_transport
-from goldpaper.decision import events
+from goldpaper.decision import events, scoreboard
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.ops import backup, health
-from goldpaper.output import notifier as nt
+from goldpaper.output import compose, notifier as nt
 from goldpaper.output.compose import alert_message
 from goldpaper.records import chain
 from goldpaper.timeutil import MarketCalendar, SystemClock, fmt_pkt, karachi_date, to_utc_str
-from goldpaper.types import NewsItem, Notification
+from goldpaper.types import Cutoff, NewsItem, Notification
 
 OK, FAILED, NOT_BUILT, SKIPPED, RETRY = 0, 1, 2, 3, 75
 PRICE_TOOLS = ("live-gold-rate", "gold-api", "sarafa")   # `collect all` order: gold-api second verifies world spot
@@ -547,6 +547,19 @@ def cmd_source(args: argparse.Namespace, settings: Settings) -> int:
     return OK
 
 
+def cmd_gate_report(args: argparse.Namespace, settings: Settings) -> int:
+    """Gate G's report by email (plan §3.8): each condition met or not, with its numbers; you decide go or no-go."""
+    store, clock = _store(settings), _clock()
+    now, run_id = to_utc_str(clock.now()), new_id("run", clock.now())
+    cutoff = Cutoff(run_id=run_id, root_run_id=run_id, mode=settings.mode, as_of=now, slot=now)
+    conditions, lines = scoreboard.gate_g(store, cutoff, settings.rules, _calendar(),
+                                          _governor(settings, store, None, clock).weekly_utilization_pct())
+    message = compose.gate_report(conditions, lines, clock=clock)
+    _outbox(settings, clock).send(message)
+    say(message.text)
+    return OK
+
+
 def cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
     gov = _governor(settings, _store(settings), _writer(settings) if args.action == "clear-stop" else None, _clock())
     stop = gov.stop_all_in_force()
@@ -570,7 +583,7 @@ COMMANDS: dict[str, Command] = {
     "notify-test": cmd_notify_test,
     "health": cmd_health, "backup": cmd_backup, "restore-test": cmd_restore_test,
     "verify-chain": cmd_verify_chain, "prune-articles": cmd_prune_articles, "token": cmd_token, "source": cmd_source,
-    "budget": cmd_budget, "backfill": cmd_backfill,
+    "budget": cmd_budget, "backfill": cmd_backfill, "gate-report": cmd_gate_report,
 }
 
 
@@ -605,6 +618,7 @@ def build_parser() -> argparse.ArgumentParser:
     so = sub.add_parser("source", help="resume a paused source")
     so.add_argument("action", choices=["resume"])
     so.add_argument("source_id")
+    sub.add_parser("gate-report", help="Gate G's report by email: each condition met or not")
     bu = sub.add_parser("budget", help="show or clear the agent's stop-all")
     bu.add_argument("action", choices=["show", "clear-stop"])
     bu.add_argument("--note", default="", help="with 'clear-stop': what you fixed")

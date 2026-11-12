@@ -82,6 +82,17 @@ class Scope:
         return any(self.keeps(c) for c in codes)
 
 
+def trimmed_mean(chances: Sequence[Mapping[str, str]]) -> dict[str, str] | None:
+    """Up, flat and down averaged without each one's highest and lowest (from 3 views on), then scaled to sum to 1."""
+    if not chances:
+        return None
+    trim, mean = len(chances) >= 3, {}
+    for k in ("up", "flat", "down"):
+        xs = sorted(Decimal(c[k]) for c in chances)[trim:len(chances) - trim]
+        mean[k] = sum(xs) / len(xs)
+    return {k: str((v / sum(mean.values())).quantize(Decimal("0.0001"))) for k, v in mean.items()}
+
+
 def scoped(reg: Registries, codes: Iterable[str], scope: Scope) -> list[str]:
     """Every active category under `codes` that the scope keeps."""
     return [x for x in sorted(reg.active(reg.categories, "code")) if any(covers(s, x) for s in codes)

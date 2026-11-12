@@ -856,7 +856,7 @@ def nv_steps(scripts, note, statement="(Illustrative) Tension lifts haven demand
               FakeStep("forecasters", {}), FakeStep("read_news", {"item_id": note}),
               FakeStep("WebFetch", {"url": CPM, "prompt": "What target?"}, response=cpm),
               FakeStep("write_report", report(chances=("0.1", "0.2", "0.7"), digest=digest, calls=[
-                  call_of(evidence=note)]), expect=accepted)]
+                  call_of(evidence=note)], tool_requests=[cot_tool(note)]), expect=accepted)]
     p1 = answered(scripts.predictor_1(), "voices")
     p1.insert(-1, FakeStep("write_view", view(tolas=2), expect=must(
         lambda a: "voices gives the days down 70%, against your up: add a voices row" in json.dumps(a))))
@@ -909,7 +909,7 @@ def test_a_full_review_with_news_and_voices_then_a_light_run_reusing_their_repor
     assert agent.INJECTION in json.dumps(got["answer"]), "only as a quoted tool result"
     assert not [k for k in g1.quoted if "It says:" in k], "the archive cuts the news tool's text, not a specialist's"
     assert [c["caller"] for c in g1.calls[:8]] == ["news_deep"] * 3 + ["voices_deep"] * 5
-    (x,) = [f["extensions"]["voice/call@1"] for f in voices["findings"]]
+    (x,) = [f["extensions"]["voice/call@1"] for f in voices["findings"] if f["type"] == "call"]
     assert x["scorable"] and x["price_at_claim"]["value"] == "4050.00" and "voices/digest@1" in voices["extensions"]
     assert all(b["report_id"] in critic.prompt for b in (news, voices)) and "for C5 and C9" in critic.prompt
     (picks,) = [e.data for e in events_ if e.data.get("check") == "specialists"]
@@ -931,6 +931,8 @@ def test_a_full_review_with_news_and_voices_then_a_light_run_reusing_their_repor
             "  Highest target: $4,500 by end-March, ING (Kitco NEWS)\n"
             "  Lowest target: $3,800 by 30 Jun, CPM Group (cpmgroup.substack.com)\n\nWOULD CHANGE ITS MIND\n") in \
         ns.notifier.sent[0].text, "between the outlook and what would change its mind"
+    assert ("\n\nTOOL REQUESTS (yours to approve or reject; nothing is built till then)\n"
+            f"  voices: cot_net_long: {cot_tool(note)['purpose']}\n\n") in ns.notifier.sent[0].text
 
     # the light run at 18:00: nothing new in either's categories, so both latest Reports are reused
     fresh(day, LIGHT)
@@ -947,6 +949,7 @@ def test_a_full_review_with_news_and_voices_then_a_light_run_reusing_their_repor
             cycle.specs[0].prompt
     assert "\n  news     days up 60% · weeks up 60% · months up 60%   (as of Wed 28 Oct, 12 PM)\n" in \
         ns.notifier.sent[-1].text, "a reused Report shows its own cutoff"
+    assert "TOOL REQUESTS" not in ns.notifier.sent[-1].text, "a request is listed once, in its own run"
 
 
 def test_a_light_run_with_new_stories_runs_surface_passes_without_follow_ups(nv_cycle, scripts, day):
@@ -1084,6 +1087,62 @@ def test_voice_calls_are_scorable_only_from_stored_text_with_their_levels_and_pr
     ask(frame, "news_deep", use_id="n1")
     assert "Only the voices specialist writes calls" in json.dumps(
         frame.parts("news_deep")[1].write_report(report(calls=cases[:1], digest=DIGEST)).contract())
+
+
+def test_a_listed_voices_calls_are_scored_at_resolve_by_and_its_record_counts_from_five(framed, rig, kstore, settings):
+    """ING's calls from its note, said at 10:00 UTC on 27 Oct with world spot at $4,050 (a dead band of 1%, $40.50);
+    spot is $4,100 on 28 Oct, $4,510 on 29 Oct and $4,060 on 30 Oct."""
+    frame = framed()
+    ask(frame, "voices_deep", use_id="v1")
+    r, w = frame.parts("voices_deep")
+    note = item(kstore, NOTE)
+    r.read_news(note)
+    calls = [call_of(evidence=note, resolve_by="2026-10-29"),    # $4,100: up, right; $4,500 not reached; 8.9% off
+             call_of(evidence=note, resolve_by="2026-10-30"),    # $4,510: up, right; reached; 0.2% off
+             call_of(evidence=note, resolve_by="2026-10-31", direction="down", target="3900", invalidation="4500"),
+             call_of(evidence=note, resolve_by="2026-10-31", direction="flat"),   # $4,060 is inside the band: the
+             call_of(evidence=note, resolve_by="2026-11-01"),    # down call wrong (4.1% off), flat right (9.8% off),
+             call_of(evidence=note, resolve_by="2026-11-01"),    # this up call wrong though it reached $4,500 (9.8%);
+             call_of(evidence=note, resolve_by="2026-11-30")]    # the same call twice counts once; not yet due
+    assert w.write_report(report(calls=calls, digest=DIGEST)).status == "accepted"
+    for day, value in ((28, "4100.00"), (29, "4510.00"), (30, "4060.00")):
+        kstore.obs("gold.world.spot.usd_oz", "spot", value, f"2026-10-{day}T10:00:00Z")
+
+    def records(at):
+        later = make_rig(kstore, settings, state=make_state(run_id=new_id("run", parse_utc(at)), as_of=at))
+        return {f["forecaster_id"]: f["record"] for f in later.readers.forecasters()["forecasters"]}
+    assert records("2026-10-31T12:00:00Z")["fcr_ing"] == "no record yet (4 scored)"
+    out = records("2026-11-02T12:00:00Z")
+    assert (out["fcr_ing"], out["fcr_ubs"]) == ("days: 3 of 5 right, target reached 2 of 4, mean level error 6.6%",
+                                                "no record yet (0 scored)")
+
+
+def cot_tool(evidence):
+    """A tool_request: what it is for, its inputs and outputs, one test from stored data."""
+    return {"name": "cot_net_long", "purpose": "(Illustrative) Managed money's net long in gold futures, week by week.",
+            "inputs": [{"name": "weeks", "description": "(Illustrative) How many weeks back."}],
+            "outputs": [{"name": "net_long", "description": "(Illustrative) Contracts long minus short."}],
+            "tests": [{"given": "(Illustrative) The latest week.", "expect": "(Illustrative) The figure stored for it.",
+                       "evidence": [evidence]}]}
+
+
+def test_a_tool_request_is_checked_and_stored_for_the_owner_never_built(framed, rig):
+    from jsonschema import Draft7Validator
+    from goldpaper.knowledge.registries import report_input_schema
+    frame = framed()
+    ask(frame, "news_deep", use_id="n1")
+    w, want = frame.parts("news_deep")[1], cot_tool(frame.fact_ids[0])     # a test resting on the TT-bar buy shown
+    schema = Draft7Validator(report_input_schema())
+    assert not list(schema.iter_errors(report(tool_requests=[want])))
+    for bad in (want | {"name": "Run shell"}, {k: v for k, v in want.items() if k != "tests"}, want | {"tests": []}):
+        assert list(schema.iter_errors(report(tool_requests=[bad]))), bad
+    unseen = want | {"tests": [want["tests"][0] | {"evidence": ["obs_01M5Z80K90M4Y44N9C69NTYZYP"]}]}
+    assert ("Tool request cot_net_long's test 1 cites obs_01M5Z80K90M4Y44N9C69NTYZYP, which this pass did not show "
+            "you.") in json.dumps(w.write_report(report(tool_requests=[unseen])).contract())
+    body = rig.store.reader.record(w.write_report(report(tool_requests=[want])).record_id).body
+    (f,) = [f for f in body["findings"] if f["type"] == "tool_request"]
+    assert (f["title"], f["statement"], f["extensions"]) == ("Tool request: cot_net_long", want["purpose"],
+                                                             {"specialist/tool_request@1": want})
 
 
 # --- Stage 5: all five specialists
@@ -1329,6 +1388,21 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
     assert f"  {'technicals':<{w}}price only: days up 80%" in ns.notifier.sent[-1].text
 
 
+def test_the_specialists_skill_line_goes_only_in_the_weeks_first_review(make_cycle, monkeypatch):
+    from goldpaper.decision import scoreboard
+    weekly = "Specialists' 7-day skill over base rate: news 0.05 (12)."
+    monkeypatch.setattr(scoreboard, "compute", lambda *a: {"lines": ["days, final: (skill over the base rate)"],
+                                                           "specialists": weekly})
+    cycle, _ = make_cycle(None)
+    for slot, trigger, want in (("2026-11-02T07:00:00Z", None, weekly),          # Mon 2 Nov, 12:00 PKT
+                                ("2026-11-02T13:00:00Z", None, None),            # its 18:00 run
+                                ("2026-11-04T07:00:00Z", None, None),            # Wednesday's review
+                                ("2026-11-02T07:00:00Z", {"items": []}, None)):  # an event run
+        st = make_state(as_of=slot, slot=slot)
+        st.trigger = trigger
+        assert cycle._score(st) == ("days, final: (skill over the base rate)", want), slot
+
+
 def test_five_twelve_minute_asks_in_a_row_do_not_end_session_1(five_cycle, scripts, day):
     """Asked one at a time, 12 minutes each, the fifth comes after the cut point (minute 45 of session 1's 70) and the
     follow-ups too late: each is plainly denied, and the run decides with the Reports it has."""
@@ -1424,5 +1498,4 @@ def test_a_move_or_level_cross_the_hourly_check_kept_is_no_new_story_for_a_light
      {"up": "0.5000", "flat": "0.2778", "down": "0.2222"}),
 ])
 def test_the_trimmed_mean_drops_each_ones_highest_and_lowest_from_three_views_and_sums_to_one(chances, expected):
-    from goldpaper.knowledge.readers import trimmed_mean
-    assert trimmed_mean([dict(zip(("up", "flat", "down"), c)) for c in chances]) == expected
+    assert rp.trimmed_mean([dict(zip(("up", "flat", "down"), c)) for c in chances]) == expected

@@ -14,4 +14,5 @@ question with one Report. The research skill's steps for a category a specialist
   source a specialist cites or to fill a gap no one owns.
 - Every view: the voices table (`voices`), a row for every specialist whose chance on a horizon is 0.6 or above
   against your call there (its stance, whether you agree, why, its Report id), and for any tracked voice you weigh.
-  Specialists and voices are evidence to weigh, never a reason alone.
+  Specialists and voices are evidence to weigh, never a reason alone: a voice by its record once it has 5 scored calls,
+  by its bias before that.

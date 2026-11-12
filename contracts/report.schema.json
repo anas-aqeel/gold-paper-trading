@@ -452,7 +452,8 @@
         "critic/checklist@1": { "$ref": "#/definitions/checklist" },
         "voice/call@1": { "$ref": "#/definitions/voice_call" },
         "voices/digest@1": { "$ref": "#/definitions/voices_digest" },
-        "technicals/levels@1": { "$ref": "#/definitions/technicals_levels" }
+        "technicals/levels@1": { "$ref": "#/definitions/technicals_levels" },
+        "specialist/tool_request@1": { "$ref": "#/definitions/tool_request" }
       },
       "additionalProperties": { "type": "object" }
     },
@@ -630,6 +631,35 @@
         "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 300 }, "evidence": { "$ref": "#/definitions/evidence_handles" } }
       }],
       "description": "Null when nothing was found; else one line citing at least one id or URL."
+    },
+    "tool_request": {
+      "type": "object", "additionalProperties": false, "required": ["name", "purpose", "inputs", "outputs", "tests"],
+      "description": "A specialist's request for a new tool, a finding of type tool_request: stored for the owner to approve or reject; nothing is built or run.",
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{2,40}$" },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "inputs": { "$ref": "#/definitions/tool_fields" },
+        "outputs": { "$ref": "#/definitions/tool_fields" },
+        "tests": {
+          "type": "array", "minItems": 1, "maxItems": 5,
+          "description": "Test cases from stored data: what is given, what the tool should answer, the ids it rests on.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["given", "expect", "evidence"],
+            "properties": {
+              "given": { "type": "string", "minLength": 1, "maxLength": 300 },
+              "expect": { "type": "string", "minLength": 1, "maxLength": 300 },
+              "evidence": { "$ref": "#/definitions/evidence_handles" }
+            }
+          }
+        }
+      }
+    },
+    "tool_fields": {
+      "type": "array", "minItems": 1, "maxItems": 8,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "description"],
+        "properties": { "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,40}$" }, "description": { "type": "string", "minLength": 1, "maxLength": 200 } }
+      }
     },
     "technicals_levels": {
       "type": "object", "additionalProperties": false, "required": ["basis", "support", "resistance", "evidence"],

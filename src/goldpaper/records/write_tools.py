@@ -42,6 +42,7 @@ CATEGORY = {"world_gold": "gold.world", "usd_pkr": "local.pk.fx", "local_premium
 DRIVER, SIGNALS, OBJECTION, CHECKLIST = ("predictor/driver@1", "predictor/signals@1", "critic/objection@1",
                                          "critic/checklist@1")
 FINDING, CALL, DIGEST, LEVELS = "specialist/finding@1", "voice/call@1", "voices/digest@1", "technicals/levels@1"
+TOOL_REQUEST = "specialist/tool_request@1"
 WATCH_DAYS = 14                           # a new watch item's life
 MAX_CRITIQUES = 2
 AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
@@ -638,7 +639,13 @@ class WriteTools:
         errors += [_fe(f"The digest's {k} cites {h[:200]}, which this pass did not show you.", f"digest/{k}")
                    for k, line in (d.get("digest") or {}).items() if line for h in line["evidence"] if h not in seen]
         calls, problems = self._calls(d.get("calls", ()), own, seen)
-        texts = [d["summary"]] + [t for f in d["findings"] for t in (f["title"], f["statement"],
+        asks = d.get("tool_requests", ())   # a tool it lacks: stored for the owner, never built or run here
+        errors += [_fe(f"Tool request {x['name']}'s test {k + 1} cites {h[:200]}, which this pass did not show you.",
+                       f"tool_requests/{i}/tests/{k}/evidence")
+                   for i, x in enumerate(asks) for k, t in enumerate(x["tests"]) for h in t["evidence"]
+                   if h not in seen]
+        texts = [x["purpose"] for x in asks] + [s for x in asks for t in x["tests"] for s in (t["given"], t["expect"])]
+        texts += [d["summary"]] + [t for f in d["findings"] for t in (f["title"], f["statement"],
                                                                      f["impact"]["rationale"])] + [
             t for v in d["views"] for t in v.get("counterpoints", []) + v["what_would_change"]] + [
             x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())]
@@ -655,6 +662,9 @@ class WriteTools:
             return self._refuse(tool, "report", errors)
         findings = [self._finding("analysis", f["category"], f, FINDING, {"evidence": list(f["evidence"])})
                     | {"impact": dict(f["impact"])} for f in d["findings"]]
+        requests = [self._finding("tool_request", card["categories"][0], {"title": f"Tool request: {x['name']}",
+                                                                          "statement": x["purpose"]},
+                                  TOOL_REQUEST, x) for x in asks]
         views = self._horizons(d, tt, lambda v: [f["finding_id"] for f in findings
                                                  if f["impact"]["direction"] == call(v["chances"])])
         until = to_utc_str(parse_utc(c.as_of) + timedelta(days=WATCH_DAYS))
@@ -665,7 +675,8 @@ class WriteTools:
             rp.TECHNICALS) else {}
         failed = ", ".join(dict.fromkeys(st.failed_tools))   # a tool that failed inside leaves the Report partial
         dropped = [{"watch_id": w["watch_id"], "disposition": "dropped"} for w in live.values()]   # its id only
-        body = self._specialist_report(p, d["summary"], findings=findings + calls, views=views, extensions=extra,
+        body = self._specialist_report(p, d["summary"], findings=findings + calls + requests, views=views,
+                                       extensions=extra,
                                        **({"status": "partial", "status_reason": f"These tools failed in this pass: "
                                                                                  f"{failed}."} if failed else {}),
                                        continuity=self._continuity(p, good, views, d["view_status"], watch + dropped,
