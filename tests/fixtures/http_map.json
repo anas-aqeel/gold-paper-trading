@@ -107,6 +107,14 @@
       }
     },
     {
+      "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "file": "news/bbc-world.xml",
+      "headers": {
+        "Content-Type": "text/xml; charset=UTF-8",
+        "ETag": "\"bbc-world-1\""
+      }
+    },
+    {
       "url": "https://think.ing.com/rss/",
       "file": "news/ing-think.xml",
       "headers": {
