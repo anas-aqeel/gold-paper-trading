@@ -55,8 +55,9 @@ SAMPLE = {  # 27 Oct 2026 (the page readers' sample outputs)
     ("gold.pk.rwp.rawa.tola_24k", "buy"): "417456",
     ("gold.pk.khi.sarafa_card.tola_24k", "level"): "418800",
 }
-NEWS_FEEDS = ("feed_brecorder_latest", "feed_brecorder_markets", "feed_app_business", "feed_app_gold_prices",
-              "feed_app_wp_tola", "feed_fed_monetary", "feed_dawn_business", "feed_tribune_business", "feed_gdelt")
+NEWS_FEEDS = ("feed_brecorder_latest", "feed_brecorder_markets", "feed_brecorder_print", "feed_app_business",
+              "feed_app_gold_prices", "feed_app_wp_tola", "feed_fed_monetary", "feed_dawn_business",
+              "feed_tribune_business", "feed_gdelt")
 FEED_OF = {"src_brecorder": "feed_brecorder_latest", "src_app": "feed_app_business", "src_fed": "feed_fed_monetary",
            "src_gdelt": "feed_gdelt", "src_kitco": "feed_kitco_podcast"}
 

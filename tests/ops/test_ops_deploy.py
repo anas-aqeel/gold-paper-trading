@@ -82,7 +82,7 @@ def test_systemd_analyze_verifies_the_units_with_their_drop_in(tmp_path):
 
 
 def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
-    assert len(SERVICES) == 11 and len(TIMERS) == 5
+    assert len(SERVICES) == 11 and len(TIMERS) == 6
     for name, u in SERVICES.items():
         assert one(u, "User") in USERS and one(u, "Group") == "goldpaper", f"{name}: never root"
         for key, want in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("PrivateTmp", "yes"),
@@ -203,6 +203,9 @@ def test_schedules_match_phase1():
         "2026-10-31 14:00:00", "2026-10-31 15:00:00", "2026-10-31 16:00:00", "2026-11-02 06:00:00",
         "2026-11-02 08:00:00"]                                                          # (12 and 18 are the runs)
     assert len(cal["goldpaper-run-daily.timer"]) == 1
+    # Business Recorder's print batch (about 04:30 PKT) before daytime items push it out of the 30-item feed
+    assert _next(cal["goldpaper-collect-early.timer"][0], "2026-11-12 00:00:00 UTC", 2) == ["2026-11-12 23:50:00",
+                                                                                           "2026-11-13 23:50:00"]
     assert _next(cal["goldpaper-verify-chain.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-10-27 06:30:00"]
     assert _next(cal["goldpaper-health.timer"][0], "2026-10-27 13:00:00 UTC", 2) == ["2026-10-27 13:02:00",
                                                                                       "2026-10-27 13:17:00"]
