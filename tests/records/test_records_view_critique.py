@@ -59,6 +59,14 @@ def test_the_local_specialists_report_is_fundamental_evidence_and_technicals_is_
     ok(rig.tools.write_view(view(evidence=[local["report_id"]])))
 
 
+def test_a_drivers_effect_is_never_a_levels_distance(rig):
+    """A live view gave a driver the BUY level's distance from the price (Rs 12,156) as its effect: refused."""
+    reasoned(rig)
+    told = view(drivers=[dict(view()["drivers"][0], rupees_per_tola="-12156")])
+    assert "a level's distance from the price now" in first(rig.tools.write_view(told))
+    ok(rig.tools.write_view(view()))
+
+
 def test_a_draft_is_a_predictor_report_with_three_horizons_and_its_drivers(rig):
     d = drafted(rig)
     assert validate(d) == [] and d["opinion_stage"] == "draft" and d["as_of"] == RUN_AT
