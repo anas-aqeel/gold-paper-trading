@@ -103,13 +103,13 @@ def numbers_in(obj: Any) -> set[str]:
 
 def claims(texts: Sequence[str]) -> list[tuple[str, Decimal, bool]]:
     """The numbers a text claims (written, value, percent?): money (Rs, PKR, $, USD), percentages, decimals and
-    anything of 100 or more; small whole counts ('3 days', 'C4') are not claims."""
+    anything of 100 or more; small whole counts ('3 days', 'C4') and bare years ('end-2027') are not claims."""
     out = []
     for t in texts:
         for m in _CLAIM.finditer(_NAMED.sub(lambda n: re.sub(r"[-\s\d]", "", n.group(0)), t)):
             cur, num, pct = m.groups()
             x = Decimal(num.replace(",", ""))
-            if cur or pct or "." in num or x >= 100:
+            if cur or pct or "." in num or (x >= 100 and not (num.isdigit() and 1900 <= x <= 2100)):   # a year
                 out.append((m.group(0).strip(), x, bool(pct)))
     return out
 

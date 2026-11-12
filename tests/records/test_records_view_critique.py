@@ -188,15 +188,17 @@ def test_numbers_in_the_text_come_from_the_run():
     assert wt.numbers_in({"a": "Rs1,300 and $4,061.16/oz", "b": 0.2183, "c": [7]}) == {"1300", "4061.16", "0.2183",
                                                                                      "7"}
     text = "In 3 days, per C4, the 2026 high, Rs 1,300, 22%, 2.5, S&P500 and fnd_01M5Z80K90E4M2JBPP4EF0ZKYE"
-    assert [c[0] for c in wt.claims([text])] == ["2026", "Rs 1,300", "22%", "2.5"]
+    assert [c[0] for c in wt.claims([text])] == ["Rs 1,300", "22%", "2.5"]   # the year is no claim (a live refusal)
     seen = sorted(Decimal(x) for x in ("0.2183", "4061.16", "422156", "2.137", "2026", "1300"))
-    for w in ("22%", "21%", "Rs 4,061", "$4,061.16", "2.14", "2.13", "2.1", "Rs 1,300", "2026"):
+    for w in ("22%", "21%", "Rs 4,061", "$4,061.16", "2.14", "2.13", "2.1", "Rs 1,300"):
         assert wt.found(wt.claims([w])[0], seen), w           # rounded or cut to the places written
     for w in ("20%", "23%", "Rs 422,000", "2.15", "Rs 4,063"):
         assert not wt.found(wt.claims([w])[0], seen), w
     # a name's digits are no claim (a live reasoning naming the KSE-100 was refused 3 times): its numbers still are
     names = "KSE-100 rallied, S&P 500, FTSE 100, Nikkei 225, G-7 and G20 met, COVID-19; KSE-100 at 160,000, up 3%"
     assert [c[0] for c in wt.claims([names])] == ["160,000", "3%"]
+    assert [c[0] for c in wt.claims(["by end-2027, from 1980's $850 to Rs 2,050 and 2,050 tolas"])] == [
+        "$850", "Rs 2,050", "2,050"]                   # years are no claims; money, and a number with a comma, are
 
 
 def test_a_number_from_a_tool_answer_or_the_view_itself_may_be_claimed(rig):
