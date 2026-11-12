@@ -57,10 +57,15 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - 966 tests pass (x86 and the VPS's ARM). First real run on the VPS (9 Nov, lab config): three sessions in 7.4 min,
   HOLD with two BUY levels, critic 9 objections (8 accepted). Branches: `main` (current), `phase-1` (old Phase 1 code), `stage-1..3`
   (merged), `design-history`.
-- **Stage 0 is live** on the VPS since 9 Nov (v0.1.2-stage0, a local tag there: this session cannot push tags; secrets,
-  backfill, Gmail, age backup key and the alert check done; first run Tue 10 Nov 12:00 PKT). ~20 runs over 2 weeks
-  (usage, memory, failures, Kalshi's failure rate), then /ponytail-audit and Gate G, then Stage 4 (news and voices
-  specialists), Stage 5, Stage 6.
+- **Stage 0 is live** on the VPS since 9 Nov (local tags there: this session cannot push tags; secrets, backfill,
+  Gmail, age backup key, the alert check; the owner's email layout since 12 Nov; Business Recorder's print feed read
+  at 04:50 PKT). ~20 runs over 2 weeks (usage, memory, failures, Kalshi's failure rate), then /ponytail-audit and
+  Gate G.
+- **Stage 4 is built and merged, switched off** (`[agent] specialists = []`): news and voices specialists as Claude
+  sub-agents in the orchestrator's session (owner, 11 Nov), each with its skill, tools and categories; code's fixed
+  task text; follow-ups that never carry the position; voice calls scorable only on stored text. Smoke-tested on the
+  real CLI on a live copy (12 Nov): three decided runs, 322 MCP calls all attributed, 373 MB peak, $2.05-5.75 a run.
+  It is switched on only after Gate G; then Stage 5 (macro, local, technicals) and Stage 6.
 
 ## 5. Decisions
 - In force: levels are signals, never automatic fills; critic on the top model; hourly checks with the quick AI
