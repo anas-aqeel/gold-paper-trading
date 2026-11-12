@@ -1082,7 +1082,8 @@ def test_voice_calls_are_scorable_only_from_stored_text_with_their_levels_and_pr
         (False, "the excerpt is not in the stored title or text"), (True, None)]
     first = calls[0]
     assert (first["said_at"], first["resolve_by"], first["price_at_claim"]["value"]) == (
-        "2026-10-27T10:00:00Z", "2027-03-30T19:00:00Z", "4050.00"), "the price said_at saw, never a later one"
+        "2026-10-27T10:00:00Z", "2027-03-31T18:59:59Z", "4050.00"), \
+        "the price said_at saw, never a later one; a date resolves by the end of that Karachi day"
     assert body["extensions"]["voices/digest@1"] == DIGEST
     ask(frame, "news_deep", use_id="n1")
     assert "Only the voices specialist writes calls" in json.dumps(
@@ -1097,12 +1098,12 @@ def test_a_listed_voices_calls_are_scored_at_resolve_by_and_its_record_counts_fr
     r, w = frame.parts("voices_deep")
     note = item(kstore, NOTE)
     r.read_news(note)
-    calls = [call_of(evidence=note, resolve_by="2026-10-29"),    # $4,100: up, right; $4,500 not reached; 8.9% off
-             call_of(evidence=note, resolve_by="2026-10-30"),    # $4,510: up, right; reached; 0.2% off
-             call_of(evidence=note, resolve_by="2026-10-31", direction="down", target="3900", invalidation="4500"),
-             call_of(evidence=note, resolve_by="2026-10-31", direction="flat"),   # $4,060 is inside the band: the
-             call_of(evidence=note, resolve_by="2026-11-01"),    # down call wrong (4.1% off), flat right (9.8% off),
-             call_of(evidence=note, resolve_by="2026-11-01"),    # this up call wrong though it reached $4,500 (9.8%);
+    calls = [call_of(evidence=note, resolve_by="2026-10-28"),    # by its end, $4,100: up, right; $4,500 not reached;
+             call_of(evidence=note, resolve_by="2026-10-29"),    # 8.9% off. $4,510: up, right; reached; 0.2% off
+             call_of(evidence=note, resolve_by="2026-10-30", direction="down", target="3900", invalidation="4500"),
+             call_of(evidence=note, resolve_by="2026-10-30", direction="flat"),   # $4,060 is inside the band: the
+             call_of(evidence=note, resolve_by="2026-10-31"),    # down call wrong (4.1% off), flat right (9.8% off),
+             call_of(evidence=note, resolve_by="2026-10-31"),    # this up call wrong though it reached $4,500 (9.8%);
              call_of(evidence=note, resolve_by="2026-11-30")]    # the same call twice counts once; not yet due
     assert w.write_report(report(calls=calls, digest=DIGEST)).status == "accepted"
     for day, value in ((28, "4100.00"), (29, "4510.00"), (30, "4060.00")):

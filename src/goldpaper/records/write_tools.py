@@ -736,7 +736,7 @@ class WriteTools:
         out, errors = [], []
         for i, x in enumerate(calls):
             try:
-                said, by = rp.model_time(x["said_at"]), rp.model_time(x.get("resolve_by"))
+                said, by = rp.model_time(x["said_at"]), rp.model_time(x.get("resolve_by"), end=True)
             except ValueError:
                 errors.append(_fe(f"Call {i + 1}: said_at and resolve_by are YYYY-MM-DD (Karachi time) or a date-time "
                                   "with its zone.", f"calls/{i}"))

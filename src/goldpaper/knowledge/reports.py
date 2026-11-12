@@ -376,12 +376,14 @@ def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | Non
             and (not categories or any(covers(s, cat) for s in categories for cat in i.categories))]
 
 
-def model_time(value: str | None) -> str | None:
-    """A model date (YYYY-MM-DD, Karachi) or zoned date-time as stored UTC; ValueError if not real."""
+def model_time(value: str | None, *, end: bool = False) -> str | None:
+    """A model date (YYYY-MM-DD, Karachi: its start, or with end its last second) or zoned date-time as stored UTC;
+    ValueError if not real."""
     if not value:
         return None
     if len(value) == 10:
-        return to_utc_str(datetime.fromisoformat(value).replace(tzinfo=PKT))
+        return to_utc_str(datetime.fromisoformat(value).replace(tzinfo=PKT) + (timedelta(days=1, seconds=-1) if end
+                                                                               else timedelta()))
     if len(value) == 16 or (len(value) > 16 and value[16] in "+-Z"):
         value = value[:16] + ":00" + value[16:]
     return to_utc_str(datetime.fromisoformat(value.replace("Z", "+00:00")))
