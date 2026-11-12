@@ -235,7 +235,8 @@ def _deny(why: str, stop: str | None = None) -> dict:
 def make_pretool_hook(spec: SessionSpec, on_block: Callable[..., int]) -> Callable[..., Awaitable[dict]]:
     """Deny-by-default PreToolUse hook: {} for an allowed tool (it never grants); else a deny and on_block(name), and
     at the spec's blocked-tool limit continue_=False ends the session. With a frame, an allowed tool is also put to
-    it (who called, the caller's own tools, an Agent call's rewrite): its refusals count the same way."""
+    it (who called, the caller's own tools, an Agent call's rewrite): its refusals count the same way, but a
+    sub-agent's count against its pass (frame.block), never the session."""
 
     async def deny_by_default(input_data: Mapping[str, Any], tool_use_id: str | None, ctx: Any) -> dict:
         name = str(input_data.get("tool_name") or "")
@@ -243,6 +244,8 @@ def make_pretool_hook(spec: SessionSpec, on_block: Callable[..., int]) -> Callab
         out = spec.frame.pretool(input_data, tool_use_id or input_data.get("tool_use_id")) if ok and spec.frame else {}
         if ok and not isinstance(out, str):
             return out
+        if spec.frame is not None and input_data.get("agent_id"):   # a sub-agent's slip counts against its pass
+            return spec.frame.block(str(input_data.get("agent_type") or ""), name, out if ok else why)
         total = on_block(name, out) if ok else on_block(name)
         return _deny(out if ok else why, f"Session ended by the guardrail: {total} blocked tool attempts in this run."
                      if total >= spec.blocked_tool_limit else None)
@@ -391,13 +394,15 @@ class Transcript:
 def message_summary(message: Any) -> tuple[str, dict]:
     name, blocks = type(message).__name__, getattr(message, "content", None)
     blocks = blocks if isinstance(blocks, list) else []
+    parent = getattr(message, "parent_tool_use_id", None)   # a sub-agent's: the Agent call it runs under
     if name == "AssistantMessage":
         return "assistant", {"tools": [b.name for b in blocks if type(b).__name__ == "ToolUseBlock"],
                              "text_chars": sum(len(b.text) for b in blocks if type(b).__name__ == "TextBlock"),
-                             "error": message.error}
+                             "error": message.error} | ({"parent": parent} if parent else {})
     if name == "UserMessage":
         results = [b for b in blocks if type(b).__name__ == "ToolResultBlock"]
-        return "user", {"tool_results": len(results), "errors": sum(bool(b.is_error) for b in results)}
+        return "user", {"tool_results": len(results), "errors": sum(bool(b.is_error) for b in results)} | (
+            {"parent": parent} if parent else {})
     if name == "ResultMessage":
         return "result", {"subtype": message.subtype, "is_error": message.is_error, "num_turns": message.num_turns,
                           "terminal_reason": message.terminal_reason}
@@ -484,7 +489,7 @@ class SdkBackend:
 
     async def run_session(self, spec: SessionSpec, gateway: Gateway) -> SessionResult:
         from claude_agent_sdk import (AssistantMessage, CLINotFoundError, ProcessError, RateLimitEvent, ResultError,
-                                      ResultMessage, SystemMessage, query)
+                                      ResultMessage, SystemMessage, ToolResultBlock, ToolUseBlock, UserMessage, query)
 
         s, transcript = _SdkSession(spec, gateway), Transcript(spec.transcript_file())
         inner = make_pretool_hook(spec, gateway.record_block)
@@ -500,10 +505,17 @@ class SdkBackend:
 
         options = build_options(spec, mcp_server=gateway.sdk_server(), pretool_hook=hook,
                                 posttool_hook=make_posttool_hook(gateway.log_web))
+        uses: dict[str, tuple[str, str | None]] = {}   # tool_use_id → (tool, the Agent call it runs under)
         try:
             async with contextlib.aclosing((self.query_fn or query)(prompt=spec.prompt, options=options)) as stream:
                 async for msg in stream:
                     transcript.add(type(msg).__name__, msg)
+                    blocks = msg.content if isinstance(msg, (AssistantMessage, UserMessage)) and isinstance(
+                        msg.content, list) else []
+                    uses |= {b.id: (b.name, msg.parent_tool_use_id) for b in blocks if isinstance(b, ToolUseBlock)}
+                    for b in blocks:   # refused by the CLI before any hook: no PreToolUse or PostToolUse(Failure) runs
+                        if isinstance(b, ToolResultBlock) and b.is_error and "InputValidationError" in str(b.content):
+                            gateway.input_refused(*uses.get(b.tool_use_id, ("", None)))
                     if spec.on_message:
                         spec.on_message(*message_summary(msg))
                     stop = (s.on_init(msg.data) if isinstance(msg, SystemMessage) and msg.subtype == "init" else

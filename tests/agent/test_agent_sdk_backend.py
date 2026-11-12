@@ -152,6 +152,23 @@ def test_a_clean_session(setup):
     assert cli.options.verbatim_prompts is True and cli.options.permission_mode == "dontAsk"
 
 
+def test_a_call_the_cli_refused_for_its_input_reaches_the_gateway_with_its_agent_call(setup, monkeypatch):
+    """The CLI answers an input that fails the tool's schema with InputValidationError before any hook runs: the
+    message stream is the one place it shows, with the sub-agent's Agent call as the parent."""
+    g, spec, messages = setup
+    refused = []
+    monkeypatch.setattr(g, "input_refused", lambda tool, parent: refused.append((tool, parent)))
+    use = ToolUseBlock(id="s1", name="mcp__predictor__write_report", input={"summary": 1})
+    cli = FakeCli([("init",), ("msg", AssistantMessage(content=[use], model=EXAMPLE_MODEL_ID, parent_tool_use_id="a1")),
+                   ("msg", UserMessage(content=[ToolResultBlock(tool_use_id="s1", is_error=True, content=(
+                       "<tool_use_error>InputValidationError: summary: expected string</tool_use_error>"))],
+                                       parent_tool_use_id="a1")), ("msg", result())],
+                  init=default_init(spec, "sess-1"))
+    assert run(SdkBackend(query_fn=cli), spec, g).ok
+    assert refused == [("mcp__predictor__write_report", "a1")]
+    assert [s.get("parent") for k, s in messages if k in ("assistant", "user")] == ["a1", "a1"], "under its pass"
+
+
 def test_on_init_replaces_the_default_check_and_a_mismatch_ends_the_session(setup):
     g, spec, _ = setup
     init = default_init(spec, "sess-1") | {"tools": list(allowed_tools("predictor_1")) + ["Bash"]}

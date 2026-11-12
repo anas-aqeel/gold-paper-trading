@@ -261,7 +261,7 @@ def frame_spec(frame, on, tmp_path, agent):
                           frame=frame, env=rn.agent_env({"CLAUDE_CODE_OAUTH_TOKEN": agent.FAKE_TOKEN}, config_dir=cfg))
 
 
-def test_frame_refusals_count_toward_the_blocked_limit_and_a_pass_out_of_time_is_a_plain_deny(
+def test_the_orchestrators_refusals_end_the_session_a_sub_agents_end_its_pass_and_one_out_of_time_is_a_plain_deny(
         framed, rig, on, tmp_path, agent):
     frame = framed()
     blocks = []
@@ -278,13 +278,21 @@ def test_frame_refusals_count_toward_the_blocked_limit_and_a_pass_out_of_time_is
     assert [run("WebSearch", "news_deep", i)["hookSpecificOutput"]["permissionDecision"] for i in range(5)] == \
         ["deny"] * 5 and blocks == [], "a pass out of time is no breach"
     ask(frame, "voices_deep", use_id="v1")
-    first = run("mcp__predictor__strategy_signals", "voices_deep")
-    second = run("Agent", subagent_type="general-purpose", prompt="x")
-    third = run("mcp__predictor__write_report")
-    assert blocks == [("mcp__predictor__strategy_signals", "mcp__predictor__strategy_signals is not one of your "
-                                                           "tools."),
-                      ("Agent", "general-purpose is not a specialist of this run: ask only news_deep, voices_deep."),
-                      ("mcp__predictor__write_report", "mcp__predictor__write_report is not one of your tools.")]
+    slips = [run(tool, "voices_deep", i) for i, tool in enumerate(("mcp__predictor__strategy_signals",
+                                                                   "mcp__predictor__technicals", "Bash"))]
+    v = rig.state.passes[1]
+    assert blocks == [] and all("continue_" not in o for o in slips), "a sub-agent's slips are its pass's"
+    assert (v["blocked"], v["status"]) == (3, "failed") and slips[-1]["hookSpecificOutput"][
+        "permissionDecisionReason"].endswith("Your pass is over: stop now.")
+    assert rig.store.reader.record(v["report_id"]).body["status_reason"] == "3 blocked tool attempts"
+    assert [(e.actor, e.data["pass"]) for e in rig.runlog.events if e.type == "refusal"] == [("voices",
+                                                                                             "voices_deep")] * 3
+    first = run("Agent", subagent_type="general-purpose", prompt="x")
+    second = run("mcp__predictor__write_report")
+    third = run("mcp__predictor__forecasters")
+    assert blocks == [("Agent", "general-purpose is not a specialist of this run: ask only news_deep, voices_deep."),
+                      ("mcp__predictor__write_report", "mcp__predictor__write_report is not one of your tools."),
+                      ("mcp__predictor__forecasters", "mcp__predictor__forecasters is not one of your tools.")]
     assert "continue_" not in first and "continue_" not in second and third["continue_"] is False
     assert third["stopReason"] == "Session ended by the guardrail: 3 blocked tool attempts in this run."
 
@@ -410,7 +418,63 @@ def test_watch_texts_and_thresholds_pass_the_number_check_new_or_carried(framed,
             "number from a tool, or drop it.") in json.dumps(frame2.parts("news_deep")[1].write_report(
                 carried).contract())
     restated = {"text": "(Illustrative) The TT-bar buy above Rs 426,000", "test": dict(test, threshold="426000")}
-    assert answer(frame2, "news_deep", report(view_status="carried", watch=[restated])).status == "accepted"
+    rcpt = answer(frame2, "news_deep", report(view_status="carried", watch=[restated]))
+    watch = later.store.reader.record(rcpt.record_id).body["continuity"]["watch"]
+    assert watch[1] == {"watch_id": wid, "disposition": "dropped"}, "a dropped item keeps no unchecked text"
+
+
+def test_what_the_agent_result_and_the_map_name_is_shown_to_the_orchestrator(framed, rig):
+    frame = framed()
+    ask(frame, "news_deep", use_id="n1")
+    rcpt = answer(frame, "news_deep")
+    end(frame, "n1")
+    assert {rcpt.record_id, rcpt.receipt_id} <= set(rig.state.read_ids), "the Agent call's result names them"
+    ask(frame, "voices_deep", use_id="v1")
+    theirs = answer(frame, "voices_deep").record_id
+    assert theirs not in rig.state.read_ids, "its pass is still running"
+    frame.parts("predictor")[0].disagreement_map()
+    assert theirs in rig.state.read_ids, "the map names it"
+
+
+def test_a_tool_failing_inside_leaves_the_pass_partial_and_a_language_name_is_no_evidence_language(
+        framed, rig, kstore, registries, monkeypatch):
+    """A GDELT result in another language is stored with its language's name ("spanish"); its evidence then had no
+    BCP 47 code and the whole news Report failed its contract (r2's news_surface)."""
+    import kfixtures
+    from goldpaper.types import NewsItem
+    monkeypatch.setattr(kfixtures, "NewsItem", lambda **kw: NewsItem(**kw, language="spanish"))
+    kstore.news("(Illustrative) Guerra y oro", source_id="src_gdelt", categories=("geopolitics.conflict",))
+    monkeypatch.undo()
+    kstore.at(RUN_AT)
+    frame = framed()
+    ask(frame, "news_deep", use_id="n1")
+    r = frame.parts("news_deep")[0]
+    body = rig.store.reader.record(r.ask("news", {})["digest"]["report_id"]).body
+    assert [e["language"] for e in body["evidence"] if e["title"] == "(Illustrative) Guerra y oro"] == [None]
+    g = Gateway(session="predictor_1", state=rig.state, readers=rig.readers, write_tools=rig.tools, runlog=rig.runlog,
+                tool_specs=session_tools(registries, "predictor_1", frame.served, voices=True), clock=rig.clock,
+                frame=frame)
+    monkeypatch.setattr(r, "ask", lambda *a, **k: 1 / 0)
+    assert call(frame, "mcp__predictor__ask", use_id="a1", agent="news_deep") == {}
+    assert g.dispatch("ask", {"producer": "news"}, "a1")["problems"][0]["code"] == "SOURCE_FAILED"
+    assert [(e.actor, e.data["tool"]) for e in rig.runlog.events if e.type == "tool_call"][-1] == ("news", "ask")
+    body = rig.store.reader.record(answer(frame, "news_deep").record_id).body
+    assert (body["status"], body["status_reason"]) == ("partial", "These tools failed in this pass: ask.")
+
+
+def test_a_call_the_cli_refused_for_its_input_counts_toward_its_pass_resends(framed, rig, registries):
+    frame = framed()
+    g = Gateway(session="predictor_1", state=rig.state, readers=rig.readers, write_tools=rig.tools, runlog=rig.runlog,
+                tool_specs=session_tools(registries, "predictor_1", frame.served, voices=True), clock=rig.clock,
+                frame=frame)
+    ask(frame, "news_deep", use_id="n1")
+    for _ in range(3):
+        g.input_refused("mcp__predictor__write_report", "n1")
+    g.input_refused("mcp__predictor__write_report", None)   # the orchestrator's: Phase 2's, not counted here
+    assert frame.parts("news_deep")[0].state.rejected_writes == {"write_report": 3} and rig.state.rejected_writes == {}
+    assert [(e.actor, e.data["pass"]) for e in rig.runlog.events if e.type == "refusal"] == [("news", "news_deep")] * 3
+    assert call(frame, "mcp__predictor__write_report", use_id="w1", agent="news_deep") == {}
+    assert "No resends left for write_report" in json.dumps(g.dispatch("write_report", report(), "w1"))
 
 
 def test_write_reasoning_waits_for_every_picked_specialists_first_pass(framed, rig):
@@ -1099,7 +1163,8 @@ def test_technicals_has_no_web_asks_only_prices_and_technicals_and_keeps_no_web_
     g.log_web("WebFetch", {"url": url, "prompt": "x"}, {"code": 200, "result": "Rs 999,999", "url": url},
               agent="technicals_deep")
     st = frame.parts("technicals_deep")[0].state
-    assert (st.web, "999999" in st.numbers, rig.state.blocked_tools) == ([], False, 1)
+    assert (st.web, "999999" in st.numbers, rig.state.blocked_tools) == ([], False, 0)
+    assert rig.state.passes[-1]["blocked"] == 1, "its pass's slip, not the session's"
 
 
 def test_technicals_levels_are_codes_the_nearest_swings_a_daily_range_away(framed, rig, kstore, on):
@@ -1115,11 +1180,37 @@ def test_technicals_levels_are_codes_the_nearest_swings_a_daily_range_away(frame
     ask(frame, "technicals_deep", use_id="t1")
     body = later.store.reader.record(frame.parts("technicals_deep")[1].write_report(report()).record_id).body
     lv = body["extensions"]["technicals/levels@1"]
-    assert (lv["support"], lv["resistance"], len(lv["evidence"])) == ("400000.00", "435000.00", 2)
+    assert (lv["basis"], lv["support"], lv["resistance"], len(lv["evidence"])) == ("tt_bar_buy", "400000.00",
+                                                                                  "435000.00", 2)
     assert frame.parts("technicals_deep")[1].write_report(report()).status == "rejected", "one Report a pass"
     ask(frame, "macro_deep", use_id="m1")
     macro = frame.parts("macro_deep")[1].write_report(report())
     assert "technicals/levels@1" not in later.store.reader.record(macro.record_id).body["extensions"]
+
+
+def test_while_the_tt_bars_closes_are_too_few_its_levels_come_from_parity_scaled_by_todays_premium(framed, rig,
+                                                                                                    kstore, on):
+    """Only today's TT-bar close is stored; parity (world × the open-market mid) has 12 days. Parity's swing low near
+    $4,040 and high near $4,090 are inside its average daily range: support is the low at $3,900 and resistance the
+    high at $4,150, each scaled by the TT-bar buy over parity today."""
+    from goldpaper.units import parity
+    path = [4000, 4010, 3900, 4005, 4020, 4150, 4080, 4100, 4040, 4060, 4090, 4070]   # world $/oz to 26 Oct
+    for i, v in enumerate(path):
+        at = shift(RUN_AT, days=i - len(path), hours=-1)
+        kstore.obs("gold.world.spot.usd_oz", "spot", f"{v}.00", at)
+        kstore.obs("fx.usdpkr.open_market", "buy", "277.50", at)
+        kstore.obs("fx.usdpkr.open_market", "sell", "280.00", at)
+    kstore.prices()   # 27 Oct: buy 420,956, world 4,061.16
+    later = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
+                                                  as_of=shift(RUN_AT, minutes=1)))
+    frame = framed(dict.fromkeys(FIVE, DEEP), at=later)
+    ask(frame, "technicals_deep", use_id="t1")
+    lv = later.store.reader.record(frame.parts("technicals_deep")[1].write_report(report()).record_id).body[
+        "extensions"]["technicals/levels@1"]
+    mid, ratio = Decimal("278.75"), Decimal("420956") / parity("4061.16", Decimal("278.75"))
+    assert (lv["basis"], lv["support"], lv["resistance"]) == (
+        "parity proxy", f"{parity('3900', mid) * ratio:.2f}", f"{parity('4150', mid) * ratio:.2f}")
+    assert lv["evidence"] and all(i.startswith("obs_") for i in lv["evidence"])
 
 
 def test_at_most_two_passes_run_at_once_and_a_late_start_is_no_breach(framed, rig, on, tmp_path, agent):
@@ -1214,6 +1305,10 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
     st = cycle.gateways[0].state
     assert [(p["specialist"], p["status"]) for p in st.passes] == [(n, "done") for n in FIVE]
     assert all(p["report_id"] in critic.prompt for p in st.passes), "the critic reads every Report of this cycle"
+    events_ = ns.store.run_events(run.run_id)
+    assert {e.actor for e in events_ if e.type == "message" and e.data.get("parent")} == set(FIVE)
+    assert {e.actor for e in events_ if e.type == "tool_call" and e.data["tool"] == "write_report"} == set(FIVE), \
+        "a pass's calls are logged under it"
     w = len("technicals") + 3
     assert ("POINTS OF VIEW (specialists)\n"
             f"  {'news':<{w}}days up 60% · weeks up 60% · months up 60%   (as of Wed 28 Oct, 12 PM)\n"

@@ -99,7 +99,8 @@ class FakeModel:
         transcript.add("AssistantMessage", {"content": [{"type": "tool_use", "id": use_id, "name": wire,
                                                          "input": tool_input}], "model": spec.model})
         if spec.on_message is not None:
-            spec.on_message("assistant", {"tools": [wire], "text_chars": 0, "error": None})
+            spec.on_message("assistant", {"tools": [wire], "text_chars": 0, "error": None} | (
+                {"parent": self.parent} if agent else {}))
         if wire not in spec.allowed_tools:   # the CLI's 'No such tool', counted by the backend
             stop = gateway.record_block(wire) >= spec.blocked_tool_limit
             answer: dict = {"denied": True, "reason": f"No such tool available: {wire[:80]}"}
@@ -141,7 +142,7 @@ class FakeModel:
                      base: dict) -> dict:
         """The CLI runs the sub-agent (its steps, each as its agent type), then calls the PostToolUse (or
         PostToolUseFailure) hook on Agent with the Agent call's tool_use_id."""
-        agent, answers = str(base["tool_input"].get("subagent_type")), []
+        agent, answers, self.parent = str(base["tool_input"].get("subagent_type")), [], base["tool_use_id"]
         for n, s in enumerate(step.steps, start=1):
             answers.append((await self._step(n, s, spec, gateway, hooks, transcript, agent))[0])
             try:

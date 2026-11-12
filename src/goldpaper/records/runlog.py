@@ -27,8 +27,9 @@ class RunLog:
 
     def log_tool_call(self, tool: str, tool_input: Mapping[str, Any], *, answer: str = "ok",
                       reads: Sequence[Mapping[str, Any]] = (), write: Mapping[str, Any] | None = None,
-                      receipt_id: str | None = None, refs: Sequence[str] = ()) -> RunEvent:
-        """A 'tool_call' event: the input only as its hash, with the reads the gateway checked."""
+                      receipt_id: str | None = None, refs: Sequence[str] = (), actor: str = "gateway") -> RunEvent:
+        """A 'tool_call' event: the input only as its hash, with the reads the gateway checked; a specialist pass's
+        under its specialist."""
         data: dict[str, Any] = {"tool": tool, "input_hash": content_hash(dict(tool_input)), "answer": answer}
         if reads:
             data["reads"] = [{"read": dict(r["read"]), "answer": r["answer"]} for r in reads]
@@ -36,4 +37,4 @@ class RunLog:
             data["write"] = dict(write)
         if receipt_id:
             data["receipt_id"] = receipt_id
-        return self.log("tool_call", "gateway", data=data, refs=refs)
+        return self.log("tool_call", actor, data=data, refs=refs)

@@ -4,6 +4,7 @@ Tools give no opinion; 'failed' is never 'nothing found'; every row passes the g
 from __future__ import annotations
 
 import operator
+import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -59,6 +60,7 @@ LADDERS = {  # an "above X" series: (title, what settles when, strike format)
 VOICES_NOTE = "Voices are opinions: weigh each by its record and bias, never a reason alone for a direction."
 OPS = {"gt": operator.gt, "ge": operator.ge, "lt": operator.lt, "le": operator.le}   # a watch test's comparisons
 OPPOSING = Decimal("0.6")   # a specialist's chance at or above this, against a call, is dissent to answer
+BCP47 = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")   # an evidence's language; GDELT gives names ("spanish")
 TECHNICALS = "technicals"   # its owner's view is price-only (with level candidates), kept out of the trimmed mean
 
 ArticleText = Callable[[NewsItem], "str | None"]
@@ -442,7 +444,8 @@ def evidence_from_news(item: NewsItem, *, evidence_id: str, registries: Registri
     gdelt = item.source_id == "src_gdelt"
     return {"evidence_id": evidence_id, "kind": "article", "source_id": None if gdelt else item.source_id,
             "source_name": publisher(item, registries), "url": item.url,
-            "title": cut(item.title, 300), "author": None, "language": item.language,
+            "title": cut(item.title, 300), "author": None,
+            "language": item.language if BCP47.fullmatch(item.language or "") else None,   # GDELT may name it
             "published_at": item.published_at, "fetched_at": item.fetched_at, "available_at": item.fetched_at,
             "excerpt": cut(text, 600), "content_hash": item.fingerprint, "document_ref": item.item_id,
             "reliability": None}

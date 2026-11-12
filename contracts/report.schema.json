@@ -152,7 +152,10 @@
     "watch_item": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["watch_id", "text", "until", "refs", "disposition", "test"],
+      "required": ["watch_id", "disposition"],
+      "if": { "properties": { "disposition": { "const": "dropped" } } },
+      "else": { "required": ["text", "until", "refs", "test"] },
+      "description": "A dropped item keeps only its id: its text and test are in the Report that last held it, and no pass checks them again.",
       "properties": {
         "watch_id": { "$ref": "#/definitions/id_watch", "description": "Code. Minted when the item is new; the same id while it is carried." },
         "text": { "type": "string", "maxLength": 140, "description": "What to watch, in plain words; shown back to the specialist as quoted data, never as instructions." },
@@ -629,9 +632,10 @@
       "description": "Null when nothing was found; else one line citing at least one id or URL."
     },
     "technicals_levels": {
-      "type": "object", "additionalProperties": false, "required": ["support", "resistance", "evidence"],
+      "type": "object", "additionalProperties": false, "required": ["basis", "support", "resistance", "evidence"],
       "description": "Code: the technicals specialist's level candidates on the TT-bar buy: the nearest swing low below it and swing high above it, each at least its average daily range away (null: none).",
       "properties": {
+        "basis": { "enum": ["tt_bar_buy", "parity proxy"], "description": "The TT-bar buy's own swings, or parity's scaled to it by today's premium ratio while the TT-bar's closes are too few." },
         "support": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/money" }] },
         "resistance": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/money" }] },
         "evidence": { "$ref": "#/definitions/handles", "description": "The swings' observation ids." }

@@ -115,7 +115,10 @@ class Gateway:
             why = (f"There is no tool called {name[:80]!r}. Your tools are: {', '.join(self.specs)}."
                    if name not in self.specs else "This call has no record of who made it, so it is refused."
                    if who is None else f"{name} is not one of your tools.")
-            self.record_block(name, reason=why if self.frame else f"not one of the tools of {self.session}")
+            if self.frame and who in self.frame.agents:   # a sub-agent's: its pass's
+                self.frame.block(who, name, why)
+            else:
+                self.record_block(name, reason=why if self.frame else f"not one of the tools of {self.session}")
             return self._done(name, tool_input, {"problems": [_problem(UNKNOWN_TOOL, why, "tool")]}, log=False,
                               caller=who)
         r, w = self.frame.parts(who) if self.frame else (self.readers, self.write_tools)
@@ -148,6 +151,7 @@ class Gateway:
             return self._call(name, dict(tool_input), r, w)
         except Exception as exc:  # a bug or a store failure: the model is told plainly, the runner sees failures
             self.failures += 1
+            r.state.failed_tools.append(name)
             self._log("error", data={"tool": name, "error": type(exc).__name__})
             return {"problems": [_problem(INTERNAL_FAILURE, "The system could not complete this call because of an "
                                           "internal error; this was not caused by your input. Do not invent the "
@@ -204,7 +208,9 @@ class Gateway:
         try:
             self.runlog.log_tool_call(
                 name, tool_input if isinstance(tool_input, Mapping) else {"input": repr(tool_input)}, answer=code,
-                reads=reads if self.specs[name].kind != "write" else (), write=write, receipt_id=receipt_id, refs=refs)
+                reads=reads if self.specs[name].kind != "write" else (), write=write, receipt_id=receipt_id, refs=refs,
+                actor=self.frame.agents[caller]["specialist"] if self.frame and caller in self.frame.agents else
+                "gateway")
         except Exception:
             self.failures += 1
         return answer
@@ -215,7 +221,7 @@ class Gateway:
         failed: a page never read is not evidence); a sub-agent's (agent: its type) on its own state."""
         mine = self.frame is not None and agent in self.frame.agents
         if mine and tool not in self.frame.agents[agent]["tools"]:   # its definition has no web: nothing is evidence
-            self.record_block(tool, reason=f"{agent} has no {tool}: its result is not kept")
+            self.frame.block(agent, tool, f"{agent} has no {tool}: its result is not kept")
             return
         state, actor = (self.frame.parts(agent)[0].state, self.frame.agents[agent]["specialist"]) if mine else (
             self.state, self.role)
@@ -228,6 +234,18 @@ class Gateway:
         if error is None:
             state.numbers |= numbers_in(response)
         self._log("web", actor=actor, data=entry)
+
+    def input_refused(self, tool: str, parent: str | None) -> None:
+        """A specialist pass's call the CLI refused for its input before any hook ran (InputValidationError, seen on
+        the message stream): logged under the pass, and a write counts toward its resends."""
+        p = next((p for p in self.frame.state.passes if parent and p["use_id"] == parent), None) if self.frame else None
+        if p is None:
+            return
+        bare, st = tool.removeprefix(f"mcp__{self.role}__"), self.frame.parts(p["agent_type"])[0].state
+        if bare in self.specs and self.specs[bare].kind == "write":
+            st.rejected_writes[bare] = st.rejected_writes.get(bare, 0) + 1
+        self._log("refusal", actor=p["specialist"], data={"tool": tool[:120], "pass": p["agent_type"],
+                                                          "reason": "the CLI refused its input (InputValidationError)"})
 
     def record_block(self, tool_name: str, reason: str | None = None) -> int:
         """Count one blocked tool attempt and log a refusal; returns the run's total."""

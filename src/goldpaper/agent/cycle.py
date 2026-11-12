@@ -357,7 +357,8 @@ class Cycle:
             return problems
 
         spec = replace(spec, on_init=on_init, on_rate_limit=self.governor.record_rate_limit,
-                       on_message=lambda k, summary: log.log("message", role if k == "assistant" else "system",
+                       on_message=lambda k, summary: log.log("message", (frame and frame.actor(summary.get("parent")))
+                                                             or (role if k == "assistant" else "system"),
                                                              data={"kind": k, "session": session, **summary}))
         self.specs.append(spec)
         self.gateways.append(gateway)

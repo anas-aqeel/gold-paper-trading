@@ -304,6 +304,7 @@ class Readers:
                              "status": "not asked yet" if self.state.picks[name]["pass"] else "no Report"})
                 continue
             b = stored.body
+            self.state.read_ids.append(b["report_id"])   # shown: the orchestrator may cite it
             rows.append({"specialist": name, "report_id": b["report_id"], "pass": b["continuity"]["pass"],
                          "status": b["status"], "cutoff": b["as_of"], "price_only": name in price_only,
                          "this_run": b["run"]["root_run_id"] == self.state.cutoff.root_run_id})

@@ -663,13 +663,16 @@ class WriteTools:
             "disposition": "new", "test": dict(w["test"])} for w in d["watch"]]
         extra = {DIGEST: dict(d["digest"])} if voices else {LEVELS: self._swing_levels(tt["buy"])} if own.keeps(
             rp.TECHNICALS) else {}
+        failed = ", ".join(dict.fromkeys(st.failed_tools))   # a tool that failed inside leaves the Report partial
+        dropped = [{"watch_id": w["watch_id"], "disposition": "dropped"} for w in live.values()]   # its id only
         body = self._specialist_report(p, d["summary"], findings=findings + calls, views=views, extensions=extra,
-                                       continuity=self._continuity(p, good, views, d["view_status"], watch + [
-                                           w | {"disposition": "dropped"} for w in live.values()],
-                                           d.get("change_size")))
+                                       **({"status": "partial", "status_reason": f"These tools failed in this pass: "
+                                                                                 f"{failed}."} if failed else {}),
+                                       continuity=self._continuity(p, good, views, d["view_status"], watch + dropped,
+                                                                   d.get("change_size")))
         (stored,) = self.writer.append_records([self._pending(body)])
         r = self._store_receipt(receipt(tool, "report", run_id=c.run_id, clock=self.clock, stored=stored))
-        p["report_id"] = stored.record_id
+        p.update(report_id=stored.record_id, receipt_id=r.receipt_id)
         self.runlog.log("report", st.role, data={"tool": tool, "record_id": stored.record_id, "pass": p["pass"],
                                                  "receipt_id": r.receipt_id, "hash": stored.hash},
                         refs=[stored.record_id, r.receipt_id])
@@ -677,15 +680,27 @@ class WriteTools:
 
     def _swing_levels(self, buy: Observation) -> dict:
         """Technicals' level candidates, code's: the nearest swing low below the TT-bar buy and swing high above it
-        (the technicals reader's tt_bar_buy swings), each at least its average daily range away, as a view's levels."""
-        c, now, rng = self.state.cutoff, dec(buy.value), self._daily_range("buy") or Decimal(0)
-        highs, lows = analysis.swings([p for p in analysis.points(self.store, c, "tt_bar_buy") if not p.monthly],
-                                      karachi_date(c.as_of))
-        support = max((p for p in lows if now - p.value >= rng and p.value < now), key=lambda p: p.value, default=None)
-        resistance = min((p for p in highs if p.value - now >= rng and p.value > now), key=lambda p: p.value,
-                         default=None)
-        return {"support": support and dec_str(support.value, 2), "resistance": resistance and dec_str(
-            resistance.value, 2), "evidence": list(dict.fromkeys(i for p in (support, resistance) if p for i in p.ids))}
+        (the technicals reader's swings), each at least the average daily range away, as a view's levels. While the
+        TT-bar's own closes are too few for a swing, parity's (PKR a tola), scaled to the TT-bar buy by today's premium
+        ratio: a parity proxy."""
+        c, now, today = self.state.cutoff, dec(buy.value), karachi_date(self.state.cutoff.as_of)
+        basis, ratio, pts = "tt_bar_buy", Decimal(1), [p for p in analysis.points(self.store, c, "tt_bar_buy")
+                                                      if not p.monthly]
+        if sum(p.day > today - timedelta(days=analysis.SWING_DAYS) for p in pts) <= 2 * analysis.SWING_SIDE:
+            pts = [p for p in analysis.points(self.store, c, "parity") if not p.monthly]
+            basis, ratio = "parity proxy", now / pts[-1].value if pts else Decimal(1)
+        try:
+            rng = dec(analysis.daily_range(pts, LEVEL_RANGE_DAYS, today)["average"]) * ratio
+        except ValueError:
+            rng = Decimal(0)
+        highs, lows = analysis.swings(pts, today)
+        below = [p for p in lows if now - p.value * ratio >= max(rng, Decimal("0.01"))]
+        above = [p for p in highs if p.value * ratio - now >= max(rng, Decimal("0.01"))]
+        support = max(below, key=lambda p: p.value, default=None)
+        resistance = min(above, key=lambda p: p.value, default=None)
+        return {"basis": basis, **{k: p and dec_str(p.value * ratio, 2) for k, p in (("support", support),
+                                                                                    ("resistance", resistance))},
+                "evidence": list(dict.fromkeys(i for p in (support, resistance) if p for i in p.ids))}
 
     def fail_report(self, p: dict, why: str) -> str:
         """A failed Report for a pass that ended without one (an error, its time cap, the session's end); the run goes

@@ -311,6 +311,7 @@ class RunState:
     trigger: dict | None = None                        # an event run's trigger, code-built (brief and snapshot)
     picks: dict[str, dict] = field(default_factory=dict)   # specialist → {pass, reason, last}; empty: Phase 2
     passes: list[dict] = field(default_factory=list)   # each specialist pass this run, as it started and ended
+    failed_tools: list[str] = field(default_factory=list)   # tools whose call failed inside (a pass's Report: partial)
 
     def gate_run(self) -> dict:
         return self.cutoff.gate_run()

@@ -277,7 +277,7 @@ class Frame:
         p = {"use_id": use_id, "specialist": name, "agent_type": t, "pass": a["pass"], "model": a["model"],
              "reason": "orchestrator_asked" if q is not None else pick["reason"],
              "kind": "first" if q is None else "followup", "question": q, "status": "running", "report_id": None,
-             "started_at": to_utc_str(self.clock.now())}
+             "started_at": to_utc_str(self.clock.now()), "blocked": 0}
         good = rp.good_reports(self.readers.store, self.state.cutoff, name)
         text = question(self.state.cutoff, self.cards[name], p, good[-1].body if good else None, self.facts)
         self.state.passes.append(p)
@@ -301,8 +301,9 @@ class Frame:
 
     def _end(self, p: dict, why: str) -> None:
         """A pass is over: done with its Report, else a failed Report (a failed mark if even that cannot be stored)."""
-        if p["report_id"]:
+        if p["report_id"]:   # what the Agent call's result names is shown to the orchestrator: it may cite it
             p["status"] = "done"
+            self.state.read_ids += [p["report_id"], p["receipt_id"]]
             return
         try:
             self.parts(p["agent_type"])[1].fail_report(p, why)
@@ -310,6 +311,24 @@ class Frame:
             p["status"] = "failed"
             with contextlib.suppress(Exception):
                 self.runlog.log("error", "runner", data={"where": "failed Report", "error": type(exc).__name__})
+
+    def block(self, agent_type: str, tool: str, why: str) -> dict:
+        """A sub-agent's blocked call counts against its pass, never the session: logged under it, and at the
+        guardrail's limit the pass ends with a failed Report. A plain deny."""
+        p, who = self._running(agent_type), self.agents.get(agent_type, {}).get("specialist", "guardrail")
+        if p:
+            p["blocked"] += 1
+        with contextlib.suppress(Exception):
+            self.runlog.log("refusal", who, data={"tool": tool[:120], "reason": why, "pass": agent_type,
+                                                  "blocked_total": p and p["blocked"]})
+        if p and p["blocked"] >= self.rules.blocked_tool_limit:
+            self._end(p, f"{p['blocked']} blocked tool attempts")
+            why += " Your pass is over: stop now."
+        return _wait(why)
+
+    def actor(self, use_id: str | None) -> str | None:
+        """The specialist whose pass an Agent call (by its tool_use_id) started."""
+        return next((p["specialist"] for p in self.state.passes if use_id and p["use_id"] == use_id), None)
 
     async def posttool(self, data: Mapping[str, Any], use_id: str | None, ctx: Any) -> dict:
         """PostToolUse(Failure) on Agent: its pass is over."""
