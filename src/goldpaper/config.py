@@ -84,14 +84,17 @@ class Rules:
     event_cap_minutes: int = 52                             # no retry
     event_session_minutes: tuple[int, int, int] = (12, 10, 10)   # session 1, the one critique, session 2
     # Specialists (plan §3.5, §3.9; [agent] specialists): sub-agents inside predictor session 1, which gets these
-    # minutes more in a review, a light and an event run when a pass is picked; a daily run's cap grows by as much
-    # (the event cap holds them). A light run with specialists has its own session minutes and cap (§3.5).
-    specialist_minutes: tuple[int, int, int] = (35, 8, 15)
+    # minutes more in a review, a light and an event run when a pass is picked. A review's 45 fit five first passes,
+    # two at a time, in three waves of up to 15; its cap stays 105: when every wave runs long, round 2 gives way first.
+    # A light run with specialists has its own session minutes and cap (§3.5); the event cap holds them.
+    specialist_minutes: tuple[int, int, int] = (45, 8, 15)
     specialist_pass_minutes: int = 15                       # each pass
+    specialist_parallel: int = 2                            # passes running at once (D18)
     specialist_max_turns: int = 30                          # each pass's sub-agent
     asks_per_run: int = 2                                   # follow-up questions after the first passes; reviews only
     light_session_minutes: tuple[int, int, int] = (15, 12, 10)   # session 1, the critic, session 2
     light_cap_minutes: int = 66
+    review_cap_minutes: int = 105
     # Scoreboard (plan §3.8, D9)
     log_score_floor: Decimal = Decimal("0.01")              # a chance of 0 for what happened scores as 1%
     keep_min_pairs: int = 40                                # scored 7-day draft-final pairs before the critic's rule
@@ -103,7 +106,7 @@ class Rules:
     @property
     def run_cap_minutes(self) -> int:
         """The longest run's cap: a review with specialists (the run unit's timeout is this plus 10 minutes)."""
-        return max(self.cycle_cap_minutes + self.specialist_minutes[0], self.light_cap_minutes, self.event_cap_minutes)
+        return max(self.cycle_cap_minutes, self.review_cap_minutes, self.light_cap_minutes, self.event_cap_minutes)
 
 
 RULES = Rules()

@@ -141,8 +141,8 @@
         },
         "pass": { "$ref": "#/definitions/word", "description": "Code: surface or deep, chosen before the session." },
         "pass_reason": {
-          "enum": ["no_trigger", "watch_tripped", "deep_age", "changes_built_up", "orchestrator_asked", "first_run", "new_stories", "degraded", "event_trigger"],
-          "description": "Code. Why this pass. no_trigger: surface, nothing fired. watch_tripped: a watch test of builds_on tripped. deep_age: the last deep pass is 7 days (168 hours) old. changes_built_up: 3 surface passes with change_size minor, or one major, since the last deep pass. orchestrator_asked: a follow-up question. first_run: no earlier Report. new_stories: a light run, a new story group, or a breaking-story candidate, in its categories. degraded: a deep pass made surface in degrade mode. event_trigger: an event run whose trigger falls in its categories."
+          "enum": ["no_trigger", "watch_tripped", "deep_age", "changes_built_up", "calendar_event", "orchestrator_asked", "first_run", "new_stories", "degraded", "event_trigger"],
+          "description": "Code. Why this pass. no_trigger: surface, nothing fired. watch_tripped: a watch test of builds_on tripped. deep_age: the last deep pass is 7 days (168 hours) old. changes_built_up: 3 surface passes with change_size minor, or one major, since the last deep pass. calendar_event: a calendar event in its categories within 2 days. orchestrator_asked: a follow-up question. first_run: no earlier Report. new_stories: a light run, a new story group, or a breaking-story candidate, in its categories. degraded: a deep pass made surface in degrade mode. event_trigger: an event run whose trigger falls in its categories (a price move: local; a level cross: technicals)."
         },
         "deep_age_hours": { "type": ["integer", "null"], "minimum": 0, "description": "Code. Whole hours from its last deep pass's as_of to this as_of; null if there was none." },
         "new_items_seen": { "type": "integer", "minimum": 0, "description": "Code. News items in its categories first stored since builds_on's as_of (the last 24 hours when builds_on is null)." },
@@ -448,7 +448,8 @@
         "critic/objection@1": { "$ref": "#/definitions/objection" },
         "critic/checklist@1": { "$ref": "#/definitions/checklist" },
         "voice/call@1": { "$ref": "#/definitions/voice_call" },
-        "voices/digest@1": { "$ref": "#/definitions/voices_digest" }
+        "voices/digest@1": { "$ref": "#/definitions/voices_digest" },
+        "technicals/levels@1": { "$ref": "#/definitions/technicals_levels" }
       },
       "additionalProperties": { "type": "object" }
     },
@@ -626,6 +627,15 @@
         "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 300 }, "evidence": { "$ref": "#/definitions/evidence_handles" } }
       }],
       "description": "Null when nothing was found; else one line citing at least one id or URL."
+    },
+    "technicals_levels": {
+      "type": "object", "additionalProperties": false, "required": ["support", "resistance", "evidence"],
+      "description": "The technicals specialist's level candidates on the TT-bar buy, from the levels a tool showed: the nearest support below it and resistance above it (null: none found).",
+      "properties": {
+        "support": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/money" }] },
+        "resistance": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/money" }] },
+        "evidence": { "$ref": "#/definitions/evidence_handles" }
+      }
     },
     "voices_digest": {
       "type": "object", "additionalProperties": false,

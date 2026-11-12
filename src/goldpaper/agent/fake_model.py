@@ -23,7 +23,7 @@ class FakeStep:
     """A gold tool by its bare name (sent as the session's mcp__<role>__<name>), a web tool or any other name (to test
     the guardrail), its input (or a function of the run state, for an input that cites this run's ids), a web tool's
     response (None: the call fails; an Agent step's {'error': ...}: the sub-agent fails), an optional check of the
-    answer, an Agent step's sub-agent steps."""
+    answer, an Agent step's sub-agent steps; 'batch': Agent steps sent in one message."""
     tool: str
     tool_input: Mapping[str, Any] | Callable[[RunState], Mapping[str, Any]] = field(default_factory=dict)
     expect: Callable[[dict], None] | None = None
@@ -91,6 +91,10 @@ class FakeModel:
 
     async def _step(self, n: int, step: FakeStep, spec: SessionSpec, gateway: Gateway, hooks: Any,
                     transcript: Transcript, agent: str | None = None) -> tuple[dict, bool]:
+        if step.tool == "batch":
+            answer, stop = await self._batch(step, spec, gateway, hooks, transcript)
+            self.answers.append(answer)
+            return answer, stop
         st = gateway.frame.parts(agent)[0].state if agent in spec.agents else gateway.state   # what the caller saw
         tool_input = dict(step.tool_input(st) if callable(step.tool_input) else step.tool_input)
         wire = f"mcp__{spec.role}__{step.tool}" if step.tool in TOOL_NAMES else step.tool
@@ -136,6 +140,29 @@ class FakeModel:
                              claude_code_version=str(init["claude_code_version"]), tools_seen=tuple(init["tools"]),
                              blocked_tool_attempts=gateway.state.blocked_tools, transcript_path=str(transcript.path),
                              resets_at=self.resets_at)
+
+    async def _batch(self, step: FakeStep, spec: SessionSpec, gateway: Gateway, hooks: Any,
+                     transcript: Transcript) -> tuple[dict, bool]:
+        """Agent calls sent in one message: the CLI asks PreToolUse for each first (so at most two may start), then
+        runs the allowed sub-agents (here one after another), each ended by its PostToolUse."""
+        answers: list[dict] = []
+        runs, stop = [], False
+        for s in step.steps:
+            self.n += 1
+            use_id = f"toolu_fake_{self.n:03d}"
+            base = {"tool_name": "Agent", "tool_input": dict(s.tool_input), "tool_use_id": use_id, "session_id": "fake",
+                    "transcript_path": "", "cwd": str(spec.agent_home)}
+            transcript.add("AssistantMessage", {"content": [{"type": "tool_use", "id": use_id, "name": "Agent",
+                                                             "input": base["tool_input"]}], "model": spec.model})
+            out = await hooks[0](base | {"hook_event_name": "PreToolUse"}, use_id, {"signal": None})
+            h, stop = out.get("hookSpecificOutput") or {}, stop or out.get("continue_") is False
+            answers.append({"denied": True, "reason": h["permissionDecisionReason"]}
+                           if h.get("permissionDecision") == "deny" else {})
+            runs += [(len(answers) - 1, s, base | {"tool_input": h.get("updatedInput") or base["tool_input"]})] * (
+                not answers[-1])
+        for i, s, base in runs:
+            answers[i] = await self._agent(s, spec, gateway, hooks, transcript, base)
+        return {"answers": answers}, stop
 
     async def _agent(self, step: FakeStep, spec: SessionSpec, gateway: Gateway, hooks: Any, transcript: Transcript,
                      base: dict) -> dict:

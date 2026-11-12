@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from functools import partial
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from goldpaper import units
 from goldpaper.config import ROLES, RULES, Rules
@@ -42,6 +42,17 @@ RULES_NOTE = ("Context only, never a decision: price rules are evidence of basis
 def answer_number(x: Decimal) -> str:
     """A conversion's answer: half-even to 10 decimal places, trailing zeros dropped."""
     return format(x.quantize(ANSWER_PLACES, ROUND_HALF_EVEN).normalize(), "f")
+
+
+def trimmed_mean(chances: Sequence[Mapping[str, str]]) -> dict[str, str] | None:
+    """Up, flat and down averaged without each one's highest and lowest (from 3 views on), then scaled to sum to 1."""
+    if not chances:
+        return None
+    trim, mean = len(chances) >= 3, {}
+    for k in ("up", "flat", "down"):
+        xs = sorted(Decimal(c[k]) for c in chances)[trim:len(chances) - trim]
+        mean[k] = sum(xs) / len(xs)
+    return {k: str((v / sum(mean.values())).quantize(Decimal("0.0001"))) for k, v in mean.items()}
 
 
 class Readers:
@@ -279,8 +290,11 @@ class Readers:
 
     def disagreement_map(self) -> dict:
         """From each specialist's first pass of this run (its latest Report when not asked): per horizon the views'
-        chances, the pairs at 0.6 or above on opposite sides and their mean; code-built, no model text."""
+        chances, the pairs at 0.6 or above on opposite sides and the trimmed mean of the all-things-considered views
+        (technicals' price-only view apart); code-built, no model text."""
         self.last_reads, rows, views = [], [], []
+        price_only = {n for n in self.state.picks if rp.card_scope(self.registries.card(n, "agent")).keeps(
+            rp.TECHNICALS)}
         for name, stored in rp.specialist_firsts(self.store, self.state).items():
             if stored is None or self._check(self._report_read(stored, "disagreement_map")):
                 rows.append({"specialist": name, "report_id": None, "pass": self.state.picks[name]["pass"],
@@ -288,7 +302,7 @@ class Readers:
                 continue
             b = stored.body
             rows.append({"specialist": name, "report_id": b["report_id"], "pass": b["continuity"]["pass"],
-                         "status": b["status"], "cutoff": b["as_of"],
+                         "status": b["status"], "cutoff": b["as_of"], "price_only": name in price_only,
                          "this_run": b["run"]["root_run_id"] == self.state.cutoff.root_run_id})
             views += [(name, v) for v in b.get("views", [])]
         horizons = []
@@ -297,8 +311,7 @@ class Readers:
             horizons.append({"horizon": h, "views": [{"specialist": n, **c} for n, c in mine],
                              "opposing": [[a, b] for a, ca in mine for b, cb in mine
                                           if Decimal(ca["up"]) >= rp.OPPOSING <= Decimal(cb["down"])],
-                             "mean": {k: str((sum(Decimal(c[k]) for _, c in mine) / len(mine)).quantize(
-                                 Decimal("0.0001"))) for k in ("up", "flat", "down")} if mine else None})
+                             "trimmed_mean": trimmed_mean([c for n, c in mine if n not in price_only])})
         return {"specialists": rows, "horizons": horizons}
 
     def forecasters(self) -> dict:

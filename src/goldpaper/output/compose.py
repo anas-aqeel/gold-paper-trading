@@ -11,7 +11,7 @@ from goldpaper.contracts import dec, registries
 from goldpaper.decision.ledger import Book
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import TT_SERIES, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
-from goldpaper.records.write_tools import CHECKS, DIGEST, DRIVER, OBJECTION, SIGNALS, horizons_line, sentences
+from goldpaper.records.write_tools import CHECKS, DIGEST, DRIVER, LEVELS, OBJECTION, SIGNALS, horizons_line, sentences
 from goldpaper.timeutil import Clock, fmt_pkt, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
@@ -147,13 +147,19 @@ def _sources(web: Sequence[Mapping[str, Any]], news: Sequence[NewsItem]) -> str:
 
 
 def _points_of_view(specialists: Sequence[tuple[str, Mapping | None]], cited: Sequence[NewsItem]) -> list[str]:
-    """Each specialist's call and chance per horizon as of its Report's cutoff (or failed, or none yet); the voices'
-    highest and lowest dated target, with the outlet its first evidence is from."""
+    """Each specialist's call and chance per horizon as of its Report's cutoff (or failed, or none yet), technicals'
+    price-only view with its level candidates; the voices' highest and lowest dated target, with the outlet its first
+    evidence is from."""
     items, rows = {i.item_id: i for i in cited}, ["", "POINTS OF VIEW (specialists)"]
+    width = max(len(n) for n, _ in specialists) + 3
     for name, r in specialists:
-        when = r and f"(as of {_at(r['as_of'])})"
-        rows.append(f"  {name:<9}" + ("no Report yet" if r is None else f"failed {when}" if r["status"] == "failed"
-                                      else f"{horizons_line(r)}   {when}"))
+        if r is None or r["status"] == "failed":
+            rows.append(f"  {name:<{width}}" + ("no Report yet" if r is None else f"failed (as of {_at(r['as_of'])})"))
+            continue
+        lv = r["extensions"].get(LEVELS)
+        levels = lv and "; levels: " + " / ".join(_rs(lv[k]) if lv[k] else "none" for k in ("support", "resistance"))
+        rows.append(f"  {name:<{width}}{'price only: ' * bool(lv)}{horizons_line(r)}{levels or ''}   "
+                    f"(as of {_at(r['as_of'])})")
     for _, r in specialists:
         digest = r and r["extensions"].get(DIGEST) or {}
         for k in ("highest", "lowest"):

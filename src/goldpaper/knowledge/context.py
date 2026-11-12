@@ -94,7 +94,7 @@ TOOL_TEXT = {
 PASS_REASONS = {
     "first_run": "its first run", "watch_tripped": "a test on its watch list tripped",
     "deep_age": "its last deep pass is 7 days old or more", "changes_built_up": "changes have built up since",
-    "no_trigger": "nothing fired",
+    "no_trigger": "nothing fired", "calendar_event": "a calendar event in its categories is due within 2 days",
     "new_stories": "new stories arrived in its categories", "degraded": "weekly use is high, so no deep pass",
     "orchestrator_asked": "a follow-up question", "event_trigger": "this event run's trigger is in its categories"}
 
@@ -113,8 +113,9 @@ def _specialists(state: RunState, asks: int) -> str:
                  f"its latest Report {k['last']} (cutoff {fmt_pkt(k['last_as_of'])}): read it with get_report."
                  if k["last"] else "no Report yet.") for n, k in state.picks.items()]
     return _shown(state, [k["last"] for k in state.picks.values() if k["last"] and not k["pass"]], lines,
-                  "Specialists (code chose each pass; whatever prompt you give, code sends its own fixed "
-                  "question):") + f"\n- Follow-up questions allowed in this run: {asks}."
+                  "Specialists (code chose each pass; whatever prompt you give, code sends its own fixed question; "
+                  "ask them in this order, at most two at a time, then read the disagreement_map):") + \
+        f"\n- Follow-up questions allowed in this run: {asks}."
 
 
 def cost_line(tt_sell: Decimal, tt_buy: Decimal, rules: Rules) -> str:

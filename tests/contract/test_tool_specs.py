@@ -155,21 +155,27 @@ CARD = {"name": "alpha", "kind": "agent", "version": "1.0.0", "status": "active"
         "implementation": "claude_agent_sdk", "tools": ["ask", "get_report", "write_report"]}
 
 
-def test_news_and_voices_each_own_their_categories_alone(registries):
+def test_every_category_has_exactly_one_owner_with_all_five(registries):
     """Plan §3.10: news owns geopolitics, stocks, crypto, risk mood, other and the parent tags gold and markets; voices
-    owns sentiment. Every other category stays with the predictor until Stage 5."""
+    sentiment; macro the economy, the dollar, rates, other commodities and gold's flows, demand and supply; local
+    Pakistan; technicals the charts and world gold. No category is left to the predictor."""
     cards = kr.specialist_cards(registries)
-    assert list(cards) == ["news", "voices"], "the critic is no specialist"
-    owned = {n: [c for c in registries.active(registries.categories, "code") if c in k.get("parent_tags", ())
-                 or any(covers(o, c) for o in k["categories"])] for n, k in cards.items()}
-    assert owned == {"news": ["gold", "geopolitics", "geopolitics.conflict", "geopolitics.sanctions",
-                              "geopolitics.diplomacy", "geopolitics.terrorism", "geopolitics.elections", "markets",
-                              "markets.equities", "markets.equities.us", "markets.equities.global", "markets.crypto",
-                              "markets.risk_sentiment", "other"],
-                     "voices": ["sentiment", "sentiment.market_voices", "sentiment.analysts",
-                                "sentiment.prediction_markets", "sentiment.positioning", "sentiment.voices"]}
-    assert registries.card("news")["kind"] == registries.card("voices")["kind"] == "tool", "the tool is found first"
-    assert {"WebSearch", "WebFetch"} <= set(cards["news"]["tools"]) & set(cards["voices"]["tools"])
+    assert list(cards) == ["news", "voices", "macro", "local", "technicals"], "the critic is no specialist"
+    owners = {c: [n for n, k in cards.items() if c in k.get("parent_tags", ()) or any(covers(o, c) for o in
+                                                                                      k["categories"])]
+              for c in registries.active(registries.categories, "code")}
+    assert {c: o for c, o in owners.items() if len(o) != 1} == {}
+    assert {c: o[0] for c, o in owners.items() if c in ("gold", "gold.world", "gold.flows.etf", "gold.demand",
+                                                        "markets", "markets.fx.usd", "markets.rates",
+                                                        "markets.commodities", "markets.crypto", "local.pk.fx",
+                                                        "technicals.local", "sentiment.positioning")} == {
+        "gold": "news", "gold.world": "technicals", "gold.flows.etf": "macro", "gold.demand": "macro",
+        "markets": "news", "markets.fx.usd": "macro", "markets.rates": "macro", "markets.commodities": "macro",
+        "markets.crypto": "news", "local.pk.fx": "local", "technicals.local": "technicals",
+        "sentiment.positioning": "voices"}
+    assert registries.card("macro")["kind"] == registries.card("technicals")["kind"] == "tool", "the tool first"
+    assert all({"WebSearch", "WebFetch"} <= set(cards[n]["tools"]) for n in ("news", "voices", "macro", "local"))
+    assert not {"WebSearch", "WebFetch"} & set(cards["technicals"]["tools"]), "technicals has no web"
 
 
 @pytest.mark.parametrize("beta, words", [
@@ -185,12 +191,14 @@ def test_news_and_voices_each_own_their_categories_alone(registries):
     (dict(CARD, name="beta", categories=["made.up"]), "active categories"),
 ])
 def test_one_owner_per_category_and_each_specialist_card_on_its_rules(tmp_path, registries, beta, words):
-    reg = registries_with(tmp_path, registries, CARD, beta)
+    gone = ("macro", "local")   # their categories go to the placeholders alpha and beta
+    reg = registries_with(tmp_path, registries, CARD, beta, drop=gone)
     if words is None:
-        assert list(kr.specialist_cards(reg)) == ["news", "voices", "alpha", "beta"]
+        assert list(kr.specialist_cards(reg)) == ["news", "voices", "technicals", "alpha", "beta"]
         assert list(kr.specialist_cards(reg, ("beta",))) == ["beta"]
         with pytest.raises(ValueError, match="no live specialist card for"):
-            kr.specialist_cards(registries_with(tmp_path, registries, CARD, dict(beta, status="planned")), ("beta",))
+            kr.specialist_cards(registries_with(tmp_path, registries, CARD, dict(beta, status="planned"), drop=gone),
+                                ("beta",))
         return
     with pytest.raises(ValueError, match=words):
         kr.specialist_cards(reg)

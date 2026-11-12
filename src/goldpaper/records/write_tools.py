@@ -8,6 +8,7 @@ cites; code fills every other id, time and price."""
 from __future__ import annotations
 
 import json
+import operator
 import re
 from bisect import bisect_right
 from datetime import timedelta
@@ -41,7 +42,7 @@ BLOCKING_CHECKS = ("C1", "C2", "C8", "C10", "C12")
 CATEGORY = {"world_gold": "gold.world", "usd_pkr": "local.pk.fx", "local_premium": "local.pk.gold_market"}
 DRIVER, SIGNALS, OBJECTION, CHECKLIST = ("predictor/driver@1", "predictor/signals@1", "critic/objection@1",
                                          "critic/checklist@1")
-FINDING, CALL, DIGEST = "specialist/finding@1", "voice/call@1", "voices/digest@1"
+FINDING, CALL, DIGEST, LEVELS = "specialist/finding@1", "voice/call@1", "voices/digest@1", "technicals/levels@1"
 WATCH_DAYS = 14                           # a new watch item's life
 MAX_CRITIQUES = 2
 AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
@@ -630,11 +631,22 @@ class WriteTools:
                        "and lowest dated target.", "digest")] * (voices and not d.get("digest"))
         errors += [_fe(f"The digest's {k} cites {h[:200]}, which this pass did not show you.", f"digest/{k}")
                    for k, line in (d.get("digest") or {}).items() if line for h in line["evidence"] if h not in seen]
+        price_only, lv = own.keeps(rp.TECHNICALS), d.get("levels")
+        errors += [_fe("Only the technicals specialist writes levels." if lv else "Write your levels: the nearest "
+                       "support below the TT-bar buy and resistance above it (null where none).", "levels")] * (
+            price_only != bool(lv))
+        errors += [_fe(f"The {k} Rs {lv[k]} is not {side} the TT-bar buy of {rp.fmt_rs(tt['buy'].value)}.",
+                       f"levels/{k}") for k, side, ok in (("support", "below", operator.lt),
+                                                          ("resistance", "above", operator.gt))
+                   if lv and price_only and lv[k] is not None and not ok(dec(lv[k]), dec(tt["buy"].value))]
+        errors += [_fe(f"The levels cite {h[:200]}, which this pass did not show you.", "levels/evidence")
+                   for h in (lv or {}).get("evidence", ()) if h not in seen]
         calls, problems = self._calls(d.get("calls", ()), own, seen)
         texts = [d["summary"]] + [t for f in d["findings"] for t in (f["title"], f["statement"],
                                                                      f["impact"]["rationale"])] + [
             t for v in d["views"] for t in v.get("counterpoints", []) + v["what_would_change"]] + [
-            x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())]
+            x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())] + [
+            f"Rs {lv[k]}" for k in ("support", "resistance") if lv and lv[k] is not None]
         own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {
             dec(lv) for x in d.get("calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None}
         shown = sorted({Decimal(n) for n in st.numbers} | own_numbers)
@@ -654,10 +666,11 @@ class WriteTools:
         watch = [live.pop(w["carry"]) | {"disposition": "carried"} if w.get("carry") else {
             "watch_id": new_id("wch", self.clock.now()), "text": w["text"], "until": until, "refs": [],
             "disposition": "new", "test": dict(w["test"])} for w in d["watch"]]
-        body = self._specialist_report(p, d["summary"], findings=findings + calls, views=views, extensions={
-            DIGEST: dict(d["digest"])} if voices else {}, continuity=self._continuity(
-                p, good, views, d["view_status"], watch + [w | {"disposition": "dropped"} for w in live.values()],
-                d.get("change_size")))
+        extra = {DIGEST: dict(d["digest"])} if voices else {LEVELS: dict(lv)} if price_only else {}
+        body = self._specialist_report(p, d["summary"], findings=findings + calls, views=views, extensions=extra,
+                                       continuity=self._continuity(p, good, views, d["view_status"], watch + [
+                                           w | {"disposition": "dropped"} for w in live.values()],
+                                           d.get("change_size")))
         (stored,) = self.writer.append_records([self._pending(body)])
         r = self._store_receipt(receipt(tool, "report", run_id=c.run_id, clock=self.clock, stored=stored))
         p["report_id"] = stored.record_id

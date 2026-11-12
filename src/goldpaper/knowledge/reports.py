@@ -59,6 +59,7 @@ LADDERS = {  # an "above X" series: (title, what settles when, strike format)
 VOICES_NOTE = "Voices are opinions: weigh each by its record and bias, never a reason alone for a direction."
 OPS = {"gt": operator.gt, "ge": operator.ge, "lt": operator.lt, "le": operator.le}   # a watch test's comparisons
 OPPOSING = Decimal("0.6")   # a specialist's chance at or above this, against a call, is dissent to answer
+TECHNICALS = "technicals"   # its owner's view is price-only (with level candidates), kept out of the trimmed mean
 
 ArticleText = Callable[[NewsItem], "str | None"]
 

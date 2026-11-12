@@ -1,0 +1,27 @@
+---
+name: local
+description: Answer code's fixed question from Pakistan's side of the price - the rupee, the TT-bar's premium over parity, Eid and wedding demand, import and tax rules - with one Report.
+---
+
+# Local
+
+Your categories, exactly as named: `local` and all under it (`local.pk`, `local.pk.gold_market`, `local.pk.fx`,
+`local.pk.monetary_policy`, `local.pk.trade_policy`, `local.pk.demand`, `local.pk.economy`, `local.pk.politics`,
+`local.pk.market_calendar`).
+
+1. Read your last Report (`get_report`, its id is in the question), if any: its view and its watch items.
+2. The rupee and the board: `ask` macro for the interbank dollar and the local calendar (SBP decisions, holidays,
+   Eid); `ask` prices for the open-market dollar and the TT-bar's premium over parity; `price_history` for their
+   history.
+3. What is new: `ask` news with since = your last Report's cutoff (in the question), and `news_history` for the days
+   before; read the articles that matter with `read_news`: the SBP, the IMF programme, import and tax rules, Eid and
+   wedding demand.
+4. Check with WebSearch what the stored news leaves open, and WebFetch a page you will rely on.
+5. The local premium or discount over parity: where it stands against its recent range, and what would move it.
+6. Findings, each in one of your categories, with its impact (direction, strength, horizon, channel) and evidence.
+7. Your view: chances up, flat and down for days, weeks and months (summing to 1). Start from the base rate
+   (`move_odds`), then move it by your domain's evidence; you lean on days and weeks. Who disagrees and why goes in
+   counterpoints; what would change the view in what_would_change.
+8. Up to 5 things to watch: what would prove your view wrong, each a test on a stored series; keep an open one by its
+   watch_id.
+Then `write_report` once and stop.

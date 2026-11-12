@@ -67,14 +67,15 @@ def shift(ts: str, **delta: float) -> str:
     return to_utc_str(parse_utc(ts) + timedelta(**delta))
 
 
-def registries_with(tmp_path: Path, registries: Registries, *cards: dict) -> Registries:
-    """The registries copied to a new folder under tmp_path, with these producer cards added."""
+def registries_with(tmp_path: Path, registries: Registries, *cards: dict, drop: Sequence[str] = ()) -> Registries:
+    """The registries copied to a new folder under tmp_path, with these producer cards added and the specialist cards
+    named in `drop` taken out."""
     root = tmp_path / f"r{len(list(tmp_path.iterdir()))}"
     root.mkdir()
     for file, data in registries.raw.items():
         d = copy.deepcopy(data)
         if file == "producers":
-            d["producers"] += list(cards)
+            d["producers"] = [p for p in d["producers"] if p["kind"] != "agent" or p["name"] not in drop] + list(cards)
         (root / f"{file}.json").write_text(json.dumps(d))
     return Registries(root)
 

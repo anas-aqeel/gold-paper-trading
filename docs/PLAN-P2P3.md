@@ -71,10 +71,10 @@ a late decision moves every later date):
    50% (§3.5). Stored: run log events.
 3. **Pass picker (code), per specialist.** Deep if a watch test tripped, the last deep pass is 7+ days old, 3 minor or 1
    major change has built up, a high-impact calendar event is within 2 days, or it is the first run; else surface.
-4. **Five specialists, sub-agents asked by session 1 (D18).** Each gets the fixed template, the cutoff and its
-   categories, is served only its card's tools, calls `write_report` once, and sees no Report from this cycle (§4).
-   Stored: 5 write-once Reports with views per horizon and a continuity block. A failed pass yields a `failed` Report;
-   the cycle goes on.
+4. **Five specialists, sub-agents asked by session 1, at most 2 at a time (D18).** Each gets the fixed template, the
+   cutoff and its categories, is served only its card's tools, calls `write_report` once, and sees no Report from this
+   cycle (§4). Stored: 5 write-once Reports with views per horizon and a continuity block. A failed pass yields a
+   `failed` Report; the cycle goes on.
 5. **Code builds the orchestrator's brief, from code-built facts only** (hash in the snapshot): prices and the trigger;
    each specialist's Report id, pass, cutoff and status; the **disagreement map** from structured fields (per horizon:
    each view's chances, opposing pairs at 0.6 or above, the trimmed mean of the four all-things-considered views);
@@ -232,20 +232,22 @@ this shape.
 - **`agent/specialists.py`** checks each sub-agent call in the PreToolUse hook (who made it, its tools, the pass cap)
   and gives a pass that ends without its Report a `failed` one; `agent/gateway.py` serves each call as its caller.
 
-**Time budget, minutes** (≤2 sessions in parallel; unit timeout = cap + 10):
+**Time budget, minutes** (≤2 specialist passes at once; unit timeout = the longest cap + 10):
 
 | Part of the cycle | Full review | Light | Event | Phase 2 run |
 | --- | --- | --- | --- | --- |
 | Collect and gate | 5 | 5 | 5 | 5 |
-| Specialists | 35 | 8 | 15 | — |
+| Specialists (a review: five first passes in three waves of two, ≤15 each) | 45 | 8 | 15 | — |
 | Orchestrator session 1, asks included | 25 | 15 | 12 | 25 |
 | Critic, round 1 | 12 | 12 | 10 | 12 |
 | Session 2 and decision (always reserved) | 12 | 10 | 10 | 12 |
 | Round 2, only if 20 min remain | 16 | 16 | — | 16 |
 | **Cap** / typical | **105** / ~70 | **66** / ~45 | **52** / ~45 | **70** / ~50 |
 
+A review's parts add up to 115: its cap stays 105, so when every wave of specialists runs long, round 2 gives way.
+
 - **Cut first when time runs short:** (1) round 2: open blocking items are struck, majors tagged contested; (2) asks:
-  the tool answers "no time left"; (3) waiting specialists run surface passes, and one not started by minute 40 is
+  the tool answers "no time left"; (3) waiting specialists run surface passes, and one not started by minute 50 is
   skipped, its last Report reused with its own cutoff.
 - **Memory:** `OOMPolicy=continue`, so a session killed for memory fails alone and the cycle goes on.
 - **Governor (`agent/budget.py`):**
@@ -599,7 +601,7 @@ is switched on only when the stage before it is done.
   most of it.
 - **Run time:** a full review takes about 70 min (cap 105), a light or event run about 45. Prices move between the
   cutoff and your email: paper fills use cutoff prices; your real trades use the counter's price at the time.
-- **VPS memory:** the sub-agents run inside session 1's CLI process; measure its peak with both specialists running.
+- **VPS memory:** the sub-agents run inside session 1's CLI process; measure its peak with two specialists running.
 - **Quality is unproven:** no study shows multi-agent setups and critics beating one agent at forecasting over long
   periods (FINSABER: LLM edges fade over 20 years). Track records take months: months views score after 91 days,
   voices after 5 calls each, and 40 scored pairs detect only large effects. Everything is judged by the keep-or-drop
@@ -610,10 +612,10 @@ is switched on only when the stage before it is done.
 - **Replay gaps:** web fetch returns a summary and the web log keeps only its hash, so a web quote can't be checked
   word for word; voice text expires at 30 days (the checked excerpt stays); TT-bar history before our collection exists
   only as cited news, so the long view uses derived parity.
-- **Unverifiable offline (each gets a live smoke test in its stage):** a 15-min sub-agent pass inside session 1; that
-  the CLI sends `_meta.claudecode/toolUseId` on every MCP call; which rate-limit readings a Max login actually sends;
-  concurrency limits on a Max login; each new source from the VPS's IP, and the APP post format; real Report sizes;
-  the quality of Gemini transcripts.
+- **Unverifiable offline (each gets a live smoke test in its stage):** a 15-min sub-agent pass inside session 1; at
+  most two of five sub-agents running at once; that the CLI sends `_meta.claudecode/toolUseId` on every MCP call;
+  which rate-limit readings a Max login actually sends; concurrency limits on a Max login; each new source from the
+  VPS's IP, and the APP post format; real Report sizes; the quality of Gemini transcripts.
 - **Model behaviour:** sycophancy either way between critic and drafter (monitored); specialists sticking to their last
   view (audited once track records exist); hindsight in voice extraction (`price_at_claim` stamped by code, no later
   prices shown); injected instructions, confined to quoted tool results and tested on both paths.

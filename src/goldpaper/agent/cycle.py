@@ -243,14 +243,14 @@ class Cycle:
         if self.cards:
             earlier = [x.root_run_id for x in self._recent_runs(run.scheduled_for)
                        if x.scheduled_for == run.scheduled_for and x.run_id != run.run_id]
-            state.picks = pick_passes(self.store, state, self.cards, review=review, degrade=budget.degrade, rules=r,
-                                      reuse=earlier)
+            state.picks = pick_passes(self.store, state, self.cards, registries=self.registries, review=review,
+                                      degrade=budget.degrade, rules=r, reuse=earlier)
             self.asks = r.asks_per_run if review and not budget.degrade else 0
             log.log("precheck", "runner", data={"check": "specialists", "picks": state.picks, "asks": self.asks})
         extra = r.specialist_minutes[0 if review else 2 if event else 1] * any(
             k["pass"] for k in state.picks.values())
-        cap = r.event_cap_minutes if event else extra + (
-            r.light_cap_minutes - r.specialist_minutes[1] if light else r.cycle_cap_minutes)
+        cap = (r.event_cap_minutes if event else r.light_cap_minutes - r.specialist_minutes[1] + extra if light
+               else min(r.cycle_cap_minutes + extra, r.review_cap_minutes))
         deadline = parse_utc(run.as_of) + timedelta(minutes=cap - r.collect_minutes)
         state.critique_cap = 1 if budget.degrade or event else MAX_CRITIQUES
         self.governor.record_start(run.run_id, attempt)

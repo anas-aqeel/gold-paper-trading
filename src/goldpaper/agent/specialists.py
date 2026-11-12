@@ -35,7 +35,8 @@ from goldpaper.types import Cutoff, RunState
 ORCHESTRATOR = "predictor"
 SUB_AGENT_TOOLS = ("Agent", "Task")   # CLI 2.1.316: calls arrive as Agent; init lists the tool as Task
 BUILTIN_AGENTS = ("claude", "Explore", "general-purpose", "Plan", "statusline-setup")   # 2.1.316's init; all denied
-DEEP_AGE_HOURS, AHEAD_DAYS = 168, 91
+DEEP_AGE_HOURS, AHEAD_DAYS, EVENT_DAYS = 168, 91, 2
+TRIGGER_CATEGORIES = {"move": ("local.pk.gold_market",), "level": ("technicals",)}   # a story: its items' own
 QUESTION = ("As of the cutoff: your all-things-considered chances for the TT-bar price over days, weeks and months, "
             "from your domain's evidence (chances, size, evidence); what changed since your last Report; who "
             "disagrees and why; up to 5 things to watch.")
@@ -53,9 +54,10 @@ def amounts(text: str) -> list[Decimal]:
 
 
 def trigger_categories(store: Any, trigger: Mapping[str, Any]) -> list[str]:
-    """An event run's categories: its stories' items' (a price move or a level cross reaches no specialist yet)."""
-    return [c for i in trigger["items"] if i["kind"] == "story" for x in i["ids"]
-            for item in [rp.news_item(store, x)] if item for c in item.categories]
+    """An event run's categories: a price move is local's, a level cross technicals', a story its items'."""
+    return [c for i in trigger["items"] for c in TRIGGER_CATEGORIES.get(i["kind"], ())] + [
+        c for i in trigger["items"] if i["kind"] == "story" for x in i["ids"]
+        for item in [rp.news_item(store, x)] if item for c in item.categories]
 
 
 def new_stories(store: Any, state: RunState, scope: rp.Scope, since: str, rules: Rules) -> bool:
@@ -66,15 +68,18 @@ def new_stories(store: Any, state: RunState, scope: rp.Scope, since: str, rules:
                ) or any(scope.any(trigger_categories(store, t)) for t in events.recent(store, state.cutoff, since))
 
 
-def pick_passes(store: Any, state: RunState, cards: Mapping[str, dict], *, review: bool, degrade: bool, rules: Rules,
-                reuse: Sequence[str] = ()) -> dict[str, dict]:
-    """Each specialist's {pass: surface, deep or None (its latest Report reused), reason, last, last_as_of}. A retry
-    reuses a Report an earlier attempt of its slot wrote (root in `reuse`). A review: deep on its first run, a tripped
-    watch test, a last deep pass 7+ days old, or 3 minor or 1 major change since it (surface in degrade mode); else
+def pick_passes(store: Any, state: RunState, cards: Mapping[str, dict], *, registries: Any, review: bool,
+                degrade: bool, rules: Rules, reuse: Sequence[str] = ()) -> dict[str, dict]:
+    """Each specialist's {pass: surface, deep or None (its latest Report reused), reason, last, last_as_of}, deep
+    passes first: the order the orchestrator asks them in. A retry reuses a Report an earlier attempt of its slot wrote
+    (root in `reuse`). A review: deep on its first run, a tripped watch test, a last deep pass 7+ days old, 3 minor or
+    1 major change since it, or a calendar event in its categories within 2 days (surface in degrade mode); else
     surface. A light run: surface on its first run, a tripped test or a new story in its categories; else reused. An
     event run: deep for each one owning a category of its trigger; the others reused."""
     c, out, now = state.cutoff, {}, parse_utc(state.cutoff.as_of)
     event = trigger_categories(store, state.trigger) if state.trigger else None
+    due = [rp.EVENT_CATEGORY[e["kind"]] for e in rp.calendar_events(registries) if e["kind"] != "holiday"
+           and timedelta(0) < parse_utc(e["at"]) - now <= timedelta(days=EVENT_DAYS)]
     for name, card in cards.items():
         good = rp.good_reports(store, c, name)
         last, scope = good[-1].body if good else None, rp.card_scope(card)
@@ -93,12 +98,13 @@ def pick_passes(store: Any, state: RunState, cards: Mapping[str, dict], *, revie
         else:
             reason = ("first_run" if not last else "watch_tripped" if trip else "deep_age" if not deep
                       or now - parse_utc(deep[-1]) >= timedelta(hours=DEEP_AGE_HOURS) else "changes_built_up"
-                      if "major" in since or since.count("minor") >= 3 else None)
+                      if "major" in since or since.count("minor") >= 3 else "calendar_event" if scope.any(due)
+                      else None)
             pass_, reason = (("surface", "no_trigger") if reason is None else ("surface", "degraded") if degrade
                              else ("deep", reason))
         out[name] = {"pass": pass_, "reason": reason, "last": last and last["report_id"],
                      "last_as_of": last and last["as_of"]}
-    return out
+    return dict(sorted(out.items(), key=lambda kv: (None, "surface", "deep").index(kv[1]["pass"]), reverse=True))
 
 
 def definition(settings: Settings, card: Mapping[str, Any], pass_: str) -> dict:
@@ -144,6 +150,12 @@ def question(cutoff: Cutoff, card: Mapping[str, Any], p: Mapping[str, Any], last
           for q in [p["question"]] if q]])
 
 
+def _wait(why: str) -> dict:
+    """A plain deny, not a breach: a pass out of time, or one more than may run at once."""
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": why}}
+
+
 class Frame:
     """One predictor session 1's specialists (state.picks): their sub-agents, who made each call, each pass. Every
     pass starts by session 1's deadline − reserve (its own minutes, §3.5's cut point: one pass cap and the time to
@@ -181,16 +193,16 @@ class Frame:
 
     def pretool(self, data: Mapping[str, Any], use_id: str | None) -> dict | str:
         """{} (or an Agent call's code-built input) when this caller may make the call, recorded by its tool_use_id;
-        else why not (the hook counts it as a blocked attempt), or a plain deny for a sub-agent whose pass is over (its
-        cap ran out: not a breach). A sub-agent's call has agent_id and agent_type; the orchestrator's has neither."""
+        else why not (the hook counts it as a blocked attempt), or a plain deny, no breach (a sub-agent whose pass is
+        over, a pass more than may run at once). A sub-agent's call has agent_id and agent_type; the orchestrator's has
+        neither."""
         name, tin = str(data.get("tool_name") or ""), data.get("tool_input") or {}
         who = str(data.get("agent_type") or "") if data.get("agent_id") else ORCHESTRATOR
         self._sweep()
         p = None if who == ORCHESTRATOR else self._running(who)
         if who != ORCHESTRATOR and p is None:
-            return f"{who[:60] or 'This agent'} is not a specialist of this run." if who not in self.agents else {
-                "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": "Your pass is over: stop now."}}
+            return f"{who[:60] or 'This agent'} is not a specialist of this run." if who not in self.agents else \
+                _wait("Your pass is over: stop now.")
         if who == ORCHESTRATOR and name in SUB_AGENT_TOOLS:
             out: dict | str = self._ask(tin, use_id)
         elif (p or name.startswith("mcp__")) and name not in (self.agents[who]["tools"] if p else [
@@ -198,7 +210,8 @@ class Frame:
             out = f"{name[:80]} is not one of your tools."
         else:
             out = {}
-        if isinstance(out, dict) and use_id:
+        denied = isinstance(out, str) or (out.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
+        if use_id and not denied:
             self.callers[use_id] = who
         return out
 
@@ -215,7 +228,8 @@ class Frame:
     def _ask(self, tin: Mapping[str, Any], use_id: str | None) -> dict | str:
         """An Agent call: a sub-agent of this run, not already answering. A first pass on its picked definition, in
         time; a follow-up on its deep one, before the reasoning, once every first pass has answered, in time, at most
-        `asks`, a question of 1 to 300 characters naming no position."""
+        `asks`, a question of 1 to 300 characters naming no position. At most two passes run at once (D18): one more
+        waits, plainly denied, never a breach."""
         t, q, why = str(tin.get("subagent_type") or ""), None, None
         if t not in self.agents:
             return (f"{t[:60] or 'That agent'} is not a specialist of this run: ask only "
@@ -242,6 +256,11 @@ class Frame:
                    if self._position(q) else None)
         if why:
             return why
+        if sum(p["status"] == "running" for p in self.state.passes) >= self.rules.specialist_parallel:
+            first = next((n for n, k in self.state.picks.items() if k["pass"] and not any(
+                p["specialist"] == n for p in self.state.passes)), name)
+            return _wait(f"{NUMBER_WORDS[self.rules.specialist_parallel].capitalize()} specialists are running: ask "
+                         f"{first} when one returns.")
         a = self.agents[t]
         p = {"use_id": use_id, "specialist": name, "agent_type": t, "pass": a["pass"], "model": a["model"],
              "reason": "orchestrator_asked" if q is not None else pick["reason"],
