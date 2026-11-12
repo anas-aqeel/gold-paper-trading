@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from goldpaper.contracts import dec, registries
 from goldpaper.decision.ledger import Book
+from goldpaper.decision.scoreboard import CAVEAT
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import TT_SERIES, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
 from goldpaper.records.write_tools import (CHECKS, DIGEST, DRIVER, LEVELS, OBJECTION, SIGNALS, TOOL_REQUEST,
@@ -273,8 +274,7 @@ def gate_report(conditions: Sequence[tuple[str, bool, str]], *, clock: Clock) ->
     met = sum(ok for _, ok, _ in conditions)
     text = [f"Gate G: {met} of {len(conditions)} conditions met ({_at(to_utc_str(clock.now()))})", ""] + [
         f"- {name}: {'met' if ok else 'not met'}. {why.removeprefix('Critic: ')}" for name, ok, why in conditions] + [
-        "", "Brier: 0 perfect, 2 worst, lower is better. Skill: above 0 beats past frequencies alone. "
-        "40 views detect only large differences.",
+        "", f"Brier: 0 perfect, 2 worst, lower is better. Skill: above 0 beats past frequencies alone. {CAVEAT}",
         "Go switches the specialists on (Stage 4: news and voices, 2 live weeks); no-go stays on Phase 2. Your call.",
         DISCLAIMER]
     return _notification("report", text, clock, dedupe_key=None)

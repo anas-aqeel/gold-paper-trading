@@ -10,6 +10,7 @@ import re
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,7 +21,7 @@ from goldpaper.agent.specialists import (BUILTIN_AGENTS, QUESTION, Frame, level_
                                          trigger_categories)
 from goldpaper.config import RULES
 from goldpaper.contracts import content_hash
-from goldpaper.decision import events, scoreboard
+from goldpaper.decision import events, ledger, scoreboard
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.context import orchestrator_scope
@@ -1126,6 +1127,23 @@ def test_a_listed_voices_calls_are_scored_at_resolve_by_and_its_record_counts_fr
                                          calendar)["fcr_ing"]) == ["days"], "a stale end is not scored"
 
 
+
+def test_a_calls_end_price_counts_for_its_target(framed, kstore, settings, calendar):
+    """By 12:00 PKT on 29 Oct: the end is $4,510 at 11:00 PKT, which reaches $4,500; the day's close comes after."""
+    frame = framed()
+    ask(frame, "voices_deep", use_id="v1")
+    r, w = frame.parts("voices_deep")
+    r.read_news(note := item(kstore, NOTE))
+    assert w.write_report(report(calls=[call_of(evidence=note, resolve_by="2026-10-29T12:00:00+05:00")],
+                                 digest=DIGEST)).status == "accepted"
+    for value, at in (("4100.00", "2026-10-28T10:00:00Z"), ("4510.00", "2026-10-29T06:00:00Z"),
+                      ("4400.00", "2026-10-29T10:00:00Z")):
+        kstore.obs("gold.world.spot.usd_oz", "spot", value, at)
+    (x,) = scoreboard.track_records(kstore.reader, make_state(as_of="2026-10-31T12:00:00Z").cutoff, RULES,
+                                    calendar)["fcr_ing"]["days"]
+    assert x["right"] and x["target_reached"], x
+
+
 def cot_tool(evidence):
     """A tool_request: what it is for, its inputs and outputs, one test from stored data."""
     return {"name": "cot_net_long", "purpose": "(Illustrative) Managed money's net long in gold futures, week by week.",
@@ -1135,7 +1153,7 @@ def cot_tool(evidence):
                        "evidence": [evidence]}]}
 
 
-def test_a_tool_request_is_checked_and_stored_for_the_owner_once_never_built(framed, rig, kstore, on):
+def test_a_tool_request_is_checked_and_stored_for_the_owner_once_never_built(framed, rig, kstore, on, monkeypatch):
     from jsonschema import Draft7Validator
     from goldpaper.knowledge.registries import report_input_schema
     frame = framed()
@@ -1156,13 +1174,21 @@ def test_a_tool_request_is_checked_and_stored_for_the_owner_once_never_built(fra
     (f,) = [f for f in body["findings"] if f["type"] == "tool_request"]
     assert (f["title"], f["statement"], f["extensions"]) == ("Tool request: cot_net_long", want["purpose"],
                                                              {"specialist/tool_request@1": want})
-    later = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
-                                                  as_of=shift(RUN_AT, hours=1)))
-    frame2 = framed(at=later)
-    ask(frame2, "news_deep", use_id="n2")
-    again = later.store.reader.record(frame2.parts("news_deep")[1].write_report(report(tool_requests=[
-        cot_tool(frame2.fact_ids[0])])).record_id).body
-    assert [f["type"] for f in again["findings"]] == [], "asked in an earlier run: stored and emailed once"
+
+    def asked_again(hours, agents=("news_deep",)):
+        at = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
+                                                   as_of=shift(RUN_AT, hours=hours)))
+        frame = framed(at=at)
+        for a in agents:
+            ask(frame, a, use_id=a)
+        return at, [[f["type"] for f in at.store.reader.record(frame.parts(a)[1].write_report(report(tool_requests=[
+            cot_tool(frame.fact_ids[0])]) | ({"digest": DIGEST} if a == "voices_deep" else {})).record_id
+            ).body["findings"]] for a in agents]
+    later, types = asked_again(1, ("news_deep", "voices_deep"))
+    assert types == [["tool_request"], []], "the earlier run decided nothing, so no email listed it; then this run's"
+    monkeypatch.setattr(ledger, "decisions", lambda store, c: [SimpleNamespace(body={
+        "run": {"root_run_id": later.state.cutoff.root_run_id}})])
+    assert asked_again(2)[1] == [[]], "a decided run's email listed it: stored and emailed once"
 
 
 # --- Stage 5: all five specialists

@@ -174,7 +174,8 @@ def report_input_schema() -> dict:
                **{k: v[k] for k in ("forecaster_id", "name", "claim", "excerpt", "direction", "series", "target",
                                     "invalidation", "conditions", "evidence")},
                said_at=when | {"description": "When it was said, from the source; never today's run."},
-               resolve_by=when | {"description": "When it should come true (a date: by the end of that day)."}, category=d["code"])
+               resolve_by=when | {"description": "When it should come true (a date: by the end of that day)."},
+               category=d["code"])
     return _inline(obj(
         "summary", "views", "findings", "watch", "view_status",
         summary={"type": "string", "minLength": 1, "maxLength": 1500,

@@ -66,9 +66,7 @@ class BudgetGovernor:
 
     def weekly_utilization_pct(self) -> float | None:
         """The higher of our own count (the model nearest its weekly budget) and the plan's weekly reading."""
-        own = [float(v / self.weekly_budget[m] * 100) for m, v in self.week_use().items()
-               if self.weekly_budget.get(m)]
-        return max([*own, *filter(None, [self.plan_weekly_pct()])], default=None)
+        return max(filter(None, (self.own_weekly_pct(), self.plan_weekly_pct())), default=None)
 
     def own_weekly_pct(self) -> float | None:
         """Our own count against [budget.weekly] (Gate G): the budgeted model nearest its budget, in percent; None

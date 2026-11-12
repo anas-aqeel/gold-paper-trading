@@ -390,7 +390,8 @@ def track_records(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCale
         days = (parse_utc(x["resolve_by"]) - parse_utc(x["said_at"])).days
         horizon = next((h for h, d in rp.HORIZONS if days <= d), "longer")
         out.setdefault(x["forecaster_id"], {}).setdefault(horizon, []).append(score_call(
-            dec(p["value"]), end, path, x["target"] and dec(x["target"]), x["direction"], rules.call_dead_band_pct))
+            dec(p["value"]), end, [*path, end], x["target"] and dec(x["target"]), x["direction"],
+            rules.call_dead_band_pct))
     return out
 
 

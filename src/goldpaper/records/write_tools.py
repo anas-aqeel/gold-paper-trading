@@ -693,12 +693,15 @@ class WriteTools:
             return self._refuse(tool, "report", errors)
         findings = [self._finding("analysis", f["category"], f, FINDING, {"evidence": list(f["evidence"])})
                     | {"impact": dict(f["impact"])} for f in d["findings"]]
-        known = {f["extensions"][TOOL_REQUEST]["name"] for r in self.store.records("report")
-                 if r.body["run"]["root_run_id"] != c.root_run_id and readable(record_gate(r), c.gate_run())
-                 for f in r.body["findings"] if TOOL_REQUEST in f["extensions"]}   # asked before: emailed once
+        if asks:   # asked in this run, or in a decided run whose email listed it: emailed once
+            sent = {x.body["run"]["root_run_id"] for x in ledger.decisions(self.store, c)} | {c.root_run_id}
+            known = {f["extensions"][TOOL_REQUEST]["name"] for r in self.store.records("report")
+                     if r.body["run"]["root_run_id"] in sent and readable(record_gate(r), c.gate_run())
+                     for f in r.body["findings"] if TOOL_REQUEST in f["extensions"]}
+            asks = [x for x in asks if x["name"] not in known]
         requests = [self._finding("tool_request", card["categories"][0], {"title": f"Tool request: {x['name']}",
                                                                           "statement": x["purpose"]},
-                                  TOOL_REQUEST, x) for x in asks if x["name"] not in known]
+                                  TOOL_REQUEST, x) for x in asks]
         views = self._horizons(d, tt, lambda v: [f["finding_id"] for f in findings
                                                  if f["impact"]["direction"] == call(v["chances"])])
         until = to_utc_str(parse_utc(c.as_of) + timedelta(days=WATCH_DAYS))

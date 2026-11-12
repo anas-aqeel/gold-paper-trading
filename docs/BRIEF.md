@@ -54,7 +54,7 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - Since: `bracket_odds`; market voices (docs/VOICES.md); Kitco public data and full article text (ING, APP); NBP
   history dated at the market day it prices; the CLI's built-in plugins switched off (they blocked every live session);
   the reasoning's numbers checked like the view's; SBP FY27 MPC dates in contracts/calendar.json.
-- 966 tests pass (x86 and the VPS's ARM). First real run on the VPS (9 Nov, lab config): three sessions in 7.4 min,
+- 1113 tests pass (x86 and the VPS's ARM). First real run on the VPS (9 Nov, lab config): three sessions in 7.4 min,
   HOLD with two BUY levels, critic 9 objections (8 accepted). Branches: `main` (current), `phase-1` (old Phase 1 code), `stage-1..3`
   (merged), `design-history`.
 - **Stage 0 is live** on the VPS since 9 Nov (local tags there: this session cannot push tags; secrets, backfill,
@@ -69,8 +69,12 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - **Stage 5 is built and merged, switched off:** macro, local and technicals specialists; the predictor orchestrates
   all five, at most two at a time; one owner per category; technicals price-only, its levels code-filled (parity
   proxy until the TT-bar has history). Smoke-tested twice on the real CLI (12-13 Nov): all runs decided; a full
-  review with five deep passes about $9 at API prices (3.5x a Phase 2 run). Next: Stage 6 (per-specialist scoring,
-  forecaster track records, tool requests, open cases).
+  review with five deep passes about $9 at API prices (3.5x a Phase 2 run).
+- **Stage 6 is built and merged, switched off:** each specialist scored like the predictor (technicals on which of
+  code's levels is reached first, the levels and base rate shown in its question), keep-or-drop lines, `cli gate-report`
+  (Gate G by email), forecaster track records (a voice is weighed only after 5 scored calls in a horizon, D20 read
+  literally), tool requests emailed once. Open cases wait for 4 live weeks of specialists (D21). The weekly-use
+  condition needs `[budget.weekly]` in the live config, still unset (the plan never reports its weekly use).
 
 ## 5. Decisions
 - In force: levels are signals, never automatic fills; critic on the top model; hourly checks with the quick AI
