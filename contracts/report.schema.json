@@ -297,7 +297,7 @@
       ],
       "properties": {
         "finding_id": { "$ref": "#/definitions/id_finding", "description": "Unique across the store; a finding belongs to exactly one report." },
-        "type": { "$ref": "#/definitions/word", "description": "event, scheduled, analysis or sentiment." },
+        "type": { "$ref": "#/definitions/word", "description": "event, scheduled, analysis, sentiment, driver (a view's), objection (a critique's), call (a voice's dated call) or tool_request (a specialist's request for a tool)." },
         "category": { "$ref": "#/definitions/code", "description": "Main category from the category registry." },
         "also_categories": { "type": "array", "items": { "$ref": "#/definitions/code" }, "maxItems": 5 },
         "title": { "type": "string", "maxLength": 160 },
@@ -452,7 +452,8 @@
         "critic/checklist@1": { "$ref": "#/definitions/checklist" },
         "voice/call@1": { "$ref": "#/definitions/voice_call" },
         "voices/digest@1": { "$ref": "#/definitions/voices_digest" },
-        "technicals/levels@1": { "$ref": "#/definitions/technicals_levels" }
+        "technicals/levels@1": { "$ref": "#/definitions/technicals_levels" },
+        "specialist/tool_request@1": { "$ref": "#/definitions/tool_request" }
       },
       "additionalProperties": { "type": "object" }
     },
@@ -487,7 +488,7 @@
         "flat_band": { "$ref": "#/definitions/money", "description": "Code: a round trip a tola (TT-bar sell minus buy plus packing). Flat: the TT-bar buy at ends_at within this of the reference." },
         "chances": {
           "type": "object", "additionalProperties": false, "required": ["up", "flat", "down"],
-          "description": "Up, flat and down at ends_at; they sum to 1.",
+          "description": "Up, flat and down at ends_at; they sum to 1. Technicals' are not direction: up is its resistance reached first, flat neither by ends_at, down its support first.",
           "properties": { "up": { "$ref": "#/definitions/chance" }, "flat": { "$ref": "#/definitions/chance" }, "down": { "$ref": "#/definitions/chance" } }
         },
         "call": { "enum": ["up", "flat", "down"], "description": "Code: the largest chance; a tie is flat." },
@@ -630,6 +631,35 @@
         "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 300 }, "evidence": { "$ref": "#/definitions/evidence_handles" } }
       }],
       "description": "Null when nothing was found; else one line citing at least one id or URL."
+    },
+    "tool_request": {
+      "type": "object", "additionalProperties": false, "required": ["name", "purpose", "inputs", "outputs", "tests"],
+      "description": "A specialist's request for a new tool, a finding of type tool_request: stored for the owner to approve or reject; nothing is built or run.",
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{2,40}$" },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "inputs": { "$ref": "#/definitions/tool_fields" },
+        "outputs": { "$ref": "#/definitions/tool_fields" },
+        "tests": {
+          "type": "array", "minItems": 1, "maxItems": 5,
+          "description": "Test cases from stored data: what is given, what the tool should answer, the ids it rests on.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["given", "expect", "evidence"],
+            "properties": {
+              "given": { "type": "string", "minLength": 1, "maxLength": 300 },
+              "expect": { "type": "string", "minLength": 1, "maxLength": 300 },
+              "evidence": { "$ref": "#/definitions/evidence_handles" }
+            }
+          }
+        }
+      }
+    },
+    "tool_fields": {
+      "type": "array", "minItems": 1, "maxItems": 8,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "description"],
+        "properties": { "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,40}$" }, "description": { "type": "string", "minLength": 1, "maxLength": 200 } }
+      }
     },
     "technicals_levels": {
       "type": "object", "additionalProperties": false, "required": ["basis", "support", "resistance", "evidence"],

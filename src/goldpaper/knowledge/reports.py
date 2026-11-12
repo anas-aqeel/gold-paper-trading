@@ -61,7 +61,7 @@ VOICES_NOTE = "Voices are opinions: weigh each by its record and bias, never a r
 OPS = {"gt": operator.gt, "ge": operator.ge, "lt": operator.lt, "le": operator.le}   # a watch test's comparisons
 OPPOSING = Decimal("0.6")   # a specialist's chance at or above this, against a call, is dissent to answer
 BCP47 = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")   # an evidence's language; GDELT gives names ("spanish")
-TECHNICALS = "technicals"   # its owner's view is price-only (with level candidates), kept out of the trimmed mean
+TECHNICALS = "technicals"   # price only; its chances are which of its levels comes first, kept out of the map
 
 ArticleText = Callable[[NewsItem], "str | None"]
 
@@ -80,6 +80,17 @@ class Scope:
 
     def any(self, codes: Iterable[str]) -> bool:
         return any(self.keeps(c) for c in codes)
+
+
+def trimmed_mean(chances: Sequence[Mapping[str, str]]) -> dict[str, str] | None:
+    """Up, flat and down averaged without each one's highest and lowest (from 3 views on), then scaled to sum to 1."""
+    if not chances:
+        return None
+    trim, mean = len(chances) >= 3, {}
+    for k in ("up", "flat", "down"):
+        xs = sorted(Decimal(c[k]) for c in chances)[trim:len(chances) - trim]
+        mean[k] = sum(xs) / len(xs)
+    return {k: str((v / sum(mean.values())).quantize(Decimal("0.0001"))) for k, v in mean.items()}
 
 
 def scoped(reg: Registries, codes: Iterable[str], scope: Scope) -> list[str]:
@@ -365,12 +376,14 @@ def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | Non
             and (not categories or any(covers(s, cat) for s in categories for cat in i.categories))]
 
 
-def model_time(value: str | None) -> str | None:
-    """A model date (YYYY-MM-DD, Karachi) or zoned date-time as stored UTC; ValueError if not real."""
+def model_time(value: str | None, *, end: bool = False) -> str | None:
+    """A model date (YYYY-MM-DD, Karachi: its start, or with end its last second) or zoned date-time as stored UTC;
+    ValueError if not real."""
     if not value:
         return None
     if len(value) == 10:
-        return to_utc_str(datetime.fromisoformat(value).replace(tzinfo=PKT))
+        return to_utc_str(datetime.fromisoformat(value).replace(tzinfo=PKT) + (timedelta(days=1, seconds=-1) if end
+                                                                               else timedelta()))
     if len(value) == 16 or (len(value) > 16 and value[16] in "+-Z"):
         value = value[:16] + ":00" + value[16:]
     return to_utc_str(datetime.fromisoformat(value.replace("Z", "+00:00")))

@@ -19,12 +19,13 @@ traders), `sentiment.prediction_markets`, `sentiment.positioning` (COT), or `sen
    the TT-bar buy in rupees a tola), the invalidation and conditions it gives, and its evidence; target and
    resolve_by only as the source gives them; else leave them out (mood only).
 4. The digest (`digest`): the consensus (Reuters poll, LBMA survey), the bank range, local voices, positioning (COT),
-   the highest and lowest dated target found this pass, cited ("$4,500 by 31 Dec, Goldman Sachs"); one line each with
-   its evidence, null where nothing was found.
+   the highest and lowest dated target found this pass, cited ("$4,500 by 31 Dec, Goldman Sachs"), each named voice
+   with its record from `forecasters` ("no record" before 5 scored calls in a horizon); one line each with its
+   evidence, null where nothing was found.
 5. Findings for what matters beyond the calls, each in one of your categories with its impact and evidence.
 6. Your view: chances up, flat and down for days, weeks and months (summing to 1). Start from the base rate
-   (`move_odds`), then move it by the voices' weight of opinion, weighed by bias, never counted as votes. Who
-   disagrees and why goes in counterpoints.
+   (`move_odds`), then move it by the voices with 5 scored calls in a horizon, each weighed by its record, never
+   counted as votes; a voice with fewer is context, never weighed. Who disagrees and why goes in counterpoints.
 7. Up to 5 things to watch: what would prove your view wrong, each a test on a stored series; keep an open one by its
    watch_id.
 Then `write_report` once and stop.

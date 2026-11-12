@@ -95,6 +95,9 @@ def test_our_own_count_per_model_over_a_rolling_week_degrades_at_60_and_skips_ab
     assert gov.allow().allowed and gov.week_use() == {}
     used(gov, 99.0, "m-unbudgeted")                   # a model with no budget counts only in the plan's reading
     assert gov.weekly_utilization_pct() is None
+    assert gov.own_weekly_pct() == 0.0, "Gate G's own count: a budget line and no use is 0%"
+    gov.weekly_budget = {}
+    assert gov.own_weekly_pct() is None, "no [budget.weekly] line: not known"
 
 
 def test_the_higher_of_our_count_and_the_plans_reading_wins(kstore, frozen_clock, settings):

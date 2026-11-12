@@ -24,10 +24,11 @@ from goldpaper.data.writer import StoreWriter
 from goldpaper.decision import ledger
 from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis, reports as rp
+from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, slot_at, to_utc_str
-from goldpaper.types import (NewsItem, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef, RunState,
-                             StoredRecord, to_dict)
+from goldpaper.types import (Cutoff, NewsItem, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef,
+                             RunState, StoredRecord, to_dict)
 
 INVALID = "LLM_OUTPUT_INVALID"
 MARKET_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES, "spot"), (rp.FX_SERIES, "buy"),
@@ -42,6 +43,7 @@ CATEGORY = {"world_gold": "gold.world", "usd_pkr": "local.pk.fx", "local_premium
 DRIVER, SIGNALS, OBJECTION, CHECKLIST = ("predictor/driver@1", "predictor/signals@1", "critic/objection@1",
                                          "critic/checklist@1")
 FINDING, CALL, DIGEST, LEVELS = "specialist/finding@1", "voice/call@1", "voices/digest@1", "technicals/levels@1"
+TOOL_REQUEST = "specialist/tool_request@1"
 WATCH_DAYS = 14                           # a new watch item's life
 MAX_CRITIQUES = 2
 AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
@@ -236,6 +238,31 @@ def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: Recor
     assert_valid(body, "snapshot")
     return PendingRecord(record_type="snapshot", record_id=snapshot_id, body=body, run=c.ref(), as_of=c.as_of,
                          links={"decision_hash": (0, "hash")})
+
+
+def swing_levels(store: Any, cutoff: Cutoff, buy: Observation) -> dict:
+    """Technicals' level candidates, code's, filled once a pass (its question shows them, its Report stores them): the
+    nearest swing low below the TT-bar buy and swing high above it (the technicals reader's swings), each at least the
+    average daily range away. While the TT-bar's own closes are too few for a swing, parity's (PKR a tola), scaled to
+    the TT-bar buy by today's premium ratio: a parity proxy."""
+    now, today = dec(buy.value), karachi_date(cutoff.as_of)
+    basis, ratio, pts = "tt_bar_buy", Decimal(1), [p for p in analysis.points(store, cutoff, "tt_bar_buy")
+                                                  if not p.monthly]
+    if sum(p.day > today - timedelta(days=analysis.SWING_DAYS) for p in pts) <= 2 * analysis.SWING_SIDE:
+        pts = [p for p in analysis.points(store, cutoff, "parity") if not p.monthly]
+        basis, ratio = "parity proxy", now / pts[-1].value if pts else Decimal(1)
+    try:
+        rng = dec(analysis.daily_range(pts, LEVEL_RANGE_DAYS, today)["average"]) * ratio
+    except ValueError:
+        rng = Decimal(0)
+    highs, lows = analysis.swings(pts, today)
+    below = [p for p in lows if now - p.value * ratio >= max(rng, Decimal("0.01"))]
+    above = [p for p in highs if p.value * ratio - now >= max(rng, Decimal("0.01"))]
+    support = max(below, key=lambda p: p.value, default=None)
+    resistance = min(above, key=lambda p: p.value, default=None)
+    return {"basis": basis, **{k: p and dec_str(p.value * ratio, 2) for k, p in (("support", support),
+                                                                                ("resistance", resistance))},
+            "evidence": list(dict.fromkeys(i for p in (support, resistance) if p for i in p.ids))}
 
 
 class WriteTools:
@@ -507,7 +534,8 @@ class WriteTools:
         return errors + [
             _fe(f"{name} gives the {v['horizon']} {x} {rp.fmt_pct(v['chances'][x])}, against your "
                 f"{mine[v['horizon']]}: add a voices row for it (agree or not, why, its Report id).", "voices")
-            for name, rec in firsts.items() for v in rec.body.get("views", ()) for x in ("up", "flat", "down")
+            for name, rec in firsts.items() if name != rp.TECHNICALS   # its chances: which level first
+            for v in rec.body.get("views", ()) for x in ("up", "flat", "down")
             if dec(v["chances"][x]) >= rp.OPPOSING and mine[v["horizon"]] != x and (name, v["horizon"]) not in rows
         ] + [_fe(f"Voices row {i + 1} ({r['voice']}) does not cite its Report {firsts[r['voice']].record_id}.",
                  f"voices/{i}/evidence") for i, r in enumerate(s.get("voices", ()))
@@ -638,7 +666,17 @@ class WriteTools:
         errors += [_fe(f"The digest's {k} cites {h[:200]}, which this pass did not show you.", f"digest/{k}")
                    for k, line in (d.get("digest") or {}).items() if line for h in line["evidence"] if h not in seen]
         calls, problems = self._calls(d.get("calls", ()), own, seen)
-        texts = [d["summary"]] + [t for f in d["findings"] for t in (f["title"], f["statement"],
+        asks = d.get("tool_requests", ())   # a tool it lacks: stored for the owner, never built or run here
+        errors += [_fe(f"Tool request {x['name']}'s test {k + 1} cites {h[:200]}, which this pass did not show you.",
+                       f"tool_requests/{i}/tests/{k}/evidence")
+                   for i, x in enumerate(asks) for k, t in enumerate(x["tests"]) for h in t["evidence"]
+                   if h not in seen]
+        errors += [_fe(f"Tool request {x['name']}'s test {k + 1} cites no stored id: a test case comes from stored "
+                       "data.", f"tool_requests/{i}/tests/{k}/evidence")
+                   for i, x in enumerate(asks) for k, t in enumerate(x["tests"])
+                   if all(h.startswith(("http://", "https://")) for h in t["evidence"])]
+        texts = [x["purpose"] for x in asks] + [s for x in asks for t in x["tests"] for s in (t["given"], t["expect"])]
+        texts += [d["summary"]] + [t for f in d["findings"] for t in (f["title"], f["statement"],
                                                                      f["impact"]["rationale"])] + [
             t for v in d["views"] for t in v.get("counterpoints", []) + v["what_would_change"]] + [
             x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())]
@@ -655,17 +693,26 @@ class WriteTools:
             return self._refuse(tool, "report", errors)
         findings = [self._finding("analysis", f["category"], f, FINDING, {"evidence": list(f["evidence"])})
                     | {"impact": dict(f["impact"])} for f in d["findings"]]
+        if asks:   # asked in this run, or in a decided run whose email listed it: emailed once
+            sent = {x.body["run"]["root_run_id"] for x in ledger.decisions(self.store, c)} | {c.root_run_id}
+            known = {f["extensions"][TOOL_REQUEST]["name"] for r in self.store.records("report")
+                     if r.body["run"]["root_run_id"] in sent and readable(record_gate(r), c.gate_run())
+                     for f in r.body["findings"] if TOOL_REQUEST in f["extensions"]}
+            asks = [x for x in asks if x["name"] not in known]
+        requests = [self._finding("tool_request", card["categories"][0], {"title": f"Tool request: {x['name']}",
+                                                                          "statement": x["purpose"]},
+                                  TOOL_REQUEST, x) for x in asks]
         views = self._horizons(d, tt, lambda v: [f["finding_id"] for f in findings
                                                  if f["impact"]["direction"] == call(v["chances"])])
         until = to_utc_str(parse_utc(c.as_of) + timedelta(days=WATCH_DAYS))
         watch = [live.pop(w["carry"]) | {"disposition": "carried"} if w.get("carry") else {
             "watch_id": new_id("wch", self.clock.now()), "text": w["text"], "until": until, "refs": [],
             "disposition": "new", "test": dict(w["test"])} for w in d["watch"]]
-        extra = {DIGEST: dict(d["digest"])} if voices else {LEVELS: self._swing_levels(tt["buy"])} if own.keeps(
-            rp.TECHNICALS) else {}
+        extra = {DIGEST: dict(d["digest"])} if voices else {LEVELS: p["levels"]} if st.role == rp.TECHNICALS else {}
         failed = ", ".join(dict.fromkeys(st.failed_tools))   # a tool that failed inside leaves the Report partial
         dropped = [{"watch_id": w["watch_id"], "disposition": "dropped"} for w in live.values()]   # its id only
-        body = self._specialist_report(p, d["summary"], findings=findings + calls, views=views, extensions=extra,
+        body = self._specialist_report(p, d["summary"], findings=findings + calls + requests, views=views,
+                                       extensions=extra,
                                        **({"status": "partial", "status_reason": f"These tools failed in this pass: "
                                                                                  f"{failed}."} if failed else {}),
                                        continuity=self._continuity(p, good, views, d["view_status"], watch + dropped,
@@ -677,30 +724,6 @@ class WriteTools:
                                                  "receipt_id": r.receipt_id, "hash": stored.hash},
                         refs=[stored.record_id, r.receipt_id])
         return r
-
-    def _swing_levels(self, buy: Observation) -> dict:
-        """Technicals' level candidates, code's: the nearest swing low below the TT-bar buy and swing high above it
-        (the technicals reader's swings), each at least the average daily range away, as a view's levels. While the
-        TT-bar's own closes are too few for a swing, parity's (PKR a tola), scaled to the TT-bar buy by today's premium
-        ratio: a parity proxy."""
-        c, now, today = self.state.cutoff, dec(buy.value), karachi_date(self.state.cutoff.as_of)
-        basis, ratio, pts = "tt_bar_buy", Decimal(1), [p for p in analysis.points(self.store, c, "tt_bar_buy")
-                                                      if not p.monthly]
-        if sum(p.day > today - timedelta(days=analysis.SWING_DAYS) for p in pts) <= 2 * analysis.SWING_SIDE:
-            pts = [p for p in analysis.points(self.store, c, "parity") if not p.monthly]
-            basis, ratio = "parity proxy", now / pts[-1].value if pts else Decimal(1)
-        try:
-            rng = dec(analysis.daily_range(pts, LEVEL_RANGE_DAYS, today)["average"]) * ratio
-        except ValueError:
-            rng = Decimal(0)
-        highs, lows = analysis.swings(pts, today)
-        below = [p for p in lows if now - p.value * ratio >= max(rng, Decimal("0.01"))]
-        above = [p for p in highs if p.value * ratio - now >= max(rng, Decimal("0.01"))]
-        support = max(below, key=lambda p: p.value, default=None)
-        resistance = min(above, key=lambda p: p.value, default=None)
-        return {"basis": basis, **{k: p and dec_str(p.value * ratio, 2) for k, p in (("support", support),
-                                                                                    ("resistance", resistance))},
-                "evidence": list(dict.fromkeys(i for p in (support, resistance) if p for i in p.ids))}
 
     def fail_report(self, p: dict, why: str) -> str:
         """A failed Report for a pass that ended without one (an error, its time cap, the session's end); the run goes
@@ -725,7 +748,7 @@ class WriteTools:
         out, errors = [], []
         for i, x in enumerate(calls):
             try:
-                said, by = rp.model_time(x["said_at"]), rp.model_time(x.get("resolve_by"))
+                said, by = rp.model_time(x["said_at"]), rp.model_time(x.get("resolve_by"), end=True)
             except ValueError:
                 errors.append(_fe(f"Call {i + 1}: said_at and resolve_by are YYYY-MM-DD (Karachi time) or a date-time "
                                   "with its zone.", f"calls/{i}"))

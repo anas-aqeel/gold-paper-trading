@@ -174,7 +174,8 @@ def report_input_schema() -> dict:
                **{k: v[k] for k in ("forecaster_id", "name", "claim", "excerpt", "direction", "series", "target",
                                     "invalidation", "conditions", "evidence")},
                said_at=when | {"description": "When it was said, from the source; never today's run."},
-               resolve_by=when | {"description": "When it should come true."}, category=d["code"])
+               resolve_by=when | {"description": "When it should come true (a date: by the end of that day)."},
+               category=d["code"])
     return _inline(obj(
         "summary", "views", "findings", "watch", "view_status",
         summary={"type": "string", "minLength": 1, "maxLength": 1500,
@@ -189,7 +190,9 @@ def report_input_schema() -> dict:
         calls={"type": "array", "maxItems": 10, "items": call, "description": "The voices specialist only: dated calls "
                "(voice/call@1); code stamps the price at the claim and whether it can be scored."},
         digest=obj(*(lines := d["voices_digest"]["required"]), **dict.fromkeys(lines, d["digest_line"])) | {
-            "description": "The voices specialist only: what others say, in six lines (null: nothing found)."}),
+            "description": "The voices specialist only: what others say, in six lines (null: nothing found)."},
+        tool_requests={"type": "array", "maxItems": 2, "items": d["tool_request"], "description": "A tool you lack, "
+                       "for the owner to approve: nothing is built or run now. Rarely needed."}),
         d)
 
 

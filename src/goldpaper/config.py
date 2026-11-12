@@ -99,6 +99,9 @@ class Rules:
     log_score_floor: Decimal = Decimal("0.01")              # a chance of 0 for what happened scores as 1%
     keep_min_pairs: int = 40                                # scored 7-day draft-final pairs before the critic's rule
     critic_accept_pct: tuple[int, int] = (20, 80)
+    track_min_calls: int = 5                                # a voice's record counts from this many calls a horizon
+    call_dead_band_pct: Decimal = Decimal("1")              # a call's direction: a smaller move is flat
+    gate_use_factor: Decimal = Decimal("2.5")               # Gate G: Phase 2's weekly use × this, under the degrade %
     # Operations
     disk_free_min_pct: int = 15
     backup_max_age_minutes: int = 46 * 60                   # one after each run: Sat 18:00 to Mon 12:00 + retry

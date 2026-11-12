@@ -220,3 +220,41 @@ def brier(chances, outcome):
 def log_score(chances, outcome, floor):
     """The natural log of the chance given to what happened, the chance floored at `floor`."""
     return max(Decimal(chances[outcome]), Decimal(floor)).ln()
+
+
+def level_outcome(closes, support, resistance):
+    """Technicals judged on its levels: the first close at or above the resistance is up, at or below the support is
+    down; neither by the end is flat. A missing level (None) is never reached."""
+    for x in closes:
+        if resistance is not None and x >= resistance:
+            return "up"
+        if support is not None and x <= support:
+            return "down"
+    return "flat"
+
+
+def score_call(start, end, path, target, direction, band_pct):
+    """A voice's dated call at its resolve_by (Decimals): right when dir3 from the price at the claim to the price at
+    resolve_by, with a dead band of band_pct% of the first, is its direction; its target reached when a close on the
+    way got there (up or down calls, a target given); its level error |end - target| / target in %."""
+    happened = dir3(start, end, start * band_pct / 100)
+    reached = None
+    if target is not None and direction != "flat":
+        reached = any(x >= target if direction == "up" else x <= target for x in path)
+    error = None if target is None else abs(end - target) / target * 100
+    return {"right": happened == direction, "target_reached": reached, "level_error_pct": error}
+
+
+def trimmed_mean(views):
+    """The baseline of all-things-considered views {up, flat, down} (decimal strings): each class averaged without its
+    highest and lowest from 3 views on, then scaled to sum to 1, 4 places; None for no view."""
+    if not views:
+        return None
+    mean = {}
+    for k in ("up", "flat", "down"):
+        xs = sorted(Decimal(v[k]) for v in views)
+        if len(xs) >= 3:
+            xs = xs[1:-1]
+        mean[k] = sum(xs) / len(xs)
+    total = sum(mean.values())
+    return {k: str((v / total).quantize(Decimal("0.0001"))) for k, v in mean.items()}

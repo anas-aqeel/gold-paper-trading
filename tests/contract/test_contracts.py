@@ -118,6 +118,32 @@ def test_the_scoring_rules_are_the_reference_twins(reference):
     assert str(sb.log_score({"up": "1", "flat": "0", "down": "0"}, "down", Decimal("0.01")))[:7] == "-4.6051"
 
 
+def test_the_level_call_voice_call_and_trimmed_mean_rules_are_the_reference_twins(reference):
+    from goldpaper.decision import scoreboard as sb
+    from goldpaper.knowledge import reports as rp
+    d = Decimal
+    for closes, sup, res in itertools.product(([d(421000), d(431000)], [d(415000), d(432000)], [d(420000)], []),
+                                              (d(415000), None), (d(431000), None)):
+        assert sb.level_outcome(closes, sup, res) == reference.level_outcome(closes, sup, res), (closes, sup, res)
+    assert sb.level_outcome([d(425000), d(415000), d(431000)], d(415000), d(431000)) == "down", "the first reached"
+    calls = [(d(4000), d(4100), [d(4050), d(4120)], d(4100), "up"), (d(4000), d(4030), [d(4030)], d(4100), "up"),
+             (d(4000), d(3900), [d(3950)], d(3950), "down"), (d(4000), d(4010), [], None, "flat")]
+    for c in calls:
+        assert sb.score_call(*c, d(1)) == reference.score_call(*c, d(1)), c
+    # within the 1% dead band ($40 of $4,000) a move of $30 is flat: the up call is wrong; $4,100 never reached
+    assert sb.score_call(*calls[1], d(1)) == {"right": False, "target_reached": False,
+                                              "level_error_pct": d(70) / d(4100) * 100}
+    views = [{"up": u, "flat": "0.2", "down": str(d("0.8") - d(u))} for u in ("0.6", "0.1", "0.5", "0.3")]
+    for n in range(5):
+        assert rp.trimmed_mean(views[:n]) == reference.trimmed_mean(views[:n]), n
+    # news, voices, macro, local: each chance's highest and lowest dropped from three views on, scaled to sum to 1
+    four = [dict(zip(("up", "flat", "down"), c)) for c in (("0.6", "0.2", "0.2"), ("0.1", "0.2", "0.7"),
+                                                           ("0.5", "0.3", "0.2"), ("0.4", "0.4", "0.2"))]
+    assert [rp.trimmed_mean(four[:n]) for n in (0, 1, 3, 4)] == [
+        None, {"up": "0.6000", "flat": "0.2000", "down": "0.2000"},
+        {"up": "0.5556", "flat": "0.2222", "down": "0.2222"}, {"up": "0.5000", "flat": "0.2778", "down": "0.2222"}]
+
+
 def test_canonical_bytes_unicode_and_order():
     a = {"b": "Rs 422,136 – ±0.5%", "a": [1, {"z": None, "y": True}]}
     assert contracts.canonical_bytes(a) == '{"a":[1,{"y":true,"z":null}],"b":"Rs 422,136 – ±0.5%"}'.encode()

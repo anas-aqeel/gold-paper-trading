@@ -1,13 +1,20 @@
 """The scoreboard on the real store against hand-scored views: the 27 Oct run (a draft, a critique with one major
 objection the final rejects, so the decision is contested, BUY 1) scored once its 7 days end, the base rate's skill,
-an unresolved view, the critic's line, the first level hit and the rule benchmarks beside buy-and-hold."""
+an unresolved view, the critic's line, the first level hit and the rule benchmarks beside buy-and-hold. Stage 6: each
+specialist's views, technicals' level hits, the trimmed-mean baseline, Phase 3 against Phase 2, the keep-or-drop lines
+and Gate G's conditions."""
 from __future__ import annotations
 
-from goldpaper.decision import scoreboard as sb
-from goldpaper.knowledge import strategy
+from dataclasses import replace
+from datetime import date, timedelta
+from decimal import Decimal
 
-from kfixtures import (WEB_URL, answer, as_critic, brief, critique, decide, make_rig, make_state, objection, ok,
-                       reasoned, shift, view)
+from goldpaper.decision import scoreboard as sb
+from goldpaper.knowledge import analysis as an, strategy
+from goldpaper.types import Run
+
+from kfixtures import (PREV_RUN_ID, RUN_AT, WEB_URL, answer, as_critic, brief, critique, decide, full_run, make_rig,
+                       make_state, objection, ok, reasoned, shift, view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 ENDS = "2026-11-03T13:00:00Z"            # the days view of the 18:00 run of 27 Oct
@@ -42,6 +49,8 @@ def test_a_view_is_scored_once_its_horizon_ends_and_contested_ones_stand_apart(k
     assert (before["scored"], before["open"]) == (0, 6), "no score before the horizon ends"
     out = scores(kstore, settings, calendar, shift(ENDS, minutes=30))
     assert (out["scored"], out["open"], out["unresolved"]) == (2, 4, 0)
+    tool = make_rig(kstore, settings, state=make_state(as_of=shift(ENDS, minutes=30))).readers.scoreboard()
+    assert tool == {k: out[k] for k in ("as_of", "scored", "open", "unresolved", "lines")}, "the tool's whole answer"
     lines = out["lines"]
     # up happened: (0.5 - 1)² + 0.3² + 0.2² = 0.38; ln 0.5
     assert "days, draft: mean Brier 0.380, log score -0.693 (1 scored); skill over the base rate n/a" in lines
@@ -58,9 +67,13 @@ def test_a_view_is_scored_once_its_horizon_ends_and_contested_ones_stand_apart(k
                          "buy-and-hold: Rs 1,001,688 (2 tolas).")
 
 
-def test_skill_over_the_base_rate_and_an_unresolved_view(kstore, settings, calendar):
+def flat_days(kstore):
     for day in range(40):                     # 40 flat days before the run: every 7-day window ends flat
         kstore.obs(TT, "buy", "420956", shift("2026-09-17T10:00:00Z", days=day))
+
+
+def test_skill_over_the_base_rate_and_an_unresolved_view(kstore, settings, calendar):
+    flat_days(kstore)
     contested_run(kstore, settings)
     out = scores(kstore, settings, calendar, shift(ENDS, minutes=30))
     assert (out["scored"], out["unresolved"]) == (0, 2), "the last reading is 5 sessions before the end"
@@ -80,3 +93,167 @@ def test_a_rule_buys_whole_tolas_when_it_held_the_day_before(kstore, settings, c
     line = scores(kstore, settings, calendar, shift(ENDS, minutes=30))["lines"][-1]
     assert f"S1 ({strategy.RULES['S1']}): Rs 1,001,688, 1 trade;" in line            # BUY 2 at 424,156 each
     assert f"S4 ({strategy.RULES['S4']}): Rs 1,000,000, 0 trades" in line
+
+
+# --- Stage 6: the specialists
+
+CHANCES = {"news": ("0.6", "0.2", "0.2"), "voices": ("0.1", "0.2", "0.7"), "macro": ("0.5", "0.3", "0.2"),
+           "local": ("0.4", "0.4", "0.2"), "technicals": ("0.6", "0.2", "0.2")}
+DIGEST = dict.fromkeys(("consensus", "bank_range", "local_voices", "positioning", "highest_target", "lowest_target"))
+LEVELS = {"basis": "tt_bar_buy", "support": "415000.00", "resistance": "424000.00", "evidence": []}
+
+
+def specialist(rig, name, question=None):
+    """name's pass in the rig's run (a follow-up when asked a question): a Report with CHANCES[name] on every
+    horizon, no findings or watch; technicals' levels as its question showed them."""
+    rig.state.role, rig.state.passes = name, [{
+        "specialist": name, "pass": "deep", "reason": "first_run", "kind": "followup" if question else "first",
+        "question": question, "model": "fast-placeholder", "status": "running", "report_id": None, "levels": LEVELS}]
+    chances = dict(zip(("up", "flat", "down"), CHANCES[name]))
+    ok(rig.tools.write_report({
+        "summary": "(Illustrative) What the stored items say.", "view_status": "new", "findings": [], "watch": [],
+        "views": [{"horizon": h, "chances": chances, "what_would_change": ["(Illustrative) A ceasefire."]}
+                  for h in ("days", "weeks", "months")]} | ({"digest": DIGEST} if name == "voices" else {})))
+    rig.state.role = "predictor"
+
+
+def test_each_specialists_first_passes_their_plain_average_and_phase_3_against_phase_2(kstore, settings, calendar):
+    """26 Oct is a Phase 2 run; 27 Oct a Phase 3 run (its specialists precheck) with first passes of news, voices,
+    macro and local, and a follow-up answer of news that never counts. Every 7-day view ends up (Rs 425,000 against
+    420,956 and a Rs 3,200 band); the base rate said flat for sure, a Brier of 2, so skill is 1 - Brier / 2."""
+    flat_days(kstore)
+    full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=shift(RUN_AT, days=-1))
+    rig = full_run(kstore, settings)
+    rig.runlog.log("precheck", "runner", data={"check": "specialists", "picks": {}, "asks": 2})
+    for name in ("news", "voices", "macro", "local"):
+        specialist(rig, name)
+    specialist(rig, "news", question="(Illustrative) Why up?")
+    board(kstore, "2026-11-02T10:00:00Z", buy="425000")
+    out = scores(kstore, settings, calendar, shift(ENDS, minutes=30))
+    # news (0.6 - 1)² + 0.2² + 0.2² = 0.24, ln 0.6; voices 1.34; macro 0.38; local 0.56. The plain average drops each
+    # chance's highest and lowest: up (0.4 + 0.5) / 2, flat (0.2 + 0.3) / 2, down 0.2, scaled to 0.5, 0.2778, 0.2222.
+    assert out["lines"][-11:] == [
+        "news, days: mean Brier 0.240, log score -0.511 (1 scored); skill over the base rate 0.88 (1 with one)",
+        "voices, days: mean Brier 1.340, log score -2.303 (1 scored); skill over the base rate 0.33 (1 with one)",
+        "macro, days: mean Brier 0.380, log score -0.693 (1 scored); skill over the base rate 0.81 (1 with one)",
+        "local, days: mean Brier 0.560, log score -0.916 (1 scored); skill over the base rate 0.72 (1 with one)",
+        "plain average, days: mean Brier 0.377, log score -0.693 (1 scored); skill over the base rate 0.81 (1 with "
+        "one)",
+        "news: 1 scored 7-day view; skill over the base rate 0.88; rule: needs 40.",
+        "voices: 1 scored 7-day view; skill over the base rate 0.33; rule: needs 40.",
+        "macro: 1 scored 7-day view; skill over the base rate 0.81; rule: needs 40.",
+        "local: 1 scored 7-day view; skill over the base rate 0.72; rule: needs 40.",
+        "Phase 3 vs Phase 2 and the specialists' plain average (7-day): skill 0.81 vs 0.81; Brier 0.380 vs 0.377, "
+        "lower is better; rule: fall back (needs 40, has 1).",
+        "40 views detect only large differences."], "weeks and months are still open"
+    assert out["weekly"] == ["Specialists: 1 of 40 scored 7-day views before keep-or-drop."]
+    assert len(out["phase2"]) == 1 and out["score"] == out["lines"][1]
+    one = sb.compute(kstore.reader, make_state(as_of=shift(ENDS, minutes=30)).cutoff,
+                     replace(settings.rules, keep_min_pairs=1), calendar)
+    assert one["lines"][-6].endswith("; rule: keep it.") and one["lines"][-2].endswith(
+        "0.377, lower is better; rule: fall back."), "as good as Phase 2 but no better than the plain average"
+    assert one["weekly"] == one["lines"][-6:], "from 40 views, the keep-or-drop lines"
+
+
+def test_technicals_is_judged_on_which_of_its_levels_the_tt_bar_buy_reached_first(kstore, settings, calendar):
+    """Its resistance (Rs 424,000) is reached on 29 Oct, before its support (415,000) on 2 Nov: up, though the 7 days
+    end down. Over the flat history neither level is ever reached first: the base rate says neither for sure."""
+    flat_days(kstore)
+    kstore.prices()
+    rig = make_rig(kstore, settings)
+    brief(rig)
+    specialist(rig, "technicals")
+    board(kstore, "2026-10-29T10:00:00Z", buy="424500")
+    board(kstore, "2026-11-02T10:00:00Z", buy="414000")
+    out = scores(kstore, settings, calendar, shift(ENDS, minutes=30))
+    assert out["lines"][-4:-1] == [
+        "technicals, days: mean Brier 0.240, log score -0.511 (1 scored); skill over the base rate 0.88 (1 with one)",
+        "technicals: 1 scored 7-day level call (judged on level hits); skill over the base rate 0.88; rule: needs 40.",
+        "Phase 3 vs Phase 2 and the specialists' plain average (7-day): skill n/a vs n/a; Brier n/a vs n/a, lower is "
+        "better; rule: no base rate to judge against yet (needs 40, has 0)."], "technicals is no part of the average"
+
+
+def test_a_level_reached_after_the_horizons_end_never_counts(kstore, settings, calendar):
+    """The 7-day view ends 3 Nov at 18:00 PKT; its resistance is first reached two hours later."""
+    flat_days(kstore)
+    kstore.prices()
+    brief(rig := make_rig(kstore, settings))
+    specialist(rig, "technicals")
+    board(kstore, "2026-11-03T10:00:00Z", buy="423000")
+    board(kstore, "2026-11-03T15:00:00Z", buy="424500")
+    special = [r.body for r in kstore.reader.records("report") if r.body["producer"]["name"] == "technicals"]
+    for at in (shift(ENDS, minutes=30), shift(ENDS, days=1)):
+        cutoff = make_state(as_of=at).cutoff
+        history = {s: an.points(kstore.reader, cutoff, s) for s in ("tt_bar_buy", "parity")}
+        (days, *_), _, _ = sb._scored(kstore.reader, cutoff, calendar, special, settings.rules, history, {})
+        assert (days["horizon"], days["outcome"]) == ("days", "flat"), at
+
+
+def test_the_level_base_rate_is_kept_for_its_own_reference_price():
+    """A path rising 0.4% three days in five and falling 0.5% on the others: from 420,000 the resistance at 424,000
+    is nearer than from 416,000, so the two base rates differ, cache or not."""
+    pts, v = [], Decimal(400000)
+    for i in range(200):
+        v *= Decimal("1.004") if (i * 7) % 5 < 3 else Decimal("0.995")
+        pts.append(an.Point(date(2026, 3, 1) + timedelta(days=i), v, ("x",)))
+    history, day, cache = {"tt_bar_buy": pts, "parity": []}, date(2026, 9, 26), {}
+    near, far = (sb.level_base(history, day, 7, Decimal(now), Decimal(415000), Decimal(424000), cache)
+                 for now in (420000, 416000))
+    assert near != far and far == sb.level_base(history, day, 7, Decimal(416000), Decimal(415000), Decimal(424000), {})
+
+
+def test_keep_or_drop_waits_for_40_views_then_keeps_skill_and_rewrites_once_before_retiring(settings):
+    def line(n, brier, rewritten=False, base=Decimal(2), name="news"):
+        return sb._keep_line(name, [{"brier": Decimal(brier), "base": base}] * n, rewritten, settings.rules)
+    assert line(39, "0.24") == "news: 39 scored 7-day views; skill over the base rate 0.88; rule: needs 40."
+    assert line(40, "0.24") == "news: 40 scored 7-day views; skill over the base rate 0.88; rule: keep it."
+    assert line(40, "2") == ("news: 40 scored 7-day views; skill over the base rate 0.00; rule: no skill: rewrite it "
+                             "once, then retire it if it still has none.")
+    assert line(40, "2", rewritten=True).endswith("; rule: retire it: no skill after its rewrite.")
+    assert line(40, "0.2", base=None) == ("news: 40 scored 7-day views; skill over the base rate n/a; rule: no base "
+                                          "rate to judge against yet."), "unknown skill is not no skill"
+    assert line(1, "0.24", name="technicals") == ("technicals: 1 scored 7-day level call (judged on level hits); skill "
+                                                  "over the base rate 0.88; rule: needs 40.")
+
+
+def test_gate_g_names_each_condition_met_or_not_with_its_numbers(kstore, settings, calendar, monkeypatch):
+    """Since the first Phase 2 view (27 Oct): a failed chain check and a data-gate stop before it do not count."""
+    cutoff = make_state(as_of=shift(ENDS, minutes=30)).cutoff
+    kstore.at("2026-06-02T00:00:00Z").writer.append_state("chain", "verify", {"ok": False, "checked": 1,
+                                                                              "checked_at": "2026-06-02T00:00:00Z"})
+    kstore.writer.append_run(Run(run_id="run_01JZ0000000000000000000000", root_run_id="run_01JZ0000000000000000000000",
+                                 mode="live", kind="daily", scheduled_for="2026-06-01T07:00:00Z",
+                                 status="no_decision_data"))
+    kstore.at(ENDS).writer.append_state("chain", "verify", {"ok": True, "checked": 120, "checked_at": ENDS})
+    real = sb.compute
+    monkeypatch.setattr(sb, "compute", lambda *a: {"critic": "Critic: (its line).", "critic_keep": None,
+                                                   "critic_rewritten": True, "first_view": RUN_AT,
+                                                   "phase2": [{"brier": Decimal("0.38"), "base": Decimal(2)}] * 40})
+    assert sb.gate_g(kstore.reader, cutoff, settings.rules, calendar, 20.0, 31.5) == [
+        ("The critic", True, "Critic: (its line). It was rewritten."),
+        ("Phase 2 baseline", True, "40 uncontested scored 7-day final views (40 needed); skill 0.81."),
+        ("Weekly use", True, "Phase 2 uses 20.0% of the weekly budget; the specialists need about 2.5× that, 50.0%; "
+                             "it must stay under 60%, where runs start cutting back. The plan's reading, which "
+                             "includes your own Claude use: 31.5%."),
+        ("Chain and data gate", True, "The record chain checks out (120 records, 3 Nov 2026, 18:00 PKT); 0 runs "
+                                      "stopped by the data gate since the first Phase 2 view.")]
+    assert sb.gate_g(kstore.reader, cutoff, settings.rules, calendar, 23.9, None)[2] == (
+        "Weekly use", True, "Phase 2 uses 23.9% of the weekly budget; the specialists need about 2.5× that, 59.8%; it "
+                            "must stay under 60%, where runs start cutting back."), "59.75% is under 60%"
+    monkeypatch.setattr(sb, "compute", real)   # no view yet: everything counts
+    conditions = sb.gate_g(kstore.reader, cutoff, settings.rules, calendar, None, None)
+    assert [(name, met) for name, met, _ in conditions] == [("The critic", False), ("Phase 2 baseline", False),
+                                                            ("Weekly use", False), ("Chain and data gate", False)]
+    assert [why for _, _, why in conditions][1:] == [
+        "0 uncontested scored 7-day final views (40 needed); skill n/a.",
+        "Not known: no [budget.weekly] line in the admin config.",
+        "The record chain failed 1 check, the last 2 Jun 2026, 05:00 PKT; 1 run stopped by the data gate since the "
+        "first Phase 2 view."]
+
+
+def test_a_contested_final_never_counts_toward_the_phase_2_baseline(kstore, settings, calendar):
+    contested_run(kstore, settings)
+    board(kstore, "2026-11-03T10:00:00Z", sell="426200", buy="425000")
+    (_, (_, met, why), _, _) = sb.gate_g(kstore.reader, make_state(as_of=shift(ENDS, minutes=30)).cutoff,
+                                         settings.rules, calendar, None, None)
+    assert (met, why) == (False, "0 uncontested scored 7-day final views (40 needed); skill n/a.")
