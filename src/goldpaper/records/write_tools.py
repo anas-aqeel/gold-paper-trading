@@ -25,7 +25,7 @@ from goldpaper.decision import ledger
 from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis, reports as rp
 from goldpaper.records.runlog import RunLog
-from goldpaper.timeutil import Clock, karachi_date, parse_utc, slot_at, to_utc_str
+from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, slot_at, to_utc_str
 from goldpaper.types import (NewsItem, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef, RunState,
                              StoredRecord, to_dict)
 
@@ -124,6 +124,11 @@ def found(claim: tuple[str, Decimal, bool], seen: Sequence[Decimal]) -> bool:
         i = bisect_right(seen, v - u)
         return i < len(seen) and seen[i] < v + u
     return near(x, ulp) or (pct and near(x / 100, ulp / 100))
+
+
+def _watch_texts(w: Mapping[str, Any]) -> list[str]:
+    """A watch item's text and its threshold as written claims (a % change test's threshold is a percentage)."""
+    return [w["text"], w["test"]["threshold"] + "%" * (w["test"]["measure"] == "pct_change")]
 
 
 def call(chances: Mapping[str, Any]) -> str:
@@ -243,7 +248,9 @@ class WriteTools:
         self.provenance, self.runlog = provenance, runlog
 
     def _log(self, type_: str, data: Mapping[str, Any], refs: Sequence[str]) -> None:
-        self.runlog.log(type_, "write_tools", data=data, refs=refs)
+        """Under the write tools; a specialist pass's under its specialist, as its web calls are."""
+        self.runlog.log(type_, self.state.role if self.state.role in self.state.picks else "write_tools", data=data,
+                        refs=refs)
 
     def _store_receipt(self, receipt: Receipt) -> Receipt:
         c = self.state.cutoff
@@ -630,7 +637,13 @@ class WriteTools:
             x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())]
         own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {
             dec(lv) for x in d.get("calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None}
-        problems += self._unsourced(texts, sorted({Decimal(n) for n in st.numbers} | own_numbers))
+        shown = sorted({Decimal(n) for n in st.numbers} | own_numbers)
+        problems += self._unsourced(texts + [t for x in d["watch"] if not x.get("carry") for t in _watch_texts(x)],
+                                    shown)
+        problems += [_fe(f"Watch item {i + 1} carries {c[0]} from your last Report, which this pass has not seen: "
+                         "restate it with a number from a tool, or drop it.", f"watch/{i}")
+                     for i, x in enumerate(d["watch"]) if x.get("carry") in live
+                     for c in claims(_watch_texts(live[x["carry"]])) if not found(c, shown)]
         if errors := errors + problems:
             return self._refuse(tool, "report", errors)
         findings = [self._finding("analysis", f["category"], f, FINDING, {"evidence": list(f["evidence"])})
@@ -749,8 +762,10 @@ class WriteTools:
         st, tool = self.state, "write_decision"
         action, k = tool_input["action"], len(sentences(tool_input["reason"]))
         n = 0 if action == "HOLD" else tool_input.get("tolas")
-        if decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt, st.trigger is not None):
-            return self._refuse(tool, "decision", [_fe(NEXT_TEXT[None], "action")])
+        if done := decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt, st.trigger is not None):
+            return self._refuse(tool, "decision", [_fe(
+                f"This slot's decision is already stored: {done[0].record_id}, by run {done[0].run.run_id} at "
+                f"{fmt_pkt(done[0].as_of)}; there is one decision per run slot.", "action")])
         if errors := self._gate(tool, "decision"):
             return self._refuse(tool, "decision", errors)
         final = self.latest_view()

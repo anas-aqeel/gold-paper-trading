@@ -16,6 +16,7 @@
     {"forecaster_id": "fcr_ole_hansen", "name": "Ole Hansen (Saxo Bank)", "kind": "analyst", "status": "active", "note": "Saxo Bank's head of commodity strategy."},
     {"forecaster_id": "fcr_robin_brooks", "name": "Robin Brooks", "kind": "analyst", "status": "active", "note": "An economist, formerly the IIF's chief economist."},
     {"forecaster_id": "fcr_marc_chandler", "name": "Marc Chandler", "kind": "analyst", "status": "active", "note": "A currency strategist (Marc to Market)."},
-    {"forecaster_id": "fcr_adam_hamilton", "name": "Adam Hamilton (Zeal)", "kind": "analyst", "status": "active", "note": "Zeal LLC's gold essays."}
+    {"forecaster_id": "fcr_adam_hamilton", "name": "Adam Hamilton (Zeal)", "kind": "analyst", "status": "active", "note": "Zeal LLC's gold essays."},
+    {"forecaster_id": "fcr_bart_melek", "name": "Bart Melek (TD Securities)", "kind": "analyst", "status": "active", "note": "TD Securities' head of commodity strategy."}
   ]
 }

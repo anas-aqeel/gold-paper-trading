@@ -7,7 +7,7 @@ from goldpaper.contracts import chain_hash, validate
 from goldpaper.records import write_tools as wt
 from goldpaper.records.chain import verify_chain
 
-from kfixtures import (PREV_RUN_ID, RUN_AT, as_critic, brief, costed, critique, decide, fetched, full_run,
+from kfixtures import (PREV_RUN_ID, RUN_AT, RUN_ID, as_critic, brief, costed, critique, decide, fetched, full_run,
                        make_rig, make_state, ok, reasoning, ready, shift, stage_events, view)
 
 
@@ -68,7 +68,9 @@ def test_the_order_is_reasoning_draft_critique_final_then_one_decision_per_slot(
                                                          as_of=shift(RUN_AT, minutes=40)))
     brief(retry)
     ready(retry)
-    assert "one decision per run" in first(retry.tools.write_decision(decide()))
+    assert f"This slot's decision is already stored: {kstore.reader.records('decision')[0].record_id}, by run " \
+        f"{RUN_ID} at 27 Oct 2026, 18:00 PKT; there is one decision per run slot." == \
+        first(retry.tools.write_decision(decide())), "it names the other run"
     assert len(kstore.reader.records("decision")) == 1
     slots = RULES.run_slots_pkt
     assert wt.decisions_on(kstore.reader, "2026-10-27T18:59:59Z", slots)      # the 18:00 PKT slot, to 23:59 PKT

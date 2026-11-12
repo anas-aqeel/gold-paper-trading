@@ -78,8 +78,8 @@ def report(evidence=(), *, category="geopolitics.conflict", direction="up", chan
                               "direction": direction, "strength": "medium", "horizon": "days", "acts_on": "world",
                               "channels": ["risk_sentiment"], "probability": None, "rationale": "(Illustrative) x"},
                           "evidence": list(evidence)}] * bool(evidence),
-            "watch": [{"text": "(Illustrative) The TT-bar buy above Rs 430,000", "test": {
-                "series": TT, "side": "buy", "measure": "level", "window": None, "op": "gt", "threshold": "430000"}}]
+            "watch": [{"text": "(Illustrative) The TT-bar buy above Rs 422,156", "test": {   # the TT-bar sell shown
+                "series": TT, "side": "buy", "measure": "level", "window": None, "op": "gt", "threshold": "422156"}}]
             } | kw
 
 
@@ -378,7 +378,36 @@ def test_builds_on_is_pinned_by_hash_watch_items_carry_and_a_price_move_revises(
     assert c["builds_on"] == {"report_id": first.record_id, "content_hash": content_hash(first.body)}
     assert (c["view_status"], c["reference_move_pct"], c["deep_age_hours"]) == ("revised", "0.9502", 1)
     assert [(w["watch_id"], w["disposition"], w["text"]) for w in c["watch"]] == [
-        (wid, "carried", "(Illustrative) The TT-bar buy above Rs 430,000")], "carried unchanged"
+        (wid, "carried", "(Illustrative) The TT-bar buy above Rs 422,156")], "carried unchanged"
+
+
+def test_watch_texts_and_thresholds_pass_the_number_check_new_or_carried(framed, rig, kstore, on):
+    """A smoke run's Report kept "$3,869" and "$4,125" in its watch items though the number check refused both."""
+    frame = framed()
+    ask(frame, "news_deep", use_id="n1")
+    w, test = frame.parts("news_deep")[1], report()["watch"][0]["test"]
+    for item, words in (({"text": "(Illustrative) World gold back to $3,869", "test": test}, "$3,869"),
+                        ({"text": "(Illustrative) A higher TT-bar buy", "test": dict(test, threshold="425000")},
+                         "425000"),
+                        ({"text": "(Illustrative) A sharp jump", "test": dict(test, measure="pct_change", window=7,
+                                                                               threshold="7.5")}, "7.5%")):
+        assert f"{words} is in no brief, tool answer or web result" in json.dumps(w.write_report(report(
+            watch=[item])).contract()), words
+    assert {e.actor for e in rig.runlog.events if e.type == "refusal"} == {"news"}, "logged under the pass"
+    first = rig.store.reader.record(answer(frame, "news_deep").record_id)
+    end(frame, "n1")
+    kstore.prices(shift(RUN_AT, minutes=50), overrides={(TT, "sell"): "426000", (TT, "buy"): "424956"})
+    later = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
+                                                  as_of=shift(RUN_AT, hours=1)))
+    frame2 = framed(at=later)
+    ask(frame2, "news_deep")
+    wid = first.body["continuity"]["watch"][0]["watch_id"]
+    carried = report(view_status="carried", watch=[{"text": "z", "test": test, "carry": wid}])
+    assert ("Watch item 1 carries Rs 422,156 from your last Report, which this pass has not seen: restate it with a "
+            "number from a tool, or drop it.") in json.dumps(frame2.parts("news_deep")[1].write_report(
+                carried).contract())
+    restated = {"text": "(Illustrative) The TT-bar buy above Rs 426,000", "test": dict(test, threshold="426000")}
+    assert answer(frame2, "news_deep", report(view_status="carried", watch=[restated])).status == "accepted"
 
 
 def test_write_reasoning_waits_for_every_picked_specialists_first_pass(framed, rig):
@@ -946,7 +975,8 @@ def test_voice_calls_are_scorable_only_from_stored_text_with_their_levels_and_pr
     note = item(kstore, NOTE)
     assert r.read_news(note)["text"] == ING and [f["forecaster_id"] for f in r.forecasters()["forecasters"]] == [
         "fcr_lbma_survey", "fcr_reuters_poll", "fcr_goldman_sachs", "fcr_jpmorgan", "fcr_ubs", "fcr_ing", "fcr_apsgja",
-        "fcr_cpm_group", "fcr_ole_hansen", "fcr_robin_brooks", "fcr_marc_chandler", "fcr_adam_hamilton"]
+        "fcr_cpm_group", "fcr_ole_hansen", "fcr_robin_brooks", "fcr_marc_chandler", "fcr_adam_hamilton",
+        "fcr_bart_melek"]
     fetched(r.state, FETCHED)                       # a page the voices sub-agent read on the web
     cases = [call_of(evidence=note), call_of(evidence=note, excerpt=EXCERPT.replace("$4,500", "$4.5k")),
              call_of(evidence=FETCHED), call_of(evidence=note, forecaster_id=None, name="(Illustrative) A trader"),
