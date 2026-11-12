@@ -96,7 +96,7 @@ def test_to_news_item_and_feed_url(fixtures_dir, registries):
     q = query(url)          # one search ORs the six topics: OR only inside (), never nested; phrases in quotes
     assert q["query"] == ['("gold price" OR "gold prices" OR "Federal Reserve" OR "dollar index" OR "gold reserves" OR '
                           'war OR conflict OR missile OR sanctions OR "Pakistan economy" OR "Pakistani rupee" OR '
-                          '"State Bank of Pakistan")'] and "query=%28%22gold%20price%22%20OR%20" in url
+                          '"State Bank of Pakistan") sourcelang:english'] and "query=%28%22gold%20price%22%20OR%20" in url
     assert q["maxrecords"] == ["250"] and "overlap_minutes" not in q
     assert (q["startdatetime"], q["enddatetime"]) == (["20261027123000"], ["20261027130000"])
 
