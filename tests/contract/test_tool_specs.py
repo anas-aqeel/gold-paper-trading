@@ -48,9 +48,16 @@ def test_each_session_has_its_own_closed_tool_list(registries):
 def test_the_view_input_is_the_judgement_the_model_writes():
     v = Draft7Validator(kr.view_input_schema())
     answer = {"objection": f"fnd_{ID}", "verdict": "reject", "reason": "x", "evidence": ["https://example.org/a"]}
-    for ok in (view(), view("final", answers=[answer]), view(action="HOLD"),
-               view(levels=[{"action": "SELL", "tolas": "all", "price": "419000", "reason": "x"},
-                            {"action": "BUY", "tolas": 2, "price": "425000.50", "reason": "x"}])):
+    web = ["https://example.org/a"]
+    wake = {"kind": "time", "condition": {"at": "2026-10-28T14:00+05:00"}, "reason": "x", "evidence": web,
+            "expires_at": "2026-10-29"}
+    for ok in (view(), view("final", answers=[answer]), view(action="HOLD"), view(levels=[], no_level="x"),
+               view(levels=[{"action": "SELL", "tolas": "all", "price": "419000", "reason": "x", "evidence": web},
+                            {"action": "BUY", "tolas": 2, "price": "425000.50", "reason": "x", "evidence": web}]),
+               view(wake_ups=[wake, wake | {"kind": "news", "condition": {"categories": ["geopolitics"],
+                                                                         "words": ["Iran", "Hormuz"]}},
+                              wake | {"kind": "voice", "condition": {"forecaster_id": "fcr_ing"}, "why_another": "y"},
+                              wake | {"kind": "calendar", "condition": {"event": "US CPI for November"}}])):
         assert not list(v.iter_errors(ok)), ok
     d = view()["drivers"][0]
     for bad in ({"stage": "blind"}, {"views": view()["views"][:2]}, {"drivers": []},
@@ -61,6 +68,9 @@ def test_the_view_input_is_the_judgement_the_model_writes():
                 {"drivers": [dict(d, evidence=["the dollar"])]},
                 {"levels": [{"action": "HOLD", "tolas": 1, "price": "1", "reason": "x"}]},
                 {"levels": [{"action": "BUY", "tolas": 1, "price": "1", "reason": "x", "board_now": "1"}]},
+                {"levels": [{"action": "BUY", "tolas": 1, "price": "1", "reason": "x", "evidence": []}]},
+                {"changed": ""}, {"wake_ups": [wake] * 6}, {"wake_ups": [wake | {"kind": "moon"}]},
+                {"wake_ups": [wake | {"condition": {"words": ["two words"]}}]},
                 {"answers": [dict(answer, verdict="maybe")]}, {"report_id": f"rpt_{ID}"}):
         assert list(v.iter_errors(view() | bad)), bad
 
@@ -68,7 +78,7 @@ def test_the_view_input_is_the_judgement_the_model_writes():
 def test_the_critique_input_is_objections_and_the_checklist():
     c = Draft7Validator(kr.critique_input_schema())
     assert not list(c.iter_errors(critique(objection("C1", "blocking", "https://example.org/a"), objection("C9"))))
-    for bad in ({"checks": critique()["checks"][:11]}, {"objections": [objection("C13")]},
+    for bad in ({"checks": critique()["checks"][:11]}, {"objections": [objection("C14")]},
                 {"objections": [objection(severity="fatal")]}, {"objections": [objection(target="the dollar")]},
                 {"checks": [dict(x, result="ok") for x in critique()["checks"]]}, {"reviews": f"rpt_{ID}"},
                 {"prechecks": {}}):

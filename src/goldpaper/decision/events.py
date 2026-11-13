@@ -1,9 +1,11 @@
-"""The hourly check (plan §2c; decided 2 Nov), code only: a sharp TT-bar move since the last run's cutoff (once per
-run), a level of the last final view crossed on its board price (once per crossing) and a breaking story: headlines
-tagged in the breaking categories, grouped at a looser word overlap and seen at 2+ outlets within 2 h, then one quick
-check by the fast model, whose answer code checks (none or invalid: no alert). Every new trigger alerts at once and is
-kept for the next scheduled brief; the gate lets at most one event run a day start, its trigger handed over in
-state ('event', 'check')."""
+"""The hourly check (plan §2c; decided 2 Nov; Stage 7), code only: the wake-ups the last final view set (each fires
+once while live: a time, a price test, a new story the quick check confirms, a forecaster's new item, a calendar
+event), and as the safety net a sharp TT-bar move since the last run's cutoff (once per run), a level of the last final
+view crossed on its board price (once per crossing) and a breaking story: headlines tagged in the breaking categories,
+grouped at a looser word overlap and seen at 2+ outlets within 2 h, then one quick check by the fast model, whose
+answer code checks (none or invalid: no alert). Every new trigger alerts at once and is kept for the next scheduled
+brief; the gate lets one event run start per check, its trigger handed over in state ('event', 'check'): a wake-up's
+always, the safety net's once a day."""
 
 from __future__ import annotations
 
@@ -99,6 +101,67 @@ def levels(store: Any, state: RunState, prev: Mapping[str, Any]) -> tuple[list[d
     return out, {"view": view["report_id"], "crossed": crossed}
 
 
+OP_WORDS = {"gt": "above", "ge": "at or above", "lt": "below", "le": "at or below"}
+
+
+def watch_words(registries: Registries, t: Mapping[str, Any]) -> str:
+    """'TT-bar (Rawalpindi/Islamabad) buy below Rs 402,000'; a change: "...'s 3-day change below -2%"."""
+    name = rp.series_label(t["series"], t["side"])
+    return (f"{name} {OP_WORDS[t['op']]} {rp.fmt_amount(dec(t['threshold']), registries.metric(t['series'])['unit'])}"
+            if t["measure"] == "level" else f"{name}'s {t['window']}-day change {OP_WORDS[t['op']]} {t['threshold']}%")
+
+
+def wake_words(registries: Registries, w: Mapping[str, Any], words: bool = True) -> str:
+    """A wake-up's condition in plain words (a news one's words only for the owner, never in a brief)."""
+    c = w["condition"]
+    names = {f["forecaster_id"]: f["name"] for f in registries.raw["forecasters"]["items"]}
+    return {"time": lambda: f"at {fmt_pkt(c['at'])}", "price": lambda: watch_words(registries, c["test"]),
+            "news": lambda: "a new story" + f" in {', '.join(c.get('categories') or ())}" * bool(c.get("categories"))
+            + f" with {' or '.join(c.get('words') or ())}" * bool(words and c.get("words")),
+            "voice": lambda: f"a new item from {names.get(c['forecaster_id'], c['forecaster_id'])}",
+            "calendar": lambda: f"{c['event']} ({fmt_pkt(c['at'])})"}[w["kind"]]()
+
+
+def wakes(store: Any, state: RunState, registries: Registries, prev: Mapping[str, Any],
+          confirm: Callable[[list[NewsItem]], bool]) -> tuple[list[dict], dict]:
+    """The last final view's live wake-ups that fire now, each once (an expired one never): a time or calendar event
+    passed; a price test true; a new story since the last check in its categories and/or with its words that the quick
+    check confirms (confirm); a new item from a forecaster's own feeds since the view. And the fired ones, by view."""
+    view, now = last_final(store, state.cutoff), state.cutoff.as_of
+    if view is None:
+        return [], {}
+    done = set(prev.get("woken") or ()) if prev.get("wake_view") == view["report_id"] else set()
+    since = max(view["as_of"], prev.get("at") or view["as_of"])
+    feeds = {f["forecaster_id"]: f.get("feeds") or [] for f in registries.raw["forecasters"]["items"]}
+    out = []
+    for i, w in enumerate(view["extensions"][SIGNALS].get("wake_ups", ())):
+        c, kind, ids = w["condition"], w["kind"], [view["report_id"]]
+        if i in done or w["expires_at"] < now:
+            continue
+        if kind in ("time", "calendar"):
+            what = None if c["at"] > now else f"It is past {fmt_pkt(c['at'])}" if kind == "time" else \
+                f"{c['event']} is out ({fmt_pkt(c['at'])})"
+        elif kind == "price":
+            o = rp.readable_latest(store, state, c["test"]["series"], c["test"]["side"])
+            what = f"{watch_words(registries, c['test'])} (now {rp.fmt_amount(dec(o.value), o.unit)})" if rp.tripped(
+                store, state, c["test"]) else None
+            ids += [o.observation_id] if what else []
+        else:
+            voice = kind == "voice"
+            news = [x for x in rp.readable_news(store, state, since=view["as_of"] if voice else since,
+                                                categories=c.get("categories"), voices=voice)
+                    if (x.feed_id in feeds.get(c["forecaster_id"], ()) if voice else not c.get("words") or any(
+                        re.search(rf"\b{re.escape(t)}\b", x.title, re.I) for t in c["words"]))][:10]
+            what = f"{wake_words(registries, w, words=False)} came" + ", and the quick check confirms it" * (
+                not voice) if news and (voice or confirm(news)) else None
+            ids += [x.item_id for x in news] * bool(what)
+        if what:
+            done.add(i)
+            out.append(item("wake_up", f"{what}; set at {fmt_pkt(view['as_of'])}", ids)
+                       | {k: w[k] for k in ("reason", "why_another") if w.get(k)})
+    return out, {"wake_view": view["report_id"], "woken": sorted(done)}
+
+
 def candidates(store: Any, state: RunState, rules: Rules, checked: list[str]) -> list[tuple[NewsItem, list]]:
     """Story groups of the last 2 h in the breaking categories, at 2+ outlets, not quick-checked before."""
     since = to_utc_str(parse_utc(state.cutoff.as_of) - timedelta(hours=rules.story_check_hours))
@@ -135,17 +198,17 @@ def next_run(now: str, calendar: MarketCalendar, registries: Registries, rules: 
 
 
 def gate(store: Any, governor: Any, calendar: MarketCalendar, registries: Registries, rules: Rules, now: str,
-         busy: bool) -> str | None:
-    """Why no event run may start now, or None."""
+         busy: bool, woken: bool = False) -> str | None:
+    """Why no event run may start now, or None. A wake-up may start one each check (its view justified another run
+    today); the safety net's triggers (move, level, story) one a day."""
     today, runs = karachi_date(now), store.runs(since=to_utc_str(parse_utc(now) - timedelta(days=2)))
     nxt, pct = next_run(now, calendar, registries, rules), governor.weekly_utilization_pct()
     slots = {r.scheduled_for for r in runs if r.kind == "daily" and r.attempt > 1}
     minutes = int((parse_utc(nxt) - parse_utc(now)).total_seconds() // 60)
     for bad, why in (
             (not calendar.is_session(today), "today is not a run day"),
-            (any(r.kind == "event" and karachi_date(r.scheduled_for) == today for r in runs),
-             "an event run has already run today"),
-            (governor.runs_today() >= rules.runs_per_day, f"{rules.runs_per_day} runs have already started today"),
+            (not woken and any(r.kind == "event" and karachi_date(r.scheduled_for) == today for r in runs),
+             "an event run has already run today, and no wake-up fired"),
             (busy, "a run is under way"),
             (any(r.kind == "daily" and r.status == "failed" and r.attempt == 1 and r.scheduled_for not in slots
                  and parse_utc(r.finished_at or now) > parse_utc(now) - timedelta(hours=1) for r in runs),
@@ -165,28 +228,36 @@ def run_check(*, store: Any, writer: Any, notifier: Any, governor: Any, calendar
     now, prev = to_utc_str(clock.now()), dict(store.state(KIND, KEY) or {})
     run_id = new_id("run", clock.now())
     state = RunState(cutoff=Cutoff(run_id=run_id, root_run_id=run_id, mode="live", as_of=now, slot=now))
-    last = last_run(store)
-    found = move(store, state, last, rules, prev)
+    last, log = last_run(store), []
+
+    def quick(group: list[NewsItem]) -> dict | None:
+        answer, result = quick_check(group, ask, article_text) if ask and fast_model else (None, None)
+        if result is not None:
+            governor.record_use(result, run_id=run_id, session="quick_check", model=fast_model)
+        log.append({"lead": group[0].item_id, "outlets": len({outlet(i) for i in group}), "answer": answer,
+                    "error": None if answer else "no quick check" if not result else "no valid answer"})
+        return answer
+    found, woken = wakes(store, state, registries, prev,
+                         lambda g: (a := quick(g)) is not None and a["matters"] in ("high", "medium"))
+    found += move(store, state, last, rules, prev)
     crossings, crossed = levels(store, state, prev)
     found += crossings
     keep = to_utc_str(parse_utc(now) - timedelta(hours=KEEP_HOURS))
-    checked, log = [s for s in prev.get("stories") or () if s["at"] > keep], []
+    checked = [s for s in prev.get("stories") or () if s["at"] > keep]
     for lead, group in candidates(store, state, rules, [s["id"] for s in checked]):
-        answer, result = quick_check(group, ask, article_text) if ask and fast_model else (None, None)
+        answer = quick(group)
         checked.append({"id": lead.item_id, "at": now})
-        if result is not None:
-            governor.record_use(result, run_id=run_id, session="quick_check", model=fast_model)
-        log.append({"lead": lead.item_id, "outlets": len({outlet(i) for i in group}), "answer": answer,
-                    "error": None if answer else "no quick check" if not result else "no valid answer"})
         if answer and answer["breaking"] and answer["matters"] in ("high", "medium"):
             found.append(item("story", f"A breaking story at {log[-1]['outlets']} outlets within "
                                        f"{rules.story_check_hours} h; the quick check says it matters for gold: "
                                        f"{answer['matters']}. Read the items.", [i.item_id for i in group]))
-    why = gate(store, governor, calendar, registries, rules, now, busy) if found else None
+    why = gate(store, governor, calendar, registries, rules, now, busy,
+               any(f["kind"] == "wake_up" for f in found)) if found else None
     trigger = {"at": now, "items": found} if found else None
     triggers = [t for t in prev.get("triggers") or () if t["at"] > keep] + ([trigger] if found else [])
     writer.append_state(KIND, KEY, {"at": now, "move_run": last.run_id if any(f["kind"] == "move" for f in found)
-                                    else prev.get("move_run"), **crossed, "stories": checked, "triggers": triggers,
+                                    else prev.get("move_run"), **crossed, **woken, "stories": checked,
+                                    "triggers": triggers,
                                     "pending": trigger if found and why is None else None})
     if found or log:
         writer.append_run(Run(run_id=run_id, root_run_id=run_id, mode="live", kind="check", scheduled_for=now,

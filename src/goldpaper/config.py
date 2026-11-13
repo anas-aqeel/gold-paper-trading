@@ -67,7 +67,6 @@ class Rules:
     predictor_2_minutes: int = 12                           # answers, final, decision: always reserved
     round2_minutes: int = 16                                # the critic and the predictor again, half each...
     round2_left_minutes: int = 20                           # ...only if this much is left after session 2
-    runs_per_day: int = 3                                   # retries not counted
     weekly_usage_degrade_pct: int = 60                      # one critique, no round 2
     weekly_usage_skip_pct: int = 80
     blocked_tool_limit: int = 3
@@ -79,7 +78,6 @@ class Rules:
     story_outlets: int = 2                                  # a breaking story: this many outlets...
     story_check_hours: int = 2                              # ...within 2 hours...
     story_check_overlap: Decimal = Decimal("0.5")           # ...at a looser word overlap (the quick check filters)
-    event_runs_per_day: int = 1
     event_gap_minutes: int = 90                             # no event run this close to a scheduled one
     event_cap_minutes: int = 52                             # no retry
     event_session_minutes: tuple[int, int, int] = (12, 10, 10)   # session 1, the one critique, session 2

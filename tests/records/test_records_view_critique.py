@@ -5,10 +5,13 @@ from decimal import Decimal
 import pytest
 
 from goldpaper.contracts import validate
+from goldpaper.ids import new_id
 from goldpaper.records import write_tools as wt
+from goldpaper.timeutil import parse_utc
+from goldpaper.types import Run
 
-from kfixtures import (RUN_AT, SEED_AT, WEB_URL, answer, as_critic, brief, costed, critique, decide, fetched,
-                       level, make_rig, objection, ok, reasoned, seeded_rig, shift, stage_events, view)
+from kfixtures import (RUN_AT, WEB_URL, answer, as_critic, brief, costed, critique, decide, fetched, level, make_rig,
+                       make_state, objection, ok, reasoned, seeded_rig, shift, stage_events, view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 FED = "https://example.org/illustrative/fed-holds"
@@ -134,14 +137,17 @@ def test_a_wrong_view_is_refused_with_the_field_to_fix(rig, make, field, words):
     assert [x for x in rig.store.reader.records("report") if x.body["producer"]["name"] == "predictor"] == []
 
 
+NO_LEVEL = "(Illustrative) No sell level: the evidence favours a recovery; hold through dips."
+
+
 @pytest.mark.parametrize("action", ["BUY", "HOLD"])
-def test_a_view_without_a_level_is_refused(rig, action):
-    """The owner acts on levels, so every view sets one: BUY levels in cash, SELL levels when holding."""
-    reasoned(rig)
-    p = rig.gateway.dispatch("write_view", view(action=action, levels=[]))["problems"][0]
-    assert (p["field"], p["message"]) == ("levels", "Your input to write_view does not match its schema at 'levels': "
-                                                    "the list should be non-empty (minItems 1). Fix it and call again.")
-    assert [w["tool"] for w in rig.state.writes] == ["write_reasoning"]
+def test_a_view_with_no_level_is_accepted_when_it_says_why(rig, action):
+    """A level is a point to re-decide, given only where the forecast supports acting; with none, the view says why."""
+    reasoned(rig, int(action == "BUY"))
+    assert first(rig.tools.write_view(view(action=action, levels=[]))).startswith("With no level, say why in no_level")
+    ok(rig.tools.write_view(view(action=action, levels=[], no_level=NO_LEVEL)))
+    s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
+    assert (s["levels"], s["no_level"], s["changed"]) == ([], NO_LEVEL, "(Illustrative) Nothing material.")
 
 
 def test_a_buy_or_sell_of_n_tolas_needs_its_cost_for_n_tolas_and_a_hold_none(rig):
@@ -209,26 +215,16 @@ def test_a_number_from_a_tool_answer_or_the_view_itself_may_be_claimed(rig):
     ok(rig.tools.write_view(told))
 
 
-def _history(kstore):
-    """A week of TT-bar closes before today: day-to-day moves (with today's) average Rs 1,120.57 on each side."""
-    for k, sell in enumerate((420000, 421000, 419500, 422000, 421500, 423000, 422500)):
-        at = shift(SEED_AT, days=k - 7)
-        kstore.obs(TT, "sell", str(sell), at)
-        kstore.obs(TT, "buy", str(sell - 1200), at)
-    kstore.at(RUN_AT)
-
-
-def test_levels_are_signals_on_the_board_prices_a_daily_range_away(kstore, settings):
-    _history(kstore)
-    kstore.prices()
-    rig = make_rig(kstore, settings)
-    brief(rig)
+def test_levels_are_points_to_re_decide_on_the_board_prices_each_with_its_evidence(rig):
+    """How close a level may sit is the critic's judgment (C4, C13), never a refusal; its evidence was shown."""
     reasoned(rig)
-    near = rig.tools.write_view(view(levels=[level("BUY", 1, "422500"), level("BUY", "all", "430000")]))
+    near = rig.tools.write_view(view(levels=[level("BUY", 1, "422500"), level("BUY", "all", "430000"),
+                                             level("SELL", 1, "420956"), level(evidence=["https://example.org/x"])]))
     assert [(e.field, e.message) for e in near.errors] == [
-        ("levels/0/price", "Level 1 (BUY 1) is Rs 344 from the TT-bar sell Rs 422,156, less than its average daily "
-                           "range of Rs 1,120.57 over the last 30 days: set it at least that far away."),
-        ("levels/1/tolas", "Level 2: a BUY level needs whole tolas.")]
+        ("evidence", "https://example.org/x is cited, but this run did not show it: cite only ids from the brief or a "
+                     "tool answer, or URLs you searched or fetched in this run."),
+        ("levels/1/tolas", "Level 2: a BUY level needs whole tolas."),
+        ("levels/2/price", "Level 3 (SELL 1) is the TT-bar buy now: a level is a price to re-decide at, away from it.")]
     ok(rig.tools.write_view(view(levels=[level("BUY", 1, "424000"), level("SELL", "all", "419000")])))
     buy, sell = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"]
     assert buy == level("BUY", 1, "424000.00") | {
@@ -237,13 +233,6 @@ def test_levels_are_signals_on_the_board_prices_a_daily_range_away(kstore, setti
     assert sell == level("SELL", "all", "419000.00") | {
         "label": "SELL all, take cash", "board": {"series": TT, "side": "buy"}, "crosses": "below",
         "board_now": "420956.00", "distance": "-1956.00", "other_board_now": "422156.00"}
-
-
-def test_without_enough_history_a_level_only_needs_to_be_away_from_the_price(rig):
-    reasoned(rig)
-    assert first(rig.tools.write_view(view(levels=[level("SELL", 1, "420956")]))) == (
-        "Level 1 (SELL 1) is Rs 0 from the TT-bar buy Rs 420,956: set it away from the price now.")
-    ok(rig.tools.write_view(view(levels=[level("SELL", 1, "420900")])))
 
 
 def test_a_critique_is_a_critic_report_with_its_objections_and_checklist(rig):
@@ -260,7 +249,7 @@ def test_a_critique_is_a_critic_report_with_its_objections_and_checklist(rig):
          "evidence": [WEB_URL]}]
     cl = c["extensions"][wt.CHECKLIST]
     assert (cl["reviews"], cl["reasoning"], cl["round"]) == (d["report_id"], rig.state.reasoning_id, 1)
-    assert [x["result"] for x in cl["checks"]] == ["fail", "pass", "fail", "fail"] + ["pass"] * 7 + ["fail"]
+    assert [x["result"] for x in cl["checks"]] == ["fail", "pass", "fail", "fail"] + ["pass"] * 7 + ["fail", "pass"]
     assert c["summary"] == f"Critique of view {d['report_id']}: 2 blocking, 1 major, 1 minor objections."
     assert rig.state.writes[-1] == {"tool": "write_critique", "record_id": c["report_id"]}
 
@@ -380,3 +369,70 @@ def test_a_rejected_major_objection_tags_the_decision_contested(rig, verdict, co
     ok(rig.tools.write_view(view("final", answers=[answer(m, verdict, [WEB_URL])])))
     d = rig.store.reader.record(ok(rig.tools.write_decision(decide())).record_id).body
     assert validate(d) == [] and d["contested"] is contested and d["view_ref"] == rig.tools.latest_view()["report_id"]
+
+
+# ---- wake-ups: conditions code checks between runs (Stage 7)
+
+MON = "2026-11-02T13:00:00Z"               # Mon 2 Nov 2026, 18:00 PKT: the US jobs report is on Fri 6 Nov, 18:30 PKT
+
+
+def wake(kind, condition, expires="2026-11-07", **kw):
+    return {"kind": kind, "condition": condition, "reason": "(Illustrative) The rupee is unsettled.",
+            "evidence": [WEB_URL], "expires_at": expires} | kw
+
+
+BELOW = {"series": TT, "side": "buy", "measure": "level", "window": None, "op": "lt", "threshold": "415000"}
+
+
+@pytest.fixture
+def monday(kstore, settings):
+    kstore.prices(shift(MON, minutes=-10))
+    rig = make_rig(kstore, settings, state=make_state(run_id=new_id("run", parse_utc(MON)), as_of=MON))
+    brief(rig)
+    reasoned(rig)
+    return rig
+
+
+def test_each_wake_up_kind_is_stored_in_utc_with_its_condition_checkable_by_code(monday):
+    ok(monday.tools.write_view(view(wake_ups=[
+        wake("time", {"at": "2026-11-05T14:00+05:00"}, "2026-11-06"), wake("price", {"test": BELOW}),
+        wake("news", {"categories": ["geopolitics"], "words": ["Hormuz"]}), wake("voice", {"forecaster_id": "fcr_ing"}),
+        wake("calendar", {"event": "US jobs report for October"})])))
+    stored = monday.tools.latest_view()["extensions"][wt.SIGNALS]["wake_ups"]
+    assert [(w["kind"], w["condition"], w["expires_at"]) for w in stored] == [
+        ("time", {"at": "2026-11-05T09:00:00Z"}, "2026-11-06T18:59:59Z"),
+        ("price", {"test": BELOW}, "2026-11-07T18:59:59Z"),
+        ("news", {"categories": ["geopolitics"], "words": ["Hormuz"]}, "2026-11-07T18:59:59Z"),
+        ("voice", {"forecaster_id": "fcr_ing"}, "2026-11-07T18:59:59Z"),
+        ("calendar", {"event": "US jobs report for October", "at": "2026-11-06T13:30:00Z"}, "2026-11-07T18:59:59Z")]
+
+
+def test_a_wake_up_code_cannot_check_or_that_outlives_7_days_is_refused(monday):
+    r = monday.tools.write_view(view(wake_ups=[
+        wake("price", {"test": BELOW}, "2026-11-20"), wake("time", {"at": "2026-11-02T12:00+05:00"}),
+        wake("price", {"test": BELOW | {"op": "gt"}}), wake("news", {"categories": ["geopolitics.moon"]}),
+        wake("voice", {"forecaster_id": "fcr_goldman_sachs"}), wake("calendar", {"event": "FOMC rate decision"}),
+        wake("time", {"at": "2026-11-05T14:00+05:00", "event": "US jobs report for October"}),
+        wake("news", {"words": ["Hormuz"]}, evidence=["https://example.org/unseen"])]))
+    assert [(e.field, e.message) for e in r.errors] == [
+        ("wake_ups/0", "Wake-up 1: it expires after the cutoff, at most 7 days on."),
+        ("wake_ups/1", "Wake-up 2: its time comes after the cutoff and by its expiry."),
+        ("wake_ups/2", "Wake-up 3: its test is already true at the cutoff."),
+        ("wake_ups/3", "Wake-up 4: geopolitics.moon is not a category."),
+        ("wake_ups/4", "Wake-up 5: fcr_goldman_sachs has no feed of its own: watch for it with a news wake-up's "
+                       "words."),
+        ("wake_ups/5", "Wake-up 6: no calendar event named 'FOMC rate decision' comes before it expires."),
+        ("wake_ups/6", "Wake-up 7: a time wake-up's condition has at only."),
+        ("evidence", "https://example.org/unseen is cited, but this run did not show it: cite only ids from the brief "
+                     "or a tool answer, or URLs you searched or fetched in this run.")]
+
+
+def test_after_an_extra_run_today_each_wake_up_says_why_another_run(monday, kstore):
+    kstore.writer.append_run(Run(run_id="run_01M8RWQZ00E4M2JBPP4EF0ZKYE", root_run_id="run_01M8RWQZ00E4M2JBPP4EF0ZKYE",
+                                 mode="live", kind="event", scheduled_for="2026-11-02T09:00:00Z", status="decided"))
+    assert first(monday.tools.write_view(view(wake_ups=[wake("price", {"test": BELOW})]))) == (
+        "Wake-up 1: the day has had an extra run: why_another says what is still unstable, what that run found and "
+        "why the next routine run is too late.")
+    why = "(Illustrative) The 14:00 run found the rupee still sliding; at 18:00 the board will have moved."
+    ok(monday.tools.write_view(view(wake_ups=[wake("price", {"test": BELOW}, why_another=why)])))
+    assert monday.tools.latest_view()["extensions"][wt.SIGNALS]["wake_ups"][0]["why_another"] == why

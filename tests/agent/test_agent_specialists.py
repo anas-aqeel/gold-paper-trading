@@ -927,11 +927,11 @@ def test_a_full_review_with_news_and_voices_then_a_light_run_reusing_their_repor
     final = [r.body for r in ns.store.records("report", root_run_id=run.root_run_id)
              if r.body.get("opinion_stage") == "final"][-1]
     assert [r["voice"] for r in final["extensions"]["predictor/signals@1"]["voices"]] == ["voices"] * 3
-    assert ("+Rs 2,500/tola\n\nPOINTS OF VIEW (specialists)\n"
+    assert ("(Illustrative) The dollar weakens.\n\nPOINTS OF VIEW (specialists)\n"
             "  news     days up 60% · weeks up 60% · months up 60%   (as of Wed 28 Oct, 12 PM)\n"
             "  voices   days down 70% · weeks down 70% · months down 70%   (as of Wed 28 Oct, 12 PM)\n"
             "  Highest target: $4,500 by end-March, ING (Kitco NEWS)\n"
-            "  Lowest target: $3,800 by 30 Jun, CPM Group (cpmgroup.substack.com)\n\nWOULD CHANGE ITS MIND\n") in \
+            "  Lowest target: $3,800 by 30 Jun, CPM Group (cpmgroup.substack.com)\n\nWould act differently if:\n") in \
         ns.notifier.sent[0].text, "between the outlook and what would change its mind"
     (asked,) = [f["finding_id"] for f in voices["findings"] if f["type"] == "tool_request"]
     assert ("\n\nTOOL REQUESTS (to have one built, send its id to your developer; nothing runs until then)\n"
@@ -1452,7 +1452,7 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
             f"  {'macro':<{w}}days up 50% · weeks up 50% · months up 50%   (as of Wed 28 Oct, 12 PM)\n"
             f"  {'local':<{w}}days flat 40% · weeks flat 40% · months flat 40%   (as of Wed 28 Oct, 12 PM)\n"
             f"  {'technicals':<{w}}no chart levels found   (as of Wed 28 Oct, 12 PM)"
-            "\n\nWOULD CHANGE ITS MIND") in ns.notifier.sent[0].text
+            "\n\nWould act differently if:") in ns.notifier.sent[0].text
 
     fresh(day, LIGHT)   # nothing new in anyone's categories: all five Reports reused
     cycle.backend = FakeCycle(predictor_1=FakeModel(answered(scripts.predictor_1("HOLD", 0))),

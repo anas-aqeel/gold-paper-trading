@@ -26,7 +26,7 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis, reports as rp
 from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.records.runlog import RunLog
-from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, slot_at, to_utc_str
+from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, pkt_at, slot_at, to_utc_str
 from goldpaper.types import (Cutoff, NewsItem, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef,
                              RunState, StoredRecord, to_dict)
 
@@ -36,8 +36,8 @@ MARKET_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES
 PLACEHOLDER_HASH = "sha256:" + "0" * 64   # a hash the writer fills (a link or the chain)
 PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", "release_tag")
 HORIZON_DAYS = {"days": 7, "weeks": 28, "months": 91}
-LEVEL_RANGE_DAYS = 30                     # a level is at least the average daily range over these days away
-CHECKS = tuple(f"C{i}" for i in range(1, 13))
+LEVEL_RANGE_DAYS = 30                     # technicals' level candidates: at least the average daily range away
+CHECKS = tuple(f"C{i}" for i in range(1, 14))
 BLOCKING_CHECKS = ("C1", "C2", "C8", "C10", "C12")
 CATEGORY = {"world_gold": "gold.world", "usd_pkr": "local.pk.fx", "local_premium": "local.pk.gold_market"}
 DRIVER, SIGNALS, OBJECTION, CHECKLIST = ("predictor/driver@1", "predictor/signals@1", "critic/objection@1",
@@ -45,6 +45,9 @@ DRIVER, SIGNALS, OBJECTION, CHECKLIST = ("predictor/driver@1", "predictor/signal
 FINDING, CALL, DIGEST, LEVELS = "specialist/finding@1", "voice/call@1", "voices/digest@1", "technicals/levels@1"
 TOOL_REQUEST = "specialist/tool_request@1"
 WATCH_DAYS = 14                           # a new watch item's life
+WAKE_DAYS = 7                             # a wake-up's longest life
+WAKE = {"time": ("at",), "price": ("test",), "news": ("categories", "words"), "voice": ("forecaster_id",),
+        "calendar": ("event",)}           # each wake-up kind's condition
 MAX_CRITIQUES = 2
 AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
 WRITER = {"write_reasoning": "predictor", "write_view": "predictor", "write_decision": "predictor",
@@ -149,10 +152,12 @@ def horizons_line(view: Mapping[str, Any]) -> str:
 
 
 def cited(view: Mapping[str, Any]) -> list[str]:
-    """Every id or URL a stored view cites: its drivers', long view's, answers' and voices rows' evidence."""
+    """Every id or URL a stored view cites: its drivers', long view's, answers', levels', wake-ups' and voices rows'
+    evidence."""
     s = view["extensions"][SIGNALS]
     return list(dict.fromkeys([h for f in view["findings"] for h in f["extensions"][DRIVER]["evidence"]]
                               + s["long_view"]["evidence"] + [h for a in s["answers"] for h in a["evidence"]]
+                              + [h for x in s["levels"] + s.get("wake_ups", []) for h in x.get("evidence", ())]
                               + [h for r in s.get("voices", ()) for h in r["evidence"]]))
 
 
@@ -165,7 +170,9 @@ def view_texts(view: Mapping[str, Any]) -> list[str]:
     return ([t for f in view["findings"] for t in (f["title"], f["statement"])]
             + [t for v in view["views"] for t in v["counterpoints"] + v["what_would_change"]]
             + [lv["reason"] for lv in s["levels"]] + [s["proposed"]["asymmetry"], s["long_view"]["text"]]
-            + [a["reason"] for a in s["answers"]] + [r["why"] for r in s.get("voices", ())])
+            + [a["reason"] for a in s["answers"]] + [r["why"] for r in s.get("voices", ())]
+            + [s[k] for k in ("changed", "no_level") if s.get(k)]
+            + [w[k] for w in s.get("wake_ups", ()) for k in ("reason", "why_another") if w.get(k)])
 
 
 def _own_numbers(view: Mapping[str, Any]) -> set[Decimal]:
@@ -173,7 +180,8 @@ def _own_numbers(view: Mapping[str, Any]) -> set[Decimal]:
     s = view["extensions"][SIGNALS]
     return ({dec(x) for v in view["views"] for x in v["chances"].values()}
             | {abs(dec(f["extensions"][DRIVER]["rupees_per_tola"])) for f in view["findings"]}
-            | {dec(lv["price"]) for lv in s["levels"]} | {Decimal(s["proposed"]["tolas"])})
+            | {dec(lv["price"]) for lv in s["levels"]} | {Decimal(s["proposed"]["tolas"])}
+            | {dec(w["condition"]["test"]["threshold"]) for w in s.get("wake_ups", ()) if w["kind"] == "price"})
 
 
 def decisions_on(store: SqliteStoreReader, as_of: str, slots: Sequence[str], event: bool = False) -> list[StoredRecord]:
@@ -348,15 +356,6 @@ class WriteTools:
     def _tt(self) -> dict[str, Observation | None]:
         return {s: rp.readable_latest(self.store, self.state, rp.TT_SERIES, s) for s in ("sell", "buy")}
 
-    def _daily_range(self, side: str) -> Decimal | None:
-        """The TT-bar side's average daily range over the last LEVEL_RANGE_DAYS days; None while history is short."""
-        c = self.state.cutoff
-        try:
-            return dec(analysis.daily_range(analysis.points(self.store, c, f"tt_bar_{side}"), LEVEL_RANGE_DAYS,
-                                            karachi_date(c.as_of))["average"])
-        except ValueError:
-            return None
-
     def _report(self, producer: str, findings: list[dict], summary: str, kind: str | None = None, **fields: Any
                 ) -> dict:
         """A Report from the predictor, the critic or a specialist (kind agent), in this run, by this session's
@@ -425,8 +424,9 @@ class WriteTools:
         if tt["sell"] is None or tt["buy"] is None:
             return self._refuse(tool, "report", [_fe("No TT-bar buy and sell were stored by the cutoff, so no view "
                                                      "can be priced in this run.", "stage")])
-        body = self._view_body(d, tt)
-        errors = self._view_errors(body, d, dec(tt["sell"].value)) + (self._answers(body) if stage == "final" else [])
+        wakes, errors = self._wake_ups(d)
+        body = self._view_body(d, tt, wakes)
+        errors += self._view_errors(body, d, dec(tt["sell"].value)) + (self._answers(body) if stage == "final" else [])
         if errors:
             return self._refuse(tool, "report", errors)
         body["extensions"][SIGNALS]["prechecks"] = self._prechecks(body)
@@ -447,14 +447,16 @@ class WriteTools:
                  "counterpoints": list(v.get("counterpoints", [])), "what_would_change": list(v["what_would_change"])}
                 for v in sorted(d["views"], key=lambda v: HORIZON_DAYS.get(v["horizon"], 0))]
 
-    def _view_body(self, d: Mapping[str, Any], tt: Mapping[str, Observation]) -> dict:
+    def _view_body(self, d: Mapping[str, Any], tt: Mapping[str, Observation], wakes: list[dict]) -> dict:
         stage, now = d["stage"], {s: dec(o.value) for s, o in tt.items()}
         drivers = [self._finding("driver", CATEGORY[x["channel"]], x, DRIVER, {k: x[k] for k in (
             "channel", "basis", "rupees_per_tola", "horizons", "evidence")}) for x in d["drivers"]]
         views = self._horizons(d, tt, lambda v: [f["finding_id"] for f in drivers
                                                  if v["horizon"] in f["extensions"][DRIVER]["horizons"]])
         draft, critique = (self._bodies("draft") or [None])[0], (self._bodies("critique") or [None])[-1]
-        signals = {"levels": [self._level(lv, now) for lv in d.get("levels", [])], "proposed": dict(d["proposed"]),
+        signals = {"levels": [self._level(lv, now) for lv in d.get("levels", [])], "changed": d["changed"],
+                   **{k: d[k] for k in ("no_level",) if d.get(k)}, "wake_ups": wakes,
+                   "proposed": dict(d["proposed"]),
                    "long_view": dict(d["long_view"]), "answers": [dict(a) for a in d.get("answers", [])],
                    "draft_ref": draft and draft["report_id"], "critique_ref": critique and critique["report_id"],
                    "round2": False, "struck": [], "prechecks": {}} | (
@@ -468,10 +470,59 @@ class WriteTools:
         side, other = ("sell", "buy") if lv["action"] == "BUY" else ("buy", "sell")
         price = dec(lv["price"])
         return {"action": lv["action"], "tolas": lv["tolas"], "price": dec_str(price, 2), "reason": lv["reason"],
+                "evidence": list(lv["evidence"]),
                 "label": f"{lv['action']} {lv['tolas']}" + (", take cash" if lv["tolas"] == "all" else ""),
                 "board": {"series": rp.TT_SERIES, "side": side}, "crosses": "above" if price > now[side] else "below",
                 "board_now": dec_str(now[side], 2), "distance": dec_str(price - now[side], 2),
                 "other_board_now": dec_str(now[other], 2)}
+
+    def _wake_ups(self, d: Mapping[str, Any]) -> tuple[list[dict], list[Problem]]:
+        """The view's wake-ups as stored (times in UTC; a calendar event's time filled in) and what is wrong with each:
+        its kind's condition only, checkable by code (a known series and side not already true, active categories, a
+        forecaster with its own feed, a calendar event before it expires), expiring after the cutoff and within 7
+        days; once the day has had an extra run, each needs why_another."""
+        c, out, errors = self.state.cutoff, [], []
+        day = to_utc_str(pkt_at(karachi_date(c.as_of), "00:00"))
+        extra = any(r.kind == "event" and r.scheduled_for <= c.as_of for r in self.store.runs(since=day))
+        fed = {f["forecaster_id"] for f in self.registries.raw["forecasters"]["items"]
+               if f["status"] == "active" and f.get("feeds")}
+        codes = self.registries.active(self.registries.categories, "code")
+        for i, w in enumerate(d.get("wake_ups", ())):
+            cond, why = dict(w["condition"]), []
+            try:
+                until, at = rp.model_time(w["expires_at"], end=True), rp.model_time(cond.get("at"))
+            except ValueError:
+                errors.append(_fe(f"Wake-up {i + 1}: times are a date-time with its zone, or YYYY-MM-DD (Karachi).",
+                                  f"wake_ups/{i}"))
+                continue
+            kind, test, event = w["kind"], cond.get("test"), cond.get("event")
+            match = [e for e in rp.calendar_events(self.registries) if e["name"] == event and e["status"] == "active"
+                     and c.as_of < e["at"] <= until] if event else []
+            why += [f"a {kind} wake-up's condition has {', '.join(WAKE[kind])} only"] * bool(set(cond) - {*WAKE[kind]})
+            why += ["it expires after the cutoff, at most 7 days on"] * (
+                not c.as_of < until <= to_utc_str(parse_utc(c.as_of) + timedelta(days=WAKE_DAYS)))
+            if kind == "time" and not (at and c.as_of < at <= until):
+                why.append("its time comes after the cutoff and by its expiry")
+            elif kind == "price" and (not test or (m := self.registries.metric(test["series"])) is None
+                                   or m.get("status") != "active" or test["side"] not in m["sides"]):
+                why.append("its test needs a stored series and side")
+            elif kind == "price" and rp.tripped(self.store, self.state, test):
+                why.append("its test is already true at the cutoff")
+            elif kind == "news" and not (cond.get("categories") or cond.get("words")):
+                why.append("it needs categories or words")
+            elif kind == "voice" and cond.get("forecaster_id") not in fed:
+                why.append(f"{cond.get('forecaster_id')} has no feed of its own: watch for it with a news wake-up's "
+                           "words")
+            elif kind == "calendar" and not match:
+                why.append(f"no calendar event named {event!r} comes before it expires")
+            why += [f"{x} is not a category" for x in cond.get("categories", ()) if x not in codes]
+            why += ["the day has had an extra run: why_another says what is still unstable, what that run found and "
+                    "why the next routine run is too late"] * (extra and not w.get("why_another"))
+            errors += [_fe(f"Wake-up {i + 1}: {x}.", f"wake_ups/{i}") for x in why]
+            cond |= {"at": at} if at else {"at": match[0]["at"]} if match else {}
+            out.append({k: w[k] for k in ("kind", "reason", "why_another", "evidence") if k in w}
+                       | {"condition": cond, "expires_at": until})
+        return out, errors
 
     def _view_errors(self, body: Mapping[str, Any], d: Mapping[str, Any], tt_sell: Decimal) -> list[Problem]:
         shown, s = self._shown(), body["extensions"][SIGNALS]
@@ -505,16 +556,15 @@ class WriteTools:
                        "(a world-gold or rupee move on today's price), or 0 if no source sizes it.", f"drivers/{i}")
                    for i, f in enumerate(body["findings"]) if f["type"] == "driver"
                    and abs(dec(f["extensions"][DRIVER]["rupees_per_tola"])) in gaps - {0}]
-        for i, lv in enumerate(s["levels"]):
-            gap, rng = abs(dec(lv["distance"])), self._daily_range(lv["board"]["side"])
-            where = f"Level {i + 1} ({lv['label']}) is {rp.fmt_rs(gap)} from the TT-bar {lv['board']['side']} " \
-                f"{rp.fmt_rs(lv['board_now'])}"
+        for i, lv in enumerate(s["levels"]):   # how close a level may be is the critic's judgment (C4, C13)
             if lv["action"] == "BUY" and lv["tolas"] == "all":
                 errors.append(_fe(f"Level {i + 1}: a BUY level needs whole tolas.", f"levels/{i}/tolas"))
-            elif gap == 0 or (rng is not None and gap < rng):
-                errors.append(_fe(where + (f", less than its average daily range of {rp.fmt_rs(rng)} over the last "
-                                           f"{LEVEL_RANGE_DAYS} days: set it at least that far away." if gap else
-                                           ": set it away from the price now."), f"levels/{i}/price"))
+            elif not dec(lv["distance"]):
+                errors.append(_fe(f"Level {i + 1} ({lv['label']}) is the TT-bar {lv['board']['side']} now: a level "
+                                  "is a price to re-decide at, away from it.", f"levels/{i}/price"))
+        errors += [_fe("With no level, say why in no_level: what the evidence favours instead (for example: no sell "
+                       "level, the evidence favours a recovery; hold through dips).", "no_level")] * (
+            not s["levels"] and not s.get("no_level"))
         p, book = s["proposed"], ledger.book_of(ledger.decisions(self.store, self.state.cutoff), self.rules)
         if (p["action"] == "HOLD") != (p["tolas"] == 0):
             errors.append(_fe("HOLD proposes 0 tolas; BUY and SELL at least 1.", "proposed/tolas"))

@@ -1,8 +1,8 @@
-"""The budget governor keeps Claude usage inside your Max plan: at most 3 runs a day (retries not counted). Weekly use
-is our own count, each session's use per role and model over the last 7 days against the admin config's weekly budget
-per model, or the plan's own weekly reading when that is higher: from 60% a run gets one critique, above 80% runs are
-skipped (Q9). A usage limit skips the run, never waits; a login, billing or unknown error stops all runs until you
-clear it."""
+"""The budget governor keeps Claude usage inside your Max plan: runs a day are counted (retries not), never capped
+(Stage 7: the slots, one event run a check and the run lock bound them). Weekly use is our own count, each session's
+use per role and model over the last 7 days against the admin config's weekly budget per model, or the plan's own
+weekly reading when that is higher: from 60% a run gets one critique, above 80% runs are skipped (Q9). A usage limit
+skips the run, never waits; a login, billing or unknown error stops all runs until you clear it."""
 
 from __future__ import annotations
 
@@ -101,8 +101,8 @@ class BudgetGovernor:
         return "unknown" if unknown else None
 
     def allow(self) -> BudgetDecision:
-        """Refused for a stop-all, the daily run cap, weekly use over the limit or a usage limit; degraded (one
-        critique) from the degrade level."""
+        """Refused for a stop-all, weekly use over the limit or a usage limit; degraded (one critique) from the
+        degrade level. No daily cap: the slots, one event run a check and the run lock bound the runs."""
         n, pct, stop, r = self.runs_today(), self.weekly_utilization_pct(), self.stop_all_in_force(), self.rules
 
         def no(reason: str) -> BudgetDecision:
@@ -110,8 +110,6 @@ class BudgetGovernor:
         if stop:
             return no(f"Claude runs are stopped since {fmt_pkt(stop['since'])}: {stop['reason']} Fix it, then clear "
                       "the stop.")
-        if n >= r.runs_per_day:
-            return no(f"{n} runs have already started today; the limit is {r.runs_per_day} (retries not counted).")
         until = self.usage_limit_until()
         if until == "unknown":
             return no("A Claude usage limit is in force with no reset time, so runs are skipped for the rest of today.")
@@ -122,7 +120,7 @@ class BudgetGovernor:
                       "run is skipped to keep your own Claude use from running short.")
         degrade = pct is not None and pct >= r.weekly_usage_degrade_pct
         return BudgetDecision(allowed=True, runs_today=n, weekly_utilization_pct=pct, degrade=degrade,
-                              reason=f"Allowed: {n} of {r.runs_per_day} runs started today" + (
+                              reason=f"Allowed: {n} runs started today" + (
                                   f"; weekly use is at {pct:.0f}%, so this run gets one critique." if degrade else "."))
 
     def record_start(self, run_id: str, attempt: int) -> None:

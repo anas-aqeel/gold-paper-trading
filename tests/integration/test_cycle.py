@@ -299,7 +299,7 @@ def opinion(st: RunState, costs: dict, stage: str, action: str, tolas: int, *, e
     run's remaining_move_after_costs and a long view citing the brief's first price."""
     side = costs["if_bought_now"] if action == "BUY" else costs["if_held"]
     v = view(stage, action=action, tolas=tolas, answers=answers, evidence=evidence)
-    v["levels"] = list(levels) or v["levels"]
+    v["levels"] = [lv | {"evidence": list(evidence)} for lv in levels] or v["levels"]
     v["views"][2]["chances"] = {"up": "0.6", "flat": "0.25", "down": "0.15"}
     v["proposed"]["asymmetry"] = (f"(Illustrative) After costs: expected {fmt_rs(side['expected_pkr'], True)}, "
                                   f"worst case {fmt_rs(side['worst_pkr'], True)}.")
@@ -402,11 +402,11 @@ def cycle_of(d: Day, decision: dict, **kw: Any) -> dict:
 
 
 def email(text: str) -> tuple[str, str, list[str]]:
-    """A run's email: its subject, its decision line, its account; a no-decision's: its subject, its why, its
-    balance sheet."""
+    """A run's email: its subject, what to do, its account; a no-decision's: its subject, its why, its balance
+    sheet."""
     lines = text.splitlines()
     books = lines[lines.index("ACCOUNT" if "ACCOUNT" in lines else "Balance sheet:") + 1:]
-    return lines[0], lines[3], books[:books.index("")]
+    return lines[0], next(x for x in lines if x.startswith(("Do: ", "Why: "))), books[:books.index("")]
 
 
 AVG2, AVG1 = "2 (average cost Rs 424,156 a tola)", "1 (average cost Rs 424,156 a tola)"
@@ -419,19 +419,18 @@ def account(cash: str, gold: str, worth: str, vs: str = "Rs 0 ahead of simply ho
 
 TWO = "2 tolas (cost Rs 848,312)"
 EMAILS = [   # every run's email over the three days, in order
-    ("BUY 2 tolas at Rs 422,156 · Tue 27 Oct, 12 PM · paper",
-     "Bought 2 tolas: 2 × (Rs 422,156 + Rs 2,000 packing) = Rs 848,312.",
+    ("BUY 2 TOLAS · Tue 27 Oct, 12 PM · paper", "Do: buy 2 tolas: 2 × (Rs 422,156 + Rs 2,000 packing) = Rs 848,312.",
      account("151,688", TWO, "Rs 993,600   (P&L -Rs 6,400)")),
-    ("HOLD · TT-bar Rs 422,156 · Tue 27 Oct, 6 PM · paper", "Hold 2 tolas.",
+    ("KEEP YOUR 2 TOLAS · Tue 27 Oct, 6 PM · paper", "Do: keep them. Don't buy more today.",
      account("151,688", TWO, "Rs 993,600   (P&L -Rs 6,400)")),
-    ("HOLD · TT-bar Rs 425,200 · Wed 28 Oct, 12 PM · paper", "Hold 2 tolas.",   # the retry; BUY 1 refused for cash
-     account("151,688", TWO, "Rs 999,888   (P&L -Rs 112)")),
+    ("KEEP YOUR 2 TOLAS · Wed 28 Oct, 12 PM · paper", "Do: keep them. Don't buy more today.",   # the retry; BUY 1
+     account("151,688", TWO, "Rs 999,888   (P&L -Rs 112)")),                                     # refused for cash
     ("NO DECISION · Wed 28 Oct, 6 PM · data", "Why: The data below failed its checks, so no session was started.",
      ["- Cash: Rs 151,688", f"- Tolas held: {AVG2}", "- Realised P&L: Rs 0", "- Unrealised P&L and net worth: not "
       "available (the TT-bar buy at the cutoff is missing, failed or suspect)."]),
-    ("SELL 1 tola at Rs 430,000 · Thu 29 Oct, 12 PM · paper", "Sold 1 tola at Rs 430,000 = Rs 430,000.",
+    ("SELL 1 TOLA · Thu 29 Oct, 12 PM · paper", "Do: sell 1 tola at Rs 430,000 = Rs 430,000.",
      account("581,688", "1 tola (cost Rs 424,156)", "Rs 1,011,688   (P&L +Rs 11,688)")),
-    ("SELL 1 tola at Rs 432,500 · Thu 29 Oct, 6 PM · paper", "Sold 1 tola at Rs 432,500 = Rs 432,500.",
+    ("SELL 1 TOLA · Thu 29 Oct, 6 PM · paper", "Do: sell 1 tola at Rs 432,500 = Rs 432,500.",
      account("1,014,188", "0 tolas", "Rs 1,014,188   (P&L +Rs 14,188)", "-Rs 2,500 behind simply holding 2 tolas")),
 ]
 FED_PAGE = "example.org (fed statement)"
@@ -620,19 +619,21 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     assert [email(m) for m in msgs] == EMAILS
     assert all(m.endswith("Paper test, not advice.\n") for m in msgs)
     assert not [x for m in msgs for x in m.splitlines() if "http" in x or SEARCH["query"] in x], "no links or searches"
-    assert msgs[0].splitlines() == [   # the whole email: the view's levels and outlook, the books, the footer
-        EMAILS[0][0], "", "DECISION", EMAILS[0][1], "",
-        "WHY", "- (Illustrative) World strength usually reaches the local rate late.", "",
-        "YOUR PRICE LEVELS (signals for you; the system never acts on them)",
-        "  TT-bar sell above Rs 430,000  ->  BUY 1 more   (Rs 7,844 away)",
-        "  TT-bar buy  below Rs 412,000  ->  SELL ALL     (Rs 8,956 away)", "",
-        "OUTLOOK              main reason",
-        "  Days    up   50%   (Illustrative) The dollar weakens                             +Rs 2,500/tola",
-        "  Weeks   up   50%   same                                                          +Rs 2,500/tola",
-        "  Months  up   60%   same                                                          +Rs 2,500/tola", "",
-        "WOULD CHANGE ITS MIND", "- (Illustrative) A stronger dollar.", "",
-        "RISK ON THIS TRADE", "Worst case -Rs 24,312 (if the exit at Rs 412,000 is hit).",
-        "Break-even: TT-bar buy price Rs 424,156.", "", "ACCOUNT", *EMAILS[0][2], "",
+    assert msgs[0].splitlines() == [   # the whole email: plain instructions, the view's levels and outlook, the books
+        EMAILS[0][0], "", EMAILS[0][1],
+        "At Rs 430,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 more only if (Illustrative) A rise "
+        "through the recent high confirms the dollar's slide.",
+        "At Rs 412,000 (TT-bar buy, now Rs 420,956): we re-decide; we'd sell all only if (Illustrative) A fall this "
+        "deep breaks the case for holding.",
+        "Why: (Illustrative) World strength usually reaches the local rate late.",
+        "Changed since the last run: (Illustrative) Nothing material.", "",
+        "Next few days: more likely up (50%) — (Illustrative) The dollar weakens.",
+        "Next few weeks: more likely up (50%) — (Illustrative) The dollar weakens.",
+        "Next few months: more likely up (60%) — (Illustrative) The dollar weakens.", "",
+        "Would act differently if:", "- (Illustrative) A stronger dollar.", "",
+        "Watching for: nothing beyond the 12:00 and 18:00 runs.", "",
+        "If you sell at Rs 412,000: -Rs 24,312 on your 2 tolas. Break-even: Rs 424,156 (TT-bar buy).", "",
+        "ACCOUNT", *EMAILS[0][2], "",
         "---", "Prices: pakgold.net, 12:00 PM PKT (sell 422,156 / buy 420,956).",
         f"Sources: Associated Press of Pakistan ((Illustrative) Remittances rise in September); {FED_PAGE}.",
         "Critic: 1 objection, 1 accepted. Paper test, not advice."], "the one objection was accepted"
@@ -644,7 +645,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
           f"{FED_PAGE}."] * 2]
     assert msgs[4].splitlines()[-1] == ("Critic: 3 objections, 0 accepted; rejected: selling after a quick rise "
                                         "(major), a source that does not say this (blocking). Paper test, not advice.")
-    assert "RISK ON THIS TRADE" not in msgs[5], "nothing is held after the last SELL"
+    assert "If you sell at" not in msgs[5], "nothing is held after the last SELL"
     assert msgs[3].splitlines()[3:8] == [
         "Why: The data below failed its checks, so no session was started.", "", "Data that failed:",
         "- TT-bar (Rawalpindi/Islamabad) sell is suspect: 10.71% from parity (Rs 424,518): more than 10%, maybe a "
@@ -695,7 +696,7 @@ def test_all_news_feeds_down_day_then_partial_news(day):
     assert run.status == "decided" and fake.played == SESSIONS, run.reason      # the run continues
     gate = [e for e in d.store.run_events(run.run_id) if e.type == "precheck" and e.data.get("check") == "data"]
     assert gate and gate[0].data["ok"] is True and gate[0].data["news_failed"] is True
-    assert len(d.outbox()) == 1 and d.outbox()[0].startswith("BUY 2 tolas at Rs 422,156 · Tue 27 Oct, 6 PM · paper")
+    assert len(d.outbox()) == 1 and d.outbox()[0].startswith("BUY 2 TOLAS · Tue 27 Oct, 6 PM · paper")
     tuesday_report = cycle.gateways[0].state.seen[0]["report_id"]
     tuesday = cycle.gateways[0].state.decision_id
 
@@ -713,5 +714,5 @@ def test_all_news_feeds_down_day_then_partial_news(day):
     assert "Tolas held: 2 (average cost Rs 424,156 a tola)" in brief2
     assert (f"- 27 Oct 2026, 18:05 PKT: BUY 2, paid Rs 848,312 (TT-bar sell Rs 422,156, buy Rs 420,956); decision "
             f"{tuesday}, final view ") in brief2
-    assert [m.splitlines()[0] for m in d.outbox()] == ["BUY 2 tolas at Rs 422,156 · Tue 27 Oct, 6 PM · paper",
-                                                        "HOLD · TT-bar Rs 423,000 · Wed 28 Oct, 12 PM · paper"]
+    assert [m.splitlines()[0] for m in d.outbox()] == ["BUY 2 TOLAS · Tue 27 Oct, 6 PM · paper",
+                                                        "KEEP YOUR 2 TOLAS · Wed 28 Oct, 12 PM · paper"]

@@ -59,7 +59,7 @@ NEWS_FEEDS = ("feed_brecorder_latest", "feed_brecorder_markets", "feed_brecorder
               "feed_app_gold_prices", "feed_app_wp_tola", "feed_fed_monetary", "feed_dawn_business",
               "feed_tribune_business", "feed_bbc_world", "feed_gdelt")
 FEED_OF = {"src_brecorder": "feed_brecorder_latest", "src_app": "feed_app_business", "src_fed": "feed_fed_monetary",
-           "src_gdelt": "feed_gdelt", "src_kitco": "feed_kitco_podcast"}
+           "src_gdelt": "feed_gdelt", "src_kitco": "feed_kitco_podcast", "src_ing": "feed_ing_think"}
 
 
 def shift(ts: str, **delta: float) -> str:
@@ -285,18 +285,22 @@ def fetched(state: RunState, url: str = WEB_URL) -> None:
                       "urls": [url]})
 
 
-def level(action: str = "BUY", tolas: int | str = 1, price: str = "410000") -> dict:
-    """One write_view level; by default BUY 1 on a dip, Rs 12,156 below the 27 Oct TT-bar sell."""
+def level(action: str = "BUY", tolas: int | str = 1, price: str = "410000", evidence: Sequence[str] = (WEB_URL,)
+          ) -> dict:
+    """One write_view level; by default BUY 1 on a dip, Rs 12,156 below the 27 Oct TT-bar sell, citing the fetched
+    page."""
     return {"action": action, "tolas": tolas, "price": price, "reason": "(Illustrative) A move this far changes the "
-                                                                       "case."}
+                                                                       "case.", "evidence": list(evidence)}
 
 
 def view(stage: str = "draft", *, action: str = "BUY", tolas: int = 1, answers: Sequence[dict] = (),
          evidence: Sequence[str] = (WEB_URL,), **kw: Any) -> dict:
     """A write_view input: one fundamental world-gold driver on every horizon citing `evidence` (default the fetched
     page), each horizon up at 0.5, one level (SELL all for a SELL, else BUY 1), proposing `action` `tolas`; a final
-    carries `answers`."""
-    return {"stage": stage, "levels": [level("SELL", "all") if action == "SELL" else level()], "drivers": [{
+    carries `answers`; nothing changed since the last run."""
+    return {"stage": stage, "levels": [level("SELL", "all", evidence=evidence) if action == "SELL" else
+                                       level(evidence=evidence)], "changed": "(Illustrative) Nothing material.",
+            "drivers": [{
         "title": "(Illustrative) The dollar weakens", "statement": "(Illustrative) A softer dollar lifts world gold, "
         "and the TT-bar follows within days.", "channel": "world_gold", "basis": "fundamental",
         "rupees_per_tola": "2500", "horizons": ["days", "weeks", "months"], "evidence": list(evidence)}],

@@ -37,14 +37,12 @@ def test_fresh_day_is_allowed(gov):
     assert d.allowed and d.runs_today == 0 and d.weekly_utilization_pct is None and not d.degrade
 
 
-def test_three_runs_a_day_retries_not_counted_then_refused_and_a_new_day_resets(gov, frozen_clock):
-    for run in "AB":
+def test_runs_a_day_are_counted_retries_not_with_no_cap_and_a_new_day_resets(gov, frozen_clock):
+    for run in "ABCDE":                               # the 2 scheduled runs and extra runs: no daily cap (Stage 7)
         gov.record_start(f"run_{run}", 1)
         gov.record_start(f"run_{run}2", 2)            # its retry
-        assert gov.allow().allowed
-    gov.record_start("run_C", 1)
     d = gov.allow()
-    assert not d.allowed and d.runs_today == 3 and "the limit is 3 (retries not counted)" in d.reason
+    assert d.allowed and d.runs_today == 5 and d.reason == "Allowed: 5 runs started today."
     frozen_clock.advance(days=1)
     assert gov.allow().allowed and gov.runs_today() == 0
 
@@ -53,7 +51,7 @@ def test_survives_a_restart(gov, kstore, frozen_clock, settings):
     for run in "ABC":
         gov.record_start(f"run_{run}", 1)
     again = BudgetGovernor(store=kstore.reader, writer=kstore.writer, rules=settings.rules, clock=frozen_clock)
-    assert not again.allow().allowed
+    assert again.runs_today() == 3
     assert kstore.reader.state("budget", "runs")["run_ids"] == ["run_A", "run_B", "run_C"]
 
 

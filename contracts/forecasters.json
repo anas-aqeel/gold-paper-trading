@@ -5,18 +5,18 @@
     "A voice counts only after 5 scored calls."
   ],
   "items": [
-    {"forecaster_id": "fcr_lbma_survey", "name": "LBMA forecast survey analysts", "kind": "survey", "status": "active", "note": "The named analysts of the LBMA's yearly gold forecast survey."},
-    {"forecaster_id": "fcr_reuters_poll", "name": "Reuters gold poll", "kind": "poll", "status": "active", "note": "Reuters' quarterly poll of gold analysts."},
-    {"forecaster_id": "fcr_goldman_sachs", "name": "Goldman Sachs", "kind": "bank", "status": "active", "note": "The bank's commodities research."},
-    {"forecaster_id": "fcr_jpmorgan", "name": "JPMorgan", "kind": "bank", "status": "active", "note": "The bank's commodities research."},
-    {"forecaster_id": "fcr_ubs", "name": "UBS", "kind": "bank", "status": "active", "note": "The bank's commodities research."},
-    {"forecaster_id": "fcr_ing", "name": "ING", "kind": "bank", "status": "active", "note": "ING THINK's commodities notes."},
-    {"forecaster_id": "fcr_apsgja", "name": "All Pakistan Sarafa Gems and Jewellers Association (APSGJA)", "kind": "local", "status": "active", "note": "Pakistan's jewellers' association."},
-    {"forecaster_id": "fcr_cpm_group", "name": "CPM Group", "kind": "firm", "status": "active", "note": "A commodities research firm (Jeffrey Christian, Rohit Savant)."},
-    {"forecaster_id": "fcr_ole_hansen", "name": "Ole Hansen (Saxo Bank)", "kind": "analyst", "status": "active", "note": "Saxo Bank's head of commodity strategy."},
-    {"forecaster_id": "fcr_robin_brooks", "name": "Robin Brooks", "kind": "analyst", "status": "active", "note": "An economist, formerly the IIF's chief economist."},
-    {"forecaster_id": "fcr_marc_chandler", "name": "Marc Chandler", "kind": "analyst", "status": "active", "note": "A currency strategist (Marc to Market)."},
-    {"forecaster_id": "fcr_adam_hamilton", "name": "Adam Hamilton (Zeal)", "kind": "analyst", "status": "active", "note": "Zeal LLC's gold essays."},
-    {"forecaster_id": "fcr_bart_melek", "name": "Bart Melek (TD Securities)", "kind": "analyst", "status": "active", "note": "TD Securities' head of commodity strategy."}
+    {"forecaster_id": "fcr_lbma_survey", "name": "LBMA forecast survey analysts", "kind": "survey", "status": "active", "note": "The named analysts of the LBMA's yearly gold forecast survey.", "feeds": ["feed_lbma_survey"]},
+    {"forecaster_id": "fcr_reuters_poll", "name": "Reuters gold poll", "kind": "poll", "status": "active", "note": "Reuters' quarterly poll of gold analysts.", "feeds": []},
+    {"forecaster_id": "fcr_goldman_sachs", "name": "Goldman Sachs", "kind": "bank", "status": "active", "note": "The bank's commodities research.", "feeds": []},
+    {"forecaster_id": "fcr_jpmorgan", "name": "JPMorgan", "kind": "bank", "status": "active", "note": "The bank's commodities research.", "feeds": []},
+    {"forecaster_id": "fcr_ubs", "name": "UBS", "kind": "bank", "status": "active", "note": "The bank's commodities research.", "feeds": []},
+    {"forecaster_id": "fcr_ing", "name": "ING", "kind": "bank", "status": "active", "note": "ING THINK's commodities notes.", "feeds": ["feed_ing_think"]},
+    {"forecaster_id": "fcr_apsgja", "name": "All Pakistan Sarafa Gems and Jewellers Association (APSGJA)", "kind": "local", "status": "active", "note": "Pakistan's jewellers' association.", "feeds": []},
+    {"forecaster_id": "fcr_cpm_group", "name": "CPM Group", "kind": "firm", "status": "active", "note": "A commodities research firm (Jeffrey Christian, Rohit Savant).", "feeds": ["feed_cpm_substack"]},
+    {"forecaster_id": "fcr_ole_hansen", "name": "Ole Hansen (Saxo Bank)", "kind": "analyst", "status": "active", "note": "Saxo Bank's head of commodity strategy.", "feeds": ["feed_saxo_hansen"]},
+    {"forecaster_id": "fcr_robin_brooks", "name": "Robin Brooks", "kind": "analyst", "status": "active", "note": "An economist, formerly the IIF's chief economist.", "feeds": ["feed_robin_brooks"]},
+    {"forecaster_id": "fcr_marc_chandler", "name": "Marc Chandler", "kind": "analyst", "status": "active", "note": "A currency strategist (Marc to Market).", "feeds": ["feed_marc_to_market"]},
+    {"forecaster_id": "fcr_adam_hamilton", "name": "Adam Hamilton (Zeal)", "kind": "analyst", "status": "active", "note": "Zeal LLC's gold essays.", "feeds": ["feed_zeal_essays"]},
+    {"forecaster_id": "fcr_bart_melek", "name": "Bart Melek (TD Securities)", "kind": "analyst", "status": "active", "note": "TD Securities' head of commodity strategy.", "feeds": []}
   ]
 }

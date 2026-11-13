@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Sequence
 
 from goldpaper.config import ROLES
-from goldpaper.contracts import Registries, covers, load_schema
+from goldpaper.contracts import Registries, covers, load_schema, registries
 from goldpaper.knowledge import analysis as an
 from goldpaper.units import GRAMS, KINDS
 
@@ -125,16 +125,30 @@ def view_input_schema(voices: bool = False) -> dict:
     driver = obj("title", "statement", *d["driver"]["required"], **text, **d["driver"]["properties"])
     horizon = obj("horizon", "chances", "what_would_change",
                   **_part("horizon_view", "horizon", "chances", "counterpoints", "what_would_change"))
-    level = obj("action", "tolas", "price", "reason", **_part("level", "action", "tolas", "price", "reason"))
+    level = obj("action", "tolas", "price", "reason", "evidence",
+                **_part("level", "action", "tolas", "price", "reason", "evidence"))
+    w, s = d["wake_up"]["properties"], d["signals"]["properties"]
+    when = {"type": "string", "maxLength": 30, "description": "A date-time with its zone (2026-11-14T14:00+05:00), or "
+                                                             "YYYY-MM-DD (Karachi): the end of that day."}
+    voices_fed = [f"{f['forecaster_id']} ({f['name']})" for f in registries().raw["forecasters"]["items"]
+                  if f["status"] == "active" and f.get("feeds")]
+    cond = w["condition"] | {"properties": w["condition"]["properties"] | {
+        "at": when | {"description": "time: when, a date-time with its zone."},
+        "forecaster_id": w["condition"]["properties"]["forecaster_id"] | {
+            "description": "voice, one with its own feed: " + ", ".join(voices_fed) + "."}}}
+    wake = obj("kind", "condition", "reason", "evidence", "expires_at", **w | {"condition": cond, "expires_at": when | {
+        "description": "At most 7 days ahead; a date means the end of that day."}})
     return _inline(obj(
-        "stage", "drivers", "views", "levels", "proposed", "long_view",
+        "stage", "drivers", "views", "levels", "changed", "proposed", "long_view",
         stage={"enum": ["draft", "final"], "description": "draft after your reasoning; final after the critique."},
         drivers={"type": "array", "minItems": 1, "maxItems": 8, "items": driver},
         views={"type": "array", "minItems": 3, "maxItems": 3, "items": horizon,
                "description": "One each for days, weeks and months."},
-        levels={"type": "array", "minItems": 1, "maxItems": 4, "items": level,
-                "description": "At least one: the prices at which the owner should act (a BUY level on the TT-bar "
-                               "sell, a SELL level on the TT-bar buy)."},
+        levels={"type": "array", "maxItems": 4, "items": level,
+                "description": "Points to re-decide, never orders: only where the forecast supports acting (a BUY "
+                               "level on the TT-bar sell, a SELL level on the TT-bar buy). None is fine: say why in "
+                               "no_level."},
+        no_level=s["no_level"], changed=s["changed"], wake_ups=s["wake_ups"] | {"items": wake},
         proposed=d["proposed"], long_view=d["long_view"],
         answers={"type": "array", "maxItems": 24, "items": d["answer"],
                  "description": "Final only: one for each blocking, major or C9 objection, and any other you answer."},

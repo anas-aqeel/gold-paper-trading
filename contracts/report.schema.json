@@ -513,12 +513,13 @@
     "level": {
       "type": "object", "additionalProperties": false,
       "required": ["action", "tolas", "price", "reason", "label", "board", "crosses", "board_now", "distance", "other_board_now"],
-      "description": "A signal for the owner, never a paper fill. A BUY level watches the TT-bar sell (what you pay, plus packing); a SELL level watches the TT-bar buy (what you get).",
+      "description": "A point to re-decide, never an order or a paper fill, and never a stop-loss: given only where the forecast supports acting. A BUY level watches the TT-bar sell (what you pay, plus packing); a SELL level watches the TT-bar buy (what you get).",
       "properties": {
         "action": { "enum": ["BUY", "SELL"] },
         "tolas": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "const": "all" }], "description": "Whole tolas, or all (SELL only)." },
         "price": { "$ref": "#/definitions/money", "description": "The board price that sets it off." },
-        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300, "description": "What would take the price there, what is expected beyond it (the chance of a further move against a reversal, in rupees after costs) and why; the email reads it after \"we'd sell (buy) only if\"." },
+        "evidence": { "$ref": "#/definitions/evidence_handles", "description": "The ids or URLs the level's case rests on, seen in this run." },
         "label": { "type": "string", "maxLength": 40, "description": "Code: 'BUY 1', 'SELL all, take cash'." },
         "board": {
           "type": "object", "additionalProperties": false, "required": ["series", "side"],
@@ -528,6 +529,29 @@
         "board_now": { "$ref": "#/definitions/money" },
         "distance": { "$ref": "#/definitions/money", "description": "Code: price minus board_now." },
         "other_board_now": { "$ref": "#/definitions/money", "description": "Code: the other TT-bar board price at the cutoff." }
+      }
+    },
+
+    "wake_up": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "condition", "reason", "evidence", "expires_at"],
+      "description": "A condition code checks at each hourly check (11:00, 13:00-17:00 and 19:00-21:00 PKT; overnight ones at the next check): time, a PKT time passed; price, a watch test on a stored series; news, a new stored story in these categories and/or with these words that the quick story check confirms; voice, a new item from a forecaster's own feed; calendar, a calendar.json event after its time.",
+      "properties": {
+        "kind": { "enum": ["time", "price", "news", "voice", "calendar"] },
+        "condition": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "at": { "$ref": "#/definitions/utc", "description": "time: when; calendar: code, the event's time." },
+            "test": { "$ref": "#/definitions/watch_test", "description": "price." },
+            "categories": { "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/code" }, "description": "news." },
+            "words": { "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{1,29}$" }, "description": "news: any of these in its title." },
+            "forecaster_id": { "type": "string", "pattern": "^fcr_[a-z0-9_]{2,60}$", "description": "voice." },
+            "event": { "type": "string", "minLength": 1, "maxLength": 120, "description": "calendar: its name as calendar.json gives it." }
+          }
+        },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300, "description": "The instability or event that makes it worth waking for." },
+        "why_another": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Once the day has had an extra run, required: what is still unstable, what the last extra run found, and why the next routine run (12:00 or 18:00) is too late." },
+        "evidence": { "$ref": "#/definitions/evidence_handles" },
+        "expires_at": { "$ref": "#/definitions/utc", "description": "At most 7 days after the view's cutoff; an expired one never fires." }
       }
     },
 
@@ -563,7 +587,10 @@
       "type": "object", "additionalProperties": false,
       "required": ["levels", "proposed", "long_view", "answers", "draft_ref", "critique_ref", "round2", "struck", "prechecks"],
       "properties": {
-        "levels": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/definitions/level" } },
+        "levels": { "type": "array", "minItems": 0, "maxItems": 4, "items": { "$ref": "#/definitions/level" } },
+        "no_level": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Why a side has no level (no sell level while you hold, no buy level in cash): what the evidence favours instead." },
+        "changed": { "type": "string", "minLength": 1, "maxLength": 300, "description": "What changed in the evidence since the last run's final view, as it moved the chances, levels or wake-ups; 'Nothing material' when nothing did." },
+        "wake_ups": { "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/wake_up" }, "description": "Conditions code watches between runs, set only when the analyst senses instability or a scheduled event (most days none); a fired one starts an event run once. Not an allowance to use up." },
         "proposed": { "$ref": "#/definitions/proposed" },
         "long_view": { "$ref": "#/definitions/long_view" },
         "answers": { "type": "array", "maxItems": 24, "items": { "$ref": "#/definitions/answer" }, "description": "Final only: one per objection answered." },
@@ -685,7 +712,7 @@
       }
     },
 
-    "check": { "enum": ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11", "C12"] },
+    "check": { "enum": ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11", "C12", "C13"] },
 
     "objection": {
       "type": "object", "additionalProperties": false, "required": ["check", "severity", "target", "fix", "evidence"],
@@ -706,7 +733,7 @@
         "reasoning": { "type": "string", "pattern": "^rsn_[0-9A-HJKMNP-TV-Z]{26}$" },
         "round": { "enum": [1, 2] },
         "checks": {
-          "type": "array", "minItems": 12, "maxItems": 12,
+          "type": "array", "minItems": 12, "maxItems": 13, "description": "Every check once: C1-C13 (C1-C12 before Stage 7).",
           "items": {
             "type": "object", "additionalProperties": false, "required": ["check", "result", "checked"],
             "properties": {

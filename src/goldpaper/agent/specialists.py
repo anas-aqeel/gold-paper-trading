@@ -56,8 +56,8 @@ def amounts(text: str) -> list[Decimal]:
 
 
 def story_categories(store: Any, trigger: Mapping[str, Any]) -> list[str]:
-    """A trigger's stories' items' categories."""
-    return [c for i in trigger["items"] if i["kind"] == "story" for x in i["ids"]
+    """A trigger's stories' items' categories (a news or voice wake-up's too)."""
+    return [c for i in trigger["items"] if i["kind"] in ("story", "wake_up") for x in i["ids"]
             for item in [rp.news_item(store, x)] if item for c in item.categories]
 
 

@@ -112,7 +112,7 @@ def test_rules_hash_is_stable():
     assert config.rules_hash(config.Rules(weekly_usage_skip_pct=90)) != config.rules_hash()
     r = config.RULES
     assert (r.start_cash_pkr, r.packing_per_tola_pkr) == (Decimal(1000000), Decimal(2000))
-    assert (r.recent_decisions_shown, r.max_turns, r.cycle_cap_minutes, r.runs_per_day) == (5, 60, 70, 3)
+    assert (r.recent_decisions_shown, r.max_turns, r.cycle_cap_minutes) == (5, 60, 70)
     assert r.run_slots_pkt == ("12:00", "18:00") and config.RULES_VERSION == "p2.0"
 
 

@@ -1,6 +1,6 @@
 ---
 name: view
-description: Write the run's reasoning, then the view - chances up, flat and down for days, weeks and months, the drivers behind them, levels on the TT-bar board prices, the proposed trade and the long view - as a draft in session 1 and, after the critique, as the final with an answer to each objection.
+description: Write the run's reasoning, then the view - chances up, flat and down for days, weeks and months, the drivers behind them, what changed since the last run, levels to re-decide at (only where the forecast supports acting), wake-ups for code to watch, the proposed trade and the long view - as a draft in session 1 and, after the critique, as the final with an answer to each objection.
 ---
 
 # Reasoning and the view
@@ -20,18 +20,31 @@ Try to prove your own case wrong, then write what survives.
   means the TT-bar buy ends within one round trip (the brief's cost line) of today's. Start from the base rate:
   `move_odds` for 7, 28 and 91 days with move_pct the cost line's round-trip percent, so its flat is your flat; move
   away from it only as far as your evidence carries you. Add up to 3 counterpoints and what
-  would change the view.
+  would change the view, for the owner as "would buy more if ..." or "would sell if ..." where a side applies.
 - drivers: each one thing that moves the TT-bar: its channel (world_gold, usd_pkr or local_premium), its basis
   (fundamental: news, policy, macro or demand; positioning; price), its own effect in rupees a tola (signed, worked
   from its evidence; never a distance to a level or target), the horizons it acts on and its evidence. A horizon called up or down needs a fundamental driver citing a news item or a web
   page: prices and our own records (reasoning, views, critiques, decisions) are not reasons.
-- levels (1 to 4, at least one in every view): the prices at which the owner should act, never trades. In cash give
-  BUY levels, on the TT-bar sell (what you pay, plus packing); holding, give SELL levels, on the TT-bar buy (what you
-  get). Each has its action (BUY n, SELL n or SELL all) and its reason, at least one `daily_range` away from the price
-  now. `bracket_odds` checks a target above and a stop below the TT-bar buy now (which close came first within days,
-  weeks and months, and the rupees a tola after costs): holding, run it on your SELL levels, entry the TT-bar buy now,
-  never the average cost; in cash, on the target and stop a proposed BUY would sell at, named in its asymmetry line.
-  BUY levels rest on `daily_range` and `move_odds`.
+- No hard rules: judge each situation. A level or a chance moves when the evidence moves, and you say what changed.
+- changed: what changed in the evidence since the last run's final view (the brief's "Last run": its chances,
+  levels and wake-ups) as it moved yours; "Nothing material" when nothing did.
+- levels (0 to 4): points where the owner re-decides, never orders and never stop-losses: touching a price is never
+  by itself a reason to act. Give one only where your forecast supports acting there; else none, and say why in
+  no_level (for example "the evidence favours a recovery; hold through dips"). A level comes from the prediction (news,
+  geopolitics, the Fed and the dollar, voices, local demand), never from arithmetic. Its reason says what would take
+  the price there, what you expect beyond it (the chance of a further move against a reversal, in rupees after
+  costs) and why; the email reads it after "we'd sell (buy) only if". Its evidence: the ids that case rests on. In
+  cash a BUY level, on the TT-bar sell (what you pay, plus packing); holding, a SELL level, on the TT-bar buy (what
+  you get). `daily_range`, the swings (`ask` technicals) and `bracket_odds` check a level, never set one:
+  `bracket_odds` gives which close came first, a target above or a stop below the TT-bar buy now, and the rupees a
+  tola after costs (holding: entry the TT-bar buy now, never the average cost).
+- wake_ups (0 to 5): only when you sense instability or a scheduled event before the next routine run; on most days
+  none, and none on a calm day is right. They are not an allowance to use up. Code checks each at the hourly checks
+  (11:00, 13:00-17:00 and 19:00-21:00 PKT; one due overnight at 11:00) and wakes you once: time (a PKT time), price (a
+  test on a stored series, like a watch item's), news (categories and/or words, confirmed by the quick story check),
+  voice (a forecaster with its own feed), calendar (a calendar event, after its time). Each has its reason and
+  evidence and expires within 7 days. Once the day has had an extra run, each also needs why_another: what is still
+  unstable, what that run found, and why the next 12:00 or 18:00 run is too late.
 - proposed: the trade (`decide-trade`) and its asymmetry in one line, from `remaining_move_after_costs` run in this
   run for the exact tolas you propose. A BUY or SELL without it is refused; a HOLD needs none.
 - long_view: one cited line: how far below the high, the room to recover.
