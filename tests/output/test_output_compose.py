@@ -274,7 +274,7 @@ def test_sources_are_the_first_four_outlets_with_a_topic_no_searches_or_links(ms
     news = [_news("(Illustrative) Gold firms in Karachi"), _news("(Illustrative) A second story, same outlet"),
             _news("(Illustrative) Remittances rise", "src_app")]
     web = WEB + [{"tool": "WebFetch", "input": u} for u in (
-        "https://example.org/illustrative/other-page", "https://example.com/markets/gold_rally+2026/",
+        "https://example.org/illustrative/other-page", "https://example.com/markets/262303668-gold_rally+2026/",
         "https://example.net/a", "https://example.info/b")]
     t = compose.run_message(decision=_decision(), views=[_final()], critiques=[_critique(C3)], prices=QUOTES,
                             account=_account("571416", 1, "428584"), slot=SLOT, clock=msg_clock, web=web,

@@ -132,9 +132,9 @@ def _account(a: Mapping[str, Any]) -> list[str]:
 
 
 def _page(url: str) -> tuple[str, str]:
-    """('example.org', 'fed statement') for https://www.example.org/x/fed-statement.html."""
+    """('example.org', 'fed statement') for https://www.example.org/x/fed-statement.html (or 12345-fed-statement)."""
     u = urlsplit(url)
-    slug = re.sub(r"\.\w{1,5}$", "", u.path.rstrip("/").rsplit("/", 1)[-1])
+    slug = re.sub(r"\.\w{1,5}$|^\d{5,}[-_]+|[-_]+\d{5,}$", "", u.path.rstrip("/").rsplit("/", 1)[-1])
     return (u.hostname or url).removeprefix("www."), re.sub(r"[-_+]+", " ", slug).strip()
 
 
