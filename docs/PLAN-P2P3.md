@@ -42,8 +42,9 @@ a late decision moves every later date):
 - **Critic loop added (your demand).** One model checking its own work without new input does not improve it (Huang
   2024); a fresh reader with its own tools does.
 - **No first-pass view without the portfolio:** you removed it on 1 Nov (Q12). Specialists are never shown the portfolio; the critic checks position bias.
-- **Levels replace entry, target and stop:** signals and alerts, never automatic paper fills.
-- **Event runs capped by your rule:** hourly checks are code only; at most 3 model runs a day, at most 1 an event run.
+- **Levels replace entry, target and stop:** points to re-decide, never stop-losses or automatic paper fills (§3.15).
+- **Event runs:** hourly checks are code only; a wake-up the analyst set starts one (after the day's first, only with
+  its case for another run); the safety net one a day (§3.15).
 - **Only the daily review asks every specialist;** 18:00 is a light run.
 - **Scoreboard in Phase 2:** without scores nobody can tell whether the critic or a specialist helps.
 - **Specialists are sub-agents of predictor session 1; the critic is a separate session.** Code builds each
@@ -448,11 +449,15 @@ News and voices come first: you asked above all for news, geopolitics and what t
   forecaster's new item (its own feeds, `forecasters.json`), a calendar event; each with its reason and evidence,
   expiring within 7 days. The hourly check (11:00, 13:00–17:00, 19:00–21:00 PKT; nothing runs at night, so an
   overnight one is checked at 11:00) evaluates them in code and fires each once; the event run's brief says what
-  fired, its email why. Each level still counts as a price trigger through the level check.
+  fired, its email why. Only the latest final view's wake-ups are watched. Each level still counts as a price trigger
+  through the level check. A price wake-up asks the move's specialists, a calendar one its event's owner, a news or
+  voice one its items' owners, a time one none.
 - **Limits:** no daily cap on extra runs (the 2 scheduled runs stay). They are bounded by one event run per check,
   the run lock, the weekly brake and the analyst's judgment, which the critic checks. Once a day has had an extra
   run, each wake-up a view sets needs `why_another` (what is still unstable, what that run found, why the next 12:00
-  or 18:00 run is too late); the email shows it. The safety net (move, level, story) keeps one event run a day.
+  or 18:00 run is too late), and only such a wake-up starts another run that day; the email shows it. The safety net
+  (move, level, story) keeps one event run a day. A woken run sends no alert (its email says what woke it); a firing
+  the gate blocks (busy, the next run near, the weekly brake, a holiday) alerts.
 - **Email:** plain instructions: what to do, who woke the run, each level as "At Rs X: we re-decide; we'd sell only
   if …" (or "No sell level: …"), why, what changed, the outlook in words ("slightly more likely down (48%) — …";
   "about even" up to 55% of up and down), what would act differently, the wake-ups watched, what selling would gain
@@ -464,7 +469,7 @@ News and voices come first: you asked above all for news, geopolitics and what t
  timers: 12:00 review · 18:00 light (19:00 winter CPI/jobs days)     hourly check 11:00–21:00 (code only)
             │                                                              │
  collectors ─▶ writer ─▶ STORE (append-only) ◀──── event detector + level watch ─▶ alert email
-                            │  read-only, time gate                        │ (≤1 event run/day, ≤3 runs/day)
+                            │  read-only, time gate                        │ (wake-ups; safety net ≤1 event run/day)
                             ▼                                              ▼
               CYCLE RUNNER (code: cutoff, gate, budget, pass picker, time budget, rounds, retry)
         ┌────────────┬────────────┬──────┴──────┬────────────┐
@@ -512,7 +517,7 @@ News and voices come first: you asked above all for news, geopolitics and what t
 
 | File | Change |
 | --- | --- |
-| `config.py` | Runs per day 3, event runs 1 (replacing `sessions_per_day`); sessions per run 12; per-role turns and time; phase budgets; parallel cap 2; critique and ask caps 2; event thresholds and hours; weekly budget per model; degrade 60% |
+| `config.py` | No runs-a-day cap (Stage 7; replacing `sessions_per_day`); sessions per run 12; per-role turns and time; phase budgets; parallel cap 2; critique and ask caps 2; event thresholds and hours; weekly budget per model; degrade 60% |
 | `types.py` | RunKind adds `review\|light\|event\|specialist\|critic`; RunState gains `role` and `trigger` |
 | `knowledge/registries.py` | Tool lists per card; ownership map; Phase 1 locks dropped |
 | `knowledge/readers.py`, `reports.py` | Macro, voices and indicator Reports; category scoping per role; `ask` to an agent |

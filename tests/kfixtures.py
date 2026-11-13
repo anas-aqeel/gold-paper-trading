@@ -300,6 +300,7 @@ def view(stage: str = "draft", *, action: str = "BUY", tolas: int = 1, answers: 
     carries `answers`; nothing changed since the last run."""
     return {"stage": stage, "levels": [level("SELL", "all", evidence=evidence) if action == "SELL" else
                                        level(evidence=evidence)], "changed": "(Illustrative) Nothing material.",
+            "no_level": "(Illustrative) The evidence favours holding through dips.",
             "drivers": [{
         "title": "(Illustrative) The dollar weakens", "statement": "(Illustrative) A softer dollar lifts world gold, "
         "and the TT-bar follows within days.", "channel": "world_gold", "basis": "fundamental",

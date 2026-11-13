@@ -201,7 +201,7 @@ def _past(d: StoredRecord) -> str:
 
 def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries) -> str:
     """The last run's final view in code-built fields, so a change can be explained: its chances, levels and
-    wake-ups (their reasons: in the view)."""
+    wake-ups (their reasons: in the view). Only the latest final view's wake-ups are watched."""
     v = events.last_final(store, state.cutoff)
     if v is None:
         return "Last run: no final view yet."
@@ -215,7 +215,8 @@ def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries
         "- levels: " + ("; ".join(f"{lv['label']} at {rp.fmt_rs(lv['price'])} (TT-bar {lv['board']['side']})"
                                   for lv in s["levels"]) or "none") + ".",
         "- wake-ups: " + ("; ".join(f"{w['kind']}, {events.wake_words(registries, w, words=False)}, until "
-                                    f"{fmt_pkt(w['expires_at'])}" for w in s.get("wake_ups", ())) or "none") + "."])
+                                    f"{fmt_pkt(w['expires_at'])}" for w in s.get("wake_ups", ())) or "none")
+        + ". Only the latest final view's are watched: a new one replaces them, so set again any you still want."])
 
 
 def _story(item: NewsItem, registries: Registries) -> str:
@@ -276,9 +277,11 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
     return b
 
 
-def critic_brief(state: RunState, store: SqliteStoreReader, *, rules: Rules, minutes: int | None = None) -> Brief:
-    """The critic's: the latest view and the reasoning to check by id, code's pre-checks of the view, the portfolio;
-    in round 2, only what to check again (the rejected blocking objections, a changed trade)."""
+def critic_brief(state: RunState, store: SqliteStoreReader, *, registries: Registries, rules: Rules,
+                 minutes: int | None = None) -> Brief:
+    """The critic's: the latest view and the reasoning to check by id, code's pre-checks of the view, the last run's
+    final view (C13: what changed), the portfolio; in round 2, only what to check again (the rejected blocking
+    objections, a changed trade)."""
     view = store.record([w for w in state.writes if w["tool"] == "write_view"][-1]["record_id"]).body
     s, rnd = view["extensions"][SIGNALS], 1 + sum(write_stage(w) == "critique" for w in state.writes)
     p, todo = s["prechecks"], f"Check view {view['report_id']} ({view['opinion_stage']}) and its reasoning " \
@@ -303,7 +306,7 @@ def critic_brief(state: RunState, store: SqliteStoreReader, *, rules: Rules, min
         f"- {p['specialist']}: {p['report_id']} ({p['pass']} pass, {store.record(p['report_id']).body['status']})"
         for p in mine], "This cycle's specialist Reports, for C5 and C9 (read them with get_report):")] * bool(mine)
     return _brief(state, "critic", f"critic round {rnd}", minutes or rules.critic_minutes, rules, todo, pre,
-                  *specialists, _portfolio(state, store, rules))
+                  _last_view(state, store, registries), *specialists, _portfolio(state, store, rules))
 
 
 def answer_brief(state: RunState, store: SqliteStoreReader, *, rules: Rules, goal_text: str,

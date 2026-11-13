@@ -94,8 +94,9 @@ def test_a_decided_run_drafts_is_critiqued_then_decides_in_a_fresh_session(make_
     text = ns.notifier.sent[0].text
     assert text.startswith("BUY 2 TOLAS · Tue 27 Oct, 6 PM · paper\n\nDo: buy 2 tolas: 2 × (Rs 422,156 + Rs 2,000 "
                            "packing) = Rs 848,312.\nAt Rs 410,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd "
-                           "buy 1 more only if (Illustrative) A move this far changes the case.\nNo sell level: none "
-                           "set.\nWhy: (Illustrative) World strength ")
+                           "buy 1 tola more only if (Illustrative) A move this far changes the case.\nNo sell level: "
+                           "(Illustrative) The evidence favours holding through dips.\nWhy: (Illustrative) World "
+                           "strength ")
     assert "\nACCOUNT\n  Cash          Rs 151,688\n  Gold          2 tolas (cost Rs 848,312)\n" in text, "after it"
     assert not (Path(ns.settings.data_dir) / "agent" / run.run_id).exists(), "the fresh config folders are wiped"
     assert (Path(ns.settings.packs_dir) / st.brief_hash.split(":")[1]).is_file() and not old.exists()

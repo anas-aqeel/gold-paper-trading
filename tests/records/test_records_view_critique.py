@@ -140,14 +140,17 @@ def test_a_wrong_view_is_refused_with_the_field_to_fix(rig, make, field, words):
 NO_LEVEL = "(Illustrative) No sell level: the evidence favours a recovery; hold through dips."
 
 
-@pytest.mark.parametrize("action", ["BUY", "HOLD"])
-def test_a_view_with_no_level_is_accepted_when_it_says_why(rig, action):
-    """A level is a point to re-decide, given only where the forecast supports acting; with none, the view says why."""
+@pytest.mark.parametrize("action, levels, side", [("BUY", [], "SELL"), ("HOLD", [], "BUY"), ("BUY", [level()], "SELL")])
+def test_without_a_level_on_the_side_that_matters_the_view_says_why(rig, action, levels, side):
+    """A level is a point to re-decide, given only where the forecast supports acting. Holding after the trade, no
+    SELL level (in cash, no BUY level) is fine when the view says why."""
     reasoned(rig, int(action == "BUY"))
-    assert first(rig.tools.write_view(view(action=action, levels=[]))).startswith("With no level, say why in no_level")
-    ok(rig.tools.write_view(view(action=action, levels=[], no_level=NO_LEVEL)))
+    assert first(rig.tools.write_view(view(action=action, levels=levels, no_level=None))).startswith(
+        f"No {side} level for the position after this trade: say why in no_level")
+    ok(rig.tools.write_view(view(action=action, levels=levels, no_level=NO_LEVEL)))
     s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
-    assert (s["levels"], s["no_level"], s["changed"]) == ([], NO_LEVEL, "(Illustrative) Nothing material.")
+    assert (len(s["levels"]), s["no_level"], s["changed"]) == (len(levels), NO_LEVEL,
+                                                               "(Illustrative) Nothing material.")
 
 
 def test_a_buy_or_sell_of_n_tolas_needs_its_cost_for_n_tolas_and_a_hold_none(rig):
@@ -224,14 +227,15 @@ def test_levels_are_points_to_re_decide_on_the_board_prices_each_with_its_eviden
         ("evidence", "https://example.org/x is cited, but this run did not show it: cite only ids from the brief or a "
                      "tool answer, or URLs you searched or fetched in this run."),
         ("levels/1/tolas", "Level 2: a BUY level needs whole tolas."),
-        ("levels/2/price", "Level 3 (SELL 1) is the TT-bar buy now: a level is a price to re-decide at, away from it.")]
+        ("levels/2/price", "Level 3 (sell 1 tola if the case holds) is the TT-bar buy now: a level is a price to "
+                           "re-decide at, away from it.")]
     ok(rig.tools.write_view(view(levels=[level("BUY", 1, "424000"), level("SELL", "all", "419000")])))
     buy, sell = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"]
     assert buy == level("BUY", 1, "424000.00") | {
-        "label": "BUY 1", "board": {"series": TT, "side": "sell"}, "crosses": "above", "board_now": "422156.00",
-        "distance": "1844.00", "other_board_now": "420956.00"}
+        "label": "buy 1 tola if the case holds", "board": {"series": TT, "side": "sell"}, "crosses": "above",
+        "board_now": "422156.00", "distance": "1844.00", "other_board_now": "420956.00"}
     assert sell == level("SELL", "all", "419000.00") | {
-        "label": "SELL all, take cash", "board": {"series": TT, "side": "buy"}, "crosses": "below",
+        "label": "sell all if the case holds", "board": {"series": TT, "side": "buy"}, "crosses": "below",
         "board_now": "420956.00", "distance": "-1956.00", "other_board_now": "422156.00"}
 
 
@@ -280,7 +284,7 @@ def test_prechecks_count_the_cited_urls_opened_when_the_view_is_written(rig):
                                       for x in critique()["checks"]]}, "checks",
      "C9 is marked fail but has no objection: add one, or mark it pass or n_a."),
     (lambda: critique() | {"checks": critique()["checks"][:11] + critique()["checks"][:1]}, "checks",
-     "checks must hold each of C1 to C12 once."),
+     "checks must hold each of C1 to C13 once."),
     (lambda: critique(objection("C5", evidence=["https://example.org/unread"])), "objections/0/evidence",
      "Objection 1 (C5) cites https://example.org/unread, which this run did not show you."),
 ])
@@ -411,7 +415,7 @@ def test_a_wake_up_code_cannot_check_or_that_outlives_7_days_is_refused(monday):
     r = monday.tools.write_view(view(wake_ups=[
         wake("price", {"test": BELOW}, "2026-11-20"), wake("time", {"at": "2026-11-02T12:00+05:00"}),
         wake("price", {"test": BELOW | {"op": "gt"}}), wake("news", {"categories": ["geopolitics.moon"]}),
-        wake("voice", {"forecaster_id": "fcr_goldman_sachs"}), wake("calendar", {"event": "FOMC rate decision"}),
+        wake("voice", {"forecaster_id": "fcr_lbma_survey"}), wake("calendar", {"event": "FOMC rate decision"}),
         wake("time", {"at": "2026-11-05T14:00+05:00", "event": "US jobs report for October"}),
         wake("news", {"words": ["Hormuz"]}, evidence=["https://example.org/unseen"])]))
     assert [(e.field, e.message) for e in r.errors] == [
@@ -419,7 +423,7 @@ def test_a_wake_up_code_cannot_check_or_that_outlives_7_days_is_refused(monday):
         ("wake_ups/1", "Wake-up 2: its time comes after the cutoff and by its expiry."),
         ("wake_ups/2", "Wake-up 3: its test is already true at the cutoff."),
         ("wake_ups/3", "Wake-up 4: geopolitics.moon is not a category."),
-        ("wake_ups/4", "Wake-up 5: fcr_goldman_sachs has no feed of its own: watch for it with a news wake-up's "
+        ("wake_ups/4", "Wake-up 5: fcr_lbma_survey has no feed of its own: watch for it with a news wake-up's "
                        "words."),
         ("wake_ups/5", "Wake-up 6: no calendar event named 'FOMC rate decision' comes before it expires."),
         ("wake_ups/6", "Wake-up 7: a time wake-up's condition has at only."),

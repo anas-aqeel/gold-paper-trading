@@ -29,8 +29,9 @@ Try to prove your own case wrong, then write what survives.
 - changed: what changed in the evidence since the last run's final view (the brief's "Last run": its chances,
   levels and wake-ups) as it moved yours; "Nothing material" when nothing did.
 - levels (0 to 4): points where the owner re-decides, never orders and never stop-losses: touching a price is never
-  by itself a reason to act. Give one only where your forecast supports acting there; else none, and say why in
-  no_level (for example "the evidence favours a recovery; hold through dips"). A level comes from the prediction (news,
+  by itself a reason to act. Give one only where your forecast supports acting there. Without a SELL level while you
+  hold after this trade (a BUY level in cash), say why in no_level (for example "the evidence favours a recovery;
+  hold through dips"). A level comes from the prediction (news,
   geopolitics, the Fed and the dollar, voices, local demand), never from arithmetic. Its reason says what would take
   the price there, what you expect beyond it (the chance of a further move against a reversal, in rupees after
   costs) and why; the email reads it after "we'd sell (buy) only if". Its evidence: the ids that case rests on. In
@@ -42,9 +43,11 @@ Try to prove your own case wrong, then write what survives.
   none, and none on a calm day is right. They are not an allowance to use up. Code checks each at the hourly checks
   (11:00, 13:00-17:00 and 19:00-21:00 PKT; one due overnight at 11:00) and wakes you once: time (a PKT time), price (a
   test on a stored series, like a watch item's), news (categories and/or words, confirmed by the quick story check),
-  voice (a forecaster with its own feed), calendar (a calendar event, after its time). Each has its reason and
-  evidence and expires within 7 days. Once the day has had an extra run, each also needs why_another: what is still
-  unstable, what that run found, and why the next 12:00 or 18:00 run is too late.
+  voice (a forecaster with its own feed), calendar (a calendar event, after its time: use it, not a time, for a
+  release, so the specialists who own it are asked). Each has its reason and evidence and expires within 7 days.
+  Only the latest final view's wake-ups are watched: a new final view replaces them, so set again any you still
+  want. Once the day has had an extra run, each also needs why_another: what is still unstable, what that run found,
+  and why the next 12:00 or 18:00 run is too late; without it, it wakes no second extra run that day.
 - proposed: the trade (`decide-trade`) and its asymmetry in one line, from `remaining_move_after_costs` run in this
   run for the exact tolas you propose. A BUY or SELL without it is refused; a HOLD needs none.
 - long_view: one cited line: how far below the high, the room to recover.

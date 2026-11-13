@@ -241,7 +241,8 @@ def compute(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar) 
     finals = [v for v in views if v["opinion_stage"] == "final"]
     hits = [_levels_hit(store, cutoff, v, nxt["as_of"] if nxt else cutoff.as_of)
             for v, nxt in zip(finals, [*finals[1:], None])]
-    lines.append(f"Levels: {sum(map(bool, hits))} of {len(finals)} final views had a level hit before the next one"
+    n = sum(bool(v["extensions"][SIGNALS]["levels"]) for v in finals)
+    lines.append(f"Levels: {sum(map(bool, hits))} of {n} final views with levels had one hit before the next one"
                  + "".join(f"; last: {h}" for h in [h for h in hits if h][-1:]) + ".")
     buy = rp.readable_latest(store, RunState(cutoff=cutoff), rp.TT_SERIES, "buy")
     if decisions and buy is not None:

@@ -298,7 +298,7 @@ class Cycle:
         s, kw = self.settings, {"rules": self.rules, "minutes": minutes}
         goal = (Path(s.agent_home) / "predictor" / "GOAL.md").read_text(encoding="utf-8")
         if session == "critic":
-            return context.critic_brief(state, self.store, **kw)
+            return context.critic_brief(state, self.store, registries=self.registries, **kw)
         if session == "predictor_2":
             return context.answer_brief(state, self.store, goal_text=goal, **kw)
         return context.build_brief(state, self.store, registries=self.registries, goal_text=goal, asks=self.asks, **kw)

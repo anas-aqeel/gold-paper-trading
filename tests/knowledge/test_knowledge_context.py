@@ -157,9 +157,10 @@ def test_session_1_sees_the_last_final_views_chances_levels_and_wake_ups_by_code
     t = brief(later).text
     assert (f"\n\nLast run (27 Oct 2026, 18:00 PKT): final view {final} (its reasons: get_report).\n"
             "- chances: days up 50%, flat 30%, down 20%; weeks up 50%, flat 30%, down 20%; months up 50%, flat 30%, "
-            "down 20%.\n- levels: BUY 1 at Rs 410,000 (TT-bar sell).\n"
-            "- wake-ups: price, TT-bar (Rawalpindi/Islamabad) buy below Rs 415,000, until 30 Oct 2026, 23:59 PKT."
-            "\n\n") in t, "so a change can be explained"
+            "down 20%.\n- levels: buy 1 tola if the case holds at Rs 410,000 (TT-bar sell).\n"
+            "- wake-ups: price, TT-bar (Rawalpindi/Islamabad) buy below Rs 415,000, until 30 Oct 2026, 23:59 PKT. Only "
+            "the latest final view's are watched: a new one replaces them, so set again any you still want.\n\n") \
+        in t, "so a change can be explained"
     assert final in later.state.read_ids and "Illustrative" not in t, "its reasons stay in the view"
 
 
@@ -245,13 +246,14 @@ def _drafted(rig, **kw):
 def test_the_critics_brief_holds_ids_code_prechecks_and_the_portfolio_only(rig):
     st, session_1 = rig.state, rig.state.brief_hash
     d = _drafted(rig)
-    b = context.critic_brief(st, rig.store.reader, rules=RULES)
+    b = context.critic_brief(st, rig.store.reader, registries=rig.store.registries, rules=RULES)
     t = b.text
     assert t.startswith(f"Brief for run {st.cutoff.run_id}, critic round 1.\nCutoff: {RUN_AT}")
     assert (f"Check view {d['report_id']} (draft) and its reasoning {st.reasoning_id}; read both with get_report."
             f"\n\nCode's pre-checks of {d['report_id']}, made when it was written (facts):\n- C1, existence, and C2: "
             "code refused the view until every id it cites was shown in this run") in t
     assert "- 1 of 1 cited URLs were opened with WebFetch" in t and "- Cash: Rs 1,000,000\n" in t
+    assert "\n\nLast run: no final view yet.\n\n" in t, "C13 checks what changed against it"
     assert "- At most 60 turns and 12 minutes in all" in t and "you write no view or decision" in t
     assert tools_of(t) == [*SESSION_TOOLS["critic"], "WebSearch", "WebFetch"] and "convert_units" not in t
     assert "Illustrative" not in t and "Goal:" not in t and "Prices at the cutoff" not in t, \
@@ -269,7 +271,7 @@ def test_round_two_lists_only_the_rejected_blocking_objections_and_a_changed_tra
     costed(rig, 2)                                                  # the final changes the size
     final = rig.store.reader.record(ok(rig.tools.write_view(view("final", tolas=2, answers=[
         answer(block, "reject", [WEB_URL]), answer(major, "reject", [WEB_URL])]))).record_id).body
-    t = context.critic_brief(st, rig.store.reader, rules=RULES, minutes=8).text
+    t = context.critic_brief(st, rig.store.reader, registries=rig.store.registries, rules=RULES, minutes=8).text
     assert t.splitlines()[0].endswith("critic round 2.") and "and 8 minutes" in t
     assert (f"Check view {final['report_id']} (final) and its reasoning {st.reasoning_id}; read both with get_report. "
             f"Round 2: check only these: the answers to blocking objections {block}, which the view rejects; the "

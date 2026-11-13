@@ -141,6 +141,12 @@ def call(chances: Mapping[str, Any]) -> str:
     return max(("flat", "up", "down"), key=lambda k: dec(chances[k]))
 
 
+def level_act(lv: Mapping[str, Any]) -> str:
+    """'buy 1 tola', 'sell 2 tolas', 'sell all'."""
+    n = lv["tolas"]
+    return f"{lv['action'].lower()} " + ("all" if n == "all" else f"{n} tola{'s' * (n != 1)}")
+
+
 def trade(p: Mapping[str, Any]) -> str:
     """'BUY 2', 'HOLD'."""
     return p["action"] + (f" {p['tolas']}" if p["action"] != "HOLD" else "")
@@ -185,7 +191,8 @@ def _own_numbers(view: Mapping[str, Any]) -> set[Decimal]:
 
 
 def decisions_on(store: SqliteStoreReader, as_of: str, slots: Sequence[str], event: bool = False) -> list[StoredRecord]:
-    """One decision per run slot (Q13), whatever the attempt; an event run's slot is its Karachi day."""
+    """One decision per run slot (Q13), whatever the attempt; event: the event runs' decisions of that Karachi day
+    (each event run decides once: callers keep its own root's)."""
     if event:
         return [d for d in store.records("decision") if d.body.get("slot") == "event"
                 and karachi_date(d.as_of) == karachi_date(as_of)]
@@ -471,7 +478,7 @@ class WriteTools:
         price = dec(lv["price"])
         return {"action": lv["action"], "tolas": lv["tolas"], "price": dec_str(price, 2), "reason": lv["reason"],
                 "evidence": list(lv["evidence"]),
-                "label": f"{lv['action']} {lv['tolas']}" + (", take cash" if lv["tolas"] == "all" else ""),
+                "label": f"{level_act(lv)} if the case holds",
                 "board": {"series": rp.TT_SERIES, "side": side}, "crosses": "above" if price > now[side] else "below",
                 "board_now": dec_str(now[side], 2), "distance": dec_str(price - now[side], 2),
                 "other_board_now": dec_str(now[other], 2)}
@@ -545,7 +552,7 @@ class WriteTools:
                 errors.append(_fe(f"The {v['horizon']} view is called {v['call']}, but no fundamental driver acts on "
                                   "it with a news item, a news, macro or local Report or a web page as evidence: "
                                   "direction rests on news, policy, macro or local factors; prices, voices' notes and "
-                                  "our own records only time the entry and set levels.", f"views/{i}"))
+                                  "our own records only time the entry and check levels.", f"views/{i}"))
         errors += [_fe(f"{h[:200]} is cited, but this run did not show it: cite only ids from the brief or a tool "
                        "answer, or URLs you searched or fetched in this run.", "evidence")
                    for h in cited(body) if h not in seen]
@@ -562,10 +569,11 @@ class WriteTools:
             elif not dec(lv["distance"]):
                 errors.append(_fe(f"Level {i + 1} ({lv['label']}) is the TT-bar {lv['board']['side']} now: a level "
                                   "is a price to re-decide at, away from it.", f"levels/{i}/price"))
-        errors += [_fe("With no level, say why in no_level: what the evidence favours instead (for example: no sell "
-                       "level, the evidence favours a recovery; hold through dips).", "no_level")] * (
-            not s["levels"] and not s.get("no_level"))
         p, book = s["proposed"], ledger.book_of(ledger.decisions(self.store, self.state.cutoff), self.rules)
+        side = "SELL" if book.tolas + {"BUY": p["tolas"], "SELL": -p["tolas"]}.get(p["action"], 0) else "BUY"
+        errors += [_fe(f"No {side} level for the position after this trade: say why in no_level, what the evidence "
+                       "favours instead (for example: the evidence favours a recovery; hold through dips).",
+                       "no_level")] * (not s.get("no_level") and all(lv["action"] != side for lv in s["levels"]))
         if (p["action"] == "HOLD") != (p["tolas"] == 0):
             errors.append(_fe("HOLD proposes 0 tolas; BUY and SELL at least 1.", "proposed/tolas"))
         elif why := ledger.refusal(book, p["action"], p["tolas"], tt_sell, self.rules):
@@ -639,7 +647,7 @@ class WriteTools:
         checks = {c["check"]: c["result"] for c in d["checks"]}
         failed = {o["check"] for o in d["objections"]}
         errors = [] if len(checks) == len(d["checks"]) == len(CHECKS) else [
-            _fe("checks must hold each of C1 to C12 once.", "checks")]
+            _fe(f"checks must hold each of C1 to C{len(CHECKS)} once.", "checks")]
         for i, o in enumerate(d["objections"]):
             where, t = f"Objection {i + 1} ({o['check']})", o.get("target")
             bad = [(o["severity"] == "blocking" and o["check"] not in BLOCKING_CHECKS,
@@ -869,7 +877,8 @@ class WriteTools:
         st, tool = self.state, "write_decision"
         action, k = tool_input["action"], len(sentences(tool_input["reason"]))
         n = 0 if action == "HOLD" else tool_input.get("tolas")
-        if done := decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt, st.trigger is not None):
+        if done := [d for d in decisions_on(self.store, st.cutoff.as_of, self.rules.run_slots_pkt, bool(st.trigger))
+                    if not st.trigger or d.run.root_run_id == st.cutoff.root_run_id]:
             return self._refuse(tool, "decision", [_fe(
                 f"This slot's decision is already stored: {done[0].record_id}, by run {done[0].run.run_id} at "
                 f"{fmt_pkt(done[0].as_of)}; there is one decision per run slot.", "action")])

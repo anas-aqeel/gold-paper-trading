@@ -37,7 +37,7 @@ cycle runner: data gate, budget, time budget; each session fresh, its own home, 
    predictor session 1 ◀──▶ readers, analysis, web (logged) → reasoning → draft view
      (specialists on: first asks the five specialists, two at a time, sub-agents with their own tools and
       categories, one Report each; the predictor's readers leave their categories to them)
-   critic              ◀──▶ readers, analysis, web (logged) → critique (C1–C12)
+   critic              ◀──▶ readers, analysis, web (logged) → critique (C1–C13)
    predictor session 2 ◀──▶ the same tools → answers, final view → decision as the final proposes
    round 2 only by rule: the critic again, then a fresh predictor session; at most 2 critiques
                                                ▼

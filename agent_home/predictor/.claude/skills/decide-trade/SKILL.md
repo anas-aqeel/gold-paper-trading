@@ -11,8 +11,8 @@ description: Choose and size the trade the view proposes - BUY n or SELL n whole
    you trade on (days for a trade this week, months for a hold): the TT-bar buy at its end and its chance. It gives
    the rupee result of each, the expected value, the worst case and the break-even. A view proposing BUY or SELL n is
    refused until this run has it for n tolas: if you change the size, run it again. `bracket_odds` checks a level
-   you set from the forecast (if we buy now, the target and stop you would sell at; if we hold, your SELL levels,
-   with entry the TT-bar buy now); it never sets one.
+   you set from the forecast (if we buy now, the points above and below where you would re-decide; if we hold, your
+   SELL levels, with entry the TT-bar buy now); it never sets one.
 3. Choose:
    - BUY n: the expected value after costs is clearly positive and you accept the worst case; n x (TT-bar sell +
      Rs 2,000) fits your cash;

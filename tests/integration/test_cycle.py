@@ -484,7 +484,8 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     draft, final = d.reports(run, "predictor")
     (critique,) = d.reports(run, "critic")
     assert (draft["opinion_stage"], final["opinion_stage"]) == ("draft", "final")
-    assert [lv["label"] for lv in final["extensions"][wt.SIGNALS]["levels"]] == ["BUY 1", "SELL all, take cash"]
+    assert [lv["label"] for lv in final["extensions"][wt.SIGNALS]["levels"]] == [
+        "buy 1 tola if the case holds", "sell all if the case holds"]
     assert [(f["extensions"][wt.OBJECTION]["check"], f["extensions"][wt.OBJECTION]["target"])
             for f in critique["findings"]] == [("C1", FED_URL)]
     checks = {c["check"]: c["result"] for c in critique["extensions"][wt.CHECKLIST]["checks"]}
@@ -621,8 +622,8 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     assert not [x for m in msgs for x in m.splitlines() if "http" in x or SEARCH["query"] in x], "no links or searches"
     assert msgs[0].splitlines() == [   # the whole email: plain instructions, the view's levels and outlook, the books
         EMAILS[0][0], "", EMAILS[0][1],
-        "At Rs 430,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 more only if (Illustrative) A rise "
-        "through the recent high confirms the dollar's slide.",
+        "At Rs 430,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 tola more only if (Illustrative) A "
+        "rise through the recent high confirms the dollar's slide.",
         "At Rs 412,000 (TT-bar buy, now Rs 420,956): we re-decide; we'd sell all only if (Illustrative) A fall this "
         "deep breaks the case for holding.",
         "Why: (Illustrative) World strength usually reaches the local rate late.",
@@ -631,7 +632,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
         "Next few weeks: more likely up (50%) — (Illustrative) The dollar weakens.",
         "Next few months: more likely up (60%) — (Illustrative) The dollar weakens.", "",
         "Would act differently if:", "- (Illustrative) A stronger dollar.", "",
-        "Watching for: nothing beyond the 12:00 and 18:00 runs.", "",
+        "Watching for: no wake-ups set.", "",
         "If you sell at Rs 412,000: -Rs 24,312 on your 2 tolas. Break-even: Rs 424,156 (TT-bar buy).", "",
         "ACCOUNT", *EMAILS[0][2], "",
         "---", "Prices: pakgold.net, 12:00 PM PKT (sell 422,156 / buy 420,956).",

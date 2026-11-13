@@ -125,8 +125,8 @@ def _message(clock, action="BUY", tolas=1, account=None, levels=(BUY_DIP, EXIT),
                                news=NEWS, **kw)
 
 
-AT_BUY = "At Rs 418,200 (TT-bar sell, now Rs 426,584): we re-decide; we'd buy 1{} only if (Illustrative) the dip " \
-    "comes with a weaker dollar."
+AT_BUY = "At Rs 418,200 (TT-bar sell, now Rs 426,584): we re-decide; we'd buy 1 tola{} only if (Illustrative) the " \
+    "dip comes with a weaker dollar."
 BUY_MORE, BUY_ONE = AT_BUY.format(" more"), AT_BUY.format("")
 SELL_ALL = ("At Rs 408,000 (TT-bar buy, now Rs 425,384): we re-decide; we'd sell all only if (Illustrative) the rupee "
             "keeps firming and a further fall looks bigger than a recovery.")
@@ -139,7 +139,7 @@ ONE_TOLA = ["", "ACCOUNT", "  Cash          Rs 571,416", "  Gold          1 tola
             "  vs holding    +Rs 12,952 ahead of simply holding 2 tolas"]
 PRICES = "Prices: pakgold.net, 6:00 PM PKT (sell 426,584 / buy 425,384)."
 CRITIC = f"Critic: 1 objection, 1 accepted. {DISCLAIMER}"
-ROUTINE = ["Watching for: nothing beyond the 12:00 and 18:00 runs."]
+ROUTINE = ["Watching for: no wake-ups set."]
 
 
 def _layout(subject: str, top: list[str], levels: list[str], change: list[str], sold: list[str],
@@ -264,9 +264,9 @@ def test_a_missing_tt_bar_buy_leaves_net_worth_not_available(msg_clock):
     ((BUY_DIP,), [BUY_MORE, "No sell level: (Illustrative) the evidence favours a recovery; hold through dips."],
      "If you sell at Rs 425,384 (now): -Rs 3,200 on your 1 tola."),
     ((_level("SELL", 1, 440000, 425384), EXIT, _level("SELL", 1, 412000, 425384)),
-     ["At Rs 440,000 (TT-bar buy, now Rs 425,384): we re-decide; we'd sell 1 only if (Illustrative) the case holds.",
-      SELL_ALL, "At Rs 412,000 (TT-bar buy, now Rs 425,384): we re-decide; we'd sell 1 only if (Illustrative) the "
-                "case holds."],
+     ["At Rs 440,000 (TT-bar buy, now Rs 425,384): we re-decide; we'd sell 1 tola only if (Illustrative) the case "
+      "holds.", SELL_ALL, "At Rs 412,000 (TT-bar buy, now Rs 425,384): we re-decide; we'd sell 1 tola only if "
+                          "(Illustrative) the case holds."],
      "If you sell at Rs 412,000: -Rs 16,584 on your 1 tola."),     # the highest SELL level below the TT-bar buy
 ])
 def test_what_selling_would_gain_or_lose_at_the_highest_sell_level_below_else_now(msg_clock, levels, shown, sold):
@@ -444,8 +444,8 @@ def test_from_real_records_levels_outlook_account_and_a_contested_critic_line(ri
     assert _email(rig, msg_clock).splitlines() == [
         "BUY 1 TOLA · Tue 27 Oct, 6 PM · paper", "",
         "Do: buy 1 tola: Rs 422,156 + Rs 2,000 packing = Rs 424,156.",
-        "At Rs 430,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 more only if (Illustrative) a rise past "
-        "it confirms the trend.",
+        "At Rs 430,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 tola more only if (Illustrative) a rise "
+        "past it confirms the trend.",
         "At Rs 415,000 (TT-bar buy, now Rs 420,956): we re-decide; we'd sell all only if (Illustrative) the fall comes "
         "with a firmer rupee and looks bigger than a recovery.",
         "Why: (Illustrative) World strength usually reaches the local rate late.",
@@ -454,7 +454,7 @@ def test_from_real_records_levels_outlook_account_and_a_contested_critic_line(ri
         "Next few weeks: more likely up (60%) — (Illustrative) The dollar weakens.",  # down, so the push up is named
         "Next few months: much more likely up (70%) — (Illustrative) The dollar weakens.", "",
         "Would act differently if:", "- (Illustrative) weeks.", "- (Illustrative) months.", "",
-        "Watching for: nothing beyond the 12:00 and 18:00 runs.", "",
+        "Watching for: no wake-ups set.", "",
         "If you sell at Rs 415,000: -Rs 9,156 on your 1 tola. Break-even: Rs 424,156 (TT-bar buy).", "",
         "ACCOUNT", "  Cash          Rs 575,844", "  Gold          1 tola (cost Rs 424,156)",
         "  Net worth     Rs 996,800   (P&L -Rs 3,200)", "  vs holding    +Rs 3,200 ahead of simply holding 2 tolas", "",
@@ -485,7 +485,7 @@ def test_from_real_records_a_settled_critique_and_a_hold_in_cash_with_its_buy_le
     ok(rig.tools.write_view(view("final", action="HOLD", answers=[answer(c3)])))
     t = _email(rig, msg_clock, decide("HOLD", None)).splitlines()
     assert t[:4] == ["STAY IN CASH · Tue 27 Oct, 6 PM · paper", "", "Do: nothing today. Don't buy yet.",
-                     "At Rs 410,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 only if (Illustrative) A "
-                     "move this far changes the case."]
+                     "At Rs 410,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 tola only if "
+                     "(Illustrative) A move this far changes the case."]
     assert not [x for x in t if x.startswith(("If you sell", "No buy level"))], "nothing held; a buy level is set"
     assert t[-1] == f"Critic: 1 objection, 1 accepted. {DISCLAIMER}"

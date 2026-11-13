@@ -1,8 +1,8 @@
-"""The budget governor keeps Claude usage inside your Max plan: runs a day are counted (retries not), never capped
-(Stage 7: the slots, one event run a check and the run lock bound them). Weekly use is our own count, each session's
-use per role and model over the last 7 days against the admin config's weekly budget per model, or the plan's own
-weekly reading when that is higher: from 60% a run gets one critique, above 80% runs are skipped (Q9). A usage limit
-skips the run, never waits; a login, billing or unknown error stops all runs until you clear it."""
+"""The budget governor keeps Claude usage inside your Max plan: runs a day are counted (retries not), never capped.
+Weekly use is our own count, each session's use per role and model over the last 7 days against the admin config's
+weekly budget per model, or the plan's own weekly reading when that is higher: from 60% a run gets one critique, above
+80% runs are skipped (Q9). A usage limit skips the run, never waits; a login, billing or unknown error stops all runs
+until you clear it."""
 
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ class BudgetGovernor:
 
     def allow(self) -> BudgetDecision:
         """Refused for a stop-all, weekly use over the limit or a usage limit; degraded (one critique) from the
-        degrade level. No daily cap: the slots, one event run a check and the run lock bound the runs."""
+        degrade level."""
         n, pct, stop, r = self.runs_today(), self.weekly_utilization_pct(), self.stop_all_in_force(), self.rules
 
         def no(reason: str) -> BudgetDecision:

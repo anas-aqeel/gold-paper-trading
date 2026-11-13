@@ -5,7 +5,7 @@
     "A voice counts only after 5 scored calls."
   ],
   "items": [
-    {"forecaster_id": "fcr_lbma_survey", "name": "LBMA forecast survey analysts", "kind": "survey", "status": "active", "note": "The named analysts of the LBMA's yearly gold forecast survey.", "feeds": ["feed_lbma_survey"]},
+    {"forecaster_id": "fcr_lbma_survey", "name": "LBMA forecast survey analysts", "kind": "survey", "status": "active", "note": "The named analysts of the LBMA's yearly gold forecast survey.", "feeds": []},
     {"forecaster_id": "fcr_reuters_poll", "name": "Reuters gold poll", "kind": "poll", "status": "active", "note": "Reuters' quarterly poll of gold analysts.", "feeds": []},
     {"forecaster_id": "fcr_goldman_sachs", "name": "Goldman Sachs", "kind": "bank", "status": "active", "note": "The bank's commodities research.", "feeds": []},
     {"forecaster_id": "fcr_jpmorgan", "name": "JPMorgan", "kind": "bank", "status": "active", "note": "The bank's commodities research.", "feeds": []},

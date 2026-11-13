@@ -520,7 +520,7 @@
         "price": { "$ref": "#/definitions/money", "description": "The board price that sets it off." },
         "reason": { "type": "string", "minLength": 1, "maxLength": 300, "description": "What would take the price there, what is expected beyond it (the chance of a further move against a reversal, in rupees after costs) and why; the email reads it after \"we'd sell (buy) only if\"." },
         "evidence": { "$ref": "#/definitions/evidence_handles", "description": "The ids or URLs the level's case rests on, seen in this run." },
-        "label": { "type": "string", "maxLength": 40, "description": "Code: 'BUY 1', 'SELL all, take cash'." },
+        "label": { "type": "string", "maxLength": 40, "description": "Code: 'buy 1 tola if the case holds', 'sell all if the case holds' (before Stage 7: 'BUY 1', 'SELL all, take cash')." },
         "board": {
           "type": "object", "additionalProperties": false, "required": ["series", "side"],
           "properties": { "series": { "$ref": "#/definitions/code" }, "side": { "enum": ["buy", "sell"] } }
@@ -733,7 +733,7 @@
         "reasoning": { "type": "string", "pattern": "^rsn_[0-9A-HJKMNP-TV-Z]{26}$" },
         "round": { "enum": [1, 2] },
         "checks": {
-          "type": "array", "minItems": 12, "maxItems": 13, "description": "Every check once: C1-C13 (C1-C12 before Stage 7).",
+          "type": "array", "minItems": 13, "maxItems": 13, "description": "Every check once, C1-C13 (critiques stored before Stage 7 hold C1-C12).",
           "items": {
             "type": "object", "additionalProperties": false, "required": ["check", "result", "checked"],
             "properties": {

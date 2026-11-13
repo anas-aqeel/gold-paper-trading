@@ -8,7 +8,8 @@ from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 from goldpaper.agent import runner
 from goldpaper.agent.fake_model import FakeModel
 from goldpaper.config import EXAMPLE_MODEL_ID
-from goldpaper.decision import scoreboard
+from goldpaper.decision import ledger, scoreboard
+from goldpaper.types import Cutoff, RunState
 
 from kfixtures import RUN_AT, decide, shift
 
@@ -68,8 +69,27 @@ def test_a_fired_wake_up_starts_an_event_run_whose_brief_and_email_say_why(make_
     item = WOKE["items"][0]
     assert item["text"] in event.specs[0].prompt and not [x for x in ("SBP", "sliding") if x in event.specs[0].prompt]
     (msg,) = ns.notifier.sent
-    assert (f"\n\nWoken by: {item['text']} because (Illustrative) The SBP decides at 17:00.\n"
-            f"Why another run today: {item['why_another']}\nDo: ") in msg.text
+    assert (f"\n\nWoken by: {item['text']} because (Illustrative) The SBP decides at 17:00. Why another run today: "
+            f"{item['why_another']}\nDo: ") in msg.text
+
+
+def test_two_event_runs_on_one_day_both_decide_and_the_ledger_holds_both(make_cycle, scripts, day):
+    """Each event run decides once in its own root; the day is no single slot for them."""
+    for minutes, action in ((3, decide("BUY", 1)), (63, decide("SELL", 1))):
+        woke = dict(WOKE, at=shift(RUN_AT, minutes=minutes - 3))
+        day.prices(shift(RUN_AT, minutes=minutes - 5), world_at=shift(RUN_AT, minutes=minutes - 5))
+        day.fetches(shift(RUN_AT, minutes=minutes - 5))
+        day.writer.append_state("event", "check", {"pending": woke})
+        day.clock.set(shift(RUN_AT, minutes=minutes))
+        event, ns = make_cycle(scripts.cycle(action))
+        event.kind, event.trigger = "event", woke
+        run = event.run()
+        assert run.status == "decided", run.reason
+    st = RunState(cutoff=Cutoff(run_id=run.run_id, root_run_id=run.root_run_id, mode="live",
+                                as_of=shift(RUN_AT, hours=2), slot=shift(RUN_AT, hours=2)))
+    assert [(d.body["slot"], d.body["action"]) for d in ledger.decisions(ns.store, st.cutoff)] == [
+        ("event", "BUY"), ("event", "SELL")]
+    assert ledger.book_of(ledger.decisions(ns.store, st.cutoff), ns.settings.rules).tolas == 0
 
 
 def test_the_light_run_waits_for_19_00_on_a_us_release_day_and_19_00_is_idle_otherwise(make_cycle, scripts, day):

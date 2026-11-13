@@ -47,6 +47,7 @@ SERIES_LABELS = {
 }
 DISPLAY_ORDER = (TT_SERIES, WORLD_SERIES, FX_SERIES, RAWA, SARAFA)
 UNIT_FORMATS = {"pct": "{:.2f}%", "index": "{:.2f}", "contracts": "{:,.0f} contracts"}
+MOVE_CATEGORIES = ("local.pk.gold_market", "technicals")   # an event run on a price move or price wake-up asks them
 EVENT_CATEGORY = {"fomc": "macro.us.monetary_policy", "us_cpi": "macro.us.inflation", "us_jobs": "macro.us.labour",
                   "sbp_mpc": "local.pk.monetary_policy", "holiday": "local.pk.market_calendar"}
 HORIZONS = (("days", 7), ("weeks", 28), ("months", 91))

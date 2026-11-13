@@ -15,7 +15,7 @@ from goldpaper.decision.scoreboard import CAVEAT
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import TT_SERIES, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
 from goldpaper.records.write_tools import (CHECKS, DIGEST, DRIVER, LEVELS, OBJECTION, SIGNALS, TOOL_REQUEST,
-                                           horizons_line, sentences)
+                                           horizons_line, level_act, sentences)
 from goldpaper.timeutil import Clock, fmt_pkt, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
@@ -80,18 +80,15 @@ def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
     return ["", "Balance sheet:"] + _bullets(list(ledger_lines), "- Not available.")
 
 
-HORIZON_WORDS = {"days": "Next few days", "weeks": "Next few weeks", "months": "Next few months"}
-
-
 def _levels(levels: Sequence[Mapping[str, Any]], held: int, no_level: str | None) -> list[str]:
     """'At Rs 392,000 (TT-bar buy, now Rs 413,440): we re-decide; we'd sell all only if <its reason>.' Without a
     level on the side that matters (sell while holding, buy in cash): 'No sell level: <why>.'"""
     side = "SELL" if held else "BUY"
     rows = [f"At {_rs(lv['price'])} (TT-bar {lv['board']['side']}, now {_rs(lv['board_now'])}): we re-decide; we'd "
-            + (f"buy {lv['tolas']}{' more' * bool(held)}" if lv["action"] == "BUY" else f"sell {lv['tolas']}")
+            + level_act(lv) + " more" * bool(held and lv["action"] == "BUY")
             + f" only if {_one_line(lv['reason'], 300).rstrip('.')}." for lv in levels]
     if not any(lv["action"] == side for lv in levels):
-        rows.append(f"No {side.lower()} level: {_one_line(no_level, 300).rstrip('.') if no_level else 'none set'}.")
+        rows.append(f"No {side.lower()} level" + f": {_one_line(no_level, 300).rstrip('.')}" * bool(no_level) + ".")
     return rows
 
 
@@ -117,7 +114,7 @@ def _outlook(view: Mapping[str, Any]) -> list[str]:
         way = {"up": 1, "down": -1}.get(v["call"])
         top = max((i for i in v["drivers"] if way is None or drivers[i][1] * way > 0),
                   key=lambda i: abs(drivers[i][1]), default=None)
-        rows.append(f"{HORIZON_WORDS[v['horizon']]}: {_chances(v)}"
+        rows.append(f"Next few {v['horizon']}: {_chances(v)}"
                     + (f" — {_one_line(drivers[top][0], 100).rstrip('.')}" if top else "") + ".")
     return rows
 
@@ -133,7 +130,7 @@ def _would_change(view: Mapping[str, Any], action: str) -> list[str]:
 def _watching(wake_ups: Sequence[Mapping[str, Any]]) -> list[str]:
     """'- <condition>, until <time> — <reason>' for each wake-up, or the routine runs only."""
     if not wake_ups:
-        return ["Watching for: nothing beyond the 12:00 and 18:00 runs."]
+        return ["Watching for: no wake-ups set."]
     return ["Watching for:"] + [f"- {events.wake_words(registries(), w)}, until {_at(w['expires_at'])} — "
                                 f"{_one_line(w['reason'], 200).rstrip('.')}." for w in wake_ups]
 
@@ -255,13 +252,12 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
                                                                  "buy more today."
     else:
         head, do = "STAY IN CASH", "nothing today. Don't buy yet."
-    woken = [i for i in items if i["kind"] == "wake_up"]
     checks = [i["text"] for i in items if i["kind"] not in ("wake_up", "owner")]
     lines = [f"{'EVENT · ' * bool(trigger)}{head} · {_at(d['as_of'] if trigger else slot)} · paper", ""]
     lines += ["Started by you."] * (events.OWNER in items) + [
-        f"Woken by: {i['text']} because {_one_line(i['reason'], 300).rstrip('.')}." for i in woken] + [
-        f"Why another run today: {_one_line(i['why_another'], 300)}" for i in woken if i.get("why_another")] + [
-        "Started by the hourly check: " + "; ".join(checks)] * bool(checks)
+        f"Woken by: {i['text'].rstrip('.')} because {_one_line(i['reason'], 300).rstrip('.')}."
+        + f" Why another run today: {_one_line(i['why_another'], 300)}" * bool(i.get("why_another"))
+        for i in items if i["kind"] == "wake_up"] + ["Started by the hourly check: " + "; ".join(checks)] * bool(checks)
     lines += [f"Do: {do}"] + _levels(s["levels"], book.tolas, s.get("no_level")) + [
         "Why: " + " ".join(_one_line(x, 300) for x in sentences(d["reason"])[:2]),
         f"Changed since the last run: {_one_line(s.get('changed') or 'Nothing material.', 300)}", ""]
@@ -297,8 +293,8 @@ def event_alert(items: Sequence[Mapping[str, Any]], why_not: str | None, *, cloc
     """The hourly check's new triggers (code-built text; a wake-up's reason from the view that set it), at once; then
     whether an event run starts."""
     lines = [f"Event check, {fmt_pkt(clock.now())}: {len(items)} new trigger{'s' * (len(items) != 1)}."]
-    lines += [f"- {i['text']}" + (f" because {_one_line(i['reason'], 300).rstrip('.')}." if i.get("reason") else "")
-              for i in items]
+    lines += [f"- {i['text'].rstrip('.')} because {_one_line(i['reason'], 300).rstrip('.')}." if i.get("reason")
+              else f"- {i['text']}" for i in items]
     lines += ["", "An event run starts now; its decision follows in its own email." if why_not is None else
               f"No event run: {why_not}. The next scheduled run's brief carries the triggers."]
     return _notification("event", lines + ["Levels are points to re-decide, never paper trades.", DISCLAIMER], clock,
