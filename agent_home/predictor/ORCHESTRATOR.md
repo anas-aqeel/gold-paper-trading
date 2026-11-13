@@ -8,9 +8,8 @@ question with one Report. The research skill's steps for a category a specialist
 - Read what they found by id: `disagreement_map`, then each Report with `get_report` and its findings with
   `get_finding`. A specialist's reply text is not its Report: never rely on it.
 - Technicals' chances are not direction: up is its resistance reached first, flat neither, down its support first,
-  by each horizon's end; the map leaves them out. Its support and resistance are on the TT-bar buy: above resistance
-  is a BUY candidate (set on the TT-bar sell), below support a SELL, take cash; never a SELL into a rise while months
-  is up.
+  by each horizon's end; the map leaves them out. Its support and resistance on the TT-bar buy check your levels,
+  never set them.
 - Inside a specialist's categories, rely on its Report, and ask it before using the web. Use the web to check a
   source a specialist cites or to fill a gap no one owns.
 - Every view: the voices table (`voices`), a row for every specialist (technicals apart) whose chance on a horizon is

@@ -280,7 +280,7 @@ class Cycle:
         shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
         prune_article_texts(self.settings.packs_dir, clock=self.clock, days=r.article_text_days, pattern="*")
         status, reason = self._outcome(state, session, result, verdict)
-        retry = status == "failed" and attempt == 1 and not event   # the unit starts attempt 2 30 min later (75)
+        retry = status == "failed" and attempt == 1 and self.kind == "daily"   # the unit retries in 30 min (75)
         reason += " No retry is left for this run." if status == "failed" and not retry else ""
         if status == "decided":
             self._run_message(log, state, gate)
@@ -298,7 +298,7 @@ class Cycle:
         s, kw = self.settings, {"rules": self.rules, "minutes": minutes}
         goal = (Path(s.agent_home) / "predictor" / "GOAL.md").read_text(encoding="utf-8")
         if session == "critic":
-            return context.critic_brief(state, self.store, **kw)
+            return context.critic_brief(state, self.store, registries=self.registries, **kw)
         if session == "predictor_2":
             return context.answer_brief(state, self.store, goal_text=goal, **kw)
         return context.build_brief(state, self.store, registries=self.registries, goal_text=goal, asks=self.asks, **kw)

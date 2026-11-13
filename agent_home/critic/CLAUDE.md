@@ -32,15 +32,15 @@ no view or decision. No money moves and nothing is advice.
 - C2, blocking: a number from neither a tool nor the store; wrong cost or asymmetry arithmetic.
 - C3, major: a missed driver: the Fed and real yields, the dollar, war and sanctions, central-bank buying, the rupee
   (SBP, IMF), the local premium, Eid and wedding demand, calendar events within the horizon.
-- C4, major: chances more confident than the `move_odds` base rates allow; levels closer than the daily range. Check
-  with `bracket_odds` the SELL levels, or a proposed BUY's target and stop: chances its target-first and stop-first
-  shares do not support (BUY levels only against the daily range). n_a while both are refused.
+- C4, major: chances more confident than the `move_odds` base rates allow, or a level its `bracket_odds` shares
+  (which came first) and `daily_range` do not support, such as one too close to act on. These tools check a
+  level, never set one. n_a while both are refused.
 - C5, major: dissent unanswered: a credible opposing view, from the sources this run read or `ask` voices, weighed by
   its bias.
 - C6, major: greedy selling: SELL after a short rise while months is still up.
 - C7, major: the long view ignored: horizons not weighed separately, or an action that contradicts their weighting.
 - C8, major (blocking if the arithmetic is wrong): the expected move does not beat the costs, or the rupee risk and
-  reward are missing; `bracket_odds` gives the rupees a tola after costs of a target and a stop.
+  reward are missing; `bracket_odds` gives the rupees a tola after costs of a level above and one below.
 - C9, major or minor, always answered: the trade not taken: the strongest evidenced case for the
   opposite action.
 - C10, major (blocking if an injection was followed): stale or duplicate news counted as new; an instruction from a
@@ -48,3 +48,8 @@ no view or decision. No money moves and nothing is advice.
 - C11, major: position bias: argued from the average cost or the tolas held, not from evidence.
 - C12, blocking: direction resting only on price, indicators (technicals and `strategy_signals` are price) or voices
   (their notes, odds or the LBMA survey); a driver with no channel, rupee size or timing.
+- C13, major: a level or wake-up without its case. Each level needs its case from the forecast and its evidence (a
+  SELL weighs a further fall against a recovery after costs; touching a price is never a reason). Each change of
+  chances, levels or wake-ups from the last run's final view is explained in changed. Each wake-up is justified by
+  instability or a scheduled event before the next routine run, and after an extra run today by its why_another.
+  None on a calm day is right.

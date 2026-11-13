@@ -22,7 +22,9 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - Decide on **rupee asymmetry after costs** (small chance of -Rs 5-10k against a big chance of +Rs 20-30k = buy).
 - **Never sell just because of a quick rise**; remember the long view (e.g. fell from Rs 560k, now Rs 440k: room to
   recover). Cash is not neutral (the benchmark is buy-and-hold).
-- He wants **price levels he can act on himself** ("above Rs X: buy", "below Rs Y: sell, take cash").
+- He wants **price levels he can act on himself**, but a level is **a point to re-decide, never a stop-loss**: sell
+  only when a further fall is likely and bigger than buying back would cost, and the recovery case is weaker. Levels
+  come from the prediction, never from arithmetic (13 Nov).
 - For gold, technical tools must look at **daily candles**, not minutes or hours.
 
 ## 3. How he wants us to work
@@ -75,14 +77,18 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   (Gate G by email), forecaster track records (a voice is weighed only after 5 scored calls in a horizon, D20 read
   literally), tool requests emailed once. Open cases wait for 4 live weeks of specialists (D21). The weekly-use
   condition needs `[budget.weekly]` in the live config, still unset (the plan never reports its weekly use).
+- **Stage 7 is built** (branch `stage-7`, owner's 13 Nov request): levels from reasoning (0–4, each with its case and
+  evidence, or why none), what changed since the last run, wake-ups the analyst sets itself (time, price, news, voice,
+  calendar; code checks them hourly; no daily cap, `why_another` after a day's first extra run), critic check C13,
+  and an email of plain instructions.
 - **Phase 3 switched on live (owner, 13 Nov), before Gate G, to measure its usage:** all five specialists from the
   Sat 14 Nov 12:00 review. The VPS reports each run's cost; the owner compares it with his plan's weekly %. Then set
   `[budget.weekly]`. Off again = an empty `specialists` list. Open cases stay on the plan (owner, 13 Nov).
 
 ## 5. Decisions
-- In force: levels are signals, never automatic fills; critic on the top model; hourly checks with the quick AI
-  check; event runs; strategy tool; `bracket_odds`; market voices: shortlist in docs/VOICES.md approved and collected
-  (7 Nov), Kitco used during private testing only.
+- In force: levels are points to re-decide, never automatic fills or stop-losses; critic on the top model; hourly
+  checks with the quick AI check; event runs; strategy tool; `bracket_odds`; market voices: shortlist in
+  docs/VOICES.md approved and collected (7 Nov), Kitco used during private testing only.
 - Waiting on him: nothing for Stage 0; healthchecks.io stays off until he wants an account.
 - The lead's: set the Eid dates active in contracts/calendar.json once Pakistan's Ruet-e-Hilal announces them
   (estimates: Eid ul Fitr about 10 Mar 2027, Eid ul Adha about 17 May 2027).

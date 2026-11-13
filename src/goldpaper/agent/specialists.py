@@ -37,7 +37,7 @@ ORCHESTRATOR = "predictor"
 SUB_AGENT_TOOLS = ("Agent", "Task")   # CLI 2.1.316: calls arrive as Agent; init lists the tool as Task
 BUILTIN_AGENTS = ("claude", "Explore", "general-purpose", "Plan", "statusline-setup")   # 2.1.316's init; all denied
 DEEP_AGE_HOURS, AHEAD_DAYS, EVENT_DAYS = 168, 91, 2
-TRIGGER_CATEGORIES = {"move": ("local.pk.gold_market", "technicals"), "level": ("technicals",)}   # a story: its items'
+TRIGGER_CATEGORIES = {"move": rp.MOVE_CATEGORIES, "level": ("technicals",)}   # a story: its items'
 
 QUESTION = ("As of the cutoff: your all-things-considered chances for the TT-bar price over days, weeks and months, "
             "from your domain's evidence (chances, size, evidence); what changed since your last Report; who "
@@ -56,16 +56,17 @@ def amounts(text: str) -> list[Decimal]:
 
 
 def story_categories(store: Any, trigger: Mapping[str, Any]) -> list[str]:
-    """A trigger's stories' items' categories."""
-    return [c for i in trigger["items"] if i["kind"] == "story" for x in i["ids"]
+    """A trigger's stories' items' categories (a news or voice wake-up's too)."""
+    return [c for i in trigger["items"] if i["kind"] in ("story", "wake_up") for x in i["ids"]
             for item in [rp.news_item(store, x)] if item for c in item.categories]
 
 
 def trigger_categories(store: Any, trigger: Mapping[str, Any]) -> list[str]:
     """An event run's categories: a price move is local's and technicals', a level cross technicals', a story its
-    items'."""
-    return [c for i in trigger["items"] for c in TRIGGER_CATEGORIES.get(i["kind"], ())] + story_categories(store,
-                                                                                                         trigger)
+    items'; a wake-up its own (a price one the move's, a calendar one its event's, a news or voice one its items',
+    a time one none)."""
+    return [c for i in trigger["items"] for c in (*TRIGGER_CATEGORIES.get(i["kind"], ()), *i.get("categories", ()))
+            ] + story_categories(store, trigger)
 
 
 def new_stories(store: Any, state: RunState, scope: rp.Scope, since: str, rules: Rules) -> bool:

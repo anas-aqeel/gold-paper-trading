@@ -22,7 +22,7 @@
 | Observation | One price reading with source, times, status and flags | `observation` table |
 | NewsItem | One version of a news item: fixed id, fingerprint, times, categories | `news_item` table |
 | FetchLog | One request: outcome, HTTP status, ETag, Last-Modified, counts | `fetch_log` table |
-| Report | A tool's output: status, findings, metrics, `stored_at`. Also the predictor's view (`views` for days, weeks and months; drivers; `predictor/signals@1`: levels, proposed trade, long view, answers) and the critic's critique (objections, checklist), and a specialist's Report (views, findings, `continuity`; voices: dated calls `voice/call@1` and a digest; technicals: which of code's levels comes first, and the levels; any: a `tool_request`, stored for you, never built) | `report` |
+| Report | A tool's output: status, findings, metrics, `stored_at`. Also the predictor's view (`views` for days, weeks and months; drivers; `predictor/signals@1`: levels to re-decide at with their evidence, what changed, wake-ups, proposed trade, long view, answers) and the critic's critique (objections, checklist), and a specialist's Report (views, findings, `continuity`; voices: dated calls `voice/call@1` and a digest; technicals: which of code's levels comes first, and the levels; any: a `tool_request`, stored for you, never built) | `report` |
 | Decision | BUY n, SELL n or HOLD as the final view proposes, its fill at the stored TT-bar price, reason, snapshot ref, view ref, contested | `decision` |
 | Reasoning | The self-questioning before the draft view: 3 to 5 scenarios with evidence (ids or URLs), a pre-mortem | `reasoning` |
 | Snapshot | What the model saw at the decision: the brief's hash, seen reports, read ids, the web log, both agent homes' hashes | `snapshot` |
@@ -37,18 +37,20 @@ cycle runner: data gate, budget, time budget; each session fresh, its own home, 
    predictor session 1 ◀──▶ readers, analysis, web (logged) → reasoning → draft view
      (specialists on: first asks the five specialists, two at a time, sub-agents with their own tools and
       categories, one Report each; the predictor's readers leave their categories to them)
-   critic              ◀──▶ readers, analysis, web (logged) → critique (C1–C12)
+   critic              ◀──▶ readers, analysis, web (logged) → critique (C1–C13)
    predictor session 2 ◀──▶ the same tools → answers, final view → decision as the final proposes
    round 2 only by rule: the critic again, then a fresh predictor session; at most 2 critiques
                                                ▼
      decision + snapshot (hash chain) ──▶ paper ledger ──▶ email ──▶ encrypted backup
 every step ──▶ run log
 
-hourly check (code only) ──▶ triggers: a 2% move, a level crossed, a breaking story (quick check) ──▶ event alert
-                         └─▶ gate (1 event run a day, 3 runs, 90 min from a run) ──▶ event run: the cycle above, 1 critique
+hourly check (code only) ──▶ the last final view's wake-ups; the safety net: a 2% move, a level crossed, a breaking
+                            story (quick check) ──▶ event alert
+                         └─▶ gate (a wake-up each check, the safety net 1 a day; 90 min from a run) ──▶ event run:
+                             the cycle above, 1 critique
 ```
 - Model-written text (views, critiques, news) reaches a session only as a quoted tool result, never in a brief.
-- Levels are signals in the email, never paper fills.
+- Levels are points to re-decide, never orders, stop-losses or paper fills; wake-ups are the analyst's, checked by code.
 
 ## 5. Data sources
 Keyless, each a `feeds.json` row of an active `sources.json` source (its terms and how to cite it), read at each run's

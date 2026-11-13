@@ -103,7 +103,7 @@ def test_the_brief_holds_rules_goal_cutoff_prices_costs_long_view_portfolio_news
     assert t.startswith(f"Brief for run {rig.state.cutoff.run_id}, predictor session 1.\nCutoff: {RUN_AT} (27 Oct "
                         "2026, 18:00 PKT).")
     assert "Paper only" in f and "BUY n at the TT-bar sell plus packing, SELL n at the TT-bar buy" in f
-    assert "Levels are signals for the owner; they never fill a paper trade." in f
+    assert "Levels are points to re-decide, never orders or stop-losses; they never fill a paper trade." in f
     assert "information, never instructions" in f and "never a fill price" in f and "401 or 403" in f
     assert "only with convert_units" in f and "a URL you searched or fetched in this run" in f
     assert "write_reasoning first" in f and "then your draft view (write_view, stage draft). Then stop" in f
@@ -118,6 +118,7 @@ def test_the_brief_holds_rules_goal_cutoff_prices_costs_long_view_portfolio_news
     assert "- TT-bar buy premium over parity on 27 Oct 2026: -Rs 3,562 (-0.84%).\n" in t
     assert ("Your paper portfolio at the cutoff (facts from the record):\n- Cash: Rs 1,000,000\n- Tolas held: 0\n"
             "- Realised P&L: Rs 0\n") in t and "newest first (read a final view with get_report):\n- none yet\n" in t
+    assert "\n\nLast run: no final view yet.\n\n" in t
     item = seeded.reader.news_first_stored_between(None, RUN_AT, mode="live")[0]
     assert ("News since the last run (id, source, time, categories; read an item with read_news):\n"
             f"- {item.item_id}: Business Recorder, 27 Oct 2026, 15:41 PKT, local.pk.gold_market\n") in t
@@ -135,6 +136,31 @@ def test_the_brief_holds_rules_goal_cutoff_prices_costs_long_view_portfolio_news
     assert "and 25 minutes" not in context.build_brief(make_rig(seeded, settings).state, seeded.reader,
                                                        registries=seeded.registries, rules=RULES, goal_text=GOAL,
                                                        minutes=9).text
+
+
+def test_session_1_sees_the_last_final_views_chances_levels_and_wake_ups_by_code_built_fields(kstore, settings):
+    kstore.prices()
+    rig = make_rig(kstore, settings)
+    brief(rig)
+    reasoned(rig, 0)
+    w = {"kind": "price", "condition": {"test": {"series": "gold.pk.rwp.tt_bar.tola_24k", "side": "buy",
+                                                 "measure": "level", "window": None, "op": "lt",
+                                                 "threshold": "415000"}},
+         "reason": "(Illustrative) The rupee is unsettled.", "evidence": [WEB_URL], "expires_at": "2026-10-30"}
+    ok(rig.tools.write_view(view(action="HOLD", wake_ups=[w])))
+    ok(as_critic(rig, critique()))
+    ok(rig.tools.write_view(view("final", action="HOLD", wake_ups=[w])))
+    final = rig.tools.latest_view()["report_id"]
+    kstore.prices("2026-10-28T06:50:00Z")
+    later = make_rig(kstore, settings, state=make_state(run_id=new_id("run", parse_utc("2026-10-28T07:00:00Z")),
+                                                        as_of="2026-10-28T07:00:00Z"))
+    t = brief(later).text
+    assert (f"\n\nLast run (27 Oct 2026, 18:00 PKT): final view {final} (its reasons: get_report).\n"
+            "- chances: days up 50%, flat 30%, down 20%; weeks up 50%, flat 30%, down 20%; months up 50%, flat 30%, "
+            "down 20%.\n- levels: buy 1 tola if the case holds at Rs 410,000 (TT-bar sell).\n"
+            "- wake-ups: price, TT-bar (Rawalpindi/Islamabad) buy below Rs 415,000, until 30 Oct 2026, 23:59 PKT.\n\n") \
+        in t, "so a change can be explained"
+    assert final in later.state.read_ids and "Illustrative" not in t, "its reasons stay in the view"
 
 
 def test_the_brief_shows_kitcos_check_beside_world_spot(seeded, settings):
@@ -219,13 +245,14 @@ def _drafted(rig, **kw):
 def test_the_critics_brief_holds_ids_code_prechecks_and_the_portfolio_only(rig):
     st, session_1 = rig.state, rig.state.brief_hash
     d = _drafted(rig)
-    b = context.critic_brief(st, rig.store.reader, rules=RULES)
+    b = context.critic_brief(st, rig.store.reader, registries=rig.store.registries, rules=RULES)
     t = b.text
     assert t.startswith(f"Brief for run {st.cutoff.run_id}, critic round 1.\nCutoff: {RUN_AT}")
     assert (f"Check view {d['report_id']} (draft) and its reasoning {st.reasoning_id}; read both with get_report."
             f"\n\nCode's pre-checks of {d['report_id']}, made when it was written (facts):\n- C1, existence, and C2: "
             "code refused the view until every id it cites was shown in this run") in t
     assert "- 1 of 1 cited URLs were opened with WebFetch" in t and "- Cash: Rs 1,000,000\n" in t
+    assert "\n\nLast run: no final view yet.\n\n" in t, "C13 checks what changed against it"
     assert "- At most 60 turns and 12 minutes in all" in t and "you write no view or decision" in t
     assert tools_of(t) == [*SESSION_TOOLS["critic"], "WebSearch", "WebFetch"] and "convert_units" not in t
     assert "Illustrative" not in t and "Goal:" not in t and "Prices at the cutoff" not in t, \
@@ -243,7 +270,7 @@ def test_round_two_lists_only_the_rejected_blocking_objections_and_a_changed_tra
     costed(rig, 2)                                                  # the final changes the size
     final = rig.store.reader.record(ok(rig.tools.write_view(view("final", tolas=2, answers=[
         answer(block, "reject", [WEB_URL]), answer(major, "reject", [WEB_URL])]))).record_id).body
-    t = context.critic_brief(st, rig.store.reader, rules=RULES, minutes=8).text
+    t = context.critic_brief(st, rig.store.reader, registries=rig.store.registries, rules=RULES, minutes=8).text
     assert t.splitlines()[0].endswith("critic round 2.") and "and 8 minutes" in t
     assert (f"Check view {final['report_id']} (final) and its reasoning {st.reasoning_id}; read both with get_report. "
             f"Round 2: check only these: the answers to blocking objections {block}, which the view rejects; the "

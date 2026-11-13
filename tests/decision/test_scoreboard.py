@@ -58,8 +58,8 @@ def test_a_view_is_scored_once_its_horizon_ends_and_contested_ones_stand_apart(k
     assert "Contested decisions, kept apart: 1 final calls, mean Brier 0.380." in lines
     assert ("Critic: 1 scored 7-day draft and final pairs (the rule needs 40); final mean Brier 0.380 against the "
             "draft's 0.380; 0 of 1 objections accepted (0%).") in lines
-    assert "Levels: 1 of 1 final views had a level hit before the next one; last: BUY 1 on 30 Oct 2026, 15:00 PKT." \
-        in lines
+    assert ("Levels: 1 of 1 final views with levels had one hit before the next one; last: buy 1 tola if the case "
+            "holds on 30 Oct 2026, 15:00 PKT.") in lines
     # buy-and-hold: 2 tolas at 422,156 + 2,000 packing, the cash left plus 2 × 425,000; the rules held no state yet
     assert lines[-1] == ("Rule benchmarks from the first decision (parity rules, our TT-bar fills and costs): "
                          f"S1 ({strategy.RULES['S1']}): Rs 1,000,000, 0 trades; S4 ({strategy.RULES['S4']}): "
@@ -70,6 +70,18 @@ def test_a_view_is_scored_once_its_horizon_ends_and_contested_ones_stand_apart(k
 def flat_days(kstore):
     for day in range(40):                     # 40 flat days before the run: every 7-day window ends flat
         kstore.obs(TT, "buy", "420956", shift("2026-09-17T10:00:00Z", days=day))
+
+
+def test_the_level_line_counts_only_final_views_with_levels(kstore, settings, calendar):
+    kstore.prices()
+    rig = make_rig(kstore, settings)
+    brief(rig)
+    reasoned(rig, 0)
+    ok(rig.tools.write_view(view(action="HOLD", levels=[])))
+    ok(as_critic(rig, critique()))
+    ok(rig.tools.write_view(view("final", action="HOLD", levels=[])))
+    assert "Levels: 0 of 0 final views with levels had one hit before the next one." in scores(
+        kstore, settings, calendar, shift(ENDS, minutes=30))["lines"]
 
 
 def test_skill_over_the_base_rate_and_an_unresolved_view(kstore, settings, calendar):

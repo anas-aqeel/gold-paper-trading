@@ -18,7 +18,7 @@ Look for what would change your view, not for everything.
   `get_report` it for the notes its digest omits. WebSearch what no feed carries: the latest Reuters quarterly gold
   poll, and BMI's and Faisal Mamsa's (Tresmark) rupee forecasts.
 - Technicals: `ask` technicals (params series) for averages, RSI, the daily range, the drawdown and swing levels: they
-  time the entry and place levels, never set the direction.
+  time the entry and check a level, never set a level or the direction.
 - Price rules: `strategy_signals` (MA 50/200, volatility trend, the Dec-Jan season) says IN or OUT, the close that flips
   each and its base rates: evidence of basis price, like technicals. `scoreboard` shows how past views scored.
 - Trend and base rates: the brief's long view (highs, lows, the distance below the high, parity and the premium over

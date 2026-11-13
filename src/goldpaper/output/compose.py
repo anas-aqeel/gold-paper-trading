@@ -4,6 +4,7 @@ check's event alert; links are cut. A run's and a no-decision's first line is it
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
@@ -14,7 +15,7 @@ from goldpaper.decision.scoreboard import CAVEAT
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import TT_SERIES, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
 from goldpaper.records.write_tools import (CHECKS, DIGEST, DRIVER, LEVELS, OBJECTION, SIGNALS, TOOL_REQUEST,
-                                           horizons_line, sentences)
+                                           horizons_line, level_act, sentences)
 from goldpaper.timeutil import Clock, fmt_pkt, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
@@ -27,7 +28,8 @@ CHECK_NAMES = dict(zip(CHECKS, (
     "a source that does not say this", "a number from no tool or record", "a missed driver",
     "more sure than past moves allow", "dissent not answered", "selling after a quick rise", "the long view ignored",
     "the gain does not beat the costs", "the trade not taken", "old news or a page's instruction followed",
-    "arguing from what we hold", "direction resting only on price")))
+    "arguing from what we hold", "direction resting only on price",
+    "a level or wake-up without its case")))
 
 
 _URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]{1,20}://|www\.)\S+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}/\S*")
@@ -78,27 +80,42 @@ def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
     return ["", "Balance sheet:"] + _bullets(list(ledger_lines), "- Not available.")
 
 
-def _level(lv: Mapping[str, Any], held: int) -> str:
-    """'  TT-bar sell below Rs 418,200  ->  BUY 1 more   (Rs 8,384 away)'."""
-    act = (f"BUY {lv['tolas']}{' more' * bool(held)}" if lv["action"] == "BUY" else
-           "SELL ALL" if lv["tolas"] == "all" else f"SELL {lv['tolas']}")
-    board = "TT-bar sell" if lv["board"]["side"] == "sell" else "TT-bar buy "
-    return f"  {board} {lv['crosses']} {_rs(lv['price'])}  ->  {act:<10}   ({_rs(abs(dec(lv['distance'])))} away)"
+def _levels(levels: Sequence[Mapping[str, Any]], held: int, no_level: str | None) -> list[str]:
+    """'At Rs 392,000 (TT-bar buy, now Rs 413,440): we re-decide; we'd sell all only if <its reason>.' Without a
+    level on the side that matters (sell while holding, buy in cash): 'No sell level: <why>.'"""
+    side = "SELL" if held else "BUY"
+    rows = [f"At {_rs(lv['price'])} (TT-bar {lv['board']['side']}, now {_rs(lv['board_now'])}): we re-decide; we'd "
+            + level_act(lv) + " more" * bool(held and lv["action"] == "BUY")
+            + f" only if {_one_line(lv['reason'], 300).rstrip('.')}." for lv in levels]
+    if not any(lv["action"] == side for lv in levels):
+        rows.append(f"No {side.lower()} level" + f": {_one_line(no_level, 300).rstrip('.')}" * bool(no_level) + ".")
+    return rows
+
+
+def _chances(v: Mapping[str, Any]) -> str:
+    """'slightly more likely down (48%)': the call's share of up and down sets the words, 'about even' up to 55%."""
+    ch = {k: dec(x) for k, x in v["chances"].items()}
+    if v["call"] == "flat":
+        return f"probably little change ({fmt_pct(ch['flat'])})"
+    share = ch[v["call"]] / (ch["up"] + ch["down"])
+    if share <= Decimal("0.55"):
+        return f"about even (up {fmt_pct(ch['up'])}, down {fmt_pct(ch['down'])})"
+    word = "slightly more likely" if share <= Decimal("0.65") else "more likely" if share <= Decimal("0.8") else \
+        "much more likely"
+    return f"{word} {v['call']} ({fmt_pct(ch[v['call']])})"
 
 
 def _outlook(view: Mapping[str, Any]) -> list[str]:
-    """Each horizon's call, its chance and main reason: the biggest driver pushing the call's way (flat: the biggest
-    either way); 'same' as the row above, '—' for none."""
+    """'Next few days: slightly more likely down (48%) — <main reason>.' The main reason is the biggest driver
+    pushing the call's way (flat: the biggest either way)."""
     drivers = {f["finding_id"]: (f["title"], dec(f["extensions"][DRIVER]["rupees_per_tola"])) for f in view["findings"]}
-    rows, above = [f"{'OUTLOOK':<21}main reason"], None
+    rows = []
     for v in view["views"]:
         way = {"up": 1, "down": -1}.get(v["call"])
         top = max((i for i in v["drivers"] if way is None or drivers[i][1] * way > 0),
                   key=lambda i: abs(drivers[i][1]), default=None)
-        why = "—" if top is None else (f"{'same' if top == above else _one_line(drivers[top][0], 60):<62}"
-                                       f"{_rs(drivers[top][1], signed=True)}/tola")
-        rows.append(f"  {v['horizon'].title():<8}{v['call']:<5}{fmt_pct(v['chances'][v['call']]):<6}{why}")
-        above = top
+        rows.append(f"Next few {v['horizon']}: {_chances(v)}"
+                    + (f" — {_one_line(drivers[top][0], 100).rstrip('.')}" if top else "") + ".")
     return rows
 
 
@@ -110,12 +127,22 @@ def _would_change(view: Mapping[str, Any], action: str) -> list[str]:
     return list(dict.fromkeys(_one_line(w, 300) for v in vs[i:] + vs[:i] for w in v["what_would_change"]))[:2]
 
 
-def _risk(book: Book, levels: Sequence[Mapping[str, Any]]) -> list[str]:
-    """While tolas are held: the result if the highest SELL level below the TT-bar buy is hit, and the break-even."""
+def _watching(wake_ups: Sequence[Mapping[str, Any]]) -> list[str]:
+    """'- <condition>, until <time> — <reason>' for each wake-up, or the routine runs only."""
+    if not wake_ups:
+        return ["Watching for: no wake-ups set."]
+    return ["Watching for:"] + [f"- {events.wake_words(registries(), w)}, until {_at(w['expires_at'])} — "
+                                f"{_one_line(w['reason'], 200).rstrip('.')}." for w in wake_ups]
+
+
+def _if_sold(book: Book, levels: Sequence[Mapping[str, Any]], buy: Any) -> list[str]:
+    """While tolas are held: what selling them at the highest SELL level below the TT-bar buy (else at the TT-bar buy
+    now) would gain or lose, and the break-even."""
     exits = [dec(lv["price"]) for lv in levels if lv["action"] == "SELL" and lv["crosses"] == "below"]
-    worst = (f"Worst case {_rs(book.unrealised(max(exits)), signed=True)} (if the exit at {_rs(max(exits))} is hit)."
-             if exits else "No exit level set; the loss is open.")
-    return ["", "RISK ON THIS TRADE", worst, f"Break-even: TT-bar buy price {_rs(book.average_cost())}."]
+    at = max(exits) if exits else buy and dec(buy.value)
+    sold = f"If you sell at {_rs(at)}{' (now)' * (not exits)}: {_rs(book.unrealised(at), signed=True)} on your " \
+        f"{_tolas(book.tolas)}. " if at else ""
+    return ["", f"{sold}Break-even: {_rs(book.average_cost())} (TT-bar buy)."]
 
 
 def _account(a: Mapping[str, Any]) -> list[str]:
@@ -202,34 +229,45 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
                 specialists: Sequence[tuple[str, Mapping | None]] = (), cited: Sequence[NewsItem] = (),
                 weekly: Sequence[str] = (), tool_requests: Sequence[tuple[str, Mapping[str, Any]]] = ()
                 ) -> Notification:
-    """The subject line, then the decision, why, the levels, the outlook, what would change its mind, the risk while
-    tolas are held, the account, the score once views are scored, and the footer: prices, sources, critic. With
-    specialists on, their points of view follow the outlook (cited: the stored items their target lines cite); the
+    """Plain instructions: the subject line (what to do), who woke the run, what to do, the levels to re-decide at (or
+    why there is none), why, what changed since the last run, the outlook in words, what would change its mind, the
+    wake-ups watched, what selling would gain or lose while tolas are held, the account, the score once views are
+    scored, and the footer: prices, sources, critic. With specialists on, their points of view follow the outlook
+    (cited: the stored items their target lines cite); the
     week's first review adds their keep-or-drop lines (weekly), and a run's new tool requests (specialist, finding)
     come last.
     views and critiques: the run's, in order; account: ledger.summary() after the decision."""
     d, f, n, book = decision, decision["fill"], decision["tolas"], account["book"]
     final, tt = views[-1], {q.side: q for q in prices if q.name == TT_SERIES}
+    s, items = final["extensions"][SIGNALS], (trigger or {}).get("items", ())
     if d["action"] == "BUY":
         each = f"{_rs(f['price'])} + {_rs(f['packing_per_tola'])} packing"
-        did = f"Bought {_tolas(n)}: {each if n == 1 else f'{n} × ({each})'} = {_rs(f['amount'])}."
+        head, do = f"BUY {_tolas(n).upper()}", f"buy {_tolas(n)}: {each if n == 1 else f'{n} × ({each})'} = " \
+                                                 f"{_rs(f['amount'])}."
     elif f:
-        did = f"Sold {_tolas(n)} at {_rs(f['price'])} = {_rs(f['amount'])}."
+        head, do = f"SELL {_tolas(n).upper()}", f"sell {_tolas(n)} at {_rs(f['price'])}" + " each" * (n > 1) + \
+            f" = {_rs(f['amount'])}."
+    elif book.tolas:
+        head, do = f"KEEP YOUR {_tolas(book.tolas).upper()}", f"keep {'it' if book.tolas == 1 else 'them'}. Don't " \
+                                                                 "buy more today."
     else:
-        did = f"Hold {_tolas(book.tolas)}." if book.tolas else "Hold, stay in cash."
-    head = f"{d['action']} {_tolas(n)} at {_rs(f['price'])}" if f else f"HOLD · TT-bar {_rs(tt['sell'].value)}"
-    lines = [f"{'EVENT · ' * bool(trigger)}{head} · {_at(d['as_of'] if trigger else slot)} · paper", "", "DECISION",
-             did] + (["Started by " + ("you." if events.OWNER in trigger["items"] else "the hourly check: " + "; ".join(
-                         i["text"] for i in trigger["items"]))] if trigger else [])
-    lines += ["", "WHY"] + [f"- {_one_line(x, 300)}" for x in sentences(d["reason"])[:2]]
-    if levels := final["extensions"][SIGNALS]["levels"]:
-        lines += ["", "YOUR PRICE LEVELS (signals for you; the system never acts on them)"] + [
-            _level(lv, book.tolas) for lv in levels]
-    lines += [""] + _outlook(final) + (_points_of_view(specialists, cited) if specialists else [])
+        head, do = "STAY IN CASH", "nothing today. Don't buy yet."
+    checks = [i["text"] for i in items if i["kind"] not in ("wake_up", "owner")]
+    lines = [f"{'EVENT · ' * bool(trigger)}{head} · {_at(d['as_of'] if trigger else slot)} · paper", ""]
+    lines += ["Started by you."] * (events.OWNER in items) + [
+        f"Woken by: {i['text'].rstrip('.')} because {_one_line(i['reason'], 300).rstrip('.')}."
+        + f" Why another run today: {_one_line(i['why_another'], 300)}" * bool(i.get("why_another"))
+        for i in items if i["kind"] == "wake_up"] + ["Started by the hourly check: " + "; ".join(checks)] * bool(checks)
+    lines += [f"Do: {do}"] + _levels(s["levels"], book.tolas, s.get("no_level")) + [
+        "Why: " + " ".join(_one_line(x, 300) for x in sentences(d["reason"])[:2]),
+        f"Changed since the last run: {_one_line(s.get('changed') or 'Nothing material.', 300)}", ""]
+    lines += _outlook(final) + (_points_of_view(specialists, cited) if specialists else [])
     if change := _would_change(final, d["action"]):
-        lines += ["", "WOULD CHANGE ITS MIND", *(f"- {c}" for c in change)]
+        lines += ["", "Would act differently if:", *(f"- {c}" for c in change)]
+    lines += [""] + _watching(s.get("wake_ups", ())) + (_if_sold(book, s["levels"], tt.get("buy")) if book.tolas
+                                                        else []) + _account(account)
     scored = [f"Score: {score}"] * bool(score) + list(weekly)
-    lines += (_risk(book, levels) if book.tolas else []) + _account(account) + ([""] + scored) * bool(scored)
+    lines += ([""] + scored) * bool(scored)
     lines += (["", "TOOL REQUESTS (to have one built, send its id to your developer; nothing runs until then)"]
               + [f"  {n} asks for {x['name']} ({f['finding_id']}): {_one_line(x['purpose'], 160)}"
                  for n, f in tool_requests for x in [f["extensions"][TOOL_REQUEST]]]) * bool(tool_requests)
@@ -252,13 +290,14 @@ def no_decision_message(*, label: str, reason: str, failed_data: Sequence[str], 
 
 
 def event_alert(items: Sequence[Mapping[str, Any]], why_not: str | None, *, clock: Clock, key: str) -> Notification:
-    """The hourly check's new triggers (code-built text), at once; then whether an event run starts."""
+    """The hourly check's new triggers (code-built text; a wake-up's reason from the view that set it), at once; then
+    whether an event run starts."""
     lines = [f"Event check, {fmt_pkt(clock.now())}: {len(items)} new trigger{'s' * (len(items) != 1)}."]
-    lines += [f"- {i['text']}" for i in items] + ["", "An event run starts now; its decision follows in its own "
-                                                      "email." if why_not is None else
-                                                      f"No event run: {why_not}. The next scheduled run's brief "
-                                                      "carries the triggers."]
-    return _notification("event", lines + ["Levels are signals for you, never paper trades.", DISCLAIMER], clock,
+    lines += [f"- {i['text'].rstrip('.')} because {_one_line(i['reason'], 300).rstrip('.')}." if i.get("reason")
+              else f"- {i['text']}" for i in items]
+    lines += ["", "An event run starts now; its decision follows in its own email." if why_not is None else
+              f"No event run: {why_not}. The next scheduled run's brief carries the triggers."]
+    return _notification("event", lines + ["Levels are points to re-decide, never paper trades.", DISCLAIMER], clock,
                          dedupe_key=key, priority="high")
 
 

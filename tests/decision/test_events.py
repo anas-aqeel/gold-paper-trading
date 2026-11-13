@@ -1,6 +1,7 @@
 """The hourly check on the real store: each trigger (a 2% move once per run, a level crossed once per crossing, a
-breaking story only through a valid quick check), each gate rule, the alert and the hand-over to the event run, the
-19:00 light run on US CPI and jobs days, and the scheduled brief carrying the triggers."""
+breaking story only through a valid quick check, each wake-up kind once while live), each gate rule, the alert and the
+hand-over to the event run, the 19:00 light run on US CPI and jobs days, and the scheduled brief carrying the
+triggers."""
 from __future__ import annotations
 
 import json
@@ -10,14 +11,17 @@ from types import SimpleNamespace
 import pytest
 
 from goldpaper.agent import cycle
+from goldpaper.agent.specialists import trigger_categories
 from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.config import EXAMPLE_MODEL_ID
 from goldpaper.decision import events as ev
 from goldpaper.knowledge import reports as rp
+from goldpaper.ids import new_id
 from goldpaper.timeutil import parse_utc
 from goldpaper.types import Run, SessionResult
 
-from kfixtures import RUN_AT, RUN_ID, brief, full_run, make_rig, make_state, shift
+from kfixtures import (RUN_AT, RUN_ID, WEB_URL, as_critic, brief, critique, decide, full_run, make_rig, make_state, ok,
+                       reasoned, shift, view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 WED_3PM = "2026-10-28T10:00:00Z"          # Wed 28 Oct, 15:00 PKT: the 18:00 run is 3 hours away
@@ -73,7 +77,8 @@ def test_a_level_alerts_once_per_crossing(kstore, settings, check):
         kstore.obs(TT, "sell", sell, shift(at, minutes=-5))
         found = check.run(at)["triggers"]
         assert [t["kind"] for t in found] == ["level"] * n, (at, sell)
-    assert "TT-bar (Rawalpindi/Islamabad) sell is Rs 410,000, below the level Rs 410,000 (BUY 1)" in found[0]["text"]
+    assert ("TT-bar (Rawalpindi/Islamabad) sell is Rs 410,000, below the level Rs 410,000 (buy 1 tola if the case "
+            "holds)") in found[0]["text"]
 
 
 def story(kstore, url, minutes, title=STORY):
@@ -105,9 +110,7 @@ def test_a_breaking_story_needs_two_outlets_and_a_valid_quick_check(kstore, chec
     (lambda k, g: None, "2026-11-01T10:00:00Z", "today is not a run day"),                         # a Sunday
     (lambda k, g: k.writer.append_run(Run(run_id=RUN_ID, root_run_id=RUN_ID, mode="live", kind="event",
                                           scheduled_for="2026-10-28T06:00:00Z", status="decided")), WED_3PM,
-     "an event run has already run today"),
-    (lambda k, g: [g.record_start(f"run_{i}", 1) for i in range(3)], WED_3PM,
-     "3 runs have already started today"),
+     "an event run has already run today, and no wake-up gave why_another"),
     (lambda k, g: None, "2026-10-28T11:31:00Z", "the next scheduled run starts in 89 minutes (28 Oct 2026, 18:00 PKT)"),
     (lambda k, g: k.writer.append_run(Run(run_id=RUN_ID, root_run_id=RUN_ID, mode="live", kind="daily",
                                           scheduled_for="2026-10-28T07:00:00Z", status="failed", attempt=1,
@@ -152,3 +155,134 @@ def test_the_scheduled_brief_carries_the_triggers_the_gate_held_back(kstore, set
     text = brief(rig).text
     assert "The hourly checks since the last run found (code checks; no event run was allowed):\n- The TT-bar buy " \
            "moved +2.15%" in text and out["triggers"][0]["ids"][1] in rig.state.read_ids
+
+
+# ---- wake-ups the last final view set (Stage 7)
+
+MON = "2026-11-02T13:00:00Z"               # Mon 2 Nov, 18:00 PKT: the run that sets them
+TUE = "2026-11-03T10:00:00Z"               # Tue 3 Nov, 15:00 PKT: a check
+BELOW = {"series": TT, "side": "buy", "measure": "level", "window": None, "op": "lt", "threshold": "415000"}
+
+
+def set_wake_ups(kstore, settings, *wake_ups, at=MON):
+    """A run's draft and final views (HOLD, in cash) setting `wake_ups`, and its decision: Monday 18:00's unless `at`."""
+    kstore.prices(shift(at, minutes=-10))
+    rig = make_rig(kstore, settings, state=make_state(run_id=new_id("run", parse_utc(at)), as_of=at))
+    brief(rig)
+    reasoned(rig, 0)
+    ok(rig.tools.write_view(view(action="HOLD", wake_ups=list(wake_ups))))
+    ok(as_critic(rig, critique()))
+    ok(rig.tools.write_view(view("final", action="HOLD", wake_ups=list(wake_ups))))
+    ok(rig.tools.write_decision(decide("HOLD", None)))
+    return rig.tools.latest_view()["report_id"]
+
+
+def wake(kind, condition, expires="2026-11-07", **kw):
+    return {"kind": kind, "condition": condition, "reason": "(Illustrative) The rupee is unsettled.",
+            "evidence": [WEB_URL], "expires_at": expires} | kw
+
+
+def kinds(out):
+    return [t["kind"] for t in out["triggers"]]
+
+
+def test_a_time_and_a_calendar_wake_up_fire_once_when_their_time_comes(kstore, settings, check):
+    """A woken run sends no alert: its email says what woke it. A calendar one asks its event's owner."""
+    view_id = set_wake_ups(kstore, settings, wake("time", {"at": "2026-11-03T15:00+05:00"}),
+                           wake("calendar", {"event": "US jobs report for October"}))
+    assert check.run(shift(TUE, minutes=-1))["triggers"] == []
+    out = check.run(TUE)
+    assert kinds(out) == ["wake_up"] and out["event_run"] is True and check.sent == []
+    (t,) = out["triggers"]
+    assert t == {"kind": "wake_up", "text": "It is past 3 Nov 2026, 15:00 PKT; set at 2 Nov 2026, 18:00 PKT.",
+                 "ids": [view_id], "reason": "(Illustrative) The rupee is unsettled."}, "a time wake-up asks no one"
+    assert check.run(shift(TUE, hours=1))["triggers"] == [], "once"
+    (jobs,) = check.run("2026-11-06T14:00:00Z")["triggers"]
+    assert (jobs["text"], jobs["categories"]) == ("US jobs report for October is out (6 Nov 2026, 18:30 PKT); set at "
+                                                  "2 Nov 2026, 18:00 PKT.", ["macro.us.labour"])
+    assert trigger_categories(kstore.reader, {"items": [t, jobs]}) == ["macro.us.labour"], "its owner is asked"
+
+
+def test_a_price_wake_up_fires_on_its_test_and_never_once_expired(kstore, settings, check):
+    set_wake_ups(kstore, settings, wake("price", {"test": BELOW}),
+                 wake("price", {"test": BELOW | {"threshold": "414000"}}, "2026-11-03"))
+    kstore.obs(TT, "buy", "416000", shift(TUE, minutes=-5))
+    assert check.run(TUE)["triggers"] == []
+    kstore.obs(TT, "buy", "413000", "2026-11-04T05:55:00Z")      # Wed 11:00: both tests true; the second has expired
+    (t,) = check.run("2026-11-04T06:00:00Z")["triggers"]
+    assert t["text"] == ("TT-bar (Rawalpindi/Islamabad) buy below Rs 415,000 (now Rs 413,000); set at 2 Nov 2026, "
+                         "18:00 PKT.") and t["ids"][1].startswith("obs_")
+    assert t["categories"] == ["local.pk.gold_market", "technicals"], "the move's specialists"
+
+
+def test_a_news_wake_up_needs_its_words_and_the_quick_checks_confirmation(kstore, settings, check):
+    set_wake_ups(kstore, settings, wake("news", {"categories": ["geopolitics"], "words": ["Hormuz"]}))
+    kstore.news("(Illustrative) Talks resume in Geneva", categories=("geopolitics.conflict",),
+                stored_at=shift(TUE, minutes=-20))
+    assert check.run(TUE, answer=json.dumps(YES))["triggers"] == [] and check.asked == [], "no word: no AI call"
+    kstore.news("(Illustrative) Tankers turn back at Hormuz", categories=("geopolitics.conflict",),
+                stored_at=shift(TUE, minutes=40))
+    low = dict(YES, matters="low")
+    assert check.run(shift(TUE, hours=1), answer=json.dumps(low))["triggers"] == [], "the quick check says low"
+    kstore.news("(Illustrative) Iran shuts the Strait of Hormuz", categories=("geopolitics.conflict",),
+                stored_at=shift(TUE, minutes=100))
+    (t,) = check.run(shift(TUE, hours=2), answer=json.dumps(YES))["triggers"]
+    assert t["text"] == ("a new story in geopolitics came, and the quick check confirms it; set at 2 Nov 2026, "
+                         "18:00 PKT.") and "Hormuz" not in t["text"], "a wake-up's words stay out of a brief"
+
+
+def test_a_voice_wake_up_fires_on_a_new_item_from_the_forecasters_own_feed(kstore, settings, check):
+    set_wake_ups(kstore, settings, wake("voice", {"forecaster_id": "fcr_ing"}))
+    kstore.news("(Illustrative) Kitco: gold steady", source_id="src_kitco", categories=("sentiment.voices",),
+                stored_at=shift(TUE, minutes=-20))
+    assert check.run(TUE)["triggers"] == []
+    kstore.news("(Illustrative) ING: gold outlook revised", source_id="src_ing", categories=("sentiment.voices",),
+                stored_at=shift(TUE, minutes=30))
+    (t,) = check.run(shift(TUE, hours=1))["triggers"]
+    assert t["text"] == "a new item from ING came; set at 2 Nov 2026, 18:00 PKT." and len(t["ids"]) == 2
+
+
+def test_after_the_days_first_event_run_only_a_wake_up_with_why_another_starts_one(kstore, settings, check):
+    """The day's first extra run needs no case. After it, a wake-up set before it (its run wrote no final view) or a
+    move starts none; a view written after it sets one with its case for another run, which starts a second."""
+    why = "(Illustrative) The 15:00 run found the rupee still sliding; 18:00 is too late."
+    set_wake_ups(kstore, settings, wake("time", {"at": "2026-11-03T15:00+05:00"}),
+                 wake("time", {"at": "2026-11-03T15:30+05:00"}))
+    early = wake("time", {"at": "2026-11-03T16:00+05:00"}, why_another=why)
+    rig = make_rig(kstore, settings, state=make_state(run_id=new_id("run", parse_utc(MON)), as_of=MON))
+    brief(rig)
+    reasoned(rig, 0)
+    assert "why_another is only for a day that has had an extra run" in str(rig.tools.write_view(
+        view(action="HOLD", wake_ups=[early])).errors), "a case for another run before any extra run is refused"
+    out = check.run(TUE)
+    assert kinds(out) == ["wake_up"] and out["event_run"] is True
+    kstore.writer.append_run(Run(run_id=new_id("run", parse_utc(TUE)), root_run_id=new_id("run", parse_utc(TUE)),
+                                 mode="live", kind="event", scheduled_for=TUE, as_of=TUE, status="failed"))
+    kstore.obs(TT, "buy", "430000", shift(TUE, minutes=25))   # +2.15% since the last run's cutoff
+    out = check.run(shift(TUE, minutes=30))
+    assert kinds(out) == ["wake_up", "move"] and out["why_not"] == ("an event run has already run today, and no "
+                                                                    "wake-up gave why_another")
+    assert "No event run: an event run has already run today" in check.sent[-1].text, "a blocked firing alerts"
+    set_wake_ups(kstore, settings, early, at=shift(TUE, minutes=40))
+    out = check.run(shift(TUE, hours=1))
+    assert out["event_run"] is True and out["triggers"][0]["why_another"] == why, "its email shows the case"
+
+
+def test_a_level_crossed_beside_a_wake_up_that_starts_a_run_still_alerts(kstore, settings, check):
+    """Only a run woken by wake-ups alone goes without an alert: the safety net always alerts."""
+    set_wake_ups(kstore, settings, wake("time", {"at": "2026-11-03T15:00+05:00"}))   # its level: BUY 1 at 410,000
+    kstore.obs(TT, "sell", "409000", shift(TUE, minutes=-5))
+    out = check.run(TUE)
+    assert kinds(out) == ["wake_up", "level"] and out["event_run"] is True and len(check.sent) == 1
+
+def test_an_overnight_wake_up_is_checked_at_the_11_00_check_and_the_noon_brief_carries_it(kstore, settings, check):
+    """Nothing runs at night: due at 02:00 and expired at 03:00, it fires at the 11:00 check."""
+    set_wake_ups(kstore, settings, wake("time", {"at": "2026-11-04T02:00+05:00"}, "2026-11-04T03:00+05:00"))
+    out = check.run("2026-11-04T06:00:00Z")                            # Wed 11:00 PKT, the first check
+    assert kinds(out) == ["wake_up"] and out["why_not"] == ("the next scheduled run starts in 60 minutes (4 Nov "
+                                                            "2026, 12:00 PKT)")
+    assert "set at 2 Nov 2026, 18:00 PKT because (Illustrative) The rupee is unsettled." in check.sent[-1].text, \
+        "a blocked firing alerts, with its reason"
+    noon = make_state(run_id=new_id("run", parse_utc("2026-11-04T07:00:00Z")), as_of="2026-11-04T07:00:00Z")
+    assert [i["text"] for t in ev.recent(kstore.reader, noon.cutoff, MON) for i in t["items"]] == [
+        "It is past 4 Nov 2026, 02:00 PKT; set at 2 Nov 2026, 18:00 PKT."]

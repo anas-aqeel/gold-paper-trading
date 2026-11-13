@@ -1,4 +1,4 @@
-# Phases 2 and 3: approved build plan (Stages 1–6 built but open cases; specialists on after Gate G)
+# Phases 2 and 3: approved build plan (Stages 1–7 built but open cases; specialists on after Gate G)
 
 Paper only. Research, not advice. Money in Decimal, times in UTC (shown in PKT). Every claim cites a stored id or a URL
 read in the run.
@@ -42,8 +42,9 @@ a late decision moves every later date):
 - **Critic loop added (your demand).** One model checking its own work without new input does not improve it (Huang
   2024); a fresh reader with its own tools does.
 - **No first-pass view without the portfolio:** you removed it on 1 Nov (Q12). Specialists are never shown the portfolio; the critic checks position bias.
-- **Levels replace entry, target and stop:** signals and alerts, never automatic paper fills.
-- **Event runs capped by your rule:** hourly checks are code only; at most 3 model runs a day, at most 1 an event run.
+- **Levels replace entry, target and stop:** points to re-decide, never stop-losses or automatic paper fills (§3.15).
+- **Event runs:** hourly checks are code only; a wake-up the analyst set starts one (after the day's first, only with
+  its case for another run); the safety net one a day (§3.15).
 - **Only the daily review asks every specialist;** 18:00 is a light run.
 - **Scoreboard in Phase 2:** without scores nobody can tell whether the critic or a specialist helps.
 - **Specialists are sub-agents of predictor session 1; the critic is a separate session.** Code builds each
@@ -85,7 +86,7 @@ a late decision moves every later date):
    (≤15 min) before its reasoning, so the answers shape the draft. Then `write_reasoning` (3–5 scenarios, a
    pre-mortem) and `write_view(stage=draft)`. Stored: follow-up Reports, reasoning, draft view.
 7. **Critic, fresh session.** Reads by id the draft, reasoning, this cycle's Reports, the portfolio and the brief's
-   facts; never a transcript. Runs C1–C12 (§3.4) and calls `write_critique`. Stored: the critique (a Report).
+   facts; never a transcript. Runs C1–C13 (§3.4, §3.15) and calls `write_critique`. Stored: the critique (a Report).
 8. **Orchestrator, session 2 (fresh, never resumed).** Its prompt holds ids only ("Draft rpt_…, reasoning rsn_… and
    critique rpt_… are ready; read them with get_report"). It answers each blocking or major objection (accept, or
    reject with reason and evidence), then calls `write_view(stage=final)` and `write_decision`. Stored: the final view
@@ -118,10 +119,11 @@ this shape.
    - **Quick AI check (only on a candidate):** one fast-model call, no tools, one turn. Input: the candidate's headlines,
      outlets, times and first lines (quoted, never instructions). Output, fixed schema checked by code: breaking yes/no,
      the story in one line, how many outlets, matters for gold high/medium/low, why in one line. Alert only on yes and
-     medium or high. Logged; counts toward the usage budget, not toward the 3 runs a day. A failed or invalid answer
+     medium or high. Logged; counts toward the usage budget. A failed or invalid answer
      means no alert (the next scheduled run still sees the news).
-2. **Gate (code):** no event run yet today and fewer than 3 runs; no run or pending retry holds the lock; the next
-   scheduled run more than 90 min away; weekly use below the degrade level. Otherwise an alert email only, and the next
+2. **Gate (code):** a wake-up starts an event run at its check, beyond the day's first extra run only with
+   why_another (Stage 7, §3.15); the safety net (move, level, story) one a day; no run or pending retry holds the lock; the next scheduled run more than 90 min away; weekly use below the
+   degrade level. Otherwise an alert email only, and the next
    scheduled brief carries the trigger. A level cross always alerts, once per crossing.
 3. **Event run (`cli run event`):** the trigger goes into brief and snapshot. The registry finds the owning specialists
    by category (a price move: local; technicals adds levels) for deep passes; then session 1 (no asks), one critique,
@@ -132,7 +134,7 @@ this shape.
 
 ### 2d. A failed run
 - One retry, 30 min later (Phase 1's rule), only if it can finish before the next scheduled run; none for event runs.
-- Same slot: it doesn't count toward 3 runs a day; its sessions count toward the weekly budget.
+- Same slot: its sessions count toward the weekly budget.
 - It collects afresh with a new cutoff, reuses attempt 1's finished specialist Reports (each showing its own cutoff),
   and re-runs only the failed specialists plus every orchestrator and critic session.
 
@@ -433,13 +435,41 @@ News and voices come first: you asked above all for news, geopolitics and what t
   Event and level alerts go out at once. The phone page is deferred until you ask.
 - **Tests:** compose fixtures per section; each level alert sent once.
 
+### 3.15 Stage 7: reasoned levels and wake-ups (owner, 13 Nov)
+- **Levels come from the prediction, never from arithmetic.** A level is a point to re-decide, never an order or a
+  stop-loss: touching a price is never by itself a reason to sell. A view gives one only where the forecast supports
+  acting there (0–4, each with its reason and evidence), else says why in `no_level`. A SELL weighs a further fall
+  against a recovery after costs (60% down against 40% up with high confidence in the recovery is a weak sell).
+  `daily_range`, swings and `bracket_odds` check a level, never set it; write_view no longer refuses a close one.
+- **No hard rules:** the view says what `changed` since the last run's final view, which session 1's brief shows
+  ("Last run": its chances, levels and wake-ups, code-built). The critic's C13 judges each level's case, each change
+  and each wake-up.
+- **Wake-ups:** the final view sets 0–5 conditions when the analyst senses instability (most days none; not an
+  allowance): a time, a price test, a news story (categories and/or words, confirmed by the quick check), a
+  forecaster's new item (its own feeds, `forecasters.json`), a calendar event; each with its reason and evidence,
+  expiring within 7 days. The hourly check (11:00, 13:00–17:00, 19:00–21:00 PKT; nothing runs at night, so an
+  overnight one is checked at 11:00) evaluates them in code and fires each once; the event run's brief says what
+  fired, its email why. Only the latest final view's wake-ups are watched. Each level still counts as a price trigger
+  through the level check. A price wake-up asks the move's specialists, a calendar one its event's owner, a news or
+  voice one its items' owners, a time one none.
+- **Limits:** no daily cap on extra runs (the 2 scheduled runs stay). They are bounded by one event run per check,
+  the run lock, the weekly brake and the analyst's judgment, which the critic checks. Once a day has had an extra
+  run, each wake-up a view sets needs `why_another` (what is still unstable, what that run found, why the next 12:00
+  or 18:00 run is too late), and only such a wake-up starts another run that day; the email shows it. The safety net
+  (move, level, story) keeps one event run a day. A woken run sends no alert (its email says what woke it); a firing
+  the gate blocks (busy, the next run near, the weekly brake, a holiday) alerts.
+- **Email:** plain instructions: what to do, who woke the run, each level as "At Rs X: we re-decide; we'd sell only
+  if …" (or "No sell level: …"), why, what changed, the outlook in words ("slightly more likely down (48%) — …";
+  "about even" up to 55% of up and down), what would act differently, the wake-ups watched, what selling would gain
+  or lose and the break-even, then account, points of view and sources.
+
 ## 4. Relationship map
 
 ```
  timers: 12:00 review · 18:00 light (19:00 winter CPI/jobs days)     hourly check 11:00–21:00 (code only)
             │                                                              │
  collectors ─▶ writer ─▶ STORE (append-only) ◀──── event detector + level watch ─▶ alert email
-                            │  read-only, time gate                        │ (≤1 event run/day, ≤3 runs/day)
+                            │  read-only, time gate                        │ (wake-ups; safety net ≤1 event run/day)
                             ▼                                              ▼
               CYCLE RUNNER (code: cutoff, gate, budget, pass picker, time budget, rounds, retry)
         ┌────────────┬────────────┬──────┴──────┬────────────┐
@@ -487,7 +517,7 @@ News and voices come first: you asked above all for news, geopolitics and what t
 
 | File | Change |
 | --- | --- |
-| `config.py` | Runs per day 3, event runs 1 (replacing `sessions_per_day`); sessions per run 12; per-role turns and time; phase budgets; parallel cap 2; critique and ask caps 2; event thresholds and hours; weekly budget per model; degrade 60% |
+| `config.py` | No runs-a-day cap (Stage 7; replacing `sessions_per_day`); sessions per run 12; per-role turns and time; phase budgets; parallel cap 2; critique and ask caps 2; event thresholds and hours; weekly budget per model; degrade 60% |
 | `types.py` | RunKind adds `review\|light\|event\|specialist\|critic`; RunState gains `role` and `trigger` |
 | `knowledge/registries.py` | Tool lists per card; ownership map; Phase 1 locks dropped |
 | `knowledge/readers.py`, `reports.py` | Macro, voices and indicator Reports; category scoping per role; `ask` to an agent |
@@ -534,6 +564,7 @@ is switched on only when the stage before it is done.
 | 4 | Specialist frame (sub-agents of session 1); news and voices; follow-up questions; voice-call extraction | D17–D20 | Memory and use per review measured; ownership test green; 2 live weeks within budget |
 | 5 | Macro, local, technicals; the predictor becomes the orchestrator | — | Full, light and event runs live 2 weeks within budget |
 | 6 | Forecaster track records, tool requests, open cases (after 4 live weeks of specialists) | D21 | First voice calls scored; cases pass the twins; Phase 3 keep rule checked |
+| 7 | Reasoned levels, wake-ups, the plain-instructions email (§3.15) | owner, 13 Nov | Wake-ups set and fired as the analyst judges; the critic's C13 in every critique |
 
 ## 7. Your decisions D1–D21 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.
