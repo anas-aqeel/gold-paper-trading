@@ -733,7 +733,7 @@
         "reasoning": { "type": "string", "pattern": "^rsn_[0-9A-HJKMNP-TV-Z]{26}$" },
         "round": { "enum": [1, 2] },
         "checks": {
-          "type": "array", "minItems": 13, "maxItems": 13, "description": "Every check once, C1-C13 (critiques stored before Stage 7 hold C1-C12).",
+          "type": "array", "minItems": 12, "maxItems": 13, "description": "Every check once: C1-C13; code refuses a new critique without C13 (critiques stored before Stage 7 hold C1-C12 and stay valid).",
           "items": {
             "type": "object", "additionalProperties": false, "required": ["check", "result", "checked"],
             "properties": {

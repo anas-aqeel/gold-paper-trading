@@ -285,6 +285,8 @@ def test_prechecks_count_the_cited_urls_opened_when_the_view_is_written(rig):
      "C9 is marked fail but has no objection: add one, or mark it pass or n_a."),
     (lambda: critique() | {"checks": critique()["checks"][:11] + critique()["checks"][:1]}, "checks",
      "checks must hold each of C1 to C13 once."),
+    (lambda: critique() | {"checks": critique()["checks"][:12]}, "checks",
+     "checks must hold each of C1 to C13 once."),   # the stored contract still takes 12: critiques before Stage 7
     (lambda: critique(objection("C5", evidence=["https://example.org/unread"])), "objections/0/evidence",
      "Objection 1 (C5) cites https://example.org/unread, which this run did not show you."),
 ])
