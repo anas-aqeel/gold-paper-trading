@@ -1551,6 +1551,14 @@ def test_the_owners_run_now_is_a_full_review_in_the_days_event_slot(five_cycle, 
     assert "Follow-up questions allowed in this run: 2." in cycle.specs[0].prompt
     assert ns.notifier.sent[0].text.startswith("EVENT · ") and "\nStarted by you.\n" in ns.notifier.sent[0].text
 
+def test_a_failed_owners_run_is_never_retried_and_says_so(make_cycle, scripts, day):
+    fake = scripts.cycle()
+    fake.sessions["predictor_1"] = [FakeModel([], error_class="crash")]
+    cycle, ns = make_cycle(fake)
+    cycle.kind, cycle.trigger = "event", {"at": RUN_AT, "items": [events.OWNER]}
+    run = cycle.run()
+    assert run.status == "failed" and "No retry is left" in run.reason and ns.notifier.kinds() == ["no_decision", "alert"]
+
 def test_outside_a_review_at_most_two_passes_run_and_the_rest_reuse_their_reports(kstore, registries):
     """An event story in news', macro's and local's categories plus a 2% move (local, technicals): one wave of two,
     in the picker's order; a light run's first passes likewise."""

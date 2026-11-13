@@ -101,7 +101,7 @@ def level_base(history: Mapping[str, list], day: date, days: int, now: Decimal, 
 
 
 def _levels_hit(store: Any, cutoff: Cutoff, view: Mapping[str, Any], until: str) -> str | None:
-    """'BUY 1 on 28 Oct 2026, 15:00 PKT': the first level crossed after the view and before `until`, else None."""
+    """'buy 1 tola if the case holds on 28 Oct 2026, 15:00 PKT': the first level crossed after the view and before `until`, else None."""
     first = None
     for lv in view["extensions"][SIGNALS]["levels"]:
         price, above = dec(lv["price"]), lv["crosses"] == "above"

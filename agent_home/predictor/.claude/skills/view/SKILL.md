@@ -37,7 +37,7 @@ Try to prove your own case wrong, then write what survives.
   costs) and why; the email reads it after "we'd sell (buy) only if". Its evidence: the ids that case rests on. In
   cash a BUY level, on the TT-bar sell (what you pay, plus packing); holding, a SELL level, on the TT-bar buy (what
   you get). `daily_range`, the swings (`ask` technicals) and `bracket_odds` check a level, never set one:
-  `bracket_odds` gives which close came first, a target above or a stop below the TT-bar buy now, and the rupees a
+  `bracket_odds` gives which came first in the past, a level above or a level below the TT-bar buy now, and the rupees a
   tola after costs (holding: entry the TT-bar buy now, never the average cost).
 - wake_ups (0 to 5): only when you sense instability or a scheduled event before the next routine run; on most days
   none, and none on a calm day is right. They are not an allowance to use up. Code checks each at the hourly checks

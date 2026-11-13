@@ -86,7 +86,7 @@ a late decision moves every later date):
    (≤15 min) before its reasoning, so the answers shape the draft. Then `write_reasoning` (3–5 scenarios, a
    pre-mortem) and `write_view(stage=draft)`. Stored: follow-up Reports, reasoning, draft view.
 7. **Critic, fresh session.** Reads by id the draft, reasoning, this cycle's Reports, the portfolio and the brief's
-   facts; never a transcript. Runs C1–C12 (§3.4) and calls `write_critique`. Stored: the critique (a Report).
+   facts; never a transcript. Runs C1–C13 (§3.4, §3.15) and calls `write_critique`. Stored: the critique (a Report).
 8. **Orchestrator, session 2 (fresh, never resumed).** Its prompt holds ids only ("Draft rpt_…, reasoning rsn_… and
    critique rpt_… are ready; read them with get_report"). It answers each blocking or major objection (accept, or
    reject with reason and evidence), then calls `write_view(stage=final)` and `write_decision`. Stored: the final view
@@ -121,8 +121,8 @@ this shape.
      the story in one line, how many outlets, matters for gold high/medium/low, why in one line. Alert only on yes and
      medium or high. Logged; counts toward the usage budget. A failed or invalid answer
      means no alert (the next scheduled run still sees the news).
-2. **Gate (code):** a wake-up starts an event run each check (Stage 7, §3.15); the safety net (move, level, story) one
-   a day; no run or pending retry holds the lock; the next scheduled run more than 90 min away; weekly use below the
+2. **Gate (code):** a wake-up starts an event run at its check, beyond the day's first extra run only with
+   why_another (Stage 7, §3.15); the safety net (move, level, story) one a day; no run or pending retry holds the lock; the next scheduled run more than 90 min away; weekly use below the
    degrade level. Otherwise an alert email only, and the next
    scheduled brief carries the trigger. A level cross always alerts, once per crossing.
 3. **Event run (`cli run event`):** the trigger goes into brief and snapshot. The registry finds the owning specialists

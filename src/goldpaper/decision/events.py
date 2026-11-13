@@ -3,9 +3,10 @@ once while live: a time, a price test, a new story the quick check confirms, a f
 event), and as the safety net a sharp TT-bar move since the last run's cutoff (once per run), a level of the last final
 view crossed on its board price (once per crossing) and a breaking story: headlines tagged in the breaking categories,
 grouped at a looser word overlap and seen at 2+ outlets within 2 h, then one quick check by the fast model, whose
-answer code checks (none or invalid: no alert). Every new trigger alerts at once and is kept for the next scheduled
-brief; the gate lets one event run start per check, its trigger handed over in state ('event', 'check'): a wake-up's
-always, the safety net's once a day."""
+answer code checks (none or invalid: no alert). Each new trigger is kept for the next scheduled brief and alerts at
+once, unless only wake-ups fired and their run starts (its email says why). The gate lets one event run start per check,
+its trigger handed over in state ('event', 'check'): the safety net's once a day; a wake-up's beyond the day's first
+extra run only with why_another."""
 
 from __future__ import annotations
 
@@ -139,13 +140,14 @@ def wakes(store: Any, state: RunState, registries: Registries, prev: Mapping[str
     out = []
     for i, w in enumerate(view["extensions"][SIGNALS].get("wake_ups", ())):
         c, kind, ids, cats = w["condition"], w["kind"], [view["report_id"]], []
-        if i in done or (w["expires_at"] < now and kind not in ("time", "calendar")):   # write_view checked their
-            continue                                                                         # time by the expiry
+        # a time or calendar wake-up's time was checked against its expiry when written
+        if i in done or (w["expires_at"] < now and kind not in ("time", "calendar")):
+            continue
         if kind in ("time", "calendar"):
             what = None if c["at"] > now else f"It is past {fmt_pkt(c['at'])}" if kind == "time" else \
                 f"{c['event']} is out ({fmt_pkt(c['at'])})"
             cats = [rp.EVENT_CATEGORY[e["kind"]] for e in rp.calendar_events(registries)
-                    if kind == "calendar" and (e["name"], e["at"]) == (c["event"], c["at"])]
+                    if (e["name"], e["at"]) == (c.get("event"), c["at"])]
         elif kind == "price":
             o = rp.readable_latest(store, state, c["test"]["series"], c["test"]["side"])
             what = f"{watch_words(registries, c['test'])} (now {rp.fmt_amount(dec(o.value), o.unit)})" if rp.tripped(
@@ -270,7 +272,7 @@ def run_check(*, store: Any, writer: Any, notifier: Any, governor: Any, calendar
                               as_of=now, started_at=now, finished_at=now, status="checked"))
         writer.append_run_event(RunEvent(run_id=run_id, seq=1, ts=now, actor="check", type="trigger", data={
             "triggers": found, "stories": log, "event_run": why is None, "no_event_run_because": why}))
-    if found and not (why is None and any(f["kind"] == "wake_up" for f in found)):   # a woken run's email says why
+    if found and not (why is None and all(f["kind"] == "wake_up" for f in found)):   # a woken run's email says why
         notifier.send(compose.event_alert(found, why, clock=clock, key=f"event:{run_id}"))
     return {"triggers": found, "stories": log, "event_run": bool(found) and why is None, "why_not": why}
 

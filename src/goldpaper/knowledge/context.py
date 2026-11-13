@@ -69,7 +69,7 @@ TOOL_TEXT = {
     "move_odds": "base rates: the share of past windows of a number of days in which a daily series moved by a given "
                  "percent.",
     "daily_range": "how far a daily series moves in a usual day: it checks a level, never sets one.",
-    "bracket_odds": "if we buy now (or hold) with a target above and a stop below on the TT-bar buy: which close came "
+    "bracket_odds": "if we buy now (or hold), with a level above and a level below on the TT-bar buy: which came "
                     "first within 7, 28 and 91 days in past windows, with 95% ranges and the rupees a tola after "
                     "costs. It checks a level, never sets one.",
     "remaining_move_after_costs": "for n tolas and your scenarios: the rupee result of each after packing and the "
@@ -216,7 +216,7 @@ def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries
                                   for lv in s["levels"]) or "none") + ".",
         "- wake-ups: " + ("; ".join(f"{w['kind']}, {events.wake_words(registries, w, words=False)}, until "
                                     f"{fmt_pkt(w['expires_at'])}" for w in s.get("wake_ups", ())) or "none")
-        + ". Only the latest final view's are watched: a new one replaces them, so set again any you still want."])
+        + "."])
 
 
 def _story(item: NewsItem, registries: Registries) -> str:

@@ -525,6 +525,8 @@ class WriteTools:
             why += [f"{x} is not a category" for x in cond.get("categories", ()) if x not in codes]
             why += ["the day has had an extra run: why_another says what is still unstable, what that run found and "
                     "why the next routine run is too late"] * (extra and not w.get("why_another"))
+            why += ["why_another is only for a day that has had an extra run: leave it out"] * (
+                not extra and bool(w.get("why_another")))
             errors += [_fe(f"Wake-up {i + 1}: {x}.", f"wake_ups/{i}") for x in why]
             cond |= {"at": at} if at else {"at": match[0]["at"]} if match else {}
             out.append({k: w[k] for k in ("kind", "reason", "why_another", "evidence") if k in w}

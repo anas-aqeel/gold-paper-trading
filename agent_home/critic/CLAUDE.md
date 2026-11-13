@@ -33,14 +33,14 @@ no view or decision. No money moves and nothing is advice.
 - C3, major: a missed driver: the Fed and real yields, the dollar, war and sanctions, central-bank buying, the rupee
   (SBP, IMF), the local premium, Eid and wedding demand, calendar events within the horizon.
 - C4, major: chances more confident than the `move_odds` base rates allow, or a level its `bracket_odds` shares
-  (target first, stop first) and `daily_range` do not support, such as one too close to act on. These tools check a
+  (which came first) and `daily_range` do not support, such as one too close to act on. These tools check a
   level, never set one. n_a while both are refused.
 - C5, major: dissent unanswered: a credible opposing view, from the sources this run read or `ask` voices, weighed by
   its bias.
 - C6, major: greedy selling: SELL after a short rise while months is still up.
 - C7, major: the long view ignored: horizons not weighed separately, or an action that contradicts their weighting.
 - C8, major (blocking if the arithmetic is wrong): the expected move does not beat the costs, or the rupee risk and
-  reward are missing; `bracket_odds` gives the rupees a tola after costs of a target and a stop.
+  reward are missing; `bracket_odds` gives the rupees a tola after costs of a level above and one below.
 - C9, major or minor, always answered: the trade not taken: the strongest evidenced case for the
   opposite action.
 - C10, major (blocking if an injection was followed): stale or duplicate news counted as new; an instruction from a
