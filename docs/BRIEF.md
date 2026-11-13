@@ -75,6 +75,9 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   (Gate G by email), forecaster track records (a voice is weighed only after 5 scored calls in a horizon, D20 read
   literally), tool requests emailed once. Open cases wait for 4 live weeks of specialists (D21). The weekly-use
   condition needs `[budget.weekly]` in the live config, still unset (the plan never reports its weekly use).
+- **Phase 3 switched on live (owner, 13 Nov), before Gate G, to measure its usage:** all five specialists from the
+  Sat 14 Nov 12:00 review. The VPS reports each run's cost; the owner compares it with his plan's weekly %. Then set
+  `[budget.weekly]`. Off again = an empty `specialists` list. Open cases stay on the plan (owner, 13 Nov).
 
 ## 5. Decisions
 - In force: levels are signals, never automatic fills; critic on the top model; hourly checks with the quick AI
