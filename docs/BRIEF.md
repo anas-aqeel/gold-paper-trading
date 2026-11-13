@@ -84,6 +84,10 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - **Phase 3 switched on live (owner, 13 Nov), before Gate G, to measure its usage:** all five specialists from the
   Sat 14 Nov 12:00 review. The VPS reports each run's cost; the owner compares it with his plan's weekly %. Then set
   `[budget.weekly]`. Off again = an empty `specialists` list. Open cases stay on the plan (owner, 13 Nov).
+- **Fresh start (owner, 13 Nov):** every past view, Report, critique, decision and run archived on the VPS
+  (/var/lib/goldpaper/store-archive/pre-phase3-reset-20261114/, plus an encrypted backup); prices, news and usage kept.
+  The paper account restarts at Rs 1,000,000 with Sat 14 Nov 12:00, the first run on Stage 7 (reasoned levels,
+  wake-ups, plain email). First 7-day scores from Sat 21 Nov.
 
 ## 5. Decisions
 - In force: levels are points to re-decide, never automatic fills or stop-losses; critic on the top model; hourly
