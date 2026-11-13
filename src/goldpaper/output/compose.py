@@ -154,8 +154,10 @@ LEVEL_FIRST = {"up": "resistance first", "flat": "neither", "down": "support fir
 
 def _calls(r: Mapping[str, Any]) -> str:
     """'days up 60% · weeks up 60% · months up 60%'; technicals' which of its levels comes first."""
-    return horizons_line(r) if LEVELS not in r["extensions"] else " · ".join(
-        f"{v['horizon']} {LEVEL_FIRST[v['call']]} {fmt_pct(v['chances'][v['call']])}" for v in r["views"])
+    lv = r["extensions"].get(LEVELS)
+    return horizons_line(r) if lv is None else "no chart levels found" if not (lv["support"] or lv["resistance"]) \
+        else " · ".join(f"{v['horizon']} {LEVEL_FIRST[v['call']]} {fmt_pct(v['chances'][v['call']])}"
+                        for v in r["views"])
 
 
 def _points_of_view(specialists: Sequence[tuple[str, Mapping | None]], cited: Sequence[NewsItem]) -> list[str]:

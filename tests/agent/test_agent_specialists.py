@@ -1316,15 +1316,17 @@ def test_technicals_question_gives_the_scoreboards_base_rate_of_each_level_first
         "history."]
 
 
-def test_while_the_tt_bars_closes_are_too_few_its_levels_come_from_parity_scaled_by_todays_premium(framed, rig,
+def test_while_the_tt_bars_closes_give_no_swing_its_levels_come_from_parity_scaled_by_todays_premium(framed, rig,
                                                                                                     kstore, on):
-    """Only today's TT-bar close is stored; parity (world × the open-market mid) has 12 days. Parity's swing low near
-    $4,040 and high near $4,090 are inside its average daily range: support is the low at $3,900 and resistance the
-    high at $4,150, each scaled by the TT-bar buy over parity today."""
+    """The TT-bar's own 5 closes rise day by day, so they give no swing; parity (world × the open-market mid) has 12
+    days. Parity's swing low near $4,040 and high near $4,090 are inside its average daily range: support is the low
+    at $3,900 and resistance the high at $4,150, each scaled by the TT-bar buy over parity today."""
     from goldpaper.units import parity
     path = [4000, 4010, 3900, 4005, 4020, 4150, 4080, 4100, 4040, 4060, 4090, 4070]   # world $/oz to 26 Oct
     for i, v in enumerate(path):
         at = shift(RUN_AT, days=i - len(path), hours=-1)
+        if i >= len(path) - 5:
+            kstore.obs(TT, "buy", f"{410 + i}000", at)
         kstore.obs("gold.world.spot.usd_oz", "spot", f"{v}.00", at)
         kstore.obs("fx.usdpkr.open_market", "buy", "277.50", at)
         kstore.obs("fx.usdpkr.open_market", "sell", "280.00", at)
@@ -1339,6 +1341,11 @@ def test_while_the_tt_bars_closes_are_too_few_its_levels_come_from_parity_scaled
     assert (lv["basis"], lv["support"], lv["resistance"]) == (
         "parity proxy", f"{parity('3900', mid) * ratio:.2f}", f"{parity('4150', mid) * ratio:.2f}")
     assert lv["evidence"] and all(i.startswith("obs_") for i in lv["evidence"])
+    from goldpaper.output.compose import _calls
+    up = {"horizon": "days", "call": "up", "chances": {"up": "0.8", "flat": "0.1", "down": "0.1"}}
+    assert _calls({"views": [up], "extensions": {"technicals/levels@1": lv}}) == "days resistance first 80%"
+    assert _calls({"views": [up], "extensions": {"technicals/levels@1": lv | dict.fromkeys(("support", "resistance"))}}
+                  ) == "no chart levels found", "never 'neither 100%' on no levels"
 
 
 def test_at_most_two_passes_run_at_once_and_a_late_start_is_no_breach(framed, rig, on, tmp_path, agent):
@@ -1444,8 +1451,7 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
             f"  {'voices':<{w}}days down 70% · weeks down 70% · months down 70%   (as of Wed 28 Oct, 12 PM)\n"
             f"  {'macro':<{w}}days up 50% · weeks up 50% · months up 50%   (as of Wed 28 Oct, 12 PM)\n"
             f"  {'local':<{w}}days flat 40% · weeks flat 40% · months flat 40%   (as of Wed 28 Oct, 12 PM)\n"
-            f"  {'technicals':<{w}}days resistance first 80% · weeks resistance first 80% · months resistance first "
-            "80%   (as of Wed 28 Oct, 12 PM)"
+            f"  {'technicals':<{w}}no chart levels found   (as of Wed 28 Oct, 12 PM)"
             "\n\nWOULD CHANGE ITS MIND") in ns.notifier.sent[0].text
 
     fresh(day, LIGHT)   # nothing new in anyone's categories: all five Reports reused
@@ -1456,7 +1462,7 @@ def test_a_full_review_with_all_five_then_a_light_run_reusing_their_reports(five
     assert light.status == "decided", light.reason
     assert cycle.specs[0].agents == {} and cycle.specs[0].timeout_seconds == 15 * 60
     assert {k["pass"] for k in cycle.gateways[0].state.picks.values()} == {None}
-    assert f"  {'technicals':<{w}}days resistance first 80%" in ns.notifier.sent[-1].text
+    assert f"  {'technicals':<{w}}no chart levels found" in ns.notifier.sent[-1].text
 
 
 def test_the_specialists_weekly_lines_go_in_the_weeks_first_review_while_they_are_on(make_cycle, day, monkeypatch):

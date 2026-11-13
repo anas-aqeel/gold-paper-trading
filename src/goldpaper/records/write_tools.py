@@ -243,25 +243,23 @@ def build_snapshot(state: RunState, *, snapshot_id: RecordId, decision_id: Recor
 def swing_levels(store: Any, cutoff: Cutoff, buy: Observation) -> dict:
     """Technicals' level candidates, code's, filled once a pass (its question shows them, its Report stores them): the
     nearest swing low below the TT-bar buy and swing high above it (the technicals reader's swings), each at least the
-    average daily range away. While the TT-bar's own closes are too few for a swing, parity's (PKR a tola), scaled to
-    the TT-bar buy by today's premium ratio: a parity proxy."""
+    average daily range away. While the TT-bar's own closes give neither (too few for a swing), parity's (PKR a tola),
+    scaled to the TT-bar buy by today's premium ratio: a parity proxy."""
     now, today = dec(buy.value), karachi_date(cutoff.as_of)
-    basis, ratio, pts = "tt_bar_buy", Decimal(1), [p for p in analysis.points(store, cutoff, "tt_bar_buy")
-                                                  if not p.monthly]
-    if sum(p.day > today - timedelta(days=analysis.SWING_DAYS) for p in pts) <= 2 * analysis.SWING_SIDE:
-        pts = [p for p in analysis.points(store, cutoff, "parity") if not p.monthly]
-        basis, ratio = "parity proxy", now / pts[-1].value if pts else Decimal(1)
-    try:
-        rng = dec(analysis.daily_range(pts, LEVEL_RANGE_DAYS, today)["average"]) * ratio
-    except ValueError:
-        rng = Decimal(0)
-    highs, lows = analysis.swings(pts, today)
-    below = [p for p in lows if now - p.value * ratio >= max(rng, Decimal("0.01"))]
-    above = [p for p in highs if p.value * ratio - now >= max(rng, Decimal("0.01"))]
-    support = max(below, key=lambda p: p.value, default=None)
-    resistance = min(above, key=lambda p: p.value, default=None)
-    return {"basis": basis, **{k: p and dec_str(p.value * ratio, 2) for k, p in (("support", support),
-                                                                                ("resistance", resistance))},
+    for series in ("tt_bar_buy", "parity"):
+        pts = [p for p in analysis.points(store, cutoff, series) if not p.monthly]
+        ratio = now / pts[-1].value if series == "parity" and pts else Decimal(1)
+        try:
+            rng = max(dec(analysis.daily_range(pts, LEVEL_RANGE_DAYS, today)["average"]) * ratio, Decimal("0.01"))
+        except ValueError:
+            rng = Decimal("0.01")
+        highs, lows = analysis.swings(pts, today)
+        support = max((p for p in lows if now - p.value * ratio >= rng), key=lambda p: p.value, default=None)
+        resistance = min((p for p in highs if p.value * ratio - now >= rng), key=lambda p: p.value, default=None)
+        if support or resistance:
+            break
+    return {"basis": "parity proxy" if series == "parity" else series,
+            **{k: p and dec_str(p.value * ratio, 2) for k, p in (("support", support), ("resistance", resistance))},
             "evidence": list(dict.fromkeys(i for p in (support, resistance) if p for i in p.ids))}
 
 
