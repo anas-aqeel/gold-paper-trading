@@ -33,7 +33,7 @@ from goldpaper.config import Settings
 from goldpaper.contracts import Registries, bytes_hash, content_hash
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter, prune_article_texts
-from goldpaper.decision import ledger, scoreboard
+from goldpaper.decision import events, ledger, scoreboard
 from goldpaper.ids import new_id
 from goldpaper.knowledge import context
 from goldpaper.knowledge import reports as rp
@@ -238,8 +238,9 @@ class Cycle:
 
     def _sessions(self, run: Run, attempt: int, log: RunLog, state: RunState, gate: DataGate,
                   budget: BudgetDecision) -> Run:
-        r, event = self.rules, self.kind == "event"
-        review = not event and f"{to_pkt(run.scheduled_for):%H:%M}" == r.run_slots_pkt[0]
+        r, owner = self.rules, events.OWNER in (self.trigger or {}).get("items", ())   # the owner's run: a review
+        event = self.kind == "event" and not owner
+        review = owner or not event and f"{to_pkt(run.scheduled_for):%H:%M}" == r.run_slots_pkt[0]
         light = bool(self.cards) and not (event or review)   # with specialists, a light run has its own minutes (§3.5)
         if self.cards:
             earlier = [x.root_run_id for x in self._recent_runs(run.scheduled_for)

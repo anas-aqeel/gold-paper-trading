@@ -149,7 +149,8 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    (its own unit), then `cli check` → `events.run_check`: the triggers, one event alert, the quick check on a story
    candidate (counted in the weekly use); when the gate allows, the trigger goes to state `('event', 'check')` and
    `cli run event` runs it (cap 52 min, never retried). The light run's timer fires at 18:00 and 19:00; `cli due`, the
-   collection's `ExecCondition`, lets only the one the calendar picks collect and run.
+   collection's `ExecCondition`, lets only the one the calendar picks collect and run. `cli run owner` (the owner's
+   `systemctl start goldpaper-run@owner`, after `goldpaper-collect-hourly`): a full review now, in the day's event slot.
 
 **CLI wiring.** `collect all|hourly|live-gold-rate|gold-api|sarafa|SOURCE_ID` (a source: its active feeds in turn)
 → the collector plus `run_collector`, with `HostThrottle(state_dir=settings.locks_dir)`; `writer serve` →

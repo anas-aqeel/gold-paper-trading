@@ -264,16 +264,19 @@ def cmd_prune_articles(args: argparse.Namespace, settings: Settings) -> int:
 
 @locked("run")
 def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
-    """daily: the cycle of the current slot; event: the event run the hourly check just allowed (none: skipped)."""
+    """daily: the cycle of the current slot; event: the event run the hourly check just allowed (none: skipped); owner:
+    a review now, in the day's event slot, because the owner asked."""
     clock, store, writer = _clock(), _store(settings), _writer(settings)
-    trigger = events.pending(store, clock.now()) if args.kind == "event" else None
+    trigger = {"at": to_utc_str(clock.now()), "items": [events.OWNER]} if args.kind == "owner" else \
+        events.pending(store, clock.now()) if args.kind == "event" else None
     if args.kind == "event" and trigger is None:
         say("No event run: the hourly check handed over no fresh trigger.")
         return SKIPPED
     run = cycle.Cycle(
         settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store, writer=writer,
         registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
-        governor=_governor(settings, store, writer, clock), kind=args.kind, trigger=trigger).run()
+        governor=_governor(settings, store, writer, clock), kind="event" if trigger else args.kind,
+        trigger=trigger).run()
     emit({"run_id": run.run_id, "kind": run.kind, "status": run.status, "reason": run.reason, "attempt": run.attempt})
     say(f"Run {run.run_id}: {run.status}" + (f" ({run.reason})" if run.reason else ""))
     return RETRY if (run.status, run.attempt, run.kind) == ("failed", 1, "daily") else RUN_EXIT.get(run.status, FAILED)
@@ -594,8 +597,8 @@ def build_parser() -> argparse.ArgumentParser:
                    ).add_argument("what", metavar="all|hourly|" + "|".join(PRICE_TOOLS) + "|SOURCE_ID")
     sub.add_parser("writer", help="the single store writer").add_argument("action", choices=["serve"])
     sub.add_parser("init-db", help="create or migrate the store")
-    sub.add_parser("run", help="the cycle of the current slot, or the event run the check allowed").add_argument(
-        "kind", choices=["daily", "event"])
+    sub.add_parser("run", help="the cycle of the current slot, the event run the check allowed, or (owner) a review "
+                              "now").add_argument("kind", choices=["daily", "event", "owner"])
     sub.add_parser("check", help="hourly, code only: moves, level crosses, breaking stories; alerts, event gate")
     sub.add_parser("due", help="exit 0 when a daily run starts now (the collection's condition), else 1")
     n = sub.add_parser("notify", help="the notifier queue")

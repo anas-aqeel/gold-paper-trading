@@ -1530,6 +1530,21 @@ def test_an_event_run_asks_the_owners_of_its_trigger_for_deep_passes(five_cycle,
     assert ns.notifier.sent[0].text.count("no Report yet") == 5 - len(owners)
 
 
+def test_the_owners_run_now_is_a_full_review_in_the_days_event_slot(five_cycle, scripts, day):
+    seed(day)
+    now = shift(LIGHT, minutes=40)   # 18:40 PKT, the light run's slot taken: `run owner`
+    fresh(day, now)
+    cycle, ns = five_cycle(FakeCycle(predictor_1=FakeModel(five_steps(scripts)), critic=FakeModel(scripts.critic()),
+                                     predictor_2=FakeModel(answered(scripts.predictor_2()))))
+    cycle.kind, cycle.trigger = "event", {"at": now, "items": [events.OWNER]}
+    run = cycle.run()
+    assert (run.kind, run.status) == ("event", "decided"), run.reason
+    st = cycle.gateways[0].state
+    assert {n: k["pass"] for n, k in st.picks.items()} == dict.fromkeys(FIVE, "deep") and st.critique_cap > 1
+    assert cycle.specs[0].timeout_seconds == 70 * 60, "a review's minutes, not an event run's"
+    assert "Follow-up questions allowed in this run: 2." in cycle.specs[0].prompt
+    assert ns.notifier.sent[0].text.startswith("EVENT · ") and "\nStarted by you.\n" in ns.notifier.sent[0].text
+
 def test_outside_a_review_at_most_two_passes_run_and_the_rest_reuse_their_reports(kstore, registries):
     """An event story in news', macro's and local's categories plus a 2% move (local, technicals): one wave of two,
     in the picker's order; a light run's first passes likewise."""

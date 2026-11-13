@@ -13,6 +13,7 @@ import pytest
 
 import kfixtures
 from goldpaper import cli
+from goldpaper.decision import events
 from goldpaper.ops import health
 from goldpaper.cli import JobBusy, job_lock
 from goldpaper.output.notifier import NotConfigured, Outbox, OutboxNotifier
@@ -139,6 +140,8 @@ def test_run_event_needs_a_fresh_trigger_and_is_never_retried(env, monkeypatch, 
     env.writer.append_state("event", "check", {"pending": {"at": to_utc_str(env.clock.now()), "items": []}})
     monkeypatch.setenv("FAKE_RUN_STATUS", "failed:1")
     assert cli.main(["run", "event"]) == cli.FAILED and FakeRunner.made["kind"] == "event"
+    assert cli.main(["run", "owner"]) == cli.FAILED and (FakeRunner.made["kind"], FakeRunner.made["trigger"]) == (
+        "event", {"at": to_utc_str(env.clock.now()), "items": [events.OWNER]}), "the owner's run needs no check"
 
 
 def test_due_tells_the_collection_whether_a_run_starts_now(env, frozen_clock):

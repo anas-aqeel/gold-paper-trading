@@ -86,7 +86,7 @@ def pick_passes(store: Any, state: RunState, cards: Mapping[str, dict], *, regis
     deep for each one owning a category of its trigger. Outside a review at most two passes (one wave), the first in
     order; the others reuse their latest Report."""
     c, out, now = state.cutoff, {}, parse_utc(state.cutoff.as_of)
-    event = trigger_categories(store, state.trigger) if state.trigger else None
+    event = trigger_categories(store, state.trigger) if state.trigger and not review else None
     due = [rp.EVENT_CATEGORY[e["kind"]] for e in rp.calendar_events(registries) if e["kind"] != "holiday"
            and timedelta(0) < parse_utc(e["at"]) - now <= timedelta(days=EVENT_DAYS)]
     for name, card in cards.items():

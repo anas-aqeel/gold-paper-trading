@@ -8,6 +8,7 @@ from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from goldpaper.contracts import dec, registries
+from goldpaper.decision import events
 from goldpaper.decision.ledger import Book
 from goldpaper.decision.scoreboard import CAVEAT
 from goldpaper.ids import new_id
@@ -216,8 +217,8 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
         did = f"Hold {_tolas(book.tolas)}." if book.tolas else "Hold, stay in cash."
     head = f"{d['action']} {_tolas(n)} at {_rs(f['price'])}" if f else f"HOLD · TT-bar {_rs(tt['sell'].value)}"
     lines = [f"{'EVENT · ' * bool(trigger)}{head} · {_at(d['as_of'] if trigger else slot)} · paper", "", "DECISION",
-             did] + (["Started by the hourly check: " + "; ".join(i["text"] for i in trigger["items"])] if trigger
-                     else [])
+             did] + (["Started by " + ("you." if events.OWNER in trigger["items"] else "the hourly check: " + "; ".join(
+                         i["text"] for i in trigger["items"]))] if trigger else [])
     lines += ["", "WHY"] + [f"- {_one_line(x, 300)}" for x in sentences(d["reason"])[:2]]
     if levels := final["extensions"][SIGNALS]["levels"]:
         lines += ["", "YOUR PRICE LEVELS (signals for you; the system never acts on them)"] + [

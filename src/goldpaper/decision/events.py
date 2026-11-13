@@ -31,6 +31,7 @@ KIND, KEY = "event", "check"
 BREAKING = ("geopolitics.conflict", "geopolitics.sanctions", "macro.us.monetary_policy", "local.pk.fx",
             "local.pk.monetary_policy", "local.pk.trade_policy")
 KEEP_HOURS = 48                    # triggers and checked stories kept this long
+OWNER = {"kind": "owner", "text": "You asked for this run.", "ids": []}   # `run owner`: a review now, as an event run
 PENDING_MINUTES = 30               # an event run starts from a trigger this fresh, or not at all
 QUICK = Draft7Validator({"type": "object", "additionalProperties": False,
                          "required": ["breaking", "story", "outlets", "matters", "why"], "properties": {
