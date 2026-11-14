@@ -247,6 +247,13 @@ class Gateway:
         self._log("refusal", actor=p["specialist"], data={"tool": tool[:120], "pass": p["agent_type"],
                                                           "reason": "the CLI refused its input (InputValidationError)"})
 
+    def unknown_tool(self, tool: str, parent: str | None) -> None:
+        """A tool name the session does not offer, answered 'No such tool' by the CLI before any hook: a specialist
+        pass's slip counts against its pass (at the limit the pass ends), anything else against the session."""
+        p = next((p for p in self.frame.state.passes if parent and p["use_id"] == parent), None) if self.frame else None
+        why = "not a tool of this session (answered 'No such tool')"
+        self.frame.block(p["agent_type"], tool, why) if p else self.record_block(tool, why)
+
     def record_block(self, tool_name: str, reason: str | None = None) -> int:
         """Count one blocked tool attempt and log a refusal; returns the run's total."""
         self.state.blocked_tools += 1

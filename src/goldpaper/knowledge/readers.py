@@ -108,7 +108,10 @@ class Readers:
                             field="categories", reg=self.registries).contract() for x in asked if x not in kept]
         if self.scope and (pool := kept or serves):   # every category it covers that this caller's readers serve
             if not (kept := scoped(self.registries, pool, self.scope)):
-                return self._refuse("UNKNOWN_VALUE", (f"{producer} serves none of your categories here."
+                ok = [p for p in ("prices", "macro", "technicals", "news", "voices") if p == "prices" or scoped(
+                    self.registries, self.registries.card(p, "tool")["categories"], self.scope)]
+                return self._refuse("UNKNOWN_VALUE", (f"{producer} serves none of your categories here: ask "
+                                                      f"{', '.join(ok)}; there are no other tools."
                                                       if self.scope.own else f"A specialist owns what {producer} "
                                                       "covers here: ask the specialist (the Agent tool)."),
                                     field="categories")

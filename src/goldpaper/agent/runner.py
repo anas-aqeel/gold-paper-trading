@@ -460,7 +460,7 @@ class _SdkSession:
             self.fail(_ASSISTANT_ERRORS.get(msg.error, "unknown"))
         for b in msg.content:   # a tool the session does not offer: the CLI answers it before any hook
             if type(b).__name__ == "ToolUseBlock" and b.name not in self.spec.allowed_tools:
-                self.gateway.record_block(b.name, "not a tool of this session (answered 'No such tool')")
+                self.gateway.unknown_tool(b.name, getattr(msg, "parent_tool_use_id", None))
 
     def on_result(self, msg: Any) -> None:
         self.r.update(result_seen=True, session_id=msg.session_id or self.r["session_id"], num_turns=msg.num_turns,

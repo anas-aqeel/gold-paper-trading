@@ -659,7 +659,8 @@ def test_news_and_voices_own_their_categories_and_the_predictors_readers_leave_t
     assert cot["request"]["categories"] == ["sentiment.positioning"] and cot["request"]["requested_by"] == "voices"
     assert "sentiment.positioning" not in rig.store.reader.record(
         me.ask("macro", {})["digest"]["report_id"]).body["request"]["categories"]
-    assert news.ask("technicals", {})["problems"][0]["message"] == "technicals serves none of your categories here."
+    assert news.ask("technicals", {})["problems"][0]["message"].startswith(
+        "technicals serves none of your categories here: ask prices, "), "names what it can ask, so it never guesses"
     told = rig.store.reader.record(voices.ask("voices", {})["digest"]["report_id"]).body
     assert any(f["title"].startswith(NOTE) for f in told["findings"])
     theirs = answer(frame, "voices_deep").record_id
@@ -1274,6 +1275,12 @@ def test_technicals_has_no_web_asks_only_prices_and_technicals_and_keeps_no_web_
     st = frame.parts("technicals_deep")[0].state
     assert (st.web, "999999" in st.numbers, rig.state.blocked_tools) == ([], False, 0)
     assert rig.state.passes[-1]["blocked"] == 1, "its pass's slip, not the session's"
+    for made_up in ("mcp__predictor__macro", "mcp__predictor__technicals"):   # names the CLI answers 'No such tool'
+        g.unknown_tool(made_up, "t1")
+    assert (rig.state.passes[-1]["blocked"], rig.state.passes[-1]["status"], rig.state.blocked_tools) == (
+        3, "failed", 0), "a sub-agent's made-up tool names end its pass, never the analyst's session (14 Nov)"
+    g.unknown_tool("mcp__predictor__macro", None)
+    assert rig.state.blocked_tools == 1, "the analyst's own made-up name counts against its session"
 
 
 def test_technicals_levels_are_codes_the_nearest_swings_a_daily_range_away(framed, rig, kstore, on):

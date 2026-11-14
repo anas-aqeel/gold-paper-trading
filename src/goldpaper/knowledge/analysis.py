@@ -114,7 +114,8 @@ def move_odds(pts: Sequence[Point], days: int, move_pct: Any) -> dict:
         kind = "monthly" if run and run[0].monthly else "daily"
         raise ValueError(f"Only {len(moves)} windows of {days} days fit the stored {kind} history"
                          + (f" ({run[0].day} to {run[-1].day})" if run else "") + f"; a base rate needs at least "
-                         f"{MIN_WINDOWS}. Days and weeks base rates wait until our daily history is long enough.")
+                         f"{MIN_WINDOWS}. Days and weeks base rates wait until our daily history is long enough; "
+                         "parity (world gold in rupees) has years of it: ask that series, not this one again.")
     up, down = sum(m > 0 and m >= band for m in moves), sum(m < 0 and m <= -band for m in moves)
     monthly = max((p.day for p in run if p.monthly), default=None)
     return {"days": days, "move_pct": str(dec(move_pct)), "windows": len(moves),

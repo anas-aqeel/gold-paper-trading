@@ -102,7 +102,8 @@ class FakeModel:
             spec.on_message("assistant", {"tools": [wire], "text_chars": 0, "error": None} | (
                 {"parent": self.parent} if agent else {}))
         if wire not in spec.allowed_tools:   # the CLI's 'No such tool', counted by the backend
-            stop = gateway.record_block(wire) >= spec.blocked_tool_limit
+            gateway.unknown_tool(wire, self.parent if agent else None)
+            stop = gateway.state.blocked_tools >= spec.blocked_tool_limit
             answer: dict = {"denied": True, "reason": f"No such tool available: {wire[:80]}"}
         elif agent in spec.agents and wire not in spec.agents[agent]["tools"]:   # off its definition: the CLI
             stop, answer = False, {"denied": True, "reason": f"No such tool available: {wire[:80]}"}
