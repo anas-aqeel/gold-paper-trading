@@ -34,7 +34,8 @@ Try to prove your own case wrong, then write what survives.
   hold through dips"). A level comes from the prediction (news,
   geopolitics, the Fed and the dollar, voices, local demand), never from arithmetic. Its reason says what would take
   the price there, what you expect beyond it (the chance of a further move against a reversal, in rupees after
-  costs) and why; the email reads it after "we'd sell (buy) only if". Its evidence: the ids that case rests on. In
+  costs) and why; the email reads it after "we'd sell (buy) only if", so write it in plain words for the owner: no
+  tool names, base rates, odds or decimals (those stay in your reasoning). Its evidence: the ids that case rests on. In
   cash a BUY level, on the TT-bar sell (what you pay, plus packing); holding, a SELL level, on the TT-bar buy (what
   you get). `daily_range`, the swings (`ask` technicals) and `bracket_odds` check a level, never set one:
   `bracket_odds` gives which came first in the past, a level above or a level below the TT-bar buy now, and the rupees a
@@ -44,7 +45,8 @@ Try to prove your own case wrong, then write what survives.
   (11:00, 13:00-17:00 and 19:00-21:00 PKT; one due overnight at 11:00) and wakes you once: time (a PKT time), price (a
   test on a stored series, like a watch item's), news (categories and/or words, confirmed by the quick story check),
   voice (a forecaster with its own feed), calendar (a calendar event, after its time: use it, not a time, for a
-  release, so the specialists who own it are asked). Each has its reason and evidence and expires within 7 days.
+  release, so the specialists who own it are asked). Each has its reason (plain words for the owner, as a level's)
+  and evidence and expires within 7 days.
   Only the latest final view's wake-ups are watched: a new final view replaces them, so set again any you still
   want. Once the day has had an extra run, each also needs why_another: what is still unstable, what that run found,
   and why the next 12:00 or 18:00 run is too late; without it, it wakes no second extra run that day.

@@ -41,8 +41,8 @@ from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import session_tools, specialist_cards
 from goldpaper.output import compose
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.write_tools import (DIGEST, MAX_CRITIQUES, TOOL_REQUEST, WriteTools, cited, decisions_on,
-                                           next_stage)
+from goldpaper.records.write_tools import (DIGEST, FINDING, MAX_CRITIQUES, TOOL_REQUEST, WriteTools, cited,
+                                           decisions_on, next_stage)
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, slot_at, to_pkt, to_utc_str
 from goldpaper.types import (Brief, BudgetDecision, Cutoff, DataGate, NewsItem, Problem, Run, RunState, SessionResult,
                              to_dict)
@@ -460,7 +460,8 @@ class Cycle:
             reasoning = dict(self.store.record(snap["reasoning_ref"]).body)
             mine = [x.body for x in self.store.records("report", root_run_id=state.cutoff.root_run_id)]
             views = [b for b in mine if b["producer"]["name"] == "predictor"]
-            ids = cited(views[-1]) + [e for s in reasoning["scenarios"] for e in s["evidence"]]   # the final's first
+            ids = cited(views[-1]) + [e for s in reasoning["scenarios"] for e in s["evidence"]] + [   # the final's
+                e for b in mine for f in b["findings"] for e in f["extensions"].get(FINDING, {}).get("evidence", ())]
             news = tuple(dict.fromkeys(e for e in ids if e.startswith("nws_")))
             items = self.store.select(NewsItem, "news_item", [(f"item_id IN ({','.join('?' * len(news))})", news)],
                                       "item_id") if news else []
@@ -469,7 +470,8 @@ class Cycle:
             return compose.run_message(decision=decision, views=views,
                                        critiques=[b for b in mine if b["producer"]["name"] == "critic"],
                                        prices=list(quotes), account=ledger.summary(state, self.store, self.rules),
-                                       slot=state.cutoff.slot, clock=self.clock, web=snap["web"],
+                                       slot=state.cutoff.slot, clock=self.clock, web=snap["web"] + [
+                                           {"tool": "WebFetch", "input": e} for e in ids if e.startswith("http")],
                                        news=sorted(items, key=lambda i: news.index(i.item_id)),
                                        trigger=state.trigger, score=score, weekly=weekly, specialists=pov,
                                        tool_requests=[(b["producer"]["name"], f) for b in mine for f in b["findings"]

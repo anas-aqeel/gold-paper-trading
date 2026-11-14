@@ -872,8 +872,11 @@ def nv_steps(scripts, note, statement="(Illustrative) Tension lifts haven demand
 
 
 def test_a_full_review_with_news_and_voices_then_a_light_run_reusing_their_reports(nv_cycle, scripts, day, agent,
-                                                                                   on):
+                                                                                   on, monkeypatch):
+    from goldpaper.output import compose
     from goldpaper.records.write_tools import agent_file_hashes, named_file_hashes
+    sent, real = [], compose.run_message
+    monkeypatch.setattr(compose, "run_message", lambda **kw: sent.append(kw) or real(**kw))
     seed(day, "(Illustrative) Missile strikes overnight raised tension in the Gulf. " + agent.INJECTION)
     fresh(day, REVIEW)
     note = item(day, NOTE)
@@ -905,6 +908,7 @@ def test_a_full_review_with_news_and_voices_then_a_light_run_reusing_their_repor
     assert [(b["status"], b["continuity"]["pass"], b["continuity"]["pass_reason"], b["producer"]["model"])
             for b in (news, voices)] == [("complete", "deep", "first_run", on.model)] * 2
     assert news["findings"][0]["extensions"]["specialist/finding@1"]["evidence"][1] == FETCHED
+    assert FETCHED in [w["input"] for w in sent[0]["web"]], "a specialist's reading is among the email's sources"
     assert agent.INJECTION in news["findings"][0]["statement"]
     assert all(agent.INJECTION[:40] not in s.prompt for s in cycle.specs), "never in a brief"
     got = next(c for c in g1.calls if c["tool"] == "get_report" and c["caller"] == "predictor")
@@ -1343,7 +1347,10 @@ def test_while_the_tt_bars_closes_give_no_swing_its_levels_come_from_parity_scal
     assert lv["evidence"] and all(i.startswith("obs_") for i in lv["evidence"])
     from goldpaper.output.compose import _calls
     up = {"horizon": "days", "call": "up", "chances": {"up": "0.8", "flat": "0.1", "down": "0.1"}}
-    assert _calls({"views": [up], "extensions": {"technicals/levels@1": lv}}) == "days resistance first 80%"
+    flat = {"horizon": "weeks", "call": "flat", "chances": {"up": "0.2", "flat": "0.7", "down": "0.1"}}
+    s, r = (f"Rs {round(Decimal(lv[k]), -3):,.0f}" for k in ("support", "resistance"))
+    assert _calls({"views": [up, flat], "extensions": {"technicals/levels@1": lv}}) == \
+        f"days reaches {r} first 80% · weeks stays between {s} and {r} 70%", "plain prices, to Rs 1,000"
     assert _calls({"views": [up], "extensions": {"technicals/levels@1": lv | dict.fromkeys(("support", "resistance"))}}
                   ) == "no chart levels found", "never 'neither 100%' on no levels"
 

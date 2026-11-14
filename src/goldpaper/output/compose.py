@@ -176,15 +176,20 @@ def _sources(web: Sequence[Mapping[str, Any]], news: Sequence[NewsItem]) -> str:
         "only the stored prices and news"
 
 
-LEVEL_FIRST = {"up": "resistance first", "flat": "neither", "down": "support first"}   # technicals' chances
 
 
 def _calls(r: Mapping[str, Any]) -> str:
-    """'days up 60% · weeks up 60% · months up 60%'; technicals' which of its levels comes first."""
+    """'days up 60% · weeks up 60% · months up 60%'; technicals', on its chart levels: 'days stays between Rs 400,000
+    and Rs 425,000 90% · months reaches Rs 425,000 first 55%'."""
     lv = r["extensions"].get(LEVELS)
-    return horizons_line(r) if lv is None else "no chart levels found" if not (lv["support"] or lv["resistance"]) \
-        else " · ".join(f"{v['horizon']} {LEVEL_FIRST[v['call']]} {fmt_pct(v['chances'][v['call']])}"
-                        for v in r["views"])
+    if lv is None:
+        return horizons_line(r)
+    if not (lv["support"] or lv["resistance"]):
+        return "no chart levels found"
+    s, t = (lv[k] and _rs(round(dec(lv[k]), -3)) for k in ("support", "resistance"))   # chart levels, to Rs 1,000
+    say = {"up": f"reaches {t} first", "down": f"reaches {s} first",
+           "flat": f"stays between {s} and {t}" if s and t else f"stays {'above ' + s if s else 'below ' + t}"}
+    return " · ".join(f"{v['horizon']} {say[v['call']]} {fmt_pct(v['chances'][v['call']])}" for v in r["views"])
 
 
 def _points_of_view(specialists: Sequence[tuple[str, Mapping | None]], cited: Sequence[NewsItem]) -> list[str]:
