@@ -54,6 +54,9 @@ def decided(kstore, settings):
     log = RunLog(run_id=c.run_id, writer=kstore.writer, clock=kstore.clock,
                  start_seq=len(kstore.reader.run_events(c.run_id)))
     kstore.at(shift(RUN_AT, minutes=1))
+    log.log("precheck", "runner", data={"check": "preflight", "ok": True, "problems": []})   # no reason: the live shape
+    log.log("precheck", "runner", data={"check": "data", "ok": True, "reasons": []})
+    log.log("precheck", "runner", data={"check": "budget", "ok": True, "reason": "Allowed: 0 runs started today."})
     log.log("session_start", "runner", data={"session": "predictor_1", "n": 1})
     log.log_tool_call("read_news", {"item_id": "nws_x"})
     log.log("web", "gateway", data={"tool": "WebFetch", "url": "https://example.org/a"})
@@ -89,6 +92,8 @@ def test_every_view_builds_from_the_store(decided):
     assert (r["decision"], r["minutes"], r["cost_usd"], r["status"]) == ("Buy 1 tola", "14.0", "1.25", "done")
     assert skipped["status"] == "skipped by you", "the email's words"
     inside = plain(dashboard.run(d, run_id))
+    assert [(c["check"], c["reasons"]) for c in inside["checks"]] == [
+        ("Ready to start", []), ("Prices and news", []), ("Claude use", ["Allowed: 0 runs started today."])]
     s, critic = inside["sessions"]
     assert (s["articles"], s["web"], s["problems"], s["cost_usd"]) == (1, 1, 3, "1.25"), "a Decimal string"
     assert (critic["articles"], critic["web"], critic["problems"]) == (1, 0, 0)

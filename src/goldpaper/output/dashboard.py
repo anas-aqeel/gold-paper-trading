@@ -257,7 +257,7 @@ def run(d: Desk, run_id: str) -> dict | None:
                for a in v["extensions"][SIGNALS]["answers"]}
     decision = next((x.body for x in d.store.records("decision", root_run_id=r.root_run_id)), None)
     checks = [{"check": CHECKS.get(e.data.get("check"), "A check"), "ok": e.data.get("ok"),
-               "reasons": e.data.get("reasons") or [e.data["reason"]] * bool(e.data.get("reason"))}
+               "reasons": e.data.get("reasons") or ([e.data["reason"]] if e.data.get("reason") else [])}
               for e in evs if e.type == "precheck"]
     return {"run_id": run_id, "kind": r.kind, "scheduled_for": r.scheduled_for, "started_at": r.started_at,
             "finished_at": r.finished_at, "status": STATUS.get(r.status, "no decision"), "reason": r.reason,
