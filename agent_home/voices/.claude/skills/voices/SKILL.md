@@ -20,8 +20,9 @@ traders), `sentiment.prediction_markets`, `sentiment.positioning` (COT), or `sen
    resolve_by only as the source gives them; else leave them out (mood only).
 4. The digest (`digest`): the consensus (Reuters poll, LBMA survey), the bank range, local voices, positioning (COT),
    the highest and lowest dated target found this pass, cited ("$4,500 by 31 Dec, Goldman Sachs"), each named voice
-   with its record from `forecasters` ("no record" before 5 scored calls in a horizon); one line each with its
-   evidence, null where nothing was found.
+   with its record from `forecasters` ("no track record yet" before 5 scored calls in a horizon); one line each with
+   its evidence, null where nothing was found. The owner reads the highest and lowest targets in his email: plain
+   words only, never file, tool or registry names (not "not in forecasters.json"; say "not on our list").
 5. Findings for what matters beyond the calls, each in one of your categories with its impact and evidence.
 6. Your view: chances up, flat and down for days, weeks and months (summing to 1). Start from the base rate
    (`move_odds`), then move it by the voices with 5 scored calls in a horizon, each weighed by its record, never
