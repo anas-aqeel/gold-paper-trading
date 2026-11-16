@@ -86,9 +86,11 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   accepted, input echoes not; every Report and cited item read before use; driver sizes with a basis; costs tied to
   the view's chances; `bracket_odds` from its entry; technicals' support from parity's 3 years at the lows; surface
   passes with a checklist and `[agent] surface_model`.
-- **Stage 9 is built** (branch `stage-9`, owner-approved; PLAN-P2P3 §3.17): the owner's dashboard on the VPS over
-  Tailscale (Now, Account, Prices, Specialists, Runs, Health, Schedule), controls carried out by root from a spool
-  (run now, pause, skip the next run, run times), and one-line emails once `[notifier] style = "short"` is set.
+- **Stage 9 is live (16 Nov; 9.1 fixes after):** the owner's dashboard at http://<VPS MagicDNS name>:8787/ over
+  Tailscale only (Now, Account, Prices, Specialists, Runs, Health, Schedule; PLAN-P2P3 §3.17), controls carried out
+  by root from a spool (run now, pause, skip the next run, run times), tested live except run now and skip. The
+  emails stay full until the owner confirms the dashboard; then `[notifier] style = "short"`. Surface passes on the
+  mid-tier model since Stage 8 (`surface_model` in the VPS config). Next: the statistical price-range tool.
 - **Phase 3 switched on live (owner, 13 Nov), before Gate G, to measure its usage:** all five specialists from the
   Sat 14 Nov 12:00 review. The VPS reports each run's cost; the owner compares it with his plan's weekly %. Then set
   `[budget.weekly]`. Off again = an empty `specialists` list. Open cases stay on the plan (owner, 13 Nov).
