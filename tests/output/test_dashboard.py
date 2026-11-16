@@ -201,6 +201,32 @@ def test_the_page_loads_nothing_but_google_fonts_from_elsewhere():
     assert set(re.findall(r"https://[a-z.]+", page)) == {"https://fonts.googleapis.com", "https://fonts.gstatic.com"}
 
 
+def test_every_run_opens_and_views_read_while_the_writer_writes(served, kstore):
+    """A failed, an event, an unfinished run each open; two devices refreshing while the writer appends: one SQLite
+    connection, one view at a time."""
+    call, *_ = served
+    for n, (kind, status) in enumerate((("daily", "failed"), ("event", "no_decision_budget"), ("daily", "started"))):
+        rid = f"run_01M5Z80K90E4M2JBPP4EF0ZKB{n}"
+        kstore.writer.append_run(Run(run_id=rid, root_run_id=rid, mode="live", kind=kind, status=status,
+                                     scheduled_for=shift(RUN_AT, hours=1), as_of=LATER, started_at=LATER))
+        assert call("GET", f"/api/runs/{rid}")[0] == 200, status
+    stop, codes = threading.Event(), []
+
+    def write():
+        while not stop.is_set():
+            kstore.writer.append_state("probe", "k", {"at": LATER})
+    readers = [threading.Thread(target=lambda: codes.extend(call("GET", f"/api/{n}")[0] for _ in range(3)
+                                                            for n in dashboard.API)) for _ in range(2)]
+    writer = threading.Thread(target=write)
+    for t in (writer, *readers):
+        t.start()
+    for t in readers:
+        t.join()
+    stop.set()
+    writer.join()
+    assert set(codes) == {200} and len(codes) == 6 * len(dashboard.API)
+
+
 def test_a_broken_view_reads_as_one_not_as_no_such_run(served, monkeypatch, capsys):
     call, *_ = served
     monkeypatch.setitem(dashboard.API, "now", lambda d: {}["boom"])
