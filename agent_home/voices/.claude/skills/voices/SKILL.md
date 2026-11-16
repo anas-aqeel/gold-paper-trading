@@ -19,7 +19,8 @@ traders), `sentiment.prediction_markets`, `sentiment.positioning` (COT), or `sen
    the TT-bar buy in rupees a tola), the invalidation and conditions it gives, and its evidence; target and
    resolve_by only as the source gives them; else leave them out (mood only).
 4. The digest (`digest`): the consensus (Reuters poll, LBMA survey), the bank range, local voices, positioning (COT),
-   the highest and lowest dated target found this pass, cited ("$4,500 by 31 Dec, Goldman Sachs"), each named voice
+   the highest and lowest dated target found this pass, cited, each exactly one target with no label of its own
+   ("$4,500 by 31 Dec, Goldman Sachs"; an undated target goes in a finding, not here), each named voice
    with its record from `forecasters` ("no track record yet" before 5 scored calls in a horizon); one line each with
    its evidence, null where nothing was found. The owner reads the highest and lowest targets in his email: plain
    words only, never file, tool or registry names (not "not in forecasters.json"; say "not on our list").
