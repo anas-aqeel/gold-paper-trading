@@ -488,6 +488,21 @@ News and voices come first: you asked above all for news, geopolitics and what t
 - **Small fixes:** an up/down tie is called flat; `news_history` says when matches are outside the caller's
   categories; refusals by the SDK's MCP server ("Input validation error:") are counted like the CLI's.
 
+### 3.17 Stage 9: dashboard (owner, 17 Nov)
+- **Where:** `goldpaper dashboard serve` on the VPS, bound to its Tailscale address (`[dashboard] bind`), its own
+  user, read-only store, network limited to the tailnet; caddy keeps 80 and 443. The owner opens it on his phone
+  with Tailscale on.
+- **What:** the approved Gold Desk look (dark and gold, plain words, every chart titled): Now, Account, Prices,
+  Specialists, Runs (and inside one run), Health, Schedule; a sidebar on wide screens, a tab bar on the phone. Every
+  view is JSON built by code from the store; model text is shown as text, escaped.
+- **Controls:** run a full review now, pause and resume (the stop-all), skip the next run (recorded as skipped by
+  the owner), set the review and evening times (10:00–21:00, 3 hours apart, Mon–Sat, from the next day). The page
+  only spools a request (per-process token, origin and host checks, a confirm step); root's `control apply` checks
+  it against a fixed whitelist, carries it out, records it and confirms by a one-line email. The run times have one
+  source, `control/schedule.json`: the code's run slots and the run timer's drop-in.
+- **Email:** `[notifier] style = "short"`: a run, no-decision or alert is one line and the dashboard link
+  (`[dashboard] url`); "full" until the owner confirms the dashboard.
+
 ## 4. Relationship map
 
 ```
@@ -591,6 +606,7 @@ is switched on only when the stage before it is done.
 | 6 | Forecaster track records, tool requests, open cases (after 4 live weeks of specialists) | D21 | First voice calls scored; cases pass the twins; Phase 3 keep rule checked |
 | 7 | Reasoned levels, wake-ups, the plain-instructions email (§3.15) | owner, 13 Nov | Wake-ups set and fired as the analyst judges; the critic's C13 in every critique |
 | 8 | Run quality (§3.16) | owner, 16 Nov | Skills in force and every Report read in each live run; one flat band in every Report |
+| 9 | The owner's dashboard and controls; one-line emails (§3.17) | owner, 17 Nov | The owner opens it on his phone over Tailscale; each control done and confirmed; style short switched on |
 
 ## 7. Your decisions D1–D21 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.

@@ -52,7 +52,7 @@ NO_DECISION = {"no_decision_data": "data", "no_decision_budget": "usage budget",
 AFTER = {"predictor_1": "critic", "critic": "predictor_2"}           # predictor_2 → the critic only for round 2
 DONE = {"predictor_1": ("critique",), "critic": ("final",), "predictor_2": (None, "critique")}   # next_stage after it
 MISSING = {"predictor_1": "its draft view", "critic": "a critique", "predictor_2": "a decision"}
-FIRST_START_MINUTES = 30   # a first attempt starts within this of its slot; a later one is never a late start
+FIRST_START_MINUTES = events.FIRST_START_MINUTES   # a later first attempt is never a late start
 
 
 def due(store: SqliteStoreReader, registries: Registries, rules: Any, now: datetime) -> bool:
@@ -84,7 +84,8 @@ class Cycle:
     def run(self) -> Run:
         """Runs left 'started' are closed first; a slot with a run returns it, unless its attempt 1 failed with no
         decision (then attempt 2 runs); a holiday is skipped; the light run waits for its moved time. An event run
-        starts once, its slot from its collection on."""
+        starts once, its slot from its collection on. A slot the owner skipped, or one while he paused the runs, is
+        recorded as skipped, with no email."""
         now = self.clock.now()
         if self.kind == "event":
             self.writer.append_state("event", "check", {**(self.store.state("event", "check") or {}), "pending": None})
@@ -104,6 +105,10 @@ class Cycle:
             if last.status != "failed" or last.attempt > 1 or decisions_on(self.store, slot, self.rules.run_slots_pkt):
                 return last     # a stored decision is never followed by a session (Q13)
             attempt = 2
+        if attempt == 1 and (self.store.state("schedule", "skip") or {}).get("slot") == slot:
+            return self._closed_run(slot, "skipped_owner", "Skipped by the owner from the dashboard.")
+        if (self.governor.stop_all_in_force() or {}).get("error_class") == "owner":   # no email: he paused them
+            return self._closed_run(slot, "skipped_owner", self.governor.allow().reason)
         if not self.calendar.is_session(karachi_date(slot)):
             return self._closed_run(slot, "skipped_holiday", f"{karachi_date(slot):%a %d %b %Y} is not a run day "
                                                              "(Sunday or a listed holiday).")

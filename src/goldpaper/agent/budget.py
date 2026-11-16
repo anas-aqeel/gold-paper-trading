@@ -108,8 +108,9 @@ class BudgetGovernor:
         def no(reason: str) -> BudgetDecision:
             return BudgetDecision(allowed=False, runs_today=n, weekly_utilization_pct=pct, reason=reason)
         if stop:
-            return no(f"Claude runs are stopped since {fmt_pkt(stop['since'])}: {stop['reason']} Fix it, then clear "
-                      "the stop.")
+            return no(f"Runs are paused (you paused them on {fmt_pkt(stop['since'])})." if stop.get("error_class") ==
+                      "owner" else f"Claude runs are stopped since {fmt_pkt(stop['since'])}: {stop['reason']} Fix it, "
+                      "then clear the stop.")
         until = self.usage_limit_until()
         if until == "unknown":
             return no("A Claude usage limit is in force with no reset time, so runs are skipped for the rest of today.")

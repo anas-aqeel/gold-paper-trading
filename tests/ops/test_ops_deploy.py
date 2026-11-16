@@ -18,7 +18,8 @@ from goldpaper.config import REPO_ROOT, RULES, SECRET_ENV
 
 DEPLOY, UNITS = REPO_ROOT / "deploy", REPO_ROOT / "deploy" / "systemd"
 PY = "/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli"
-USERS = {"goldpaper-collector", "goldpaper-writer", "goldpaper-agent", "goldpaper-sender"}
+USERS = {"goldpaper-collector", "goldpaper-writer", "goldpaper-agent", "goldpaper-sender", "goldpaper-dashboard"}
+DROPIN = "/etc/systemd/system/goldpaper-run-daily.timer.d"   # the run times' timer drop-in, `control apply` writes it
 DATA = "/var/lib/goldpaper"
 ANALYZE = shutil.which("systemd-analyze")
 IS_ROOT = os.geteuid() == 0
@@ -69,12 +70,14 @@ def test_systemd_analyze_verifies_the_units_with_their_drop_in(tmp_path):
     for p in good.rglob("*"):
         if p.is_file():
             p.write_text(p.read_text().replace("/opt/goldpaper/current/.venv/bin/python", sys.executable))
+    shutil.copy(good / "goldpaper-run@.service", good / "goldpaper-run@owner.service")   # as install.sh verifies it
     r = verify(good)
     ours = [l for l in r.stderr.splitlines() if str(good) in l or "goldpaper" in l]   # not the host's own units
     assert r.returncode == 0 and ours == [], r.stderr
-    conf = good / "goldpaper-.service.d" / "hardening.conf"
-    conf.write_text(conf.read_text() + "NoSuchKey=yes\n")
-    assert "NoSuchKey" in verify(good).stderr                   # the drop-in is read
+    for conf in (good / "goldpaper-.service.d" / "hardening.conf", good / "goldpaper-run@owner.service.d" /
+                 "collect.conf"):
+        conf.write_text(conf.read_text() + "NoSuchKey=yes\n")
+        assert f"{conf.name}:" in verify(good).stderr            # each drop-in is read
     (good / "goldpaper-run-daily.timer").write_text(
         (UNITS / "goldpaper-run-daily.timer").read_text().replace("12,18,19:00:00", "12:00,18:00:00"))
     r = verify(good)
@@ -82,16 +85,17 @@ def test_systemd_analyze_verifies_the_units_with_their_drop_in(tmp_path):
 
 
 def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
-    assert len(SERVICES) == 11 and len(TIMERS) == 6
+    assert len(SERVICES) == 13 and len(TIMERS) == 6
     for name, u in SERVICES.items():
-        assert one(u, "User") in USERS and one(u, "Group") == "goldpaper", f"{name}: never root"
+        root = name == "goldpaper-control.service"   # systemctl only; the sandbox below still applies
+        assert (one(u, "User") in USERS or root and one(u, "User") is None) and one(u, "Group") == "goldpaper", name
         for key, want in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("PrivateTmp", "yes"),
                           ("ProtectHome", "yes"), ("PrivateDevices", "yes"), ("CapabilityBoundingSet", ""),
                           ("UMask", "0027"), ("SystemCallFilter", "@system-service"), ("Slice", "goldpaper.slice")):
             assert one(u, key) == want, f"{name}: {key}"
         fams = one(u, "RestrictAddressFamilies").split()
         assert set(fams) <= {"AF_UNIX", "AF_INET", "AF_INET6"} and "AF_UNIX" in fams, name
-        assert rw(name) and all(p.startswith(DATA + "/") for p in rw(name)), name
+        assert rw(name) and all(p.startswith(DATA + "/") or root and p == DROPIN for p in rw(name)), name
         if one(u, "PrivateNetwork") == "yes":
             assert fams == ["AF_UNIX"] and one(u, "IPAddressDeny") == "any"
         if one(u, "Type") == "oneshot":
@@ -117,6 +121,20 @@ def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
     assert rw("goldpaper-check.service") == rw("goldpaper-run@.service") and one(check, "Restart") is None
 
 
+def test_the_dashboard_reads_on_the_tailnet_only_and_root_carries_out_its_spooled_controls():
+    """Stage 9: the dashboard's own user, the tailnet only (caddy keeps 80 and 443), the spool its one writable path;
+    root's oneshot, started by a path unit, has no network and writes the control folder, the queue and the drop-in."""
+    dash, ctl = SERVICES["goldpaper-dashboard.service"], SERVICES["goldpaper-control.service"]
+    assert one(dash, "User") == "goldpaper-dashboard" and rw("goldpaper-dashboard.service") == {f"{DATA}/control/spool"}
+    assert one(dash, "IPAddressDeny") == "any" and one(dash, "IPAddressAllow").split() == ["localhost", "100.64.0.0/10"]
+    assert one(dash, "RestrictAddressFamilies") == "AF_UNIX AF_INET", "the tailnet's IPv4 address only"
+    assert one(dash, "ExecStart") == f"{PY} dashboard serve" and one(dash, "WantedBy", "Install") == "goldpaper.target"
+    assert one(ctl, "User") is None and (one(ctl, "PrivateNetwork"), one(ctl, "CapabilityBoundingSet")) == ("yes", "")
+    assert rw("goldpaper-control.service") == {f"{DATA}/control", f"{DATA}/outbox/queue", DROPIN}
+    path = parse_unit(UNITS / "goldpaper-control.path")["Path"]
+    assert path == {"PathExistsGlob": [f"{DATA}/control/spool/*.json"], "Unit": ["goldpaper-control.service"]}
+
+
 def test_each_job_calls_a_real_cli_command():
     parser = cli.build_parser()
     sock = tomllib.loads((DEPLOY / "config.example.toml").read_text())["paths"]["writer_socket"]
@@ -139,8 +157,12 @@ def test_each_run_collects_first_retries_once_30_minutes_after_a_failure_then_ba
     """The run's unit pulls in the collection and starts after it ends (the collector's user and network, so the
     run's egress and writer role stay as they are); exit 75, a timeout or a kill restarts it, a refusal never."""
     run = SERVICES["goldpaper-run@.service"]
+    owner = parse_unit(UNITS / "goldpaper-run@owner.service.d" / "collect.conf")   # `due` skips collect.service then
     for key in ("Wants", "After"):
         assert "goldpaper-collect.service" in " ".join(run["Unit"][key]).split()
+        assert owner["Unit"][key] == ["goldpaper-collect-hourly.service"]
+    assert 'cp "$TESTDIR/units/goldpaper-run@.service" "$TESTDIR/units/goldpaper-run@owner.service"' in (
+        DEPLOY / "install.sh").read_text(), "the installer verifies the owner's run with its drop-in"
     assert (one(run, "Restart"), one(run, "RestartSec")) == ("on-failure", "30min")
     prevented, success = one(run, "RestartPreventExitStatus").split(), one(run, "SuccessExitStatus").split()
     assert sorted(prevented + success) == [str(c) for c in (cli.FAILED, cli.NOT_BUILT, cli.SKIPPED)]
@@ -214,9 +236,11 @@ def test_schedules_match_phase1():
 def test_installer_creates_every_folder_a_unit_writes_and_enables_every_timer():
     text = (DEPLOY / "install.sh").read_text()
     assert 'for t in "$REL"/deploy/systemd/*.timer; do timers+=' in text and "egress" not in text
-    assert 'systemctl enable "${timers[@]}" goldpaper-notify.path' in text
+    assert 'systemctl enable "${timers[@]}" goldpaper-notify.path goldpaper-control.path goldpaper-dashboard.service' \
+        in text
     created = set(re.findall(r'"\$DATA/([a-z/]+)"', text)) | {f"outbox/{s}" for s in ("queue", "alerts", "keys")}
-    assert {p for n in SERVICES for p in rw(n) if p.removeprefix(DATA + "/") not in created} == set()
+    assert {p for n in SERVICES for p in rw(n) if p.removeprefix(DATA + "/") not in created} == {DROPIN}
+    assert 'install -d -o root -g root -m 0755 "$UNIT_DIR/goldpaper-run-daily.timer.d"' in text
 
 
 def test_no_model_names_in_deploy():

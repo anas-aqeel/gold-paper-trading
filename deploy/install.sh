@@ -20,7 +20,7 @@ CRED=$ETC/credentials
 UNIT_DIR=/etc/systemd/system
 PYTHON=python3.12
 GROUP=goldpaper
-USERS=(goldpaper-collector goldpaper-writer goldpaper-agent goldpaper-sender)
+USERS=(goldpaper-collector goldpaper-writer goldpaper-agent goldpaper-sender goldpaper-dashboard)
 KEEP_RELEASES=3
 MIN_SYSTEMD=249   # OnSuccess= in units
 
@@ -130,6 +130,9 @@ for sub in queue alerts keys; do d root 2770 "$DATA/outbox/$sub"; done   # every
 d goldpaper-sender 2750 "$DATA/outbox/sent"
 d goldpaper-sender 2750 "$DATA/outbox/attempts"
 d root 3770 "$DATA/locks"                       # one lock file per job; sticky: no one removes another's
+d root 0750 "$DATA/control"                     # schedule.json: the run times, written by `control apply` only
+d root 1730 "$DATA/control/spool"               # the dashboard drops requests; sticky, unlistable; root takes them
+install -d -o root -g root -m 0755 "$UNIT_DIR/goldpaper-run-daily.timer.d"   # control apply writes times.conf
 install -d -o root -g "$GROUP" -m 0750 "$ETC"
 install -d -o root -g root -m 0700 "$CRED"
 install -d -o root -g root -m 0755 "$PREFIX" "$PREFIX/releases"
@@ -163,6 +166,7 @@ say "Running the test suite as 'nobody' (no network, no secrets)..."
     || die "the tests failed; nothing was switched. The release folder is removed."
 cp -r "$REL/deploy/systemd" "$TESTDIR/units"      # the units and drop-ins as they will run, pointed at this release
 find "$TESTDIR/units" -type f -exec sed -i "s#/opt/goldpaper/current#$REL#g" {} +
+cp "$TESTDIR/units/goldpaper-run@.service" "$TESTDIR/units/goldpaper-run@owner.service"   # with its own drop-in
 mapfile -t unit_files < <(find "$TESTDIR/units" -maxdepth 1 -type f)
 verify_out=$(systemd-analyze verify --man=no "${unit_files[@]}" 2>&1) || die "a systemd unit does not verify: $verify_out"
 ours=$(grep -e "$TESTDIR" -e goldpaper <<<"$verify_out" || true)   # other packages' units warn too (snapd, cloud agents)
@@ -227,7 +231,7 @@ systemctl start goldpaper-verify-chain.service || die "the record chain check fa
 
 timers=()      # every timer; collection runs at the start of each run (goldpaper-collect.service)
 for t in "$REL"/deploy/systemd/*.timer; do timers+=("$(basename "$t")"); done
-systemctl enable "${timers[@]}" goldpaper-notify.path >/dev/null
+systemctl enable "${timers[@]}" goldpaper-notify.path goldpaper-control.path goldpaper-dashboard.service >/dev/null
 systemctl start goldpaper.target
 TIMERS_STARTED=1
 

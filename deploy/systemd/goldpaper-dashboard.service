@@ -1,0 +1,24 @@
+[Unit]
+Description=goldpaper: the owner's dashboard on the tailnet ([dashboard] bind); reads the store, only spools controls
+Wants=goldpaper-writer.service network-online.target
+After=goldpaper-writer.service network-online.target tailscaled.service
+OnFailure=goldpaper-alert@%n.service
+
+[Service]
+Type=simple
+User=goldpaper-dashboard
+Environment=GOLDPAPER_NOTIFIER=outbox
+ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli dashboard serve
+# the tailnet address may come up after boot: try again until it binds
+Restart=on-failure
+RestartSec=30s
+MemoryMax=300M
+MemoryDenyWriteExecute=yes
+ReadWritePaths=/var/lib/goldpaper/control/spool
+RestrictAddressFamilies=AF_UNIX AF_INET
+# the tailnet only (and this host, for a look over SSH): never the internet; caddy keeps 80 and 443
+IPAddressDeny=any
+IPAddressAllow=localhost 100.64.0.0/10
+
+[Install]
+WantedBy=goldpaper.target

@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="goldpaper-token" content="{{TOKEN}}">
+<title>Gold Desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* The approved Gold Desk look: dark and gold, plain words, every chart titled with what it shows. A sidebar on wide
+   screens, a bottom tab bar on the phone; one 12-column grid. Data comes from /api/*; model text is escaped. */
+:root { --bg: #0B0C0E; --side: #101113; --card: #16171A; --card-2: #1D1F23; --line: #2A2C31; --ink: #F4EFE4; --muted: #A49B8A;
+  --faint: #6F685C; --gold: #E9B949; --gold-2: #F7D57A; --gold-soft: rgba(233,185,73,.14); --up: #4FD58A; --up-soft: rgba(79,213,138,.14);
+  --down: #FF7A66; --down-soft: rgba(255,122,102,.14); --even: #A9B1BC; --even-soft: rgba(169,177,188,.14);
+  --display: "Sora", system-ui, sans-serif; --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14.5px/1.45 var(--sans); font-variant-numeric: tabular-nums; }
+svg { display: block; width: 100%; height: auto; }
+.app { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+.side { background: var(--side); border-right: 1px solid var(--line); padding: 22px 16px; display: grid; grid-template-rows: auto 1fr auto; gap: 26px; position: sticky; top: 0; height: 100vh; }
+.brand { display: flex; align-items: center; gap: 10px; font: 700 17px var(--display); padding-left: 6px; }
+.brand i { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--gold-2), #B8862A); box-shadow: 0 0 14px var(--gold); }
+.nav { display: grid; gap: 4px; align-content: start; }
+.nav a, .tabs a { color: var(--muted); text-decoration: none; font-weight: 600; }
+.nav a { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; font-size: 14px; }
+.nav a svg { width: 18px; height: 18px; flex: none; }
+.nav a.on { background: var(--gold-soft); color: var(--gold-2); }
+.state { display: grid; gap: 10px; }
+.state div { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: grid; gap: 2px; }
+.state span { font-size: 11.5px; color: var(--muted); } .state b { font-size: 13.5px; font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--up); }
+.dot.bad { background: var(--down); }
+.main { padding: 22px max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)); display: grid; gap: 16px; align-content: start; background: radial-gradient(70% 40% at 30% -10%, #2A2110 0%, transparent 60%); min-width: 0; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.topbar h1 { margin: 0 auto 0 0; font: 700 22px var(--display); letter-spacing: -.01em; }
+.topbar h1 span { color: var(--muted); font: 500 14px var(--sans); margin-left: 10px; }
+.btn { border-radius: 12px; padding: 10px 16px; font: 700 13.5px var(--sans); border: 1px solid var(--line); background: var(--card-2); color: var(--ink); cursor: pointer; }
+.btn.p { background: linear-gradient(180deg, var(--gold-2), #D9A53C); color: #1A1406; border-color: transparent; }
+.btn small { display: block; font-weight: 500; font-size: 11.5px; color: inherit; opacity: .75; }
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.grid > *, .wide > *, .phone > * { grid-column: span 12; min-width: 0; }
+@media (min-width: 1200px) { .s3 { grid-column: span 3; } .s4 { grid-column: span 4; } .s5 { grid-column: span 5; } .s6 { grid-column: span 6; } .s7 { grid-column: span 7; } .s8 { grid-column: span 8; } }
+@media (min-width: 700px) and (max-width: 1199px) { .s3, .s4, .s5 { grid-column: span 6; } .s6, .s7, .s8 { grid-column: span 12; } }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 18px; display: grid; gap: 12px; align-content: start; }
+.title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
+.title h3 { margin: 0; font: 600 14px var(--sans); } .title span { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.hero { background: linear-gradient(160deg, rgba(247,213,122,.17), rgba(255,255,255,.03)); border-color: rgba(247,213,122,.25); }
+.cap { font-size: 12.5px; color: var(--muted); } .cap b { color: var(--ink); font-weight: 600; }
+.verdict { font: 800 clamp(30px, 7vw, 44px)/1 var(--display); letter-spacing: -.02em; background: linear-gradient(180deg, #FFF3CF, #E2B24C); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.subl { font: 600 16px var(--sans); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font: 600 12px var(--sans); padding: 6px 10px; border-radius: 999px; }
+.d { color: var(--down); } .u { color: var(--up); } .e { color: var(--even); }
+.chip.d, .h.d { background: var(--down-soft); } .chip.u, .h.u { background: var(--up-soft); } .chip.e, .h.e { background: var(--even-soft); }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.h { border-radius: 14px; padding: 14px 8px; text-align: center; display: grid; gap: 4px; }
+.h span { font-size: 12px; color: var(--muted); } .h b { font: 800 26px var(--display); } .h em { font-style: normal; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.big { font: 700 30px var(--display); letter-spacing: -.01em; }
+.row2 { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.row2 + .row2 { border-top: 1px solid var(--line); padding-top: 12px; }
+.ic { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; font-weight: 800; background: var(--gold-soft); color: var(--gold-2); }
+.ic.u { background: var(--up-soft); color: var(--up); } .ic.d { background: var(--down-soft); color: var(--down); }
+.row2 .t { flex: 1; min-width: 0; display: grid; } .row2 .t b { font-weight: 600; } .row2 .t span { font-size: 12px; color: var(--muted); }
+.row2 .v { font: 700 14px var(--display); white-space: nowrap; }
+.split { display: flex; height: 8px; border-radius: 5px; overflow: hidden; margin-top: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; padding: 10px 6px; border-bottom: 1px solid var(--line); }
+th { font: 600 11.5px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+tr:last-child td { border-bottom: 0; } td.r, th.r { text-align: right; } tr[data-href] { cursor: pointer; }
+.tw { overflow-x: auto; } .tw table { min-width: 520px; }
+.st { font: 700 11.5px var(--sans); padding: 3px 9px; border-radius: 999px; background: var(--even-soft); color: var(--even); white-space: nowrap; }
+.st.ok { background: var(--up-soft); color: var(--up); } .st.bad { background: var(--down-soft); color: var(--down); }
+.step { display: grid; grid-template-columns: 26px 1fr auto; gap: 2px 10px; align-items: center; padding: 8px 0; position: relative; }
+.step::before { content: ""; position: absolute; left: 12px; top: 34px; bottom: -8px; width: 2px; background: var(--line); }
+.step:last-child::before { display: none; }
+.step .pt { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 800; background: var(--up-soft); color: var(--up); }
+.step .pt.bad { background: var(--down-soft); color: var(--down); }
+.step b { font-size: 13.5px; font-weight: 600; } .step em { font-style: normal; font-size: 12px; color: var(--muted); }
+.step > span:last-child { grid-column: 2 / 4; font-size: 12px; color: var(--muted); }
+.times { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.times label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.times input { background: var(--card-2); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: 600 14px var(--sans); }
+.btns { display: grid; gap: 8px; } .btns .btn { text-align: left; }
+.confirm { border: 1px solid var(--gold); background: var(--gold-soft); border-radius: 14px; padding: 14px; display: grid; gap: 10px; }
+.toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: var(--card-2); border: 1px solid var(--gold); border-radius: 12px; padding: 10px 14px; font-size: 13px; z-index: 9; max-width: 90vw; }
+.empty { color: var(--muted); font-size: 13px; }
+.tabs { display: none; }
+.phone { display: none; } .wide { display: contents; }
+footer { color: var(--faint); font-size: 12px; }
+@media (max-width: 1000px) {
+  .app { grid-template-columns: minmax(0, 1fr); } .side { display: none; } .phone { display: contents; }
+  .main { padding-bottom: 96px; }
+  .tabs { position: fixed; left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom, 0px)); display: grid; grid-template-columns: repeat(6, 1fr); padding: 9px 4px; border-radius: 22px; background: rgba(20,18,14,.94); border: 1px solid var(--line); font-size: 10.5px; text-align: center; z-index: 5; }
+  .tabs a.on { color: var(--gold); font-weight: 700; } .tabs svg { width: 18px; height: 18px; margin: 0 auto 2px; }
+  .wide { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Sections">
+    <div class="brand"><i></i>Gold Desk</div>
+    <nav class="nav" id="nav"></nav>
+    <div class="state" id="state"></div>
+  </aside>
+  <main class="main">
+    <div class="topbar"><h1 id="title">Now</h1><span class="wide"><button class="btn p" type="button" data-act="run_now">Run full review now</button><button class="btn" type="button" id="b-pause" data-act="pause">Pause runs</button></span></div>
+    <div id="confirm"></div>
+    <div class="grid" id="view"><p class="empty">Loading…</p></div>
+    <footer>Paper test, not advice. Times are Karachi time. Refreshes every minute.</footer>
+  </main>
+</div>
+<nav class="tabs" id="tabs" aria-label="Sections"></nav>
+<script nonce="{{NONCE}}">
+"use strict";
+const TOKEN = document.querySelector('meta[name="goldpaper-token"]').content;
+const $ = s => document.querySelector(s);
+const C = { gold: "#E9B949", up: "#4FD58A", down: "#FF7A66", even: "#A9B1BC", ink: "#F4EFE4", muted: "#A49B8A", line: "#2A2C31" };
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const N = x => Number(x);
+const rs = x => x == null ? "—" : (N(x) < 0 ? "−" : "") + "Rs " + Math.round(Math.abs(N(x))).toLocaleString("en-US");
+const srs = x => (N(x) > 0 ? "+" : "") + rs(x);
+const kk = x => Math.round(N(x) / 1000).toLocaleString("en-US") + "k";
+const pct = x => Math.round(N(x) * 100) + "%";
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const when = ts => ts ? new Date(ts).toLocaleString("en-GB", { timeZone: "Asia/Karachi", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(":00", "").replace(/\b[ap]m\b/, m => m.toUpperCase()) : "—";
+const day = d => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+const T = (x, y, s, o = {}) => `<text x="${x}" y="${y}" fill="${o.c || C.muted}" font-size="${o.s || 11}" font-weight="${o.w || 500}" text-anchor="${o.a || "start"}" font-family="Inter, system-ui, sans-serif">${esc(s)}</text>`;
+const card = (cls, title, sub, body) => `<section class="card ${cls}"><div class="title"><h3>${esc(title)}</h3><span>${esc(sub || "")}</span></div>${body}</section>`;
+const HZ = { days: "Few days", weeks: "Few weeks", months: "Few months" };
+const CHECKS = "11 AM, 1 to 5 PM and 7 to 9 PM";   // goldpaper-check.timer's hours (a test holds them together)
+const NAMES = { news: "News", voices: "Market voices", macro: "Macro (Fed, dollar)", local: "Local (rupee, demand)", technicals: "Chart reader" };
+const ICONS = { now: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>', account: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/>', prices: '<path d="M3 17l5-6 4 3 6-8 3 3"/>', specialists: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19c1-3 3-4 5-4s4 1 5 4M11 19c1-3 3-4 5-4s4 1 5 4"/>', runs: '<path d="M4 6h16M4 12h16M4 18h10"/>', health: '<path d="M3 12h4l2-5 4 10 2-5h6"/>', schedule: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>' };
+const KIND = { event: "extra run", check: "hourly check" }, ST = { done: "ok", "no decision": "bad", stopped: "bad" };
+const SESSION = { predictor_1: "Research and draft call", critic: "Critic checked it", predictor_2: "Final call and decision" };
+const LABEL = { now: "Now", account: "Account", prices: "Prices", specialists: "Specialists", runs: "Runs", health: "Health", schedule: "Schedule" };
+const icon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
+let cache = {};
+
+async function get(name) {
+  const r = await fetch("/api/" + name, { cache: "no-store" });
+  const body = await r.json();
+  if (!r.ok) throw new Error(body.error || r.statusText);
+  return (cache[name] = body);
+}
+
+/* ---------- charts ---------- */
+function line(pts, o = {}) {   // pts: [{label, value}]; o: w, h, fmt, lines [{value, label, color}], mark: index
+  const narrow = innerWidth < 700, w = narrow ? 380 : o.w || 760, h = narrow ? 230 : o.h || 250, L = 52, R = narrow ? 96 : o.R ?? 130, Tp = 24, B = 30, n = pts.length;
+  if (n < 2) return `<p class="empty">Not enough stored days yet.</p>`;
+  const vals = pts.map(p => N(p.value)).concat((o.lines || []).map(x => N(x.value)), (o.second || []).map(x => N(x.value)));
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * .12 || hi * .01; lo -= pad; hi += pad;
+  const x = i => L + i * (w - L - R) / (n - 1), y = v => Tp + (hi - N(v)) * (h - Tp - B) / (hi - lo), f = o.fmt || kk;
+  let g = [0, 1, 2, 3].map(i => lo + (hi - lo) * (i + .5) / 4).map(v => `<line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="${C.line}"/>` + T(L - 8, y(v) + 4, f(v), { a: "end" })).join("");
+  const p = pts.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(q.value).toFixed(1)}`).join(" ");
+  g += `<path d="${p} L${x(n - 1)},${h - B} L${x(0)},${h - B} Z" fill="${C.gold}" opacity=".12"/><path d="${p}" fill="none" stroke="${o.color || C.gold}" stroke-width="2.6" stroke-linejoin="round"/>`;
+  (o.second ? [o.second] : []).forEach(s => { g += `<path d="${s.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(q.value).toFixed(1)}`).join(" ")}" fill="none" stroke="${C.even}" stroke-width="1.8" stroke-dasharray="4 3"/>`; });
+  (o.lines || []).forEach(l => { g += `<line x1="${L}" x2="${w - R + 6}" y1="${y(l.value)}" y2="${y(l.value)}" stroke="${l.color}" stroke-dasharray="6 5" stroke-width="1.6"/>` + T(w - R + 10, y(l.value) - 2, l.label, { c: l.color, w: 600, s: 11 }) + T(w - R + 10, y(l.value) + 12, rs(l.value), { c: l.color, w: 700, s: 11 }); });
+  const hiI = pts.reduce((b, q, i) => N(q.value) > N(pts[b].value) ? i : b, 0);
+  g += T(x(hiI) + 6, y(pts[hiI].value) - 8, (o.hiLabel || "High ") + f(pts[hiI].value) + " (" + pts[hiI].label + ")", { c: C.ink, w: 600, s: 11.5 });
+  g += `<circle cx="${x(n - 1)}" cy="${y(pts[n - 1].value)}" r="5.5" fill="${C.gold}" stroke="#16171A" stroke-width="2"/>` + T(x(n - 1) + 9, y(pts[n - 1].value) + 4, "Now " + f(pts[n - 1].value), { c: C.ink, w: 700, s: 12.5 });
+  if (o.mark != null && o.mark >= 0) g += `<circle cx="${x(o.mark)}" cy="${y(pts[o.mark].value)}" r="6" fill="#fff" stroke="${C.gold}" stroke-width="3"><title>a decision</title></circle>`;
+  [0, Math.floor((n - 1) / 2), n - 1].forEach(i => { g += T(x(i), h - 8, pts[i].label, { a: "middle" }); });
+  return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(o.aria || "")}">${g}</svg>`;
+}
+function bars(rows, o = {}) {   // rows: [{label, value, color, text}]
+  const w = 340, lw = o.lw || 128, vals = rows.map(r => N(r.value)), lo = o.lo ?? Math.min(...vals) * .98, hi = Math.max(...vals) * 1.004 || 1;
+  const X = v => lw + Math.max(8, (N(v) - lo) * (w - lw - 6) / (hi - lo || 1));
+  return `<svg viewBox="0 0 ${w} ${rows.length * 40 + 8}" role="img" aria-label="${esc(rows.map(r => r.label + " " + (r.text || r.value)).join(", "))}">` + rows.map((r, i) => { const y = 8 + i * 40;
+    return T(0, y + 14, r.label, { c: C.ink, w: 600, s: 11.5 }) + `<rect x="${lw}" y="${y}" width="${X(r.value) - lw}" height="20" rx="6" fill="${r.color || C.gold}"/>` + T(X(r.value) - 6, y + 14, r.text || kk(r.value), { c: "#1A1406", w: 700, a: "end", s: 11.5 }); }).join("") + `</svg>`;
+}
+const split = c => `<span class="split"><i style="width:${pct(c.down)};background:${C.down}"></i><i style="width:${pct(c.flat)};background:${C.even};opacity:.6"></i><i style="width:${pct(c.up)};background:${C.up}"></i></span>`;
+const callOf = c => N(c.flat) >= Math.max(N(c.up), N(c.down)) ? ["Little change", "e"] : N(c.up) === N(c.down) ? ["About even", "e"] : N(c.up) > N(c.down) ? ["Rise", "u"] : ["Fall", "d"];
+const legend = `<div class="legend"><span><i style="background:${C.down}"></i>fall</span><span><i style="background:${C.even}"></i>little change</span><span><i style="background:${C.up}"></i>rise</span></div>`;
+const series = rows => (rows || []).map(r => ({ label: day(r.day), value: r.value }));
+
+/* ---------- cards ---------- */
+function decisionCard(nw) {
+  const d = nw.decision;
+  if (!d) return card("hero s5", "Today's decision", "", `<p class="empty">No decision is stored yet.</p>`);
+  const drivers = (nw.view?.drivers || []).slice().sort((a, b) => Math.abs(N(b.rupees_per_tola)) - Math.abs(N(a.rupees_per_tola))).slice(0, 3);
+  return `<section class="card hero s5"><span class="cap">Decision · ${esc(when(d.as_of))}</span><span class="verdict">${esc(d.head)}</span>
+    <span class="subl">${esc(d.do.charAt(0).toUpperCase() + d.do.slice(1))}</span>
+    <div class="chips">${drivers.map(x => N(x.rupees_per_tola) < 0 ? `<span class="chip d">▼ ${esc(x.title)}</span>` : `<span class="chip u">▲ ${esc(x.title)}</span>`).join("")}</div>
+    <span class="cap">${esc(nw.critic?.line || "")}${d.contested ? " The decision is contested." : ""}</span></section>`;
+}
+function wayCard(nw) {
+  const hs = nw.view?.horizons || [];
+  return card("s4", "Which way next?", "chance", hs.length ? `<div class="three">${hs.map(h => { const [w, c] = callOf(h.chances), v = c === "u" ? h.chances.up : c === "d" ? h.chances.down : h.chances.flat;
+    return `<div class="h ${c}"><span>${HZ[h.horizon]}</span><b class="${c}">${c === "u" ? "↑ " : c === "d" ? "↓ " : "≈ "}${pct(v)}</b><em>${w === "Rise" ? "Rise likely" : w === "Fall" ? "Fall likely" : w}</em></div>`; }).join("")}</div>` : `<p class="empty">No view yet.</p>`);
+}
+function accountCard(a) {
+  const ahead = a.vs_hold == null ? "" : ` <b class="${N(a.vs_hold) >= 0 ? "u" : "d"}">${rs(Math.abs(N(a.vs_hold)))} ${N(a.vs_hold) >= 0 ? "ahead of" : "behind"}</b> buying ${a.hold.tolas} tola${a.hold.tolas === 1 ? "" : "s"} at the start.`;
+  const rows = [{ label: "This account", value: a.net_worth ?? a.cash, text: kk(a.net_worth ?? a.cash) }].concat(a.hold ? [{ label: `Holding ${a.hold.tolas} tola${a.hold.tolas === 1 ? "" : "s"}`, value: a.hold.value, color: C.even, text: kk(a.hold.value) }] : []);
+  return card("s3", "Your paper account", a.since ? "since " + when(a.since).split(",")[0] : "", `<span class="big">${rs(a.net_worth ?? a.cash)}</span>
+    <span class="cap">${N(a.tolas) ? `${a.tolas} tola${a.tolas === 1 ? "" : "s"} and ${rs(a.cash)} cash.` : "All cash, 0 tolas."}${ahead}</span>${bars(rows, { lw: 106 })}`);
+}
+function ttCard(p, nw, cls = "s8", days = 8) {
+  const pts = series(p.tt_buy).slice(-days), lv = (nw?.view?.levels || []).map(l => ({ value: l.price, color: l.action === "BUY" ? C.up : C.down, label: `Look at ${l.action === "BUY" ? "buying" : "selling"}` }));
+  const mark = nw?.decision ? pts.findIndex(q => q.label === day(new Date(nw.decision.as_of).toLocaleDateString("en-CA", { timeZone: "Asia/Karachi" }))) : -1;
+  return card(cls, `TT-bar price, last ${days} days`, "Rawalpindi/Islamabad · Rs a tola", line(pts, { lines: lv, mark, aria: "TT-bar buy by day, with the levels where we look again" }) +
+    `<div class="legend"><span><i style="background:${C.gold}"></i>TT-bar buy (what you get)</span><span><i style="background:${C.up}"></i>where we look at buying</span><span><i style="background:${C.down}"></i>where we look at selling</span></div>`);
+}
+function againCard(nw) {
+  const v = nw.view;
+  if (!v) return card("s4", "We'll look again if…", "", `<p class="empty">No view yet.</p>`);
+  const rows = v.levels.map(l => `<div class="row2"><span class="ic ${l.action === "BUY" ? "u" : "d"}">${l.action === "BUY" ? "↓" : "↑"}</span><div class="t"><b>${esc(l.label || (l.action + " at " + rs(l.price)))}</b><span>${esc(l.reason)}</span></div><span class="v">${rs(l.price)}</span></div>`)
+    .concat(v.wake_ups.map(w => `<div class="row2"><span class="ic">⏰</span><div class="t"><b>${esc(w.words)}</b><span>${esc(w.reason)}</span></div><span class="v">until ${esc(when(w.expires_at).split(",")[0])}</span></div>`));
+  return card("s4", "We'll look again if…", "levels and wake-ups", (rows.join("") || `<p class="empty">${esc(v.no_level || "No level or wake-up set.")}</p>`) +
+    `<span class="cap">Checked by code at ${CHECKS}. If one happens, the analyst runs again.</span>`);
+}
+function specCard(nw, h = "days", cls = "s4") {
+  const rows = nw.specialists.map(s => { const v = s.views.find(x => x.horizon === h);
+    if (s.name === "technicals") { const lv = s.levels || {}; return `<div class="row2"><div class="t"><b>${NAMES[s.name]}</b><span>${lv.support || lv.resistance ? `support ${rs(lv.support)}, resistance ${rs(lv.resistance)}` : "no chart levels found"}</span></div><span class="chip e">${v ? esc(callOf(v.chances)[0]) : "—"}</span></div>`; }
+    if (!v) return "";
+    const [w, c] = callOf(v.chances); return `<div class="row2"><div class="t"><b>${esc(NAMES[s.name] || s.name)}</b>${split(v.chances)}</div><span class="chip ${c}">${w}</span></div>`; }).join("");
+  return card(cls, "What each specialist expects", HZ[h].toLowerCase(), (rows || `<p class="empty">No specialist Report yet.</p>`) + legend);
+}
+function driversCard(nw, cls = "s4") {
+  const D = nw.view?.drivers || [];
+  if (!D.length) return card(cls, "What moves the price", "Rs a tola", `<p class="empty">No drivers yet.</p>`);
+  const mid = 170, max = Math.max(...D.map(d => Math.abs(N(d.rupees_per_tola)))) || 1, sc = 120 / max;
+  let g = `<line x1="${mid}" x2="${mid}" y1="14" y2="${D.length * 40}" stroke="${C.line}"/>`;
+  D.forEach((d, i) => { const v = N(d.rupees_per_tola), y = i * 40, len = Math.max(2, Math.abs(v) * sc), c = v < 0 ? C.down : C.up;
+    g += T(v < 0 ? mid - 4 : mid + 4, y + 11, d.title.length > 26 ? d.title.slice(0, 25) + "…" : d.title, { c: C.ink, s: 11.5, a: v < 0 ? "end" : "start" }) + `<rect x="${v < 0 ? mid - len : mid}" y="${y + 16}" width="${len}" height="14" rx="4" fill="${c}" opacity=".85"/>` +
+      T(v < 0 ? mid - len - 4 : mid + len + 4, y + 27, (v < 0 ? "−" : "+") + kk(Math.abs(v)), { c, w: 700, a: v < 0 ? "end" : "start" }); });
+  return card(cls, "What moves the price", "Rs a tola", `<svg viewBox="0 0 340 ${D.length * 40 + 8}" role="img" aria-label="Reasons pushing the price down or up, in rupees a tola">${g}</svg><span class="cap">Red pushes the price <b>down</b>, green pushes it <b>up</b>.</span>`);
+}
+function nowPricesCard(p, cls = "s4") {
+  const pick = n => p.now.filter(q => q.name.includes(n));
+  const tt = pick("tt_bar"), card_ = pick("sarafa"), par = p.parity.at(-1);
+  const name = q => q.name.includes("sarafa") ? "Karachi sarafa" : q.side === "buy" ? "TT-bar buy (you get)" : "TT-bar sell (you pay)";
+  const rows = card_.map(q => ({ label: name(q), value: q.value, color: C.even })).concat(par ? [{ label: "World price in Rs", value: par.value, color: C.ink }] : [], tt.map(q => ({ label: name(q), value: q.value })));
+  const prem = tt.concat(card_).filter(q => q.premium_pct != null).map(q => `${esc(name(q).split(" (")[0])} is <b>${Math.abs(N(q.premium_pct))}% ${N(q.premium_pct) >= 0 ? "above" : "below"}</b> the world price.`).join(" ");
+  return card(cls, "Gold prices right now", "Rs a tola" + (tt[0] ? " · " + when(tt[0].observed_at).split(", ")[1] : ""), rows.length ? bars(rows) + `<span class="cap">${prem}</span>` : `<p class="empty">No prices stored yet.</p>`);
+}
+const worldCard = (p, cls = "s6") => card(cls, "World gold, last 90 days", "$ an ounce", line(series(p.world), { w: 560, h: 220, R: 104, fmt: v => "$" + Math.round(N(v)).toLocaleString("en-US"), aria: "World gold by day" }));
+const fxCard = (p, cls = "s6") => card(cls, "Dollar in rupees, open market", "Rs a dollar, buy-sell middle", line(series(p.usd_pkr), { w: 560, h: 220, R: 104, fmt: v => N(v).toFixed(1), aria: "Open-market dollar by day" }));
+function runsCard(runs, cls = "s6", n = 6) {
+  return card(cls, "Recent runs", "tap a run to see inside", runs.length ? `<div class="tw"><table><thead><tr><th>When</th><th>Result</th><th>Decision</th><th class="r">Time</th><th class="r">Cost</th><th class="r">Specialists</th></tr></thead><tbody>` +
+    runs.slice(0, n).map(r => `<tr data-href="#run/${esc(r.run_id)}" tabindex="0"><td>${esc(when(r.scheduled_for))}${KIND[r.kind] ? " · " + KIND[r.kind] : ""}</td><td><span class="st ${ST[r.status] || ""}">${esc(r.status)}</span></td><td>${esc(r.decision || "—")}</td><td class="r">${r.minutes == null ? "—" : Math.round(N(r.minutes)) + " min"}</td><td class="r">${r.cost_usd == null ? "—" : "$" + N(r.cost_usd).toFixed(2)}</td><td class="r">${r.specialists}</td></tr>`).join("") + `</tbody></table></div>` : `<p class="empty">No runs yet.</p>`);
+}
+
+/* ---------- views ---------- */
+async function vNow() {
+  const [nw, a, p, r] = await Promise.all([get("now"), get("account"), get("prices"), get("runs")]);
+  return [decisionCard(nw), wayCard(nw), accountCard(a), ttCard(p, nw), againCard(nw),
+    `<div class="wide">${specCard(nw)}${driversCard(nw)}${nowPricesCard(p)}${worldCard(p)}${runsCard(r)}</div>`, `<div class="phone">${controls(false)}</div>`].join("");
+}
+async function vAccount() {
+  const [a, p] = await Promise.all([get("account"), get("prices")]);
+  const worth = a.series.map(s => ({ label: day(s.day), value: s.net_worth }));
+  return [accountCard(a), card("s4", "Better than just holding gold?", "Rs", a.hold ? bars([{ label: "This account", value: a.net_worth, text: rs(a.net_worth) }, { label: `Holding ${a.hold.tolas} tolas`, value: a.hold.value, color: C.even, text: rs(a.hold.value) }], { lw: 106 }) + `<span class="cap">Net worth ${rs(a.net_worth)}: ${srs(a.pnl)} (${N(a.pnl_pct) > 0 ? "+" : ""}${a.pnl_pct}%) since the start of ${rs(a.start)}.</span>` : `<p class="empty">The comparison starts with the first decision.</p>`),
+    card("s5", "Cash and gold", "now", `<div class="row2"><div class="t"><b>Cash</b></div><span class="v">${rs(a.cash)}</span></div><div class="row2"><div class="t"><b>Gold</b><span>${a.average_cost ? "average cost " + rs(a.average_cost) + " a tola" : ""}</span></div><span class="v">${plural(a.tolas, "tola")}</span></div><div class="row2"><div class="t"><b>Realised gain or loss</b></div><span class="v">${srs(a.realised)}</span></div>`),
+    card("s7", "Net worth by day", "Rs, against holding gold (dashed)", line(worth, { w: 640, h: 220, R: 110, second: a.series.filter(s => s.hold).map(s => ({ value: s.hold })), aria: "Net worth by day" })),
+    card("s5", "Trades", `${a.trades.length}`, a.trades.length ? `<table><tbody>${a.trades.map(t => `<tr><td>${esc(when(t.as_of))}</td><td>${esc(t.trade)}</td><td class="r">${rs(t.amount)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">No trades yet.</p>`),
+    `<div class="phone">${nowPricesCard(p)}${worldCard(p)}</div>`].join("");
+}
+async function vPrices() {
+  const p = await get("prices");
+  return [nowPricesCard(p, "s4"), card("s8", "TT-bar buy and sell, last 90 days", "Rs a tola; sell dashed", line(series(p.tt_buy), { second: series(p.tt_sell), aria: "TT-bar buy and sell by day" })), worldCard(p), fxCard(p),
+    card("s6", "Parity, last 90 days", "world gold × the dollar × 0.375, Rs a tola", line(series(p.parity), { w: 560, h: 220, R: 104, aria: "Parity by day" }))].join("");
+}
+async function vSpecialists() {
+  const [nw, s] = await Promise.all([get("now"), get("scores")]);
+  return [specCard(nw, "days", "s4"), specCard(nw, "weeks", "s4"), specCard(nw, "months", "s4"), driversCard(nw, "s6"),
+    card("s6", "The critic checked the call", "", `<div class="row2"><span class="ic u">✓</span><div class="t"><b>${esc(nw.critic?.line || "No critique yet.")}</b><span>${esc(nw.view?.changed || "")}</span></div></div>`),
+    card("s6", "In their own words", "latest Reports", nw.specialists.map(x => `<div class="row2"><div class="t"><b>${esc(NAMES[x.name] || x.name)}</b><span>${esc(x.summary)}</span><span>${esc(x.pass)} pass · ${esc(when(x.as_of))}</span></div></div>`).join("") || `<p class="empty">No Report yet.</p>`),
+    card("s6", "Forecast accuracy and keep-or-drop", s.scored ? `${s.scored} scored` : "first scores after 7 days", (s.weekly.concat(s.lines)).map(l => `<span class="cap">${esc(l)}</span>`).join(""))].join("");
+}
+async function vRuns() { return runsCard(await get("runs"), "", 40); }
+async function vRun(id) {
+  const r = await get("runs/" + encodeURIComponent(id));
+  let n = 0; const step = (ok, title, sub, rest) => `<div class="step"><span class="pt ${ok ? "" : "bad"}">${++n}</span><b>${esc(title)}</b><em>${esc(sub || "")}</em><span>${esc(rest || "")}</span></div>`;
+  const did = x => `read ${plural(x.articles, "article")}, ${plural(x.web, "web page")}` + (x.problems ? `; ${plural(x.problems, "problem")} ${x.ok === false || x.status === "failed" ? "refused" : "fixed"}` : "");
+  const mins = m => m == null ? "" : Math.round(N(m)) + " min";
+  const steps = r.checks.map(c => step(c.ok !== false, c.check, "", (c.reasons || []).join("; ") || (c.ok === false ? "failed" : "passed")))
+    .concat(r.sessions.map(s => step(s.ok !== false, SESSION[s.session] || "A session", mins(s.minutes) + (s.cost_usd == null ? "" : " · $" + N(s.cost_usd).toFixed(2)), did(s) + (s.ok === false ? "; stopped early" : ""))))
+    .concat(r.passes.map(p => step(p.status !== "failed", `${NAMES[p.specialist] || "A specialist"} · ${p.pass} pass`, mins(p.minutes), did(p))));
+  const problems = Object.entries(r.problems);
+  return [card("s7", `Inside the ${when(r.scheduled_for)} run`, `${r.status}${r.cost_usd == null ? "" : " · $" + N(r.cost_usd).toFixed(2)}`, steps.join("") || `<p class="empty">${esc(r.reason || "No steps recorded.")}</p>`),
+    card("s5", "The decision", r.decision ? r.decision.said : "none", `<span class="cap">${esc(r.decision?.reason || r.reason || "")}</span>`),
+    card("s6", "The critique and the answers", plural(r.objections.length, "objection"), r.objections.map(o => `<div class="row2"><span class="ic ${o.answer === "accept" ? "u" : "d"}">${o.answer === "accept" ? "✓" : "✗"}</span><div class="t"><b>${esc(o.title)}</b><span>${esc(o.statement)}</span><span>${o.answer ? (o.answer === "accept" ? "Accepted: " : "Rejected: ") + esc(o.answer_reason) : "not answered"}</span></div><span class="st">${esc(o.severity)}</span></div>`).join("") || `<p class="empty">${r.sessions.some(s => s.session === "critic") ? "No objections." : "No critique in this run."}</p>`),
+    card("s6", "Problems caught in this run", problems.length ? "refused before anything was stored" : "none", problems.map(([k, v]) => `<div class="row2"><div class="t"><b>${esc(k.charAt(0).toUpperCase() + k.slice(1))}</b></div><span class="v">${v}</span></div>`).join("") || `<p class="empty">Nothing was refused.</p>`)].join("");
+}
+async function vHealth() {
+  const h = await get("health"), working = h.feeds.filter(f => f.status === "working");
+  return [card("s5", "System checks", h.checks.every(c => c.ok) ? "all working" : "needs a look", h.checks.map(c => `<div class="row2"><span class="ic ${c.ok ? "u" : "d"}">${c.ok ? "✓" : "!"}</span><div class="t"><b>${esc(c.name)}</b><span>${esc(c.message)}</span></div></div>`).join("") + `<div class="row2"><div class="t"><b>Last hourly check</b></div><span class="v">${esc(when(h.last_check))}</span></div>`),
+    card("s7", "Sources", `${working.length} of ${h.feeds.length} working`, `<div class="tw"><table><thead><tr><th>Source</th><th>Last fetch</th><th>Result</th></tr></thead><tbody>${h.feeds.map(f => `<tr><td>${esc(f.name)}</td><td>${esc(when(f.last))}</td><td><span class="st ${f.status === "working" ? "ok" : f.last ? "bad" : ""}">${esc(f.status)}</span></td></tr>`).join("")}</tbody></table></div><span class="cap">A site that limits or blocks us is paused, never forced.</span>`),
+    card("s6", "This week's usage", "API-price estimate", Object.entries(h.week_use_usd).map(([m, v]) => `<div class="row2"><div class="t"><b>${esc(m)}</b></div><span class="v">$${N(v).toFixed(2)}</span></div>`).join("") || `<p class="empty">No use recorded this week.</p>`),
+    card("s6", "Jobs", "next start", Object.entries(h.timers).map(([t, v]) => `<div class="row2"><div class="t"><b>${esc(t)}</b></div><span class="v">${esc(when(v))}</span></div>`).join("") || `<p class="empty">The system did not say.</p>`)].join("");
+}
+function controls(full = true) {
+  const s = cache.schedule || {}, paused = s.paused;
+  return `<section class="card ${full ? "s5" : ""}"><div class="title"><h3>Controls</h3><span>each asks first</span></div><div class="btns">
+    <button class="btn p" type="button" data-act="run_now">Run full review now<small>All specialists and the critic; the email follows.</small></button>
+    <button class="btn" type="button" data-act="${paused ? "resume" : "pause"}">${paused ? "Resume runs" : "Pause runs"}<small>${paused ? esc(paused.reason || "paused") : "No routine or extra runs until you resume."}</small></button>
+    ${full ? `<button class="btn" type="button" data-act="skip_next">Skip the next run<small>${esc(s.next?.[0] ? when(s.next[0].at) : "")}</small></button></div>
+    <div class="times"><label>Review time<input id="t-review" type="time" min="10:00" max="21:00" value="${esc((s.from_tomorrow || s.slots)?.[0] || "12:00")}"></label><label>Evening time<input id="t-evening" type="time" min="10:00" max="21:00" value="${esc((s.from_tomorrow || s.slots)?.[1] || "18:00")}"></label><button class="btn" type="button" data-act="set_times">Save times</button></div>
+    <span class="cap">Karachi time, Monday to Saturday; new times start the next day.</span>` : "</div>"}</section>`;
+}
+async function vSchedule() {
+  const s = await get("schedule");
+  return [card("s7", "Coming up", s.paused ? "paused" : "", (s.paused ? `<div class="row2"><span class="ic d">II</span><div class="t"><b>All runs paused</b><span>${esc(s.paused.reason || "")}</span></div></div>` : "") +
+      s.next.map((n, i) => `<div class="row2"><span class="ic">${i + 1}</span><div class="t"><b>${esc(when(n.at))}</b><span>${n.skipped ? "skipped by you" : i ? "" : "next routine run"}</span></div><span class="st ${n.skipped ? "bad" : ""}">${n.skipped ? "skipped" : "run"}</span></div>`).join("") +
+      `<span class="cap">Runs at ${esc(s.slots.join(" and "))}${s.from_tomorrow ? `; from tomorrow ${esc(s.from_tomorrow.join(" and "))}` : ""}. Hourly checks at ${CHECKS}, Mon–Sat.</span>`),
+    controls(true),
+    card("s6", "Wake-ups watched", `${s.wake_ups.length}`, s.wake_ups.map(w => `<div class="row2"><span class="ic">⏰</span><div class="t"><b>${esc(w.words)}</b><span>${esc(w.reason)}</span></div><span class="v">${w.fired ? "fired" : "until " + esc(when(w.expires_at))}</span></div>`).join("") || `<p class="empty">None set: a calm day needs none.</p>`),
+    card("s6", "Your controls", "latest first", s.controls.map(c => `<div class="row2"><span class="ic ${c.ok ? "u" : "d"}">${c.ok ? "✓" : "!"}</span><div class="t"><b>${esc(c.action.replaceAll("_", " "))}</b><span>${esc(c.result)}</span></div><span class="v">${esc(when(c.done_at))}</span></div>`).join("") || `<p class="empty">None yet.</p>`)].join("");
+}
+
+/* ---------- shell ---------- */
+const VIEWS = { now: vNow, account: vAccount, prices: vPrices, specialists: vSpecialists, runs: vRuns, health: vHealth, schedule: vSchedule };
+const ASK = { run_now: "Start a full review now?", pause: "Pause all runs?", resume: "Resume runs?", skip_next: "Skip the next run?", set_times: "Save the new run times?" };
+function toast(t) { const d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 6000); }
+async function send(body) {
+  try {
+    const r = await fetch("/api/control", { method: "POST", headers: { "Content-Type": "application/json", "X-Goldpaper-Token": TOKEN }, body: JSON.stringify(body) });
+    const out = await r.json().catch(() => ({}));
+    toast(r.ok ? "Sent. You'll get a one-line email when it is done." : "Not sent: " + (out.error || r.statusText));
+  } catch (e) { toast("Not sent: the dashboard did not answer."); }
+}
+async function render() {
+  if ($("#confirm")?.firstChild) return;   // never refresh under an open question
+  const h = (location.hash || "#now").slice(1), run = h.startsWith("run/") ? h.slice(4) : null, tab = run ? "runs" : VIEWS[h] ? h : "now";
+  $("#nav").innerHTML = Object.keys(LABEL).map(n => `<a href="#${n}" class="${n === tab ? "on" : ""}"${n === tab ? ' aria-current="page"' : ""}>${icon(n)}${LABEL[n]}</a>`).join("");
+  $("#tabs").innerHTML = ["now", "account", "specialists", "runs", "health", "schedule"].map(n => `<a href="#${n}" class="${n === tab ? "on" : ""}">${icon(n)}${LABEL[n]}</a>`).join("");
+  $("#title").innerHTML = `${run ? "Run" : LABEL[tab]}<span>${esc(when(new Date().toISOString()))}</span>`;
+  const pause = $("#b-pause");
+  try {
+    const [s, hl] = await Promise.all([get("schedule"), get("health")]);
+    pause.dataset.act = s.paused ? "resume" : "pause"; pause.textContent = s.paused ? "Resume runs" : "Pause runs";
+    $("#state").innerHTML = `<div><span>System</span><b><i class="dot ${hl.checks.every(c => c.ok) ? "" : "bad"}"></i>${hl.checks.every(c => c.ok) ? "Working" : "Needs a look"}</b></div><div><span>Next run</span><b>${s.paused ? "Paused" : esc(when(s.next[0]?.at))}</b></div><div><span>This week's usage</span><b>$${Object.values(hl.week_use_usd).reduce((a, v) => a + N(v), 0).toFixed(2)}</b></div>`;
+    $("#view").innerHTML = run ? await vRun(run) : await VIEWS[tab]();
+  } catch (e) { $("#view").innerHTML = `<p class="empty">Could not load: ${esc(e.message)}</p>`; }
+  document.querySelectorAll("tr[data-href]").forEach(tr => { const go = () => location.hash = tr.dataset.href; tr.addEventListener("click", go); tr.addEventListener("keydown", e => { if (e.key === "Enter") go(); }); });
+  document.querySelectorAll("#view [data-act]").forEach(b => b.addEventListener("click", ask));
+}
+function ask(ev) {
+    const act = ev.currentTarget.dataset.act, body = act === "set_times" ? { action: act, review: $("#t-review").value, evening: $("#t-evening").value } : { action: act };
+    const box = $("#confirm");
+    box.innerHTML = `<div class="confirm" role="alertdialog"><b>${esc(ASK[act])}</b>${act === "set_times" ? `<span class="cap">Review at ${esc(body.review)}, evening run at ${esc(body.evening)}, from the next day.</span>` : ""}<div class="times"><button class="btn p" type="button" id="c-go">Yes, do it</button><button class="btn" type="button" id="c-no">Cancel</button></div></div>`;
+    $("#c-no").addEventListener("click", () => { box.innerHTML = ""; });
+    $("#c-go").addEventListener("click", async () => { box.innerHTML = ""; await send(body); render(); });
+    box.scrollIntoView({ block: "center" });
+}
+document.querySelectorAll(".topbar [data-act]").forEach(b => b.addEventListener("click", ask));
+window.addEventListener("hashchange", () => { window.scrollTo(0, 0); render(); });
+setInterval(() => [...document.querySelectorAll("#view input")].some(i => i.value !== i.defaultValue || i === document.activeElement) || render(), 60000);   // never under an edit
+render();
+</script>
+</body>
+</html>

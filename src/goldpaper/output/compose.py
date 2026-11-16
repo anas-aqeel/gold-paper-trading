@@ -1,9 +1,11 @@
 """Messages in plain English: a run's decision email (an event run's marked EVENT), no decision, alerts, the hourly
-check's event alert; links are cut. A run's and a no-decision's first line is its email subject."""
+check's event alert, a control's confirmation; links are cut. A run's and a no-decision's first line is its email
+subject. [notifier] style short (short()) keeps the subject and one line, then the dashboard link and the disclaimer."""
 
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
@@ -214,7 +216,7 @@ def _points_of_view(specialists: Sequence[tuple[str, Mapping | None]], cited: Se
     return rows
 
 
-def _critic(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[str, Any]]) -> str:
+def critic_line(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[str, Any]]) -> str:
     """'Critic: 3 objections, 1 accepted; rejected: a missed driver (major).' By each objection's latest answer: a
     rejected major leaves the decision contested; a rejected blocking one counts in the last final only."""
     finals = [v["extensions"][SIGNALS]["answers"] for v in views if v.get("opinion_stage") == "final"]
@@ -226,6 +228,21 @@ def _critic(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[str,
     return (f"Critic: {len(objections)} objection{'s' * (len(objections) != 1)}, "
             f"{sum(verdict.get(k) == 'accept' for k in objections)} accepted"
             + (f"; rejected: {', '.join(rejected)}" if rejected else "") + ".")
+
+
+def headline(d: Mapping[str, Any], held: int) -> tuple[str, str]:
+    """What to do, as the email's subject says it and its Do: line spells it (held: tolas after the decision)."""
+    f, n = d["fill"], d["tolas"]
+    if d["action"] == "BUY":
+        each = f"{_rs(f['price'])} + {_rs(f['packing_per_tola'])} packing"
+        return f"BUY {_tolas(n).upper()}", f"buy {_tolas(n)}: {each if n == 1 else f'{n} × ({each})'} = " \
+                                           f"{_rs(f['amount'])}."
+    if f:
+        return f"SELL {_tolas(n).upper()}", f"sell {_tolas(n)} at {_rs(f['price'])}" + " each" * (n > 1) + \
+            f" = {_rs(f['amount'])}."
+    if held:
+        return f"KEEP YOUR {_tolas(held).upper()}", f"keep {'it' if held == 1 else 'them'}. Don't buy more today."
+    return "STAY IN CASH", "nothing today. Don't buy yet."
 
 
 def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any]],
@@ -243,21 +260,10 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
     week's first review adds their keep-or-drop lines (weekly), and a run's new tool requests (specialist, finding)
     come last.
     views and critiques: the run's, in order; account: ledger.summary() after the decision."""
-    d, f, n, book = decision, decision["fill"], decision["tolas"], account["book"]
+    d, book = decision, account["book"]
     final, tt = views[-1], {q.side: q for q in prices if q.name == TT_SERIES}
     s, items = final["extensions"][SIGNALS], (trigger or {}).get("items", ())
-    if d["action"] == "BUY":
-        each = f"{_rs(f['price'])} + {_rs(f['packing_per_tola'])} packing"
-        head, do = f"BUY {_tolas(n).upper()}", f"buy {_tolas(n)}: {each if n == 1 else f'{n} × ({each})'} = " \
-                                                 f"{_rs(f['amount'])}."
-    elif f:
-        head, do = f"SELL {_tolas(n).upper()}", f"sell {_tolas(n)} at {_rs(f['price'])}" + " each" * (n > 1) + \
-            f" = {_rs(f['amount'])}."
-    elif book.tolas:
-        head, do = f"KEEP YOUR {_tolas(book.tolas).upper()}", f"keep {'it' if book.tolas == 1 else 'them'}. Don't " \
-                                                                 "buy more today."
-    else:
-        head, do = "STAY IN CASH", "nothing today. Don't buy yet."
+    head, do = headline(d, book.tolas)
     checks = [i["text"] for i in items if i["kind"] not in ("wake_up", "owner")]
     lines = [f"{'EVENT · ' * bool(trigger)}{head} · {_at(d['as_of'] if trigger else slot)} · paper", ""]
     lines += ["Started by you."] * (events.OWNER in items) + [
@@ -281,7 +287,7 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
     lines += ["", FOOTER, f"Prices: {source_name(registries(), sell.source_id)}, {_at(sell.observed_at, exact=True)} "
                           f"(sell {_rs(sell.value).removeprefix('Rs ')} / buy "
                           f"{_rs(buy.value).removeprefix('Rs ') if buy else 'not available'}).",
-              f"Sources: {_sources(web, news)}.", f"{_critic(views, critiques)} {DISCLAIMER}"]
+              f"Sources: {_sources(web, news)}.", f"{critic_line(views, critiques)} {DISCLAIMER}"]
     return _notification("run", lines, clock, dedupe_key=f"run:{slot}")
 
 
@@ -315,6 +321,23 @@ def alert_message(*, key: str, text: str, cleared: bool, clock: Clock) -> Notifi
         return _notification("alert_cleared", [f"Cleared: {body}", f"At {now}."], clock, dedupe_key=key)
     return _notification("alert", [f"Alert: {body}", f"Since {now}. You will get another message when it clears."],
                          clock, dedupe_key=key, priority="high")
+
+
+def control_message(text: str, *, clock: Clock) -> Notification:
+    """One line confirming the owner's control from the dashboard."""
+    return _notification("report", [_one_line(text, 300)], clock, dedupe_key=None)
+
+
+def short(message: Notification, link: str) -> Notification:
+    """[notifier] style short: the subject line, one line (a run's Do: or Why:, what an event check found), the
+    dashboard link and, but for an alert, the disclaimer."""
+    if message.kind not in ("run", "no_decision", "alert", "alert_cleared", "event"):
+        return message
+    first, *rest = message.text.split("\n")
+    one = " ".join(x[2:] for x in rest if x.startswith("- ")) if message.kind == "event" else next(
+        (x for x in rest if x.startswith(("Do: ", "Why: "))), None)
+    return replace(message, text="\n".join([first, "", *[one] * bool(one), link] + [DISCLAIMER] * (
+        "alert" not in message.kind)))
 
 
 def gate_report(conditions: Sequence[tuple[str, bool, str]], *, clock: Clock) -> Notification:

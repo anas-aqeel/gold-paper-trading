@@ -27,7 +27,7 @@ from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.records.write_tools import SIGNALS
 from goldpaper.output import compose
-from goldpaper.timeutil import MarketCalendar, fmt_pkt, karachi_date, parse_utc, pkt_at, to_utc_str
+from goldpaper.timeutil import MarketCalendar, fmt_pkt, karachi_date, parse_utc, pkt_at, slot_at, to_utc_str
 from goldpaper.types import Cutoff, NewsItem, Run, RunEvent, RunState
 
 KIND, KEY = "event", "check"
@@ -36,6 +36,7 @@ BREAKING = ("geopolitics.conflict", "geopolitics.sanctions", "macro.us.monetary_
 KEEP_HOURS = 48                    # triggers and checked stories kept this long
 OWNER = {"kind": "owner", "text": "You asked for this run.", "ids": []}   # `run owner`: a review now, as an event run
 PENDING_MINUTES = 30               # an event run starts from a trigger this fresh, or not at all
+FIRST_START_MINUTES = 30           # a scheduled run's first attempt starts within this of its slot: no event run then
 QUICK = Draft7Validator({"type": "object", "additionalProperties": False,
                          "required": ["breaking", "story", "outlets", "matters", "why"], "properties": {
                              "breaking": {"type": "boolean"}, "story": {"type": "string", "maxLength": 300},
@@ -58,7 +59,7 @@ def item(kind: str, text: str, ids: list[str]) -> dict:
 def last_run(store: Any) -> Run | None:
     """The latest daily or event run with a cutoff (a skipped holiday has none worth comparing)."""
     return next((r for r in reversed(store.runs()) if r.kind in ("daily", "event") and r.as_of
-                 and r.status not in ("started", "skipped_holiday")), None)
+                 and r.status not in ("started", "skipped_holiday", "skipped_owner")), None)
 
 
 def move(store: Any, state: RunState, last: Run | None, rules: Rules, prev: Mapping[str, Any]) -> list[dict]:
@@ -195,12 +196,14 @@ def quick_check(group: list[NewsItem], ask: Ask, article_text: Callable[[NewsIte
 
 
 def next_run(now: str, calendar: MarketCalendar, registries: Registries, rules: Rules) -> str:
-    """The next scheduled run's start after now (the light run on its moved time), over run days only."""
+    """The next scheduled run's start after now (the light run on its moved time), over run days only, each day at
+    its own run times."""
     day = karachi_date(now)
     while True:
         if calendar.is_session(day):
-            for slot in rules.run_slots_pkt:
-                if (start := rp.run_start(to_utc_str(pkt_at(day, slot)), registries, rules)) > now:
+            on = replace(rules, run_slots_pkt=rules.slots_on(day))
+            for slot in on.run_slots_pkt:
+                if (start := rp.run_start(to_utc_str(pkt_at(day, slot)), registries, on)) > now:
                     return start
         day += timedelta(days=1)
 
@@ -208,13 +211,19 @@ def next_run(now: str, calendar: MarketCalendar, registries: Registries, rules: 
 def gate(store: Any, governor: Any, calendar: MarketCalendar, registries: Registries, rules: Rules, now: str,
          busy: bool, woken: bool = False) -> str | None:
     """Why no event run may start now, or None. The day's first event run starts as briefed; after it, only a wake-up
-    whose view gave why_another (woken) starts another, never the safety net's triggers (move, level, story)."""
+    whose view gave why_another (woken) starts another, never the safety net's triggers (move, level, story). Rules
+    carry the owner's run times (control.scheduled)."""
     today, runs = karachi_date(now), store.runs(since=to_utc_str(parse_utc(now) - timedelta(days=2)))
     nxt, pct = next_run(now, calendar, registries, rules), governor.weekly_utilization_pct()
+    last, stop = rp.run_start(slot_at(now, rules.run_slots_pkt), registries, rules), governor.stop_all_in_force()
     slots = {r.scheduled_for for r in runs if r.kind == "daily" and r.attempt > 1}
     minutes = int((parse_utc(nxt) - parse_utc(now)).total_seconds() // 60)
     for bad, why in (
             (not calendar.is_session(today), "today is not a run day"),
+            (bool(stop), "you paused the runs" if (stop or {}).get("error_class") == "owner" else
+             "Claude runs are stopped"),
+            (last <= now <= to_utc_str(parse_utc(last) + timedelta(minutes=FIRST_START_MINUTES)),
+             f"a scheduled run started at {fmt_pkt(last)}"),
             (not woken and any(r.kind == "event" and karachi_date(r.scheduled_for) == today for r in runs),
              "an event run has already run today, and no wake-up gave why_another"),
             (busy, "a run is under way"),

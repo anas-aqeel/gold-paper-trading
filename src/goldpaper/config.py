@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
@@ -71,6 +72,8 @@ class Rules:
     weekly_usage_skip_pct: int = 80
     blocked_tool_limit: int = 3
     run_slots_pkt: tuple[str, ...] = ("12:00", "18:00")     # Mon–Sat; a failed run is retried 30 min later
+    run_slots_later: tuple[str, ...] = ()                   # the owner's new times (control.scheduled)...
+    run_slots_from: str = ""                                # ...from this Karachi day (YYYY-MM-DD)
     token_expiry_alert_days: tuple[int, ...] = (30, 14, 7, 1)
     light_run_moved_pkt: str = "19:00"                      # the 18:00 run on a US CPI or jobs day (out at 18:30)
     # The hourly check and event runs (plan §2c; decided 2 Nov): code only, a quick check by the fast model on a story
@@ -103,6 +106,11 @@ class Rules:
     # Operations
     disk_free_min_pct: int = 15
     backup_max_age_minutes: int = 46 * 60                   # one after each run: Sat 18:00 to Mon 12:00 + retry
+
+    def slots_on(self, day: date) -> tuple[str, ...]:
+        """The run slots on a Karachi day from today on."""
+        return self.run_slots_later if self.run_slots_later and day.isoformat() >= self.run_slots_from \
+            else self.run_slots_pkt
 
     @property
     def run_cap_minutes(self) -> int:
@@ -138,6 +146,9 @@ class Settings:
     surface_model: str | None = None   # [agent] surface_model: specialists' surface passes; None → fast_model
     effort: str = DEFAULT_EFFORT
     notifier: str = "outbox"        # notifier.ADAPTERS
+    notify_style: str = "full"      # [notifier] style: "short" is one line and the dashboard link ([dashboard] url)
+    dashboard_bind: str = "127.0.0.1:8787"   # [dashboard] bind: host:port, the VPS's Tailscale address
+    dashboard_url: str | None = None         # [dashboard] url: the link short emails carry
     notify_to: str | None = None    # your inbox, one plain address; admin config only
     notify_from: str | None = None  # the AI's own Gmail address; admin config only
     user_agent: str = "goldpaper/0.1 (personal non-commercial research; paper trading only)"
@@ -159,7 +170,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
     root = (repo_root or REPO_ROOT).resolve()
     path = Path(env.get("GOLDPAPER_CONFIG") or DEFAULT_ADMIN_CONFIG)
     cfg = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    paths, agent, notif, run = (cfg.get(k, {}) for k in ("paths", "agent", "notifier", "run"))
+    paths, agent, notif, run, dash = (cfg.get(k, {}) for k in ("paths", "agent", "notifier", "run", "dashboard"))
 
     def pick(env_key: str, section: Mapping[str, Any], key: str, default: Any) -> Any:
         for v in (env.get(env_key), section.get(key)):
@@ -183,6 +194,8 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
         surface_model=(str(m) if (m := pick("GOLDPAPER_SURFACE_MODEL", agent, "surface_model", None)) else None),
         effort=str(pick("GOLDPAPER_EFFORT", agent, "effort", DEFAULT_EFFORT)),
         notifier=str(pick("GOLDPAPER_NOTIFIER", notif, "adapter", "outbox")),
+        notify_style=str(notif.get("style") or "full"), dashboard_bind=str(dash.get("bind") or "127.0.0.1:8787"),
+        dashboard_url=str(dash["url"]) if dash.get("url") else None,
         notify_to=None if to is None else str(to),            # TOML could hold a bare number
         notify_from=None if sender is None else str(sender),
         roles={r: {k: str(v) for k, v in agent[r].items() if k in ("model", "effort") and v not in (None, "")}

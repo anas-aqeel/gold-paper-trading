@@ -13,7 +13,7 @@
 | 2 Tools | Readers (prices, news, macro and calendar, voices; price and news history, article text), analysis (base rates, daily range, rupee result after costs, long view, technicals), unit and currency conversion, time gate, digest, a brief per session | `knowledge/`, `units.py` |
 | 3 Agents | Cycle runner (scheduled and event runs), a gateway per session, web log, session runner, the quick story check, budget governor (our own usage count), predictor and critic; with `[agent] specialists`, news, voices, macro, local and technicals as sub-agents of predictor session 1 (pass picker, frame: at most two at once) | `agent/`, `agent_home/<role>/` |
 | 4 Decisions and records | Write tools in their order (reasoning, draft view, critique, final view, decision), receipts, hash chain, snapshot, run log, paper ledger, scoreboard (every view, each specialist's and their plain average, keep-or-drop lines, Gate G, the voices' track records), the hourly check | `records/`, `decision/` |
-| 5 Interfaces | Messages (each run's; the Gate G report), outbox, Gmail sender | `output/` |
+| 5 Interfaces | Messages (each run's, full or one line and a link; the Gate G report), outbox, Gmail sender; the owner's dashboard (tailnet only, read-only store) and its controls (spooled, carried out by root against a whitelist) | `output/`, `ops/control.py` |
 | Shared | Rules and settings, contracts and registries, time, ids, types | `config.py`, `contracts.py`, `timeutil.py`, `ids.py`, `types.py` |
 
 ## 3. Stored records

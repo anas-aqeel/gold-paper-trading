@@ -116,6 +116,12 @@ def test_a_breaking_story_needs_two_outlets_and_a_valid_quick_check(kstore, chec
                                           scheduled_for="2026-10-28T07:00:00Z", status="failed", attempt=1,
                                           finished_at="2026-10-28T09:40:00Z")), WED_3PM,
      "a failed run's retry is still due"),
+    (lambda k, g: k.writer.append_state("budget", "stop_all", {"active": True, "error_class": "owner",
+                                                               "since": WED_3PM}), WED_3PM, "you paused the runs"),
+    (lambda k, g: k.writer.append_state("budget", "stop_all", {"active": True, "error_class": "auth",
+                                                               "since": WED_3PM}), WED_3PM, "Claude runs are stopped"),
+    (lambda k, g: None, "2026-10-28T07:30:00Z", "a scheduled run started at 28 Oct 2026, 12:00 PKT"),
+    (lambda k, g: None, "2026-11-10T14:00:00Z", "a scheduled run started at 10 Nov 2026, 19:00 PKT"),   # moved: CPI
 ])
 def test_each_gate_rule(kstore, settings, calendar, check, setup, at, why):
     setup(kstore, check.gov)

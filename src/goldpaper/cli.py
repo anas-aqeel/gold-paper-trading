@@ -34,8 +34,8 @@ from goldpaper.data.http import HostThrottle, urllib_transport
 from goldpaper.decision import events, scoreboard
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
-from goldpaper.ops import backup, health
-from goldpaper.output import compose, notifier as nt
+from goldpaper.ops import backup, control, health
+from goldpaper.output import compose, dashboard, notifier as nt
 from goldpaper.output.compose import alert_message
 from goldpaper.records import chain
 from goldpaper.timeutil import MarketCalendar, SystemClock, fmt_pkt, karachi_date, to_utc_str
@@ -46,6 +46,7 @@ PRICE_TOOLS = ("live-gold-rate", "gold-api", "sarafa")   # `collect all` order: 
 WRITER_USER_ROLES = {"goldpaper-collector": "collector", "goldpaper-agent": "agent", "goldpaper-sender": "sender",
                      "goldpaper-writer": "admin"}
 RUN_EXIT = {"decided": OK, "no_decision_data": OK, "no_decision_agent": OK, "skipped_holiday": SKIPPED,
+            "skipped_owner": SKIPPED,
             "no_decision_budget": SKIPPED, "not_due": SKIPPED}
 UNIT_NAME = re.compile(r"^[A-Za-z0-9@._:-]{1,200}$")
 NOTIFY_TEST_POLL_SECONDS = 2
@@ -115,7 +116,9 @@ def _transport():
 
 
 def _outbox(settings: Settings, clock):
-    return nt.OutboxNotifier(settings.outbox_dir, clock)
+    short = settings.notify_style == "short" and settings.dashboard_url
+    return nt.OutboxNotifier(settings.outbox_dir, clock,
+                             functools.partial(compose.short, link=settings.dashboard_url) if short else None)
 
 
 def _governor(settings: Settings, store, writer, clock) -> BudgetGovernor:
@@ -204,6 +207,7 @@ def _writer_roles() -> dict[int, Any]:
             continue
         if uid != os.getuid():
             roles[uid] = wr.WRITER_ROLES[WRITER_USER_ROLES[n]]
+    roles.setdefault(0, wr.WRITER_ROLES["control"])   # root: `control apply` (the owner's controls) only
     return roles
 
 
@@ -579,6 +583,28 @@ def cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
     return OK
 
 
+def cmd_dashboard(args: argparse.Namespace, settings: Settings) -> int:
+    """The owner's dashboard on [dashboard] bind (the Tailscale address): read-only store; controls only spooled."""
+    dashboard.serve(dashboard.Desk(settings=settings, store=_store(settings), clock=_clock(), registries=Registries(),
+                                   calendar=_calendar()))
+    return OK
+
+
+def cmd_control(args: argparse.Namespace, settings: Settings) -> int:
+    """Root, from goldpaper-control.path: each control the dashboard spooled, checked against the whitelist."""
+    clock, registries = _clock(), Registries()
+    try:
+        owner = pwd.getpwnam("goldpaper-dashboard").pw_uid
+    except KeyError:
+        owner = -1          # no dashboard user here: nothing it could have written is taken
+    n = control.apply(settings, store=_store(settings), writer=_writer(settings), notifier=_outbox(settings, clock),
+                      clock=clock, next_run=lambda: events.next_run(to_utc_str(clock.now()), _calendar(), registries,
+                                                                    settings.rules),
+                      systemctl=control.systemctl, owner=owner)
+    say(f"{n} control request{'s' * (n != 1)} done.")
+    return OK
+
+
 COMMANDS: dict[str, Command] = {
     "collect": cmd_collect, "writer": cmd_writer, "init-db": cmd_init_db, "run": cmd_run, "check": cmd_check,
     "due": cmd_due,
@@ -586,7 +612,8 @@ COMMANDS: dict[str, Command] = {
     "notify-test": cmd_notify_test,
     "health": cmd_health, "backup": cmd_backup, "restore-test": cmd_restore_test,
     "verify-chain": cmd_verify_chain, "prune-articles": cmd_prune_articles, "token": cmd_token, "source": cmd_source,
-    "budget": cmd_budget, "backfill": cmd_backfill, "gate-report": cmd_gate_report,
+    "budget": cmd_budget, "backfill": cmd_backfill, "gate-report": cmd_gate_report, "dashboard": cmd_dashboard,
+    "control": cmd_control,
 }
 
 
@@ -625,6 +652,10 @@ def build_parser() -> argparse.ArgumentParser:
     bu = sub.add_parser("budget", help="show or clear the agent's stop-all")
     bu.add_argument("action", choices=["show", "clear-stop"])
     bu.add_argument("--note", default="", help="with 'clear-stop': what you fixed")
+    sub.add_parser("dashboard", help="the owner's dashboard ([dashboard] bind)").add_argument(
+        "action", choices=["serve"])
+    sub.add_parser("control", help="root: carry out the controls the dashboard spooled").add_argument(
+        "action", choices=["apply"])
     return p
 
 
@@ -632,7 +663,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s")
     try:
-        return COMMANDS[args.command](args, load_settings())
+        return COMMANDS[args.command](args, control.scheduled(load_settings(), _clock().now()))
     except nt.NotConfigured as e:
         say(f"Not configured: {e}")
         return NOT_BUILT
