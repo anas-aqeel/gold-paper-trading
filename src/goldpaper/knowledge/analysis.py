@@ -24,7 +24,7 @@ SERIES = {"tt_bar_buy": (TT_BAR, "buy"), "tt_bar_sell": (TT_BAR, "sell"), "world
           "interbank": (INTERBANK, "level"), "parity": None}
 LABELS = {"tt_bar_buy": "TT-bar buy (what you get), Rs a tola", "tt_bar_sell": "TT-bar sell (what you pay before "
           "packing), Rs a tola", "world": "World gold, $ an ounce", "interbank": "SBP interbank dollar, Rs",
-          "parity": "Parity (world gold × the interbank dollar, else the open-market mid, × 0.375), Rs a tola"}
+          "parity": "Parity (world gold × the open-market dollar mid, else the interbank dollar, × 0.375), Rs a tola"}
 MAX_GAP_DAYS = 5        # a weekend and a holiday; a longer gap breaks a daily stretch
 FX_CARRY_DAYS = 16      # the Bundesbank's twice-monthly rupee rate, carried forward (never interpolated)
 MIN_WINDOWS = 20
@@ -63,8 +63,9 @@ def day_closes(store: SqliteStoreReader, cutoff: Cutoff, name: str, side: str, s
 
 
 def points(store: SqliteStoreReader, cutoff: Cutoff, series: str) -> list[Point]:
-    """A SERIES name's daily closes, suspect readings left out; parity uses the latest interbank close by that day
-    (at most MAX_GAP_DAYS old), else that day's open-market mid, else an interbank close at most FX_CARRY_DAYS old."""
+    """A SERIES name's daily closes, suspect readings left out; parity uses that day's open-market mid (the rate
+    the hourly checks use, collected hourly), else the latest interbank close by that day at most FX_CARRY_DAYS old
+    (the history before the open-market series began)."""
     if series != "parity":
         return [Point(d, dec(o.value), (o.observation_id,), o.extra.get("backfill") == "monthly")
                 for d, o in day_closes(store, cutoff, *SERIES[series], usable=True)]
@@ -76,8 +77,7 @@ def points(store: SqliteStoreReader, cutoff: Cutoff, series: str) -> list[Point]
     for w in points(store, cutoff, "world"):
         i = bisect_right(days, w.day)
         age = (w.day - bank[i - 1].day).days if i else FX_CARRY_DAYS + 1
-        if fx := bank[i - 1] if age <= MAX_GAP_DAYS else mid.get(w.day) or (bank[i - 1] if age <= FX_CARRY_DAYS
-                                                                             else None):
+        if fx := mid.get(w.day) or (bank[i - 1] if age <= FX_CARRY_DAYS else None):
             out.append(Point(w.day, units.parity(w.value, fx.value), w.ids + fx.ids, w.monthly))
     return out
 

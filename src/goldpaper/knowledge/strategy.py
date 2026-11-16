@@ -1,5 +1,5 @@
 """Three price rules, as context for the predictor and the critic (strategy_signals) and as benchmarks on the
-scoreboard, over parity's daily closes (world gold × the interbank dollar × 0.375: parity, not the TT-bar, whose own
+scoreboard, over parity's daily closes (world gold × the dollar × 0.375: parity, not the TT-bar, whose own
 history is short): S1 holds while the 50-day average is above the 200-day; S4 holds from a 126-day move above 0.5 of
 its own volatility until it turns negative; DJ holds in December and January, a hypothesis tracked only. A rule's
 state on a day uses that day's close and earlier ones only. Base rates count non-overlapping windows. Rules are

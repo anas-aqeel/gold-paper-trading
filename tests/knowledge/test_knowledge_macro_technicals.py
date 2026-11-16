@@ -137,5 +137,5 @@ def test_prices_shows_the_premium_over_parity(kstore, settings):
     # parity 4,061.16 × the open-market mid 278.75 × 0.375 = 424,518.13; TT-bar buy 420,956, sell 422,156
     assert [(f["title"], f["statement"]) for f in r["findings"]] == [(
         "TT-bar premium over parity", "TT-bar buy Rs 420,956 is Rs 3,562 (0.84%) below parity; TT-bar sell Rs 422,156 "
-        "is Rs 2,362 (0.56%) below parity. Parity Rs 424,518 on 27 Oct 2026: world spot × the interbank dollar (else "
-        "the open-market mid) × 0.375 tola an ounce.")]
+        "is Rs 2,362 (0.56%) below parity. Parity Rs 424,518 on 27 Oct 2026: world spot × the open-market dollar mid "
+        "(else the interbank dollar) × 0.375 tola an ounce.")]

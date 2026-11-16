@@ -325,7 +325,7 @@ def _premium(state: RunState, store: SqliteStoreReader, clock: Clock) -> dict | 
                f"({dec_str(abs(v - par) / par * 100, 2)}%) {'above' if v >= par else 'below'} parity"
     return tool_finding(clock, "analysis", "local.pk.gold_market", "TT-bar premium over parity",
                         f"{gap('buy')}; {gap('sell')}. Parity {fmt_rs(par.quantize(Decimal(1)))} on {fmt_day(day)}: "
-                        "world spot × the interbank dollar (else the open-market mid) × 0.375 tola an ounce.",
+                        "world spot × the open-market dollar mid (else the interbank dollar) × 0.375 tola an ounce.",
                         state.cutoff.as_of)
 
 

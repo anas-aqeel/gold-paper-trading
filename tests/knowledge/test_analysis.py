@@ -188,7 +188,7 @@ def test_monthly_averages_give_way_to_daily_rows(kstore):
         ("2026-10-27", "4061.16", False)]
 
 
-def test_parity_uses_a_recent_interbank_close_else_the_open_market_mid(kstore):
+def test_parity_uses_the_days_open_market_mid_else_a_recent_interbank_close(kstore):
     put(kstore, WORLD, "spot", "4000.00", "2026-10-15T07:00:00Z", backfill="monthly")
     kstore.prices(shift(RUN_AT, minutes=-10))                           # world 4,061.16; dollar 277.50 / 280.00
     cutoff = make_state().cutoff
@@ -200,8 +200,8 @@ def test_parity_uses_a_recent_interbank_close_else_the_open_market_mid(kstore):
                                                                              Decimal("424518.13125")]
     put(kstore, INTERBANK, "level", "276.80", "2026-10-23T11:00:00Z", source="src_app", backfill="daily")
     par = an.points(kstore.reader, cutoff, "parity")
-    assert [p.value for p in par] == [Decimal("415200"), Decimal("421548.408")]    # Friday's close, 4 days old
-    assert par[-1].ids[-1] == kstore.reader.latest_observation(INTERBANK, "level").observation_id
+    assert [p.value for p in par] == [Decimal("415200"), Decimal("424518.13125")], \
+        "the same day's open-market mid, as the hourly checks use, never Friday's interbank close (16 Nov)"
 
 
 def test_parity_carries_a_twice_monthly_rupee_rate_up_to_16_days(kstore):
@@ -224,9 +224,9 @@ def test_long_view_lines_and_their_ids(kstore):
     assert tt_line.startswith("TT-bar buy (what you get), Rs a tola: now Rs 420,956 (27 Oct 2026); 30 days high "
                               "Rs 425,000 (26 Oct 2026), low Rs 420,956 (27 Oct 2026);")
     assert "now Rs 4,044 (1.0%) below the 365-day high. Stored from 26 Oct 2026. Ids: obs_" in tt_line
-    assert parity_line.startswith("Parity (world gold × the interbank dollar, else the open-market mid, × 0.375), Rs a "
-                                  "tola: now Rs 421,548")
-    assert premium == "TT-bar buy premium over parity on 27 Oct 2026: -Rs 592 (-0.14%)."     # 420,956 − 421,548.41
+    assert parity_line.startswith("Parity (world gold × the open-market dollar mid, else the interbank dollar, × "
+                                  "0.375), Rs a tola: now Rs 424,518"), "the day's mid, not yesterday's interbank close"
+    assert premium == "TT-bar buy premium over parity on 27 Oct 2026: -Rs 3,562 (-0.84%)."   # 420,956 − 424,518.13
     assert state.read_ids and all(i in tt_line + parity_line for i in state.read_ids)
 
 
