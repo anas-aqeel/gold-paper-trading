@@ -58,7 +58,7 @@ def item(kind: str, text: str, ids: list[str]) -> dict:
 def last_run(store: Any) -> Run | None:
     """The latest daily or event run with a cutoff (a skipped holiday has none worth comparing)."""
     return next((r for r in reversed(store.runs()) if r.kind in ("daily", "event") and r.as_of
-                 and r.status not in ("started", "skipped_holiday")), None)
+                 and r.status not in ("started", "skipped_holiday", "skipped_owner")), None)
 
 
 def move(store: Any, state: RunState, last: Run | None, rules: Rules, prev: Mapping[str, Any]) -> list[dict]:

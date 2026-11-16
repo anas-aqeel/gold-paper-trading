@@ -1,0 +1,19 @@
+[Unit]
+Description=goldpaper: the owner's controls from the dashboard, checked against a fixed whitelist
+Wants=goldpaper-writer.service
+After=goldpaper-writer.service
+OnFailure=goldpaper-alert@%n.service
+
+[Service]
+Type=oneshot
+# root only for systemctl (start the owner's run, reload the run timer): no User=, and the shared sandbox still
+# applies (no capabilities, a read-only system but these paths); no network
+Environment=GOLDPAPER_NOTIFIER=outbox
+ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli control apply
+TimeoutStartSec=2min
+SuccessExitStatus=3
+MemoryDenyWriteExecute=yes
+ReadWritePaths=/var/lib/goldpaper/control /var/lib/goldpaper/outbox/queue /etc/systemd/system/goldpaper-run-daily.timer.d
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+IPAddressDeny=any

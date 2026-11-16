@@ -209,13 +209,15 @@ class OutboxNotifier:
     """Queues each message; a repeated dedupe_key is not written again."""
     name = "outbox"
 
-    def __init__(self, outbox_dir: Path, clock: Clock):
+    def __init__(self, outbox_dir: Path, clock: Clock, shorten: Callable[[Notification], Notification] | None = None):
         self.outbox = Outbox(Path(outbox_dir))
         self.outbox.ensure()
-        self.clock = clock
+        self.clock, self.shorten = clock, shorten
 
     def send(self, message: Notification) -> SendResult:
-        """ok=True and queued=True when queued; a full or unwritable disk → ok=False (never raises for that)."""
+        """ok=True and queued=True when queued; a full or unwritable disk → ok=False (never raises for that). With
+        shorten ([notifier] style short), the message as compose.short() cuts it."""
+        message = self.shorten(message) if self.shorten else message
         now, key = to_utc_str(self.clock.now()), message.dedupe_key
         marker = None
         if key and message.kind != "alert_cleared":

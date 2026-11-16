@@ -84,7 +84,7 @@ class Cycle:
     def run(self) -> Run:
         """Runs left 'started' are closed first; a slot with a run returns it, unless its attempt 1 failed with no
         decision (then attempt 2 runs); a holiday is skipped; the light run waits for its moved time. An event run
-        starts once, its slot from its collection on."""
+        starts once, its slot from its collection on. A slot the owner skipped is recorded as skipped."""
         now = self.clock.now()
         if self.kind == "event":
             self.writer.append_state("event", "check", {**(self.store.state("event", "check") or {}), "pending": None})
@@ -104,6 +104,8 @@ class Cycle:
             if last.status != "failed" or last.attempt > 1 or decisions_on(self.store, slot, self.rules.run_slots_pkt):
                 return last     # a stored decision is never followed by a session (Q13)
             attempt = 2
+        if attempt == 1 and (self.store.state("schedule", "skip") or {}).get("slot") == slot:
+            return self._closed_run(slot, "skipped_owner", "Skipped by the owner from the dashboard.")
         if not self.calendar.is_session(karachi_date(slot)):
             return self._closed_run(slot, "skipped_holiday", f"{karachi_date(slot):%a %d %b %Y} is not a run day "
                                                              "(Sunday or a listed holiday).")

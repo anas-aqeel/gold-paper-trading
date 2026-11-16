@@ -1,0 +1,11 @@
+# The dashboard only spools a request; this starts the root oneshot that checks and carries it out.
+[Unit]
+Description=goldpaper: carry out the owner's controls when the dashboard spools one
+PartOf=goldpaper.target
+
+[Path]
+PathExistsGlob=/var/lib/goldpaper/control/spool/*.json
+Unit=goldpaper-control.service
+
+[Install]
+WantedBy=goldpaper.target

@@ -26,7 +26,7 @@ FetchOutcome = Literal["ok", "not_modified", "http_error", "network_error", "bad
                        "source_paused", "rate_limited"]
 RunKind = Literal["daily", "event", "check", "replay", "test"]
 RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent", "no_decision_budget",
-                    "skipped_holiday", "aborted", "failed", "checked", "not_due"]
+                    "skipped_holiday", "skipped_owner", "aborted", "failed", "checked", "not_due"]
 RunEventType = Literal["trigger", "context", "tool_call", "message", "report", "reasoning", "decision", "error",
                        "web", "precheck", "refusal", "session_start", "session_end", "archive"]
 NotificationKind = Literal["run", "no_decision", "alert", "alert_cleared", "event", "test", "report"]

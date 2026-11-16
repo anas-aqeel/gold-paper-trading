@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import re
 from decimal import Decimal as D
 
@@ -7,7 +8,7 @@ import pytest
 
 from goldpaper.config import RULES
 from goldpaper.decision import ledger
-from goldpaper.output import compose
+from goldpaper.output import compose, notifier as nt
 from goldpaper.output.compose import DISCLAIMER, MAX_CHARS
 from goldpaper.records.write_tools import DRIVER, OBJECTION, SIGNALS, call
 from goldpaper.timeutil import FrozenClock
@@ -369,6 +370,32 @@ def test_no_decision_reasons(msg_clock, reason, why):
                                   "Wed 11 Nov 2026, 18:00 run: no decision (agent).", why]
     assert "Data that failed" not in t
     _common_checks(t)
+
+
+DESK = "http://desk.example.org:8787/"
+
+
+def test_short_style_is_the_subject_one_line_and_the_dashboard_link(msg_clock, tmp_path):
+    """[notifier] style short (Stage 9): a run, a no-decision and an alert are one line plus the link; the subject is
+    the run's first line without '· paper'; a test email or the Gate G report stays whole."""
+    run = compose.short(_message(msg_clock), DESK)
+    assert run.text.splitlines() == ["BUY 1 TOLA · Wed 11 Nov, 6 PM", "",
+                                     "Do: buy 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584.", DESK]
+    held = compose.short(_message(msg_clock, "HOLD", 0, account=_account("1000000", 0, "0")), DESK)
+    assert held.text.splitlines()[0] == "STAY IN CASH · Wed 11 Nov, 6 PM" and "Do: nothing today." in held.text
+    none = compose.short(compose.no_decision_message(slot=SLOT, label="data", reason="The prices were suspect.",
+                                                     failed_data=[], ledger_lines=[], clock=msg_clock), DESK)
+    assert none.text.splitlines() == ["NO DECISION · Wed 11 Nov, 6 PM · data", "", "Why: The prices were suspect.",
+                                      DESK]
+    alert = compose.short(compose.alert_message(key="k", text="The writer is down.", cleared=False, clock=msg_clock),
+                          DESK)
+    assert alert.text.splitlines() == ["Alert: The writer is down.", DESK] and alert.priority == "high"
+    gate = compose.gate_report([("Views", True, "40 scored")], clock=msg_clock)
+    assert compose.short(gate, DESK) is gate
+    queued = nt.OutboxNotifier(tmp_path, msg_clock, functools.partial(compose.short, link=DESK))
+    queued.send(_message(msg_clock))
+    (text,) = [f.read_text() for f in (tmp_path / "queue").glob("*.txt")]
+    assert text.endswith(f"{DESK}\n") and len(text.splitlines()) == 4
 
 
 def test_alert_and_all_clear_share_the_key(msg_clock):

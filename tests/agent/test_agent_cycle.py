@@ -257,6 +257,15 @@ def test_a_session_without_its_write_ends_the_run(make_cycle, scripts, broken, w
     assert ns.notifier.kinds() == ["no_decision"]
 
 
+def test_a_slot_the_owner_skipped_is_recorded_as_skipped(make_cycle, day):
+    day.writer.append_state("schedule", "skip", {"slot": "2026-10-27T13:00:00Z", "at": "2026-10-27T10:00:00Z"})
+    cycle, ns = make_cycle(FakeCycle())
+    run = cycle.run()
+    assert (run.status, run.reason, run.scheduled_for) == ("skipped_owner", "Skipped by the owner from the dashboard.",
+                                                           "2026-10-27T13:00:00Z")
+    assert cycle.run().run_id == run.run_id and ns.notifier.sent == [], "once, and no email: the owner asked"
+
+
 def test_two_runs_a_day_one_per_slot_and_holidays_skipped(make_cycle, scripts, day):
     day.clock.set("2026-11-01T07:00:00Z")                                # Sunday 1 Nov 2026, 12:00 PKT
     cycle, ns = make_cycle(FakeCycle())

@@ -360,6 +360,8 @@ WRITER_ROLES: dict[str, WriterRole] = {
                         "`goldpaper budget clear-stop`)" if (k, key) == ("budget", "stop_all") and not d.get("active")
                         else None),
     "sender": WriterRole("sender", frozenset({"append_state"}), frozenset(), frozenset({"alert"})),
+    "control": WriterRole("control", frozenset({"append_state"}), frozenset(), frozenset({"control", "budget",
+                                                                                          "schedule"})),
     "admin": WriterRole("admin", frozenset(_OPS)),
 }
 

@@ -17,12 +17,27 @@ Runs goldpaper on an Ubuntu 22.04 or 24.04 VPS with systemd. Nothing here holds 
 5. Check: `sudo goldpaper health --no-alerts`, `systemctl list-timers 'goldpaper-*'`, `sudo goldpaper notify-test`.
 
 ## Units (`systemd/`)
-Every service shares `goldpaper-.service.d/hardening.conf` (sandbox, group, admin config) and adds its own user,
-writable folders and network. `goldpaper-run@daily` (the cycle: predictor, critic, decision; timeout its 70-minute cap
+Every service shares `goldpaper-.service.d/hardening.conf` (sandbox, group, admin config) and adds its own user
+(root only for `goldpaper-control`, which calls systemctl), writable folders and network. `goldpaper-run@daily` (the cycle: predictor, critic, decision; timeout its 70-minute cap
 plus 10) first starts `goldpaper-collect` (prices and news as the collector user, then prunes article text older than
 90 days) and waits for it. Schedule (PKT): runs Mon–Sat 12:00 and 18:00, a failed run retried once 30 min later
 (`Restart=`), an encrypted backup after each run (`OnSuccess=`); chain check 11:30; health every 15 min.
 `goldpaper-backfill` runs only when you start it.
+
+## Dashboard
+`goldpaper-dashboard` serves the owner's dashboard on the tailnet only (its own user, the store read-only, no internet;
+caddy keeps 80 and 443). To open it:
+1. Install Tailscale on the VPS and sign in (`sudo tailscale up`); `tailscale ip -4` gives its address.
+2. Set `[dashboard] bind = "<that address>:8787"` and `url = "http://<that address>:8787/"` in
+   `/etc/goldpaper/config.toml`, then `sudo systemctl restart goldpaper-dashboard`.
+3. On your phone, install the Tailscale app, sign in with the same account and keep it on; open the url in the
+   browser (add it to the home screen). Nothing is reachable from outside the tailnet.
+4. Once it works for you, set `[notifier] style = "short"`: each email is then one line and the link.
+
+Its buttons only drop a request in `/var/lib/goldpaper/control/spool`; `goldpaper-control.path` starts root's
+`goldpaper control apply`, which checks it against a fixed list (run now, pause, resume, skip the next run, run
+times), carries it out, records it and emails you one line. New run times start the next day; they are kept in
+`/var/lib/goldpaper/control/schedule.json` and the run timer's drop-in follows them.
 
 ## Messages
 Producers queue in `/var/lib/goldpaper/outbox/queue`; only `goldpaper-notify` sends: plain-text email from the AI's
@@ -33,8 +48,8 @@ and health alerts you; fix it, then `sudo goldpaper notify-test`. One refused me
 ## Egress
 - Agent: public internet only (Anthropic, web search and fetch), never local or private ranges
   (`IPAddressDeny=` in `goldpaper-run@.service`).
-- Collectors: the registry's sources; sender: `smtp.gmail.com:465`; health: healthchecks.io; writer, backup and
-  alerts: no network.
+- Collectors: the registry's sources; sender: `smtp.gmail.com:465`; health: healthchecks.io; dashboard: the tailnet
+  only; writer, backup, control and alerts: no network.
 
 ## Commands
 `sudo goldpaper notify list | notify-test | verify-chain | budget show | budget clear-stop --note "..." |

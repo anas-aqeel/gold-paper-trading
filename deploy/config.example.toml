@@ -29,6 +29,12 @@ writer_socket = "/run/goldpaper/writer.sock"
 adapter = "outbox"
 # from = "ai-sender@example.com"   # the AI's own Gmail account
 # to = "you@example.org"           # your inbox: exactly one plain address (Q4: the prices are shown only to you)
+# style = "short"                  # once you have confirmed the dashboard: one line and its link, not the full email
+
+[dashboard]
+# The owner's dashboard, on the tailnet only (deploy/README.md, Dashboard). Without bind it listens on 127.0.0.1.
+# bind = "100.64.0.1:8787"          # this VPS's Tailscale address (tailscale ip -4) and a free port, never 80 or 443
+# url = "http://100.64.0.1:8787/"   # the link short emails carry (the MagicDNS name works too)
 
 [run]
 mode = "live"
