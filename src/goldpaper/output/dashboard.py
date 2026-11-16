@@ -6,6 +6,7 @@ text goes out as text; the page escapes it. What the owner reads is in plain wor
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from urllib.parse import urlsplit
 
 from goldpaper import units
 from goldpaper.agent.budget import BudgetGovernor
-from goldpaper.config import Settings
+from goldpaper.config import ROLES, Settings
 from goldpaper.contracts import Registries, dec
 from goldpaper.decision import events, ledger, scoreboard
 from goldpaper.ids import new_id
@@ -39,9 +40,12 @@ DAYS, RUNS_SHOWN = 90, 40
 STATUS = {"decided": "done", "failed": "stopped", "aborted": "stopped", "skipped_owner": "skipped by you",
           "skipped_holiday": "not a run day", "started": "running", "checked": "checked"}   # else: no decision
 CHECKS = {"preflight": "Ready to start", "chain": "Records intact", "data": "Prices and news",
-          "budget": "Claude use"}
-PROBLEMS = (("number without a source", "no answer, page, record or brief"),
-            ("citation not read", "which you have not read"), ("made-up tool", "not a tool of this session"))
+          "budget": "Claude use", "specialists": "Specialists chosen"}
+PROBLEMS = (   # each group's words in the refusals, earlier wordings too
+    ("number without a source", r"no answer, page, record or brief|nor in any tool answer|in no brief, tool answer"),
+    ("citation not read", r"which you have not read|did not show|has not seen"),
+    ("made-up tool", r"not a tool of this session"))
+USE = {"quick_check": "Hourly quick checks"}   # by session; every other session's: "Runs" (specialist passes too)
 HEALTH = {"disk_free": "Disk space", "clock_offset": "Clock", "backup_age": "Last backup",
           "chain_verified": "Records verified", "token_expiry_days": "Claude login", "writer_alive": "Record keeper",
           "notify_delivery": "Email delivery", "stuck_runs": "Runs finishing"}
@@ -102,7 +106,9 @@ def _series(d: Desk, st: RunState, name: str) -> list[dict]:
 
 
 def _agents(d: Desk) -> list[str]:
-    return [p["name"] for p in d.registries.raw["producers"]["producers"] if p["kind"] == "agent"]
+    """The specialists (agent cards but the predictor's and the critic's)."""
+    return [p["name"] for p in d.registries.raw["producers"]["producers"] if p["kind"] == "agent"
+            and p["name"] not in ROLES]
 
 
 def _specialists(d: Desk, st: RunState) -> list[dict]:
@@ -110,9 +116,11 @@ def _specialists(d: Desk, st: RunState) -> list[dict]:
     for name in _agents(d):
         if good := rp.good_reports(d.store, st.cutoff, name):
             b = good[-1].body
+            lv = b["extensions"].get(LEVELS)
             out.append({"name": name, "as_of": b["as_of"], "report_id": b["report_id"], "summary": b["summary"],
-                        "pass": b["continuity"]["pass"], "levels": b["extensions"].get(LEVELS),
-                        "views": [{"horizon": v["horizon"], "chances": v["chances"]} for v in b.get("views") or ()]})
+                        "pass": b["continuity"]["pass"], "levels": lv and compose.chart_levels(lv),
+                        "views": [{"horizon": v["horizon"], "chances": v["chances"], "likely": compose.likely(v)}
+                                  for v in b.get("views") or ()]})
     return out
 
 
@@ -136,7 +144,7 @@ def now(d: Desk) -> dict:
                        "no_level": s.get("no_level"), "changed": s.get("changed"), "proposed": s["proposed"],
                        "long_view": s["long_view"]["text"],
                        "horizons": [{k: h[k] for k in ("horizon", "chances", "call", "what_would_change")}
-                                    for h in v["views"]],
+                                    | {"likely": compose.likely(h)} for h in v["views"]],
                        "drivers": [{"title": f["title"], "statement": f["statement"], **f["extensions"][DRIVER]}
                                    for f in v["findings"] if f["type"] == "driver"],
                        "wake_ups": [{"words": events.wake_words(d.registries, w), "reason": w["reason"],
@@ -222,7 +230,7 @@ def _problems(refusals: list) -> dict[str, int]:
     """Refused items in plain groups: a number without a source, a citation not read, a made-up tool, other."""
     texts = [t for e in refusals for t in [p.get("message", "") for p in e.data.get("errors") or ()]
              or [str(e.data.get("reason", ""))]]
-    return dict(Counter(next((k for k, words in PROBLEMS if words in t), "other") for t in texts))
+    return dict(Counter(next((k for k, words in PROBLEMS if re.search(words, t)), "other") for t in texts))
 
 
 def run(d: Desk, run_id: str) -> dict | None:
@@ -234,9 +242,8 @@ def run(d: Desk, run_id: str) -> dict | None:
         return None
     evs, agents = d.store.run_events(run_id), set(_agents(d))
 
-    def part(who: str, start: int, end: int) -> dict:   # its events, by their order in the run
-        mine = [e for e in evs if start <= e.seq <= end and (e.actor == who or (who == "gateway" and e.actor not in
-                                                                                 agents))]
+    def part(who: str | None, start: int, end: int) -> dict:   # a pass's events, or a session's but its passes'
+        mine = [e for e in evs if start <= e.seq <= end and (e.actor == who if who else e.actor not in agents)]
         return {"articles": sum(e.type == "tool_call" and e.data.get("tool") == "read_news" for e in mine),
                 "web": sum(e.type == "web" for e in mine), "problems": sum(e.type == "refusal" for e in mine)}
     sessions = []
@@ -244,9 +251,9 @@ def run(d: Desk, run_id: str) -> dict | None:
         end = next((e for e in evs if e.type == "session_end" and e.data.get("session") == s.data.get("session")
                     and e.data.get("n") == s.data.get("n") and e.seq > s.seq), None)
         x = end.data if end else {}
-        sessions.append({"session": s.data.get("session"), "started_at": s.ts, "minutes": x.get("minutes"),
-                         "ok": x.get("ok"), "cost_usd": _cost([end] if end else []),
-                         **part("gateway", s.seq, end.seq if end else evs[-1].seq)})
+        last = end or evs[-1]   # the time it took, not its allowance
+        sessions.append({"session": s.data.get("session"), "started_at": s.ts, "minutes": _minutes(s.ts, last.ts),
+                         "ok": x.get("ok"), "cost_usd": _cost([end] if end else []), **part(None, s.seq, last.seq)})
     passes = []
     for e in (e for e in evs if e.type == "report" and e.actor in agents):
         first = next((x for x in evs if x.actor == e.actor and x.seq < e.seq), e)
@@ -293,12 +300,11 @@ def health_view(d: Desk) -> dict:
                       "status": "paused by the site" if paused else "not read this week" if not last else
                       "working" if last.outcome in ("ok", "not_modified") else "error"})
     gov, use = BudgetGovernor(store=d.store, writer=None, rules=d.settings.rules, clock=d.clock), Counter()
-    for model, usd in gov.week_use().items():
-        use["Hourly quick checks" if model == d.settings.fast_model else "Runs"] += usd
-    check = max((r.as_of or "" for r in d.store.runs(since=since) if r.kind == "check"), default=None)
+    for session, usd in gov.week_use("session").items():
+        use[USE.get(session, "Runs")] += usd
     return {"checks": [{"name": HEALTH.get(h.name, "A check"), "ok": h.ok, "message": h.message}
                        for h in health.run_health(d.settings, store=d.store, clock=d.clock)],
-            "feeds": feeds, "last_check": check, "week_use_usd": dict(use),
+            "feeds": feeds, "last_check": (d.store.state("event", "check") or {}).get("at"), "week_use_usd": dict(use),
             "timers": {TIMERS[t]: at for t, at in d.timers().items() if t in TIMERS}}
 
 

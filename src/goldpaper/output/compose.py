@@ -94,18 +94,24 @@ def _levels(levels: Sequence[Mapping[str, Any]], held: int, no_level: str | None
     return rows
 
 
-def _chances(v: Mapping[str, Any]) -> str:
-    """'slightly more likely down (48%)': the call's share of up and down sets the words, 'about even' up to 55% (an
-    up/down tie, though called flat); 'probably little change' only when flat is the largest."""
+def likely(v: Mapping[str, Any]) -> str:
+    """A view's call in words ('slightly more likely down'): the call's share of up and down sets them, 'about even'
+    up to 55% (an up/down tie, though called flat); 'probably little change' only when flat is the largest."""
     ch = {k: dec(x) for k, x in v["chances"].items()}
     if ch["flat"] >= max(ch["up"], ch["down"]):
-        return f"probably little change ({fmt_pct(ch['flat'])})"
+        return "probably little change"
     share = ch["down" if v["call"] == "down" else "up"] / (ch["up"] + ch["down"])
     if share <= Decimal("0.55"):
-        return f"about even (up {fmt_pct(ch['up'])}, down {fmt_pct(ch['down'])})"
-    word = "slightly more likely" if share <= Decimal("0.65") else "more likely" if share <= Decimal("0.8") else \
-        "much more likely"
-    return f"{word} {v['call']} ({fmt_pct(ch[v['call']])})"
+        return "about even"
+    return ("slightly more likely" if share <= Decimal("0.65") else "more likely" if share <= Decimal("0.8") else
+            "much more likely") + f" {v['call']}"
+
+
+def _chances(v: Mapping[str, Any]) -> str:
+    """'slightly more likely down (48%)', 'about even (up 40%, down 41%)', 'probably little change (50%)'."""
+    words, ch = likely(v), v["chances"]
+    return f"{words} (up {fmt_pct(ch['up'])}, down {fmt_pct(ch['down'])})" if words == "about even" else \
+        f"{words} ({fmt_pct(ch['flat' if words.startswith('probably') else v['call']])})"
 
 
 def _outlook(view: Mapping[str, Any]) -> list[str]:
@@ -189,10 +195,23 @@ def _calls(r: Mapping[str, Any]) -> str:
         return horizons_line(r)
     if not (lv["support"] or lv["resistance"]):
         return "no chart levels found"
-    s, t = (lv[k] and _rs(round(dec(lv[k]), -3)) for k in ("support", "resistance"))   # chart levels, to Rs 1,000
+    s, t = _chart(lv)
     say = {"up": f"reaches {t} first", "down": f"reaches {s} first",
            "flat": f"stays between {s} and {t}" if s and t else f"stays {'above ' + s if s else 'below ' + t}"}
     return " · ".join(f"{v['horizon']} {say[v['call']]} {fmt_pct(v['chances'][v['call']])}" for v in r["views"])
+
+
+def _chart(lv: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The chart's support and resistance, to Rs 1,000."""
+    s, t = (lv[k] and _rs(round(dec(lv[k]), -3)) for k in ("support", "resistance"))
+    return s, t
+
+
+def chart_levels(lv: Mapping[str, Any]) -> str:
+    """'no support found below; resistance Rs 432,000', or 'no chart levels found'."""
+    s, t = _chart(lv)
+    return f"{'support ' + s if s else 'no support found below'}; " \
+           f"{'resistance ' + t if t else 'no resistance found above'}" if s or t else "no chart levels found"
 
 
 def _points_of_view(specialists: Sequence[tuple[str, Mapping | None]], cited: Sequence[NewsItem]) -> list[str]:

@@ -80,11 +80,13 @@ def timer_dropin(slots: Sequence[str], before: Sequence[str], day: date, moved: 
 
 
 def _put(path: Path, text: str | None) -> None:
-    """Written whole (a temp file, then a rename), or removed for None."""
+    """Written whole (a temp file, then a rename) and readable by every job's user (0644 under any UMask), or removed
+    for None."""
     if text is None:
         return path.unlink(missing_ok=True)
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(text, encoding="utf-8")
+    tmp.chmod(0o644)
     os.replace(tmp, path)
 
 
@@ -138,6 +140,8 @@ def apply(settings: Settings, *, store: Any, writer: Any, notifier: Any, clock: 
         data, req, ok = {}, {"action": "unknown"}, False
         try:
             data = _take(path, owner)
+            if isinstance(a := data.get("action"), str) and a in ACTIONS:   # a refusal names what was asked
+                req = {"action": a}
             req = check({k: v for k, v in data.items() if k != "requested_at"})
             if not is_utc_str(data.get("requested_at")):
                 raise ValueError("The request has no valid time it was sent.")

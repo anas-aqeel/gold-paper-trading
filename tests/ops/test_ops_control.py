@@ -97,7 +97,12 @@ def test_new_run_times_are_the_one_source_for_the_code_and_the_timer_from_the_ne
     seen_by = []
     monkeypatch.setattr(control, "_reload", lambda systemctl: seen_by.append(((tmp / "times.conf").exists(),
                                                                               sched.exists())))
-    assert apply() == 1 and seen_by == [(True, False)], "the timer has the times before the code reads them"
+    umask = os.umask(0o027)   # the control unit's
+    try:
+        assert apply() == 1 and seen_by == [(True, False)], "the timer has the times before the code reads them"
+    finally:
+        os.umask(umask)
+    assert {p.stat().st_mode & 0o777 for p in (sched, tmp / "times.conf")} == {0o644}, "systemd and every job read them"
     assert json.loads(sched.read_text()) == {"slots": ["11:30", "17:00"], "from": "2026-10-28",
                                              "before": ["12:00", "18:00"]}
     assert sorted(p.name for p in sched.parent.iterdir()) == ["schedule.json", "spool"], "no temp file left"
@@ -137,7 +142,8 @@ def test_a_failed_reload_changes_nothing_and_says_so_in_plain_words(rig, capsys)
 def test_a_bad_or_foreign_request_is_refused_recorded_and_removed(rig):
     spool, apply, calls, store, settings, tmp = rig
     for n, text in enumerate(('{"action": "reboot"}', "not json", "[" * 4000, '{"action": ["run_now"]}',
-                              '{"action": "run_now"}', '{"action": "run_now", "requested_at": "27 Oct"}')):
+                              '{"action": "run_now"}', '{"action": "run_now", "requested_at": "27 Oct"}',
+                              '{"action": "run_now", "now": true}')):
         (spool / f"req_01M5Z80K90E4M2JBPP4EF0ZK{n}A.json").write_text(text)
     (tmp / "secret").write_text('{"action": "run_now"}')
     (spool / "req_01M5Z80K90E4M2JBPP4EF0ZKYC.json").symlink_to(tmp / "secret")
@@ -150,9 +156,11 @@ def test_a_bad_or_foreign_request_is_refused_recorded_and_removed(rig):
     assert results == {"The action must be one of run_now, pause, resume, skip_next, set_times.",
                        "The request is not valid JSON.", "The request could not be read.",
                        "The request was not written by the dashboard.", "The request has no valid time it was sent.",
-                       "The system could not carry it out, so nothing changed."}
+                       "run_now takes action only.", "The system could not carry it out, so nothing changed."}
     assert all(m.startswith("Not done: ") for m in mails(settings))
     assert {c["requested_at"] for c in store.states("control").values()} <= {None, NOW}, "UTC, or none"
+    assert sorted(c["action"] for c in store.states("control").values()) == ["run_now"] * 4 + ["unknown"] * 6, \
+        "a refusal names the action asked for, when it is one"
 
 
 @pytest.mark.parametrize("make", [os.mkfifo, os.mkdir, lambda p: (os.mkdir(p), (p / "x").write_text("x"))])

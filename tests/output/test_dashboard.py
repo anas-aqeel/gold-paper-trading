@@ -14,13 +14,15 @@ import threading
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from goldpaper.agent import gateway
 from goldpaper.config import EXAMPLE_MODEL_ID, REPO_ROOT
-from goldpaper.output import dashboard
+from goldpaper.output import compose, dashboard
 from goldpaper.records import write_tools
+from goldpaper.records.write_tools import LEVELS
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import Run
@@ -44,8 +46,9 @@ def desk(kstore, settings, at=LATER):
 
 @pytest.fixture
 def decided(kstore, settings):
-    """The 27 Oct run: BUY 1, its run row, one session that opened an article, a web page and had four writes
-    refused (one of each kind), the critic's that opened an article, and a run the owner skipped."""
+    """The 27 Oct run: BUY 1, its run row, its checks, one 21-minute session (70 allowed) that opened an article,
+    a web page and had four writes refused (one of each kind), the critic's that opened an article and a page (under
+    the roles' own names, as live), a run the owner skipped, the last hourly check and the week's use."""
     rig = full_run(kstore, settings, decision=decide("BUY", 1))
     c = rig.state.cutoff
     kstore.writer.append_run(Run(run_id=c.run_id, root_run_id=c.root_run_id, mode="live", kind="daily",
@@ -57,18 +60,25 @@ def decided(kstore, settings):
     log.log("precheck", "runner", data={"check": "preflight", "ok": True, "problems": []})   # no reason: the live shape
     log.log("precheck", "runner", data={"check": "data", "ok": True, "reasons": []})
     log.log("precheck", "runner", data={"check": "budget", "ok": True, "reason": "Allowed: 0 runs started today."})
+    log.log("precheck", "runner", data={"check": "specialists", "picks": {}, "asks": 0})
     log.log("session_start", "runner", data={"session": "predictor_1", "n": 1})
     log.log_tool_call("read_news", {"item_id": "nws_x"})
-    log.log("web", "gateway", data={"tool": "WebFetch", "url": "https://example.org/a"})
+    log.log("web", "predictor", data={"tool": "WebFetch", "url": "https://example.org/a"})
     log.log("refusal", "write_tools", data={"tool": "write_view", "errors": [
         {"message": UNSOURCED}, {"message": f"Driver 1 cites nws_y, which you have not read: {write_tools.UNREAD}"}]})
     log.log("refusal", "guardrail", data={"tool": "mcp__x__guess", "reason": "not a tool of this session"})
     log.log("refusal", "write_tools", data={"tool": "write_view", "errors": [{"message": "(Illustrative) No basis."}]})
-    log.log("session_end", "runner", data={"session": "predictor_1", "n": 1, "ok": True, "minutes": 9,
+    kstore.at(shift(RUN_AT, minutes=22))
+    log.log("session_end", "runner", data={"session": "predictor_1", "n": 1, "ok": True, "minutes": 70,
                                            "total_cost_usd_estimate": 1.25})
     log.log("session_start", "runner", data={"session": "critic", "n": 1})   # the same second: told apart by order
     log.log_tool_call("read_news", {"item_id": "nws_x"})
-    log.log("session_end", "runner", data={"session": "critic", "n": 1, "ok": True, "minutes": 3})
+    log.log("web", "critic", data={"tool": "WebSearch", "input": "gold"})
+    log.log("session_end", "runner", data={"session": "critic", "n": 1, "ok": True, "minutes": 12})
+    kstore.writer.append_state("event", "check", {"at": shift(LATER, minutes=-5), "triggers": []})   # no run row
+    kstore.writer.append_state("budget", "use", {"sessions": [
+        {"at": RUN_AT, "run_id": c.run_id, "session": s, "model": EXAMPLE_MODEL_ID, "usd": usd}
+        for s, usd in (("quick_check", "0.05"), ("predictor_1", "1.25"), ("critic", "0.5"))]})
     kstore.writer.append_run(Run(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKA3", root_run_id="run_01M5Z80K90E4M2JBPP4EF0ZKA3",
                                  mode="live", kind="daily", scheduled_for=shift(RUN_AT, hours=1), as_of=LATER,
                                  started_at=LATER, finished_at=LATER, status="skipped_owner"))
@@ -80,6 +90,7 @@ def test_every_view_builds_from_the_store(decided):
     now = plain(dashboard.now(d))
     assert (now["decision"]["head"], now["decision"]["trade"], now["view"]["stage"]) == ("BUY 1 TOLA", "BUY 1", "final")
     assert [h["horizon"] for h in now["view"]["horizons"]] == ["days", "weeks", "months"]
+    assert [h["likely"] for h in now["view"]["horizons"]] == [compose.likely(h) for h in now["view"]["horizons"]]
     assert now["critic"]["objections"] == 0
     a = plain(dashboard.account(d))   # bought at the TT-bar sell 422,156 + 2,000; worth at the buy 420,956
     assert [Decimal(a[k]) for k in ("cash", "net_worth", "pnl", "pnl_pct")] == [575844, 996800, -3200, Decimal("-0.32")]
@@ -93,10 +104,12 @@ def test_every_view_builds_from_the_store(decided):
     assert skipped["status"] == "skipped by you", "the email's words"
     inside = plain(dashboard.run(d, run_id))
     assert [(c["check"], c["reasons"]) for c in inside["checks"]] == [
-        ("Ready to start", []), ("Prices and news", []), ("Claude use", ["Allowed: 0 runs started today."])]
+        ("Ready to start", []), ("Prices and news", []), ("Claude use", ["Allowed: 0 runs started today."]),
+        ("Specialists chosen", [])]
     s, critic = inside["sessions"]
-    assert (s["articles"], s["web"], s["problems"], s["cost_usd"]) == (1, 1, 3, "1.25"), "a Decimal string"
-    assert (critic["articles"], critic["web"], critic["problems"]) == (1, 0, 0)
+    assert (s["minutes"], s["articles"], s["web"], s["problems"], s["cost_usd"]) == ("21.0", 1, 1, 3, "1.25"), \
+        "the time it took, not its allowance; a Decimal string"
+    assert (critic["minutes"], critic["articles"], critic["web"], critic["problems"]) == ("0.0", 1, 1, 0)
     assert inside["problems"] == {"number without a source": 1, "citation not read": 1, "made-up tool": 1, "other": 1}
     assert inside["decision"]["said"] == "Buy 1 tola" and inside["objections"] == []
     assert dashboard.run(d, "run_01M5Z80K90E4M2JBPP4EF0ZKYF") is None
@@ -107,6 +120,8 @@ def test_every_view_builds_from_the_store(decided):
     assert {f["status"] for f in h["feeds"]} <= {"working", "paused by the site", "error", "not read this week"}
     assert h["timers"] == {"Next run": "2026-10-28T07:00:00Z"} and {c["name"] for c in h["checks"]} == set(
         dashboard.HEALTH.values())
+    assert h["last_check"] == shift(LATER, minutes=-5), "every hourly check, a run row or not"
+    assert h["week_use_usd"] == {"Hourly quick checks": "0.05", "Runs": "1.75"}, "by session, specialists' in runs"
     sch = plain(dashboard.schedule(d))
     assert sch["slots"] == ["12:00", "18:00"] and sch["next"][0] == {"at": "2026-10-28T07:00:00Z", "skipped": False}
     assert len(sch["next"]) == 4 and sch["paused"] is None and sch["controls"] == []
@@ -250,10 +265,23 @@ def test_the_hourly_check_wording_follows_the_check_timer():
     assert f'const CHECKS = "{", ".join(words[:-1])} and {words[-1]}";' in dashboard.PAGE.read_text(encoding="utf-8")
 
 
-def test_the_problem_groups_are_the_words_the_refusals_use():
-    """Each group's words are in the refusal its producer writes, so a reworded refusal fails here, not on screen."""
+@pytest.mark.parametrize("text, group", [
+    (UNSOURCED, "number without a source"),
+    ("4.57%: is not in your brief or question, nor in any tool answer, web page or record you read this run.",
+     "number without a source"),                                                                    # Stage 8's
+    ("4.57% is in no brief, tool answer or web result of this run: take numbers from a tool.",
+     "number without a source"),                                                                    # before it
+    (f"Driver 1 cites nws_y, which you have not read: {write_tools.UNREAD}", "citation not read"),
+    ("Finding 2 cites fnd_x, which this pass did not show you: cite only ids a tool showed you.", "citation not read"),
+    ("Watch item 1 carries fnd_x from your last Report, which this pass has not seen.", "citation not read"),
+    ("not a tool of this session (answered 'No such tool')", "made-up tool"),
+    ("The days chances sum to 1.1, not 1.", "other")])
+def test_refusals_old_and_new_fall_in_their_plain_group(text, group):
+    """Each group's words are in a refusal its producer writes today, so a reworded refusal fails here, not on
+    screen; earlier wordings, still in older runs, count too."""
     said = UNSOURCED + Path(write_tools.__file__).read_text() + Path(gateway.__file__).read_text()
-    assert all(words in said for _, words in dashboard.PROBLEMS)
+    assert all(re.search(words, said) for _, words in dashboard.PROBLEMS)
+    assert dashboard._problems([SimpleNamespace(data={"errors": [{"message": text}]})]) == {group: 1}
 
 
 def _render(tmp_path: Path, data: dict) -> dict:
@@ -291,7 +319,7 @@ def test_the_page_escapes_every_string_the_api_gives(decided, tmp_path):
     reaches the page as markup. Times, numbers and the fixed words the page looks up stay as they are."""
     d, run_id = decided
     x = "<img src=x onerror=alert(1)>\"'<script>alert(2)</script>"
-    keep = {"horizon", "action", "side", "stage", "unit", "answer"}   # schema enums the page compares
+    keep = {"horizon", "action", "side", "stage", "unit", "answer", "call"}   # schema enums the page compares
 
     def taint(v, key=""):
         if isinstance(v, dict):
@@ -320,3 +348,14 @@ def test_a_refused_control_is_answered_only_after_its_body_is_read(served, tmp_p
         s.settimeout(5)
         s.sendall(b"{}")
         assert s.recv(100).startswith(b"HTTP/1.0 403")
+
+
+def test_the_outlook_and_the_chart_levels_read_as_the_email_says_them(decided, monkeypatch):
+    d, _ = decided
+    tech = SimpleNamespace(body={
+        "as_of": RUN_AT, "report_id": "rpt_x", "summary": "(Illustrative) Down on every measure.",
+        "continuity": {"pass": "deep"}, "extensions": {LEVELS: {"support": None, "resistance": "432497"}},
+        "views": [{"horizon": "weeks", "chances": {"up": "0.41", "flat": "0.15", "down": "0.44"}, "call": "down"}]})
+    monkeypatch.setattr(dashboard.rp, "good_reports", lambda store, cutoff, name: [tech] * (name == "technicals"))
+    (s,) = plain(dashboard.now(d))["specialists"]
+    assert (s["levels"], s["views"][0]["likely"]) == ("no support found below; resistance Rs 432,000", "about even")
