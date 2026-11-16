@@ -53,11 +53,12 @@ class BudgetGovernor:
         since = self.clock.now() - timedelta(days=7)
         return [u for u in self._state("use").get("sessions", []) if parse_utc(u["at"]) > since]
 
-    def week_use(self) -> dict[str, Decimal]:
-        """Our own count per model over the last 7 days: Claude Code's API-price estimate in US dollars."""
+    def week_use(self, by: str = "model") -> dict[str, Decimal]:
+        """Our own count per model (or per session: 'quick_check', 'predictor_1'...) over the last 7 days: Claude
+        Code's API-price estimate in US dollars."""
         out: dict[str, Decimal] = {}
         for u in self._week():
-            out[u["model"]] = out.get(u["model"], Decimal(0)) + Decimal(u["usd"])
+            out[u.get(by)] = out.get(u.get(by), Decimal(0)) + Decimal(u["usd"])
         return out
 
     def stop_all_in_force(self) -> dict | None:

@@ -536,3 +536,19 @@ def test_from_real_records_a_settled_critique_and_a_hold_in_cash_with_its_buy_le
                      "(Illustrative) A move this far changes the case."]
     assert not [x for x in t if x.startswith(("If you sell", "No buy level"))], "nothing held; a buy level is set"
     assert t[-1] == f"Critic: 1 objection, 1 accepted. {DISCLAIMER}"
+
+
+@pytest.mark.parametrize("up, flat, down, call, words", [
+    ("0.41", "0.15", "0.44", "down", "about even"), ("0.30", "0.20", "0.50", "down", "slightly more likely down"),
+    ("0.60", "0.20", "0.20", "up", "more likely up"), ("0.85", "0.10", "0.05", "up", "much more likely up"),
+    ("0.30", "0.40", "0.30", "flat", "probably little change")])
+def test_a_calls_words_are_one_rule_for_the_email_and_the_dashboard(up, flat, down, call, words):
+    assert compose.likely({"chances": {"up": up, "flat": flat, "down": down}, "call": call}) == words
+
+
+@pytest.mark.parametrize("support, resistance, words", [
+    (None, "432497", "no support found below; resistance Rs 432,000"),
+    ("399600", None, "support Rs 400,000; no resistance found above"),
+    ("399600", "432497", "support Rs 400,000; resistance Rs 432,000"), (None, None, "no chart levels found")])
+def test_the_chart_levels_in_plain_words_to_rs_1000(support, resistance, words):
+    assert compose.chart_levels({"support": support, "resistance": resistance}) == words

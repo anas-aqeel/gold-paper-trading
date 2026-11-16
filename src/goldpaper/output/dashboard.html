@@ -43,7 +43,7 @@ svg { display: block; width: 100%; height: auto; }
 .grid > *, .wide > *, .phone > * { grid-column: span 12; min-width: 0; }
 @media (min-width: 1200px) { .s3 { grid-column: span 3; } .s4 { grid-column: span 4; } .s5 { grid-column: span 5; } .s6 { grid-column: span 6; } .s7 { grid-column: span 7; } .s8 { grid-column: span 8; } }
 @media (min-width: 700px) and (max-width: 1199px) { .s3, .s4, .s5 { grid-column: span 6; } .s6, .s7, .s8 { grid-column: span 12; } }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 18px; display: grid; gap: 12px; align-content: start; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 18px; display: grid; gap: 12px; align-content: start; overflow-wrap: anywhere; }
 .title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
 .title h3 { margin: 0; font: 600 14px var(--sans); } .title span { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .hero { background: linear-gradient(160deg, rgba(247,213,122,.17), rgba(255,255,255,.03)); border-color: rgba(247,213,122,.25); }
@@ -63,7 +63,7 @@ svg { display: block; width: 100%; height: auto; }
 .ic { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; font-weight: 800; background: var(--gold-soft); color: var(--gold-2); }
 .ic.u { background: var(--up-soft); color: var(--up); } .ic.d { background: var(--down-soft); color: var(--down); }
 .row2 .t { flex: 1; min-width: 0; display: grid; } .row2 .t b { font-weight: 600; } .row2 .t span { font-size: 12px; color: var(--muted); }
-.row2 .v { font: 700 14px var(--display); white-space: nowrap; }
+.row2 .v { font: 700 14px var(--display); text-align: right; overflow-wrap: normal; max-width: 45%; }
 .split { display: flex; height: 8px; border-radius: 5px; overflow: hidden; margin-top: 6px; }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
@@ -174,7 +174,7 @@ function bars(rows, o = {}) {   // rows: [{label, value, color, text}]
     return T(0, y + 14, r.label, { c: C.ink, w: 600, s: 11.5 }) + `<rect x="${lw}" y="${y}" width="${X(r.value) - lw}" height="20" rx="6" fill="${r.color || C.gold}"/>` + T(X(r.value) - 6, y + 14, r.text || kk(r.value), { c: "#1A1406", w: 700, a: "end", s: 11.5 }); }).join("") + `</svg>`;
 }
 const split = c => `<span class="split"><i style="width:${pct(c.down)};background:${C.down}"></i><i style="width:${pct(c.flat)};background:${C.even};opacity:.6"></i><i style="width:${pct(c.up)};background:${C.up}"></i></span>`;
-const callOf = c => N(c.flat) >= Math.max(N(c.up), N(c.down)) ? ["Little change", "e"] : N(c.up) === N(c.down) ? ["About even", "e"] : N(c.up) > N(c.down) ? ["Rise", "u"] : ["Fall", "d"];
+const way = w => [esc(w.charAt(0).toUpperCase() + w.slice(1)), / up$/.test(w) ? "u" : / down$/.test(w) ? "d" : "e"];   // compose.likely's words
 const legend = `<div class="legend"><span><i style="background:${C.down}"></i>fall</span><span><i style="background:${C.even}"></i>little change</span><span><i style="background:${C.up}"></i>rise</span></div>`;
 const series = rows => (rows || []).map(r => ({ label: day(r.day), value: r.value }));
 
@@ -190,8 +190,8 @@ function decisionCard(nw) {
 }
 function wayCard(nw) {
   const hs = nw.view?.horizons || [];
-  return card("s4", "Which way next?", "chance", hs.length ? `<div class="three">${hs.map(h => { const [w, c] = callOf(h.chances), v = c === "u" ? h.chances.up : c === "d" ? h.chances.down : h.chances.flat;
-    return `<div class="h ${c}"><span>${HZ[h.horizon]}</span><b class="${c}">${c === "u" ? "↑ " : c === "d" ? "↓ " : "≈ "}${pct(v)}</b><em>${w === "Rise" ? "Rise likely" : w === "Fall" ? "Fall likely" : w}</em></div>`; }).join("")}</div>` : `<p class="empty">No view yet.</p>`);
+  return card("s4", "Which way next?", "chance", hs.length ? `<div class="three">${hs.map(h => { const [w, c] = way(h.likely), v = h.chances[c === "u" ? "up" : c === "d" ? "down" : h.call];
+    return `<div class="h ${c}"><span>${HZ[h.horizon]}</span><b class="${c}">${c === "u" ? "↑ " : c === "d" ? "↓ " : "≈ "}${pct(v)}</b><em>${w}</em></div>`; }).join("")}</div>` : `<p class="empty">No view yet.</p>`);
 }
 function accountCard(a) {
   const ahead = a.vs_hold == null ? "" : ` <b class="${N(a.vs_hold) >= 0 ? "u" : "d"}">${rs(Math.abs(N(a.vs_hold)))} ${N(a.vs_hold) >= 0 ? "ahead of" : "behind"}</b> buying ${a.hold.tolas} tola${a.hold.tolas === 1 ? "" : "s"} at the start.`;
@@ -215,9 +215,9 @@ function againCard(nw) {
 }
 function specCard(nw, h = "days", cls = "s4") {
   const rows = nw.specialists.map(s => { const v = s.views.find(x => x.horizon === h);
-    if (s.name === "technicals") { const lv = s.levels || {}; return `<div class="row2"><div class="t"><b>${NAMES[s.name]}</b><span>${lv.support || lv.resistance ? `support ${rs(lv.support)}, resistance ${rs(lv.resistance)}` : "no chart levels found"}</span></div><span class="chip e">${v ? esc(callOf(v.chances)[0]) : "—"}</span></div>`; }
+    if (s.name === "technicals") return `<div class="row2"><div class="t"><b>${NAMES[s.name]}</b><span>${esc(s.levels || "no chart levels found")}</span></div><span class="chip e">${v ? way(v.likely)[0] : "—"}</span></div>`;
     if (!v) return "";
-    const [w, c] = callOf(v.chances); return `<div class="row2"><div class="t"><b>${esc(NAMES[s.name] || s.name)}</b>${split(v.chances)}</div><span class="chip ${c}">${w}</span></div>`; }).join("");
+    const [w, c] = way(v.likely); return `<div class="row2"><div class="t"><b>${esc(NAMES[s.name] || s.name)}</b>${split(v.chances)}</div><span class="chip ${c}">${w}</span></div>`; }).join("");
   return card(cls, "What each specialist expects", HZ[h].toLowerCase(), (rows || `<p class="empty">No specialist Report yet.</p>`) + legend);
 }
 function driversCard(nw, cls = "s4") {
@@ -278,7 +278,7 @@ async function vRun(id) {
   let n = 0; const step = (ok, title, sub, rest) => `<div class="step"><span class="pt ${ok ? "" : "bad"}">${++n}</span><b>${esc(title)}</b><em>${esc(sub || "")}</em><span>${esc(rest || "")}</span></div>`;
   const did = x => `read ${plural(x.articles, "article")}, ${plural(x.web, "web page")}` + (x.problems ? `; ${plural(x.problems, "problem")} ${x.ok === false || x.status === "failed" ? "refused" : "fixed"}` : "");
   const mins = m => m == null ? "" : Math.round(N(m)) + " min";
-  const steps = r.checks.map(c => step(c.ok !== false, c.check, "", (c.reasons || []).join("; ") || (c.ok === false ? "failed" : "passed")))
+  const steps = r.checks.map(c => step(c.ok !== false, c.check, "", (c.reasons || []).join("; ") || (c.ok === false ? "failed" : c.ok ? "passed" : "")))
     .concat(r.sessions.map(s => step(s.ok !== false, SESSION[s.session] || "A session", mins(s.minutes) + (s.cost_usd == null ? "" : " · $" + N(s.cost_usd).toFixed(2)), did(s) + (s.ok === false ? "; stopped early" : ""))))
     .concat(r.passes.map(p => step(p.status !== "failed", `${NAMES[p.specialist] || "A specialist"} · ${p.pass} pass`, mins(p.minutes), did(p))));
   const problems = Object.entries(r.problems);
