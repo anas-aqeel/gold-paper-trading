@@ -302,10 +302,12 @@ class RunState:
     writes: list[dict] = field(default_factory=list)   # accepted writes in order: {tool, record_id, stage?, round2?}
     brief_hash: str | None = None
     read_ids: list[RecordId] = field(default_factory=list)
+    opened: set[str] = field(default_factory=set)       # news items read with read_news, Reports with get_report or
+    #                                                     get_finding (the Report's id): what was read, not only listed
     seen: list[dict] = field(default_factory=list)
     web: list[dict] = field(default_factory=list)      # every web search and fetch, as the hook logged it
     numbers: set[str] = field(default_factory=set)     # every number in the briefs, tool answers and web results
-    after_costs: set[int] = field(default_factory=set)  # tolas sizes remaining_move_after_costs answered this run
+    after_costs: dict[int, list[dict]] = field(default_factory=dict)   # tolas → each answer's up, flat and down
     rejected_writes: dict[str, int] = field(default_factory=dict)
     blocked_tools: int = 0
     trigger: dict | None = None                        # an event run's trigger, code-built (brief and snapshot)

@@ -100,6 +100,12 @@ def scoped(reg: Registries, codes: Iterable[str], scope: Scope) -> list[str]:
             and scope.keeps(x)]
 
 
+def askable(reg: Registries, scope: Scope) -> list[str]:
+    """The tool producers a caller kept to `scope` may ask: prices always, the others when they serve its categories."""
+    return [p for p in ("prices", "macro", "technicals", "news", "voices")
+            if p == "prices" or scoped(reg, reg.card(p, "tool")["categories"], scope)]
+
+
 def card_scope(card: Mapping[str, Any]) -> Scope:
     """A specialist's own categories, from its card."""
     return Scope(trees=tuple(card["categories"]), tags=tuple(card.get("parent_tags", ())))
@@ -128,6 +134,13 @@ def fmt_rs(value: Any, signed: bool = False) -> str:
 
 def fmt_pct(p: Any) -> str:
     return f"{(Decimal(str(p)) * 100).quantize(Decimal(1))}%"
+
+
+def flat_band(sell: Any, buy: Any, packing: Decimal) -> tuple[Decimal, Decimal]:
+    """The one flat band every view is scored on: the TT-bar sell − buy + packing, in rupees and in percent of the
+    TT-bar buy (to 2 places)."""
+    rs = dec(sell) - dec(buy) + packing
+    return rs, (rs / dec(buy) * 100).quantize(Decimal("0.01"))
 
 
 def article_text_loader(articles_dir: Path) -> ArticleText:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
@@ -37,6 +37,7 @@ PLACEHOLDER_HASH = "sha256:" + "0" * 64   # a hash the writer fills (a link or t
 PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", "release_tag")
 HORIZON_DAYS = {"days": 7, "weeks": 28, "months": 91}
 LEVEL_RANGE_DAYS = 30                     # technicals' level candidates: at least the average daily range away
+LONG_SWING_DAYS = 1095                    # at its lows: a support from parity's swings of up to 3 years
 CHECKS = tuple(f"C{i}" for i in range(1, 14))
 BLOCKING_CHECKS = ("C1", "C2", "C8", "C10", "C12")
 CATEGORY = {"world_gold": "gold.world", "usd_pkr": "local.pk.fx", "local_premium": "local.pk.gold_market"}
@@ -61,6 +62,8 @@ NEXT_TEXT = {
     "decision": "Your final view is stored; write the decision next (write_decision), as it proposes.",
     None: "This run's decision is already stored; there is one decision per run.",
 }
+UNREAD = ("open a news item with read_news, and a page with WebFetch (a search result is not the page), before citing "
+          "it; or leave it out.")
 _SENTENCE = re.compile(r"(?<=[a-z0-9%)][.!?])\s+(?=[A-Z\"])")
 _NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
 _CLAIM = re.compile(rf"(?<![\w.,])(Rs\.?\s*|PKR\s*|\$\s*|USD\s*)?({_NUMBER})(\s*%)?")
@@ -131,14 +134,29 @@ def found(claim: tuple[str, Decimal, bool], seen: Sequence[Decimal]) -> bool:
     return near(x, ulp) or (pct and near(x / 100, ulp / 100))
 
 
+def derived(claim: tuple[str, Decimal, bool], operands: Sequence[Decimal]) -> bool:
+    """A claim that is the difference or the midpoint of two operands, or a percentage the % change from one to the
+    other, exact at its written places. operands (sorted): the numbers written alongside it that were found, never
+    all the run has seen (price_history's closes alone give nearly every difference and % change)."""
+    _, x, pct = claim
+    h = Decimal(1).scaleb(x.as_tuple().exponent) / 2
+
+    def within(lo: Decimal, hi: Decimal) -> bool:
+        i = bisect_left(operands, lo)   # [lo, hi): a tie rounds up, as written places are read
+        return i < len(operands) and operands[i] < hi
+    return any(within(a + x - h, a + x + h) or within(2 * (x - h) - a, 2 * (x + h) - a) or (pct and a > 0 and any(
+        within(a + a * (s * x - h) / 100, a + a * (s * x + h) / 100) for s in (1, -1))) for a in operands)
+
+
 def _watch_texts(w: Mapping[str, Any]) -> list[str]:
     """A watch item's text and its threshold as written claims (a % change test's threshold is a percentage)."""
     return [w["text"], w["test"]["threshold"] + "%" * (w["test"]["measure"] == "pct_change")]
 
 
 def call(chances: Mapping[str, Any]) -> str:
-    """The largest chance; a tie goes to flat, then up."""
-    return max(("flat", "up", "down"), key=lambda k: dec(chances[k]))
+    """The largest chance; a tie goes to flat, and so does up tied with down: neither direction wins."""
+    up, flat, down = (dec(chances[k]) for k in ("up", "flat", "down"))
+    return "flat" if flat >= max(up, down) or up == down else "up" if up > down else "down"
 
 
 def level_act(lv: Mapping[str, Any]) -> str:
@@ -173,7 +191,8 @@ REASONING_TEXTS = ("premise", "why_it_could_happen", "what_we_would_see", "count
 def view_texts(view: Mapping[str, Any]) -> list[str]:
     """Every text the model wrote in a stored view."""
     s = view["extensions"][SIGNALS]
-    return ([t for f in view["findings"] for t in (f["title"], f["statement"])]
+    return ([t for f in view["findings"] for t in (f["title"], f["statement"],
+                                                   f["extensions"][DRIVER].get("size_basis", ""))]
             + [t for v in view["views"] for t in v["counterpoints"] + v["what_would_change"]]
             + [lv["reason"] for lv in s["levels"]] + [s["proposed"]["asymmetry"], s["long_view"]["text"]]
             + [a["reason"] for a in s["answers"]] + [r["why"] for r in s.get("voices", ())]
@@ -259,7 +278,8 @@ def swing_levels(store: Any, cutoff: Cutoff, buy: Observation) -> dict:
     """Technicals' level candidates, code's, filled once a pass (its question shows them, its Report stores them): the
     nearest swing low below the TT-bar buy and swing high above it (the technicals reader's swings), each at least the
     average daily range away. While the TT-bar's own closes give neither (too few for a swing), parity's (PKR a tola),
-    scaled to the TT-bar buy by today's premium ratio: a parity proxy."""
+    scaled to the TT-bar buy by today's premium ratio: a parity proxy. With no support so near (the price at its
+    lows), the nearest swing low below in parity's longer history, scaled the same way, with its day."""
     now, today = dec(buy.value), karachi_date(cutoff.as_of)
     for series in ("tt_bar_buy", "parity"):
         pts = [p for p in analysis.points(store, cutoff, series) if not p.monthly]
@@ -273,9 +293,17 @@ def swing_levels(store: Any, cutoff: Cutoff, buy: Observation) -> dict:
         resistance = min((p for p in highs if p.value * ratio - now >= rng), key=lambda p: p.value, default=None)
         if support or resistance:
             break
-    return {"basis": "parity proxy" if series == "parity" else series,
-            **{k: p and dec_str(p.value * ratio, 2) for k, p in (("support", support), ("resistance", resistance))},
-            "evidence": list(dict.fromkeys(i for p in (support, resistance) if p for i in p.ids))}
+    out = {"basis": "parity proxy" if series == "parity" else series,
+           **{k: p and dec_str(p.value * ratio, 2) for k, p in (("support", support), ("resistance", resistance))},
+           "evidence": list(dict.fromkeys(i for p in (support, resistance) if p for i in p.ids))}
+    if support is None:   # at its lows: the nearest swing low below in parity's longer history
+        pts = [p for p in analysis.points(store, cutoff, "parity") if not p.monthly]
+        ratio = now / pts[-1].value if pts else Decimal(1)
+        if low := max((p for p in analysis.swings(pts, today, LONG_SWING_DAYS)[1] if now - p.value * ratio >= rng),
+                      key=lambda p: p.value, default=None):
+            out |= {"support": dec_str(low.value * ratio, 2), "support_day": low.day.isoformat(),
+                    "evidence": out["evidence"] + list(low.ids)}
+    return out
 
 
 class WriteTools:
@@ -349,16 +377,28 @@ class WriteTools:
         """The ids this run showed and the URLs it searched or fetched: what may be cited."""
         return set(self._shown() if shown is None else shown) | {u for w in self.state.web for u in w["urls"]}
 
+    def _unread(self, evidence: Sequence[str]) -> list[str]:
+        """Cited news items not opened with read_news and URLs not fetched with WebFetch (a search result lists a page,
+        it does not read it), in this pass or the run's sessions."""
+        fetched = {u for w in self.state.web if w["tool"] == "WebFetch" for u in w["urls"]}
+        return [h for h in dict.fromkeys(evidence) if (h.startswith("nws_") and h not in self.state.opened)
+                or (h.startswith("http") and h not in fetched)]
+
     def _numbers(self, view: Mapping[str, Any]) -> list[Decimal]:
         """The numbers a view's text may claim: the run's (briefs, tool answers, web results) and its own."""
         return sorted({Decimal(n) for n in self.state.numbers} | _own_numbers(view))
 
     @staticmethod
     def _unsourced(texts: Sequence[str], numbers: Sequence[Decimal]) -> list[Problem]:
-        """One refusal per number the texts claim that is not among `numbers` (sorted)."""
-        return [_fe(f"{w} is in no brief, tool answer or web result of this run: take numbers from a tool (such as "
-                    "price_history or remaining_move_after_costs), or leave them out.", None)
-                for w in dict.fromkeys(cl[0] for cl in claims(texts) if not found(cl, numbers))]
+        """One refusal per number the texts claim that is not among `numbers` (sorted), nor derived from two that
+        are and that the texts also claim."""
+        cls = claims(texts)
+        ops = sorted({cl[1] for cl in cls if found(cl, numbers)})
+        return [_fe(f"{w} is not in your brief or question, nor in any tool answer, web page or record you read this "
+                    "run, nor the difference, midpoint or % change of two such numbers written with it (a number you "
+                    "only typed into a tool's input does not count): take it from a tool (such as price_history or "
+                    "remaining_move_after_costs), write the two numbers it comes from, or leave it out.", None)
+                for w in dict.fromkeys(cl[0] for cl in cls if not (found(cl, numbers) or derived(cl, ops)))]
 
     def _tt(self) -> dict[str, Observation | None]:
         return {s: rp.readable_latest(self.store, self.state, rp.TT_SERIES, s) for s in ("sell", "buy")}
@@ -434,6 +474,10 @@ class WriteTools:
         wakes, errors = self._wake_ups(d)
         body = self._view_body(d, tt, wakes)
         errors += self._view_errors(body, d, dec(tt["sell"].value)) + (self._answers(body) if stage == "final" else [])
+        unread = dict.fromkeys(p["report_id"] for p in self.state.passes if stage == "draft" and p["report_id"]
+                               and p["status"] != "failed" and p["report_id"] not in self.state.opened)
+        errors += [_fe("Read every specialist Report of this run with get_report before the draft; not read yet: "
+                       f"{', '.join(unread)}.", None)] * bool(unread)
         if errors:
             return self._refuse(tool, "report", errors)
         body["extensions"][SIGNALS]["prechecks"] = self._prechecks(body)
@@ -449,7 +493,7 @@ class WriteTools:
                  "ends_at": to_utc_str(parse_utc(c.as_of) + timedelta(days=HORIZON_DAYS[v["horizon"]])),
                  "reference": {"series": rp.TT_SERIES, "side": "buy", "value": dec_str(buy.value, 2),
                                "observation_id": buy.observation_id},
-                 "flat_band": dec_str(now["sell"] - now["buy"] + self.rules.packing_per_tola_pkr, 2),
+                 "flat_band": dec_str(rp.flat_band(now["sell"], now["buy"], self.rules.packing_per_tola_pkr)[0], 2),
                  "chances": dict(v["chances"]), "call": call(v["chances"]), "drivers": drivers(v),
                  "counterpoints": list(v.get("counterpoints", [])), "what_would_change": list(v["what_would_change"])}
                 for v in sorted(d["views"], key=lambda v: HORIZON_DAYS.get(v["horizon"], 0))]
@@ -457,7 +501,7 @@ class WriteTools:
     def _view_body(self, d: Mapping[str, Any], tt: Mapping[str, Observation], wakes: list[dict]) -> dict:
         stage, now = d["stage"], {s: dec(o.value) for s, o in tt.items()}
         drivers = [self._finding("driver", CATEGORY[x["channel"]], x, DRIVER, {k: x[k] for k in (
-            "channel", "basis", "rupees_per_tola", "horizons", "evidence")}) for x in d["drivers"]]
+            "channel", "basis", "rupees_per_tola", "horizons", "evidence", "size_basis")}) for x in d["drivers"]]
         views = self._horizons(d, tt, lambda v: [f["finding_id"] for f in drivers
                                                  if v["horizon"] in f["extensions"][DRIVER]["horizons"]])
         draft, critique = (self._bodies("draft") or [None])[0], (self._bodies("critique") or [None])[-1]
@@ -558,7 +602,17 @@ class WriteTools:
         errors += [_fe(f"{h[:200]} is cited, but this run did not show it: cite only ids from the brief or a tool "
                        "answer, or URLs you searched or fetched in this run.", "evidence")
                    for h in cited(body) if h not in seen]
+        errors += [_fe(f"Driver {i + 1} cites {h[:200]}, which you have not read: {UNREAD}", f"drivers/{i}/evidence")
+                   for i, x in enumerate(d["drivers"]) for h in self._unread(x["evidence"]) if h in seen]
         errors += self._unsourced(view_texts(body), self._numbers(body))
+        run = sorted(Decimal(n) for n in self.state.numbers)
+        for i, x in enumerate(d["drivers"]):   # a size from a figure read and a conversion, not the view's own guess
+            size = ("", abs(dec(x["rupees_per_tola"])), False)
+            ops = sorted({c[1] for c in claims([x["size_basis"]]) if found(c, run)})
+            if size[1] and not (ops and (found(size, run) or derived(size, ops))):
+                errors.append(_fe(f"Driver {i + 1}'s {rp.fmt_rs(size[1])} a tola has no basis: write in size_basis the "
+                                  "figure from its evidence and the conversion (convert_units, convert_currency) that "
+                                  "gives these rupees, or give 0 if no source sizes it.", f"drivers/{i}/size_basis"))
         gaps = {abs(dec(lv["distance"])) for lv in s["levels"]}   # a live view gave a level's distance as an effect
         errors += [_fe(f"Driver {i + 1}'s {rp.fmt_rs(dec(f['extensions'][DRIVER]['rupees_per_tola']))} a tola is a "
                        "level's distance from the price now, not this driver's own effect: work it from its evidence "
@@ -580,9 +634,12 @@ class WriteTools:
             errors.append(_fe("HOLD proposes 0 tolas; BUY and SELL at least 1.", "proposed/tolas"))
         elif why := ledger.refusal(book, p["action"], p["tolas"], tt_sell, self.rules):
             errors.append(_fe(why, "proposed/tolas"))
-        elif p["action"] != "HOLD" and p["tolas"] not in self.state.after_costs:
-            errors.append(_fe(f"Call remaining_move_after_costs for {p['tolas']} tolas first: a BUY or SELL rests on "
-                              "its rupee risk and reward after costs for that size.", "proposed/tolas"))
+        elif p["action"] != "HOLD" and not any(all(abs(x[k] - dec(v["chances"][k])) <= Decimal("0.01") for k in x)
+                                               for x in self.state.after_costs.get(p["tolas"], ()) for v in d["views"]):
+            errors.append(_fe(f"Call remaining_move_after_costs for {p['tolas']} tolas with scenarios whose chances of "
+                              "up, flat and down (its chances_by_flat_band) are one horizon's chances in this view, "
+                              "within 0.01: a BUY or SELL rests on its rupee risk and reward after costs for that size "
+                              "and that view.", "proposed/tolas"))
         if d["stage"] == "draft" and s["answers"]:
             errors.append(_fe("A draft has no answers: they come in the final view, after the critique.", "answers"))
         # with specialists on, the voices table answers each one at 0.6 or above against a call, citing its Report
@@ -705,6 +762,8 @@ class WriteTools:
         errors += [_fe(f"Finding {i + 1} cites {h[:200]}, which this pass did not show you: cite only ids a tool "
                        "answer showed you, or URLs you read.", f"findings/{i}/evidence")
                    for i, f in enumerate(d["findings"]) for h in f["evidence"] if h not in seen]
+        errors += [_fe(f"Finding {i + 1} cites {h[:200]}, which you have not read: {UNREAD}", f"findings/{i}/evidence")
+                   for i, f in enumerate(d["findings"]) for h in self._unread(f["evidence"]) if h in seen]
         errors += [_fe(f"Watch item {i + 1}: {w['test']['series']} {w['test']['side']} is not a stored series and "
                        "side.", f"watch/{i}/test") for i, w in enumerate(d["watch"]) if not w.get("carry") and (
                            (m := self.registries.metric(w["test"]["series"])) is None or m.get("status") != "active"

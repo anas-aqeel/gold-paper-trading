@@ -23,8 +23,8 @@ Look for what would change your view, not for everything.
   each and its base rates: evidence of basis price, like technicals. `scoreboard` shows how past views scored.
 - Trend and base rates: the brief's long view (highs, lows, the distance below the high, parity and the premium over
   it); `price_history` (up to 365 days); `move_odds` (how often a move of a given size happened by the end of 7, 28 or
-  91 days); `daily_range` (how far a usual day moves). Days and weeks base rates are refused while our daily history is
-  short: say so and lean on the evidence.
+  91 days); `daily_range` (how far a usual day moves). The TT-bar's own base rates wait until our daily history is
+  long enough: use parity (world gold in rupees, years of daily closes).
 - Local against world: convert world spot with `convert_units` (troy_ounce to tola, kind price_per_unit) and
   `convert_currency` (USD to PKR). A large gap is usually a unit mix-up, not a bargain.
 - Price status: verified (two sources agree), unverified (one source; normal for the TT-bar), suspect (do not lean

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from goldpaper.agent.gateway import WEB_TOOLS, Gateway
@@ -37,7 +36,7 @@ def default_init(spec: SessionSpec, session_id: str) -> dict:
             "tools": list(spec.allowed_tools),
             "mcp_servers": [{"name": spec.role, "status": "connected", "source": "sdk"}],
             "model": spec.model, "permissionMode": PERMISSION_MODE, "slash_commands": [], "output_style": "default",
-            "skills": list(spec.skills), "plugins": []} | (
+            "skills": [], "plugins": []} | (
         {"tools": [{"Agent": "Task"}.get(t, t) for t in spec.allowed_tools],
          "agents": [*spec.agents, *BUILTIN_AGENTS]}
         if spec.agents else {})
@@ -116,7 +115,6 @@ class FakeModel:
             denied = (out.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
             tool_input = (out.get("hookSpecificOutput") or {}).get("updatedInput") or tool_input
             answer = ({"denied": True, "reason": out["hookSpecificOutput"]["permissionDecisionReason"]} if denied
-                      else self._skill(spec, tool_input) if wire == "Skill"
                       else await self._web(step, base, hooks[1], use_id) if wire in WEB_TOOLS
                       else await self._agent(step, spec, gateway, hooks, transcript, base | {"tool_input": tool_input})
                       if wire in SUB_AGENT_TOOLS
@@ -168,12 +166,6 @@ class FakeModel:
             return {"error": "fetch failed"}
         await post(base | {"hook_event_name": "PostToolUse", "tool_response": dict(step.response)}, use_id, {})
         return dict(step.response)
-
-    @staticmethod
-    def _skill(spec: SessionSpec, tool_input: Mapping[str, Any]) -> dict:
-        name = str(tool_input.get("skill") or tool_input.get("name") or "").lstrip("/")
-        path = Path(spec.agent_home) / ".claude" / "skills" / name / "SKILL.md"
-        return {"skill": name, "loaded": path.is_file(), "chars": len(path.read_text("utf-8")) if path.is_file() else 0}
 
 
 class FakeCycle:

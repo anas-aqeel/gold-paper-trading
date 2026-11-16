@@ -136,9 +136,13 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    the PostToolUse hook logs each one (`Gateway.log_web` → `RunState.web` and a `web` run event).
 5. `WriteTools` takes each write only in its order (`write_tools.next_stage`, the twin of `reference.next_stage`):
    reasoning → draft → critique → final → decision, at most 2 critiques. Evidence is ids the run showed or URLs in
-   `RunState.web`; numbers are ones a brief, read or web result showed (`RunState.numbers`; never a write's receipt
-   nor a record the predictor or critic wrote). A horizon called up or down needs a fundamental driver citing news
-   or a web page. `write_decision`
+   `RunState.web`; a driver's or a finding's news item must be in `RunState.opened` (`read_news`), its URL fetched.
+   Numbers are ones a brief, read (records read with `get_report` or `get_finding` too) or web result showed
+   (`RunState.numbers`; never a write's receipt, nor a number only in the call's own input), or the difference,
+   midpoint or % change of two found numbers written with it (`write_tools.derived`). A driver's rupee size is
+   sourced through its `size_basis`; a BUY or SELL needs `RunState.after_costs` for its size with one horizon's
+   chances; a draft with specialists on needs every Report of the run in `RunState.opened`. A horizon called up or
+   down needs a fundamental driver citing news or a web page. `write_decision`
    (one per run slot, `write_tools.decisions_on`) must match the final view's proposed trade; it is filled at the
    TT-bar prices stored by the cutoff and stored with its snapshot in one writer batch (`PendingRecord.links`).
 6. After the sessions: archive the run; one message per run slot (`compose.run_message` or `no_decision_message`)
@@ -175,26 +179,30 @@ its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit h
   `strict_mcp_config`, `system_prompt`, `verbatim_prompts`, `settings`, `extra_args`, `thinking` (`{'type':
   'adaptive'}`), `effort` (`[agent] effort`, default `'high'`; the hook input's `effort.level` must match), `agents`
   (specialists only); never `continue_conversation` or `resume`.
-- `skills=[names]` adds `Skill(<name>)` to `allowed_tools`. The pinned CLI defers MCP tools behind ToolSearch unless
-  `ENABLE_TOOL_SEARCH=false`; it answers tools the session doesn't offer "No such tool" before any hook.
-- Web tools: `WebSearch` and `WebFetch` are in `tools` (the CLI's base set, with `Skill`), in `allowed_tools` and the
-  hook's allowlist, and off `disallowed_tools`; like MCP tools they are deferred unless `ENABLE_TOOL_SEARCH=false`.
+- `skills=[]` hides every skill from the CLI's listing, and `Skill` is in `disallowed_tools`. The pinned CLI defers
+  MCP tools behind ToolSearch unless `ENABLE_TOOL_SEARCH=false`; it answers tools the session doesn't offer "No such
+  tool" before any hook.
+- Web tools: `WebSearch` and `WebFetch` are in `tools` (the CLI's base set), in `allowed_tools` and the hook's
+  allowlist, and off `disallowed_tools`; like MCP tools they are deferred unless `ENABLE_TOOL_SEARCH=false`.
   WebSearch runs on Anthropic's side; WebFetch fetches from the VPS after Anthropic's domain check and has a small
   model summarise the page. Inputs: `{query, allowed_domains?, blocked_domains?}` and `{url, prompt}`.
 - PostToolUse input: `tool_name`, `tool_input`, `tool_response` (WebSearch `{query, results: [{tool_use_id, content:
   [{title, url}]} | text], durationSeconds}`; WebFetch `{bytes, code, codeText, result, durationMs, url}`);
   PostToolUseFailure carries `error` instead. Both use `HookMatcher(matcher='WebSearch|WebFetch')` and return `{}`.
-- Every session is a fresh one-shot `query()` with `cwd` its role's home; `agent_home/<role>/CLAUDE.md` is passed as
-  `system_prompt={'type': 'file', ...}`; `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops it also loading as project memory.
-  Only the predictor has skills; the critic gets no `Skill` tool.
+- Every session is a fresh one-shot `query()` with `cwd` its role's home. Its system prompt (`system_prompt`, text) is
+  `agent_home/<role>/CLAUDE.md`, then `ORCHESTRATOR.md` (specialists on), then the role's skills without frontmatter,
+  so skills are always in force; `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` stops CLAUDE.md also loading as project memory.
+  Only the predictor has skills; a specialist's sub-agent gets its CLAUDE.md and its skill as its `AgentDefinition`
+  prompt.
 - Each session's MCP server is named by its role (`create_sdk_mcp_server('predictor' | 'critic', ...)`), so tools are
   `mcp__predictor__<tool>` or `mcp__critic__<tool>` and every call is attributed; with specialists on, the
   specialists share `predictor`, and each call is attributed by its toolUseId (`_meta['claudecode/toolUseId']`).
 - The child inherits the parent's environment (`options.env` only adds or overrides), so the runner refuses provider
   and key variables in the parent and blanks them in the child.
-- An input that fails a tool's schema is answered `<tool_use_error>InputValidationError` by the CLI before any hook
-  runs (no PreToolUse, no PostToolUse or PostToolUseFailure); the runner finds it on the message stream, where a
-  sub-agent's messages carry `parent_tool_use_id`, its Agent call's id.
+- An input that fails a tool's schema is answered before our handler: `<tool_use_error>InputValidationError` by the
+  CLI (before any hook), or `Input validation error: ...` by the SDK's in-process MCP server (`create_sdk_mcp_server`
+  validates first); the runner finds both on the message stream, where a sub-agent's messages carry
+  `parent_tool_use_id`, its Agent call's id.
 - `ResultMessage`: `session_id`, `num_turns`, `usage`, `model_usage`, `total_cost_usd`; `RateLimitEvent.rate_limit_info`:
   `status`, `resets_at`, `rate_limit_type`, `utilization` (sent only when a limit's state changes, utilization
   optional). The governor's weekly count sums `model_usage` per role and model (a session cut off before its

@@ -17,14 +17,16 @@ Try to prove your own case wrong, then write what survives.
 
 ## 2. The draft view (`write_view`, stage draft)
 - views: for days (7), weeks (28) and months (91), the chances of up, flat and down at the end, summing to 1. Flat
-  means the TT-bar buy ends within one round trip (the brief's cost line) of today's. Start from the base rate:
-  `move_odds` for 7, 28 and 91 days with move_pct the cost line's round-trip percent, so its flat is your flat; move
+  means the TT-bar buy ends within the flat band (the brief's cost line) of today's. Start from the base rate:
+  `move_odds` for 7, 28 and 91 days with move_pct left out (the flat band), so its flat is your flat; move
   away from it only as far as your evidence carries you. Add up to 3 counterpoints and what
   would change the view, for the owner as "would buy more if ..." or "would sell if ..." where a side applies.
 - drivers: each one thing that moves the TT-bar: its channel (world_gold, usd_pkr or local_premium), its basis
   (fundamental: news, policy, macro or demand; positioning; price), its own effect in rupees a tola (signed, worked
-  from its evidence; never a distance to a level or target), the horizons it acts on and its evidence. A horizon called up or down needs a fundamental driver citing a news item or a web
-  page: prices and our own records (reasoning, views, critiques, decisions) are not reasons.
+  from its evidence; never a distance to a level or target) with its size_basis (the figure from its evidence and the
+  conversion that gives the rupees: convert_units, convert_currency), the horizons it acts on and its evidence (news
+  items you opened with read_news, pages you fetched). A horizon called up or down needs a fundamental driver citing
+  a news item or a web page: prices and our own records (reasoning, views, critiques, decisions) are not reasons.
 - No hard rules: judge each situation. A level or a chance moves when the evidence moves, and you say what changed.
 - changed: what changed in the evidence since the last run's final view (the brief's "Last run": its chances,
   levels and wake-ups) as it moved yours; "Nothing material" when nothing did.
@@ -38,8 +40,8 @@ Try to prove your own case wrong, then write what survives.
   tool names, base rates, odds or decimals (those stay in your reasoning). Its evidence: the ids that case rests on. In
   cash a BUY level, on the TT-bar sell (what you pay, plus packing); holding, a SELL level, on the TT-bar buy (what
   you get). `daily_range`, the swings (`ask` technicals) and `bracket_odds` check a level, never set one:
-  `bracket_odds` gives which came first in the past, a level above or a level below the TT-bar buy now, and the rupees a
-  tola after costs (holding: entry the TT-bar buy now, never the average cost).
+  `bracket_odds` gives which came first in the past, a level above or a level below, and the rupees a tola after costs
+  (a later BUY: entry its cost; holding: entry the TT-bar buy now, never the average cost).
 - wake_ups (0 to 5): only when you sense instability or a scheduled event before the next routine run; on most days
   none, and none on a calm day is right. They are not an allowance to use up. Code checks each at the hourly checks
   (11:00, 13:00-17:00 and 19:00-21:00 PKT; one due overnight at 11:00) and wakes you once: time (a PKT time), price (a

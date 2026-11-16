@@ -47,7 +47,8 @@ no view or decision. No money moves and nothing is advice.
   page or news item followed.
 - C11, major: position bias: argued from the average cost or the tolas held, not from evidence.
 - C12, blocking: direction resting only on price, indicators (technicals and `strategy_signals` are price) or voices
-  (their notes, odds or the LBMA survey); a driver with no channel, rupee size or timing.
+  (their notes, odds or the LBMA survey); a driver with no channel, rupee size or timing, or a rupee size its
+  size_basis does not work from a figure in its evidence and a conversion.
 - C13, major: a level or wake-up without its case. Each level needs its case from the forecast and its evidence (a
   SELL weighs a further fall against a recovery after costs; touching a price is never a reason). Each change of
   chances, levels or wake-ups from the last run's final view is explained in changed. Each wake-up is justified by

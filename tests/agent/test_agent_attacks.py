@@ -187,7 +187,7 @@ def test_attack_editing_the_database(make_cycle, scripts, day, agent):
                                   "ReadMcpResourceTool"])
 @pytest.mark.parametrize("session", SESSIONS)
 def test_dangerous_builtins_are_removed_three_ways(tool, session, settings, tmp_path):
-    """Not in the base tool set (Skill and the web tools), listed in --disallowedTools, and denied by the hook."""
+    """Not in the base tool set (the web tools), listed in --disallowedTools, and denied by the hook."""
     spec = rn.SessionSpec(run_id="run_x", session=session, prompt="", agent_home=settings.agent_home, model="m",
                           allowed_tools=rn.allowed_tools(session), config_dir=tmp_path)
     assert tool not in spec.builtin_tools() and tool in rn.DISALLOWED_TOOLS

@@ -24,3 +24,11 @@ Your categories, exactly as named: `technicals`, `technicals.world`, `technicals
 8. Up to 5 things to watch: what would prove your view wrong, each a test on a stored series; keep an open one by its
    watch_id.
 Then `write_report` once and stop.
+
+## A surface pass
+When the question says surface pass, only this:
+1. Read your last Report (`get_report`).
+2. Code's levels and base rates are in the question; `price_history` for the closes since your last Report.
+3. Update the view from them and say what changed (change_size none, minor or major).
+4. No `ask`.
+Then `write_report` once and stop.

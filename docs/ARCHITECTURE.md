@@ -50,6 +50,10 @@ hourly check (code only) ──▶ the last final view's wake-ups; the safety ne
                              the cycle above, 1 critique
 ```
 - Model-written text (views, critiques, news) reaches a session only as a quoted tool result, never in a brief.
+- Each role's skills are in its system prompt, always in force; a specialist's is its sub-agent prompt.
+- One flat band (TT-bar sell − buy + packing) for every view, base rate and score. A number is written only if the
+  run showed it (records read included) or it is the difference, midpoint or % change of two written with it; a
+  citation only if it was read (`read_news`, WebFetch, `get_report`).
 - Levels are points to re-decide, never orders, stop-losses or paper fills; wake-ups are the analyst's, checked by code.
 
 ## 5. Data sources

@@ -1,7 +1,7 @@
 """Session mechanics: each session of a cycle is one fresh, locked-down Claude session for one role (predictor or
 critic), never resumed. preflight refuses API keys and other providers, bare mode, root, a missing token or model, an
 incomplete or writable agent home and version drift; build_options gives the SDK only the session's tools (its
-role's MCP server), web search and fetch, and the role's skills, adaptive thinking at the role's effort, a
+role's MCP server), web search and fetch, its skills in its system prompt, adaptive thinking at the role's effort, a
 deny-by-default hook, a hook that logs every web call, project settings; with specialists picked, predictor session
 1 also gets the sub-agent tool, their definitions and the frame's checks; run_session caps it in time;
 archive_session keeps what it saw and did."""
@@ -20,15 +20,16 @@ from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 
 from goldpaper.agent.budget import _utc_from_unix
 from goldpaper.agent.gateway import WEB_TOOLS, Gateway, gold_tool_ids, role_of
-from goldpaper.agent.specialists import BUILTIN_AGENTS, SUB_AGENT_TOOLS
+from goldpaper.agent.specialists import BUILTIN_AGENTS, SUB_AGENT_TOOLS, skill_text
 from goldpaper.config import (AGENT_TOKEN_ENV, DEFAULT_EFFORT, ROLES, RULES, SECRET_ENV, Settings,
                               forbidden_agent_env, is_forbidden_agent_env, read_secret, rules_hash)
 from goldpaper.contracts import bytes_hash
 from goldpaper.types import Problem, SessionResult, to_dict
 
-SKILLS = {"predictor": ("research", "view", "decide-trade"), "critic": ()}   # each role's skills, in its home
+SKILLS = {"predictor": ("research", "view", "decide-trade"), "critic": ()}   # each role's skills: its system prompt
 ORCHESTRATOR_FILE = "ORCHESTRATOR.md"   # predictor session 1's system prompt with specialists on: CLAUDE.md, then it
-DISALLOWED_TOOLS = (   # every built-in of the pinned CLI but Skill and the web tools; the hook denies anything else
+DISALLOWED_TOOLS = (   # every built-in of the pinned CLI but the web tools; the hook denies anything else
+    "Skill",   # skills are in the system prompt
     # Shell, files, notebooks (PHASE1 Guardrails)
     "Bash", "BashOutput", "KillShell", "KillBash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead",
     "Glob", "Grep", "LS", "LSP", "REPL", "JavaScript",
@@ -76,10 +77,10 @@ def home_files(role: str) -> list[str]:
 
 
 def allowed_tools(session: str, served: Sequence[str] = (), sub_agents: bool = False) -> tuple[str, ...]:
-    """A session's tools: its gold tools (mcp__<role>__...; `served` when a frame serves more), Skill when its role
-    has skills, the sub-agent tool when specialists are picked, web search and fetch."""
+    """A session's tools: its gold tools (mcp__<role>__...; `served` when a frame serves more), the sub-agent tool
+    when specialists are picked, web search and fetch. Its skills are in its system prompt: no Skill tool."""
     return (tuple(f"mcp__{role_of(session)}__{n}" for n in served) or gold_tool_ids(session)) + (
-        ("Skill",) if SKILLS[role_of(session)] else ()) + ("Agent",) * sub_agents + WEB_TOOLS
+        ("Agent",) * sub_agents + WEB_TOOLS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,12 +109,14 @@ class SessionSpec:
     def role(self) -> str:
         return role_of(self.session)
 
-    @property
-    def skills(self) -> tuple[str, ...]:
-        return SKILLS[self.role]
+    def system_text(self) -> str:
+        """Its home's system prompt files, then its role's skills without frontmatter: always in force."""
+        home = Path(self.agent_home)
+        return "\n\n".join([*((home / f).read_text(encoding="utf-8") for f in self.system_prompt),
+                            *(skill_text(home, n) for n in SKILLS[self.role])])
 
     def builtin_tools(self) -> list[str]:
-        return [t for t in ("Skill", "Agent", *WEB_TOOLS) if t in self.allowed_tools]
+        return [t for t in ("Agent", *WEB_TOOLS) if t in self.allowed_tools]
 
     def disallowed_tools(self) -> list[str]:
         return [t for t in DISALLOWED_TOOLS if not (self.agents and t in SUB_AGENT_TOOLS)]
@@ -148,9 +151,10 @@ def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | Non
         out.append(_p(P_MODEL_MISSING, f"No model is configured for the {' and the '.join(missing)}. Set [agent] model "
                                        "(or [agent.<role>] model) in the admin config on the VPS, or GOLDPAPER_MODEL; "
                                        "the model name is never kept in the repo.", "model"))
-    if settings.specialists and not settings.fast_model:
-        out.append(_p(P_MODEL_MISSING, "Specialists are on but no fast model is configured for their surface passes. "
-                                       "Set [agent] fast_model in the admin config on the VPS.", "fast_model"))
+    if settings.specialists and not (settings.surface_model or settings.fast_model):
+        out.append(_p(P_MODEL_MISSING, "Specialists are on but no model is configured for their surface passes. "
+                                       "Set [agent] surface_model or fast_model in the admin config on the VPS.",
+                      "fast_model"))
     if bad := [f"{settings.effort_for(r)!r} ({r})" for r in ROLES if settings.effort_for(r) not in EFFORT_LEVELS]:
         out.append(_p(P_EFFORT, f"The reasoning effort {', '.join(bad)} is not one of {', '.join(EFFORT_LEVELS)}. "
                                 "Fix [agent] effort in the admin config (or GOLDPAPER_EFFORT).", "effort"))
@@ -212,16 +216,10 @@ def agent_env(environ: Mapping[str, str], *, config_dir: Path) -> dict[str, str]
 
 
 def tool_allowed(tool_name: str, tool_input: Mapping[str, Any], spec: SessionSpec) -> tuple[bool, str]:
-    if tool_name == "Skill" and spec.skills:
-        name = next((v.strip().lstrip("/") for k in ("skill", "name", "command")
-                     if isinstance(v := tool_input.get(k), str) and v.strip()), None)
-        return (True, "") if name in spec.skills else (False, f"Only these skills are available: "
-                                                               f"{', '.join(spec.skills)}.")
-    if tool_name in spec.allowed_tools and tool_name != "Skill":
+    if tool_name in spec.allowed_tools:
         return True, ""
     return False, (f"{tool_name[:80]} is not one of your tools. Use only the tools of this session, WebSearch and "
-                   "WebFetch" + (" and your skills" if spec.skills else "") + "; shell, files and every other tool "
-                   "are off.")
+                   "WebFetch; shell, files, skills and every other tool are off.")
 
 
 def _deny(why: str, stop: str | None = None) -> dict:
@@ -268,8 +266,8 @@ def make_posttool_hook(log_web: Callable[..., None]) -> Callable[..., Awaitable[
 def policy_document(spec: SessionSpec) -> dict:
     return {"session": spec.session, "mcp_server": spec.role, "tools": spec.builtin_tools(),
             "allowed_tools": sorted(spec.allowed_tools), "disallowed_tools": sorted(spec.disallowed_tools()),
-            "permission_mode": PERMISSION_MODE, "setting_sources": list(SETTING_SOURCES), "skills": list(spec.skills),
-            "max_turns": spec.max_turns,
+            "permission_mode": PERMISSION_MODE, "setting_sources": list(SETTING_SOURCES),
+            "skills": list(SKILLS[spec.role]), "max_turns": spec.max_turns,   # skills: in its system prompt
             "timeout_seconds": spec.timeout_seconds, "blocked_tool_limit": spec.blocked_tool_limit,
             "system_prompt": "file:" + "+".join(spec.system_prompt), "strict_mcp_config": True,
             "verbatim_prompts": True,
@@ -291,12 +289,10 @@ def build_options(spec: SessionSpec, *, mcp_server: Any, pretool_hook: Callable[
     post = [HookMatcher(matcher="|".join(WEB_TOOLS), hooks=[posttool_hook])] + (
         [HookMatcher(matcher="|".join(SUB_AGENT_TOOLS), hooks=[spec.frame.posttool])] if spec.agents else [])
     return ClaudeAgentOptions(
-        tools=spec.builtin_tools(), allowed_tools=[t for t in spec.allowed_tools if t != "Skill"],
+        tools=spec.builtin_tools(), allowed_tools=list(spec.allowed_tools),
         disallowed_tools=spec.disallowed_tools(),
-        permission_mode=PERMISSION_MODE, setting_sources=list(SETTING_SOURCES), skills=list(spec.skills),
-        system_prompt={"type": "file", "path": str(Path(spec.agent_home) / spec.system_prompt[0])}
-        if len(spec.system_prompt) == 1 else "\n\n".join(
-            (Path(spec.agent_home) / f).read_text(encoding="utf-8") for f in spec.system_prompt),
+        permission_mode=PERMISSION_MODE, setting_sources=list(SETTING_SOURCES), skills=[],
+        system_prompt=spec.system_text(),
         agents={n: AgentDefinition(description=a["description"], prompt=a["prompt"], tools=list(a["tools"]),
                                    model=a["model"], maxTurns=a["max_turns"]) for n, a in spec.agents.items()} or None,
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pretool_hook])], "PostToolUse": post,
@@ -336,9 +332,6 @@ def startup_check(init: Mapping[str, Any], spec: SessionSpec) -> list[Problem]:
         out.append(_p(P_STARTUP, "The session is not working in the agent home folder.", "cwd"))
     if init.get("plugins"):
         out.append(_p(P_STARTUP, "Plugins are loaded; the agent runs without plugins.", "plugins"))
-    if init.get("skills") is not None and (lost := sorted(set(spec.skills) - {str(s).split(":")[-1]
-                                                                               for s in init["skills"]})):
-        out.append(_p(P_STARTUP, f"These skills did not load: {', '.join(lost)}.", "skills"))
     agents = set(map(str, init.get("agents") or ()))
     if spec.agents and (lost := sorted(set(spec.agents) - agents)):
         out.append(_p(P_STARTUP, f"These specialists did not load: {', '.join(lost)}.", "agents"))
@@ -513,8 +506,9 @@ class SdkBackend:
                     blocks = msg.content if isinstance(msg, (AssistantMessage, UserMessage)) and isinstance(
                         msg.content, list) else []
                     uses |= {b.id: (b.name, msg.parent_tool_use_id) for b in blocks if isinstance(b, ToolUseBlock)}
-                    for b in blocks:   # refused by the CLI before any hook: no PreToolUse or PostToolUse(Failure) runs
-                        if isinstance(b, ToolResultBlock) and b.is_error and "InputValidationError" in str(b.content):
+                    for b in blocks:   # refused for its input by the CLI or the SDK's MCP server, never our handler
+                        if isinstance(b, ToolResultBlock) and b.is_error and any(
+                                w in str(b.content) for w in ("InputValidationError", "Input validation error:")):
                             gateway.input_refused(*uses.get(b.tool_use_id, ("", None)))
                     if spec.on_message:
                         spec.on_message(*message_summary(msg))

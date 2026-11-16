@@ -135,6 +135,7 @@ class Settings:
     mode: str = "live"              # 'live' or 'test'
     model: str | None = None        # None → the runner refuses to start
     fast_model: str | None = None   # [agent] fast_model: the hourly check's quick story check; None → no quick check
+    surface_model: str | None = None   # [agent] surface_model: specialists' surface passes; None → fast_model
     effort: str = DEFAULT_EFFORT
     notifier: str = "outbox"        # notifier.ADAPTERS
     notify_to: str | None = None    # your inbox, one plain address; admin config only
@@ -179,6 +180,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, repo_root: Path |
         mode=str(pick("GOLDPAPER_MODE", run, "mode", "live")),
         model=str(model) if model else None,
         fast_model=(str(fast) if (fast := pick("GOLDPAPER_FAST_MODEL", agent, "fast_model", None)) else None),
+        surface_model=(str(m) if (m := pick("GOLDPAPER_SURFACE_MODEL", agent, "surface_model", None)) else None),
         effort=str(pick("GOLDPAPER_EFFORT", agent, "effort", DEFAULT_EFFORT)),
         notifier=str(pick("GOLDPAPER_NOTIFIER", notif, "adapter", "outbox")),
         notify_to=None if to is None else str(to),            # TOML could hold a bare number

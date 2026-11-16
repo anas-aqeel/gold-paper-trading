@@ -121,11 +121,13 @@ def _specialists(state: RunState, asks: int, parallel: int) -> str:
 def cost_line(tt_sell: Decimal, tt_buy: Decimal, rules: Rules) -> str:
     """BUY n pays n × (TT-bar sell + packing), SELL n is paid n × TT-bar buy (Q14)."""
     each = Decimal(tt_sell) + rules.packing_per_tola_pkr
-    trip = each - Decimal(tt_buy)
+    trip, band = rp.flat_band(tt_sell, tt_buy, rules.packing_per_tola_pkr)
     pct = (trip / each * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
     return (f"BUY n costs n × (TT-bar sell {rp.fmt_rs(tt_sell)} + {rp.fmt_rs(rules.packing_per_tola_pkr)} packing) = "
             f"n × {rp.fmt_rs(each)}; SELL n pays n × TT-bar buy {rp.fmt_rs(tt_buy)}. A tola bought now and sold at "
-            f"once loses {rp.fmt_rs(trip)} ({pct}% of its cost).")
+            f"once loses {rp.fmt_rs(trip)} ({pct}% of its cost). That is the flat band every view is scored on: "
+            f"flat is the TT-bar buy ending within {rp.fmt_rs(trip)} ({band}% of the TT-bar buy) of today's; "
+            "move_odds uses it when move_pct is left out.")
 
 
 def estimate_tokens(text: str) -> int:

@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -26,7 +27,7 @@ from goldpaper.knowledge.context import build_brief
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import session_tools
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.write_tools import CHECKS, WriteTools
+from goldpaper.records.write_tools import CHECKS, WriteTools, numbers_in
 from goldpaper.timeutil import FrozenClock, MarketCalendar, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, FetchLog, NewsItem, Observation, Receipt, Run, RunEvent, RunState
 
@@ -36,6 +37,8 @@ RUN_ID = "run_01M5Z80K90E4M2JBPP4EF0ZKYE"
 PREV_RUN_ID = "run_01M5WKAE00E4M2JBPP4EF0ZKYE"  # yesterday's cycle (26 Oct)
 NEXT_RUN_ID = "run_01M62ZMR00E4M2JBPP4EF0ZKYE"  # tomorrow's cycle (28 Oct)
 WEB_URL = "https://example.org/illustrative/dollar-weakens"
+PAGE_TEXT = "(Illustrative) The dollar weakens: world gold +$25 an ounce, about Rs 2,500 a tola."   # WEB_URL's page
+SIZE_BASIS = "(Illustrative) World gold +$25 an ounce on the page: Rs 2,500 a tola by convert_units, convert_currency."
 
 SOURCE_OF = {
     "gold.pk.rwp.tt_bar.tola_24k": ("src_pakgold", "live_gold_rate"),
@@ -283,6 +286,7 @@ def fetched(state: RunState, url: str = WEB_URL) -> None:
     """A page this run fetched, as the web-log hook records it."""
     state.web.append({"at": state.cutoff.as_of, "tool": "WebFetch", "input": url, "result_hash": "sha256:" + "0" * 64,
                       "urls": [url]})
+    state.numbers |= numbers_in(PAGE_TEXT)
 
 
 def level(action: str = "BUY", tolas: int | str = 1, price: str = "410000", evidence: Sequence[str] = (WEB_URL,)
@@ -304,7 +308,8 @@ def view(stage: str = "draft", *, action: str = "BUY", tolas: int = 1, answers: 
             "drivers": [{
         "title": "(Illustrative) The dollar weakens", "statement": "(Illustrative) A softer dollar lifts world gold, "
         "and the TT-bar follows within days.", "channel": "world_gold", "basis": "fundamental",
-        "rupees_per_tola": "2500", "horizons": ["days", "weeks", "months"], "evidence": list(evidence)}],
+        "rupees_per_tola": "2500", "size_basis": SIZE_BASIS, "horizons": ["days", "weeks", "months"],
+        "evidence": list(evidence)}],
         "views": [{"horizon": h, "chances": {"up": "0.5", "flat": "0.3", "down": "0.2"},
                    "counterpoints": ["(Illustrative) The rupee could firm."],
                    "what_would_change": ["(Illustrative) A stronger dollar."]} for h in ("days", "weeks", "months")],
@@ -354,12 +359,20 @@ def decide(action: str = "BUY", tolas: int | None = 1, **kw: Any) -> dict:
         ({"tolas": tolas} if tolas is not None else {}) | kw
 
 
-SCENARIOS = [{"price": "430000", "chance": "0.6"}, {"price": "418000", "chance": "0.4"}]
+def scenarios(buy: Any = "420956", chances: Sequence[str] = ("0.5", "0.3", "0.2")) -> list[dict]:
+    """remaining_move_after_costs scenarios around the TT-bar buy `buy` with a view's chances (view()'s by default): up
+    Rs 10,000 above, flat at it and down Rs 10,000 below, as the flat band of Rs 3,200 classes them."""
+    b = int(Decimal(str(buy)))
+    return [{"price": str(b + d), "chance": c} for d, c in zip((10000, 0, -10000), chances)]
 
 
-def costed(rig: Rig, tolas: int) -> dict:
+SCENARIOS = scenarios()
+
+
+def costed(rig: Rig, tolas: int, chances: Sequence[str] = ("0.5", "0.3", "0.2")) -> dict:
     """remaining_move_after_costs for `tolas`, as the predictor calls it before proposing a BUY or SELL of that size."""
-    return rig.readers.remaining_move_after_costs(tolas, SCENARIOS)
+    buy = rig.store.reader.latest_observation("gold.pk.rwp.tt_bar.tola_24k", "buy", stored_by=rig.state.cutoff.as_of)
+    return rig.readers.remaining_move_after_costs(tolas, scenarios(buy.value, chances))
 
 
 def reasoned(rig: Rig, tolas: int = 1) -> None:

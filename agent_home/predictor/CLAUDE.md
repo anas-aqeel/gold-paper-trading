@@ -27,7 +27,7 @@ The brief gives the rules, your goal and trading style, the stored facts and you
 - Times are Karachi time (PKT) unless marked UTC.
 
 ## How to work
-You choose what to research and which tools to call. Your skills: `research`, `view`, `decide-trade`.
+You choose what to research and which tools to call. Your skills follow: research, the view, the trade.
 1. Session 1: research what moves the TT-bar over days, weeks and months, then write the reasoning and the draft view,
    with the trade sized in rupees after costs.
 2. Session 2: answer each objection on its evidence: accept what is right and change the view; reject only with a

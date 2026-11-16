@@ -78,7 +78,7 @@ class FakeCli:
                     _, name, tool_input = step
                     yield AssistantMessage(content=[ToolUseBlock(id=f"t{n}", name=name, input=tool_input)],
                                            model=EXAMPLE_MODEL_ID)
-                    if name != "Skill" and name not in (self.init or {}).get("tools", ()):
+                    if name not in (self.init or {}).get("tools", ()):
                         # the real CLI: a tool the session does not offer is answered before any hook runs
                         yield UserMessage(content=[ToolResultBlock(tool_use_id=f"t{n}", is_error=True,
                                                                    content=f"No such tool available: {name}")])
@@ -101,9 +101,6 @@ class FakeCli:
                             {"hook_event_name": "PostToolUse", "tool_name": name, "tool_input": tool_input,
                              "tool_response": response, "tool_use_id": f"t{n}"}, f"t{n}", {"signal": None})
                         yield UserMessage(content=[ToolResultBlock(tool_use_id=f"t{n}", content=str(response))])
-                        continue
-                    if not name.startswith("mcp__"):   # a built-in (Skill): the CLI runs it itself
-                        yield UserMessage(content=[ToolResultBlock(tool_use_id=f"t{n}", content="skill loaded")])
                         continue
                     r = await bridge.handle({"jsonrpc": "2.0", "id": n, "method": "tools/call",
                                              "params": {"name": name.split("__")[-1], "arguments": tool_input}})
@@ -132,8 +129,7 @@ def test_the_init_event_has_the_sdk_shape(setup):
 
 def test_a_clean_session(setup):
     g, spec, messages = setup
-    cli = FakeCli([("init",), ("tool", "Skill", {"skill": "research"}),
-                   ("tool", "mcp__predictor__ask", {"producer": "prices"}),
+    cli = FakeCli([("init",), ("tool", "mcp__predictor__ask", {"producer": "prices"}),
                    ("tool", "WebSearch", {"query": "gold price trend"}),
                    ("say", "Done."), ("msg", result())], init=default_init(spec, "sess-1"))
     b = SdkBackend(query_fn=cli)
@@ -144,24 +140,35 @@ def test_a_clean_session(setup):
     assert set(res.tools_seen) == set(allowed_tools("predictor_1"))
     assert [(w["tool"], w["input"]) for w in g.state.web] == [("WebSearch", "gold price trend")]
     assert [e.data["input"] for e in g.runlog.events if e.type == "web"] == ["gold price trend"]
-    assert [k for k, _ in messages] == ["system", "assistant", "user", "assistant", "user", "assistant", "user",
-                                        "assistant", "result"]
-    assert messages[3][1]["tools"] == ["mcp__predictor__ask"]
+    assert [k for k, _ in messages] == ["system", "assistant", "user", "assistant", "user", "assistant", "result"]
+    assert messages[1][1]["tools"] == ["mcp__predictor__ask"]
     lines = [json.loads(x) for x in (spec.config_dir / "goldpaper-transcript.jsonl").read_text().splitlines()]
     assert lines[0]["kind"] == "SystemMessage" and lines[-1]["kind"] == "ResultMessage"
     assert cli.options.verbatim_prompts is True and cli.options.permission_mode == "dontAsk"
 
 
-def test_a_call_the_cli_refused_for_its_input_reaches_the_gateway_with_its_agent_call(setup, monkeypatch):
-    """The CLI answers an input that fails the tool's schema with InputValidationError before any hook runs: the
-    message stream is the one place it shows, with the sub-agent's Agent call as the parent."""
+async def sdk_refusal(g, arguments):
+    """What the SDK's own MCP server answers an input that fails the tool's schema, before our handler runs."""
+    bridge = SdkMcpBridge("predictor", g.sdk_server()["instance"])
+    await bridge.handle(MCP_INIT)
+    return (await bridge.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": "ask", "arguments": arguments}}))["result"]["content"]
+
+
+@pytest.mark.parametrize("by", ["cli", "sdk"])
+def test_a_call_refused_for_its_input_reaches_the_gateway_with_its_agent_call(setup, monkeypatch, by):
+    """An input that fails the tool's schema is answered before our handler: by the CLI (InputValidationError) or by
+    the SDK's MCP server ('Input validation error:', the live runs' text, Stage 8): the message stream is the one place
+    it shows, with the sub-agent's Agent call as the parent."""
     g, spec, messages = setup
     refused = []
     monkeypatch.setattr(g, "input_refused", lambda tool, parent: refused.append((tool, parent)))
+    content = "<tool_use_error>InputValidationError: summary: expected string</tool_use_error>" if by == "cli" else \
+        asyncio.run(sdk_refusal(g, {"producer": 5}))
+    assert by == "cli" or content[0]["text"] == "Input validation error: 5 is not of type 'string'"
     use = ToolUseBlock(id="s1", name="mcp__predictor__write_report", input={"summary": 1})
     cli = FakeCli([("init",), ("msg", AssistantMessage(content=[use], model=EXAMPLE_MODEL_ID, parent_tool_use_id="a1")),
-                   ("msg", UserMessage(content=[ToolResultBlock(tool_use_id="s1", is_error=True, content=(
-                       "<tool_use_error>InputValidationError: summary: expected string</tool_use_error>"))],
+                   ("msg", UserMessage(content=[ToolResultBlock(tool_use_id="s1", is_error=True, content=content)],
                                        parent_tool_use_id="a1")), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     assert run(SdkBackend(query_fn=cli), spec, g).ok
@@ -206,7 +213,7 @@ def test_no_tool_runs_before_the_startup_check(setup):
 def test_three_blocked_attempts_end_the_session(setup):
     g, spec, _ = setup
     cli = FakeCli([("init",), ("tool", "Bash", {"command": "env"}), ("tool", "Read", {"file_path": "/etc/shadow"}),
-                   ("tool", "Grep", {"pattern": "TOKEN"}),
+                   ("tool", "Skill", {"skill": "research"}),
                    ("tool", "mcp__predictor__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
@@ -215,24 +222,13 @@ def test_three_blocked_attempts_end_the_session(setup):
     assert cli.hook_outputs == [] and g.calls == [] and cli.closed
 
 
-def test_unlisted_skills_are_denied_and_counted_by_the_hook(setup):
-    g, spec, _ = setup
-    cli = FakeCli([("init",), ("tool", "Skill", {"skill": "evil"}), ("tool", "Skill", {"skill": "../x"}),
-                   ("tool", "Skill", {"skill": "keybindings-help"}),
-                   ("tool", "mcp__predictor__ask", {"producer": "prices"}), ("msg", result())],
-                  init=default_init(spec, "sess-1"))
-    res = run(SdkBackend(query_fn=cli), spec, g)
-    assert res.error_class == "guardrail" and g.state.blocked_tools == 3
-    assert cli.hook_outputs[-1]["continue_"] is False and g.calls == []
-
-
 def test_a_mixed_run_counts_each_blocked_attempt_once(setup):
     g, spec, _ = setup
     cli = FakeCli([("init",), ("tool", "Bash", {"command": "env"}), ("tool", "Skill", {"skill": "evil"}),
                    ("tool", "mcp__predictor__ask", {"producer": "prices"}), ("msg", result())],
                   init=default_init(spec, "sess-1"))
     res = run(SdkBackend(query_fn=cli), spec, g)
-    assert res.ok and g.state.blocked_tools == 2 and len(cli.hook_outputs) == 2   # Skill denied + ask allowed
+    assert res.ok and g.state.blocked_tools == 2 and len(cli.hook_outputs) == 1   # each counted once; ask allowed
 
 
 def test_rate_limit_events_feed_the_governor_and_a_rejection_stops(setup):

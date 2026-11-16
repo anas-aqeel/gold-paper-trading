@@ -5,8 +5,9 @@ question with one Report. The research skill's steps for a category a specialist
   Agent calls in one message. Follow-up questions, up to the brief's number, after every first pass: the Agent tool
   again, your question as the prompt. Use them on the map's opposing pairs, a claim you cannot source, or a size or
   timing left open; market only.
-- Read what they found by id: `disagreement_map`, then each Report with `get_report` and its findings with
-  `get_finding`. A specialist's reply text is not its Report: never rely on it.
+- Read what they found by id: `disagreement_map`, then each Report with `get_report` (code refuses the draft until
+  every one of this run is read) and its findings with `get_finding`. A specialist's reply text is not its Report:
+  never rely on it.
 - Technicals' chances are not direction: up is its resistance reached first, flat neither, down its support first,
   by each horizon's end; the map leaves them out. Its support and resistance on the TT-bar buy check your levels,
   never set them.

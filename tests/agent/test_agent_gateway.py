@@ -10,7 +10,7 @@ from goldpaper.agent import gateway as gw
 from goldpaper.agent.gateway import Gateway
 from goldpaper.knowledge.registries import SESSION_TOOLS, session_tools
 
-from kfixtures import WEB_URL, decide, fetched, reasoning, stage_events, view
+from kfixtures import WEB_URL, decide, fetched, make_rig, make_state, reasoning, stage_events, view
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
@@ -118,19 +118,35 @@ def test_numbers_answers_and_web_results_show_go_into_the_run(rig):
     assert {"11.6638038", "2.75"} <= rig.state.numbers and "9876" not in rig.state.numbers
 
 
-def test_no_number_comes_from_a_write_or_a_record_the_model_wrote(rig):
+def test_no_number_comes_from_a_write_or_the_echo_of_its_own_input(rig):
     """The reasoning's text is checked like the view's (its pre-mortem reaches the owner's message); a refusal echoing
-    an unfound number and the reasoning read back add nothing to the run's numbers: the same claim stays refused."""
+    an unfound number, a tool echoing it from its input (7920 t139: a scenario price) and a page echoing the prompt
+    add nothing to the run's numbers: the same claim stays refused."""
     g, claim = rig.gateway, "(Illustrative) The TT-bar rose Rs 512,345."
     fetched(rig.state)
-    assert "Rs 512,345 is in no brief" in g.dispatch("write_reasoning", reasoning(rig.state, premise=claim))[
+    assert "Rs 512,345 is not in your brief" in g.dispatch("write_reasoning", reasoning(rig.state, premise=claim))[
         "errors"][0]["message"]
-    assert g.dispatch("write_reasoning", reasoning(rig.state))["status"] == "accepted"
-    assert "reasoning" in g.dispatch("get_report", {"report_id": rig.state.reasoning_id})
-    told = view(drivers=[dict(view()["drivers"][0], statement=claim)])
-    for _ in range(2):
-        assert "Rs 512,345 is in no brief" in g.dispatch("write_view", told)["errors"][0]["message"]
+    out = g.dispatch("remaining_move_after_costs", {"tolas": 1, "scenarios": [{"price": "512345", "chance": "1"}]})
+    assert out["scenarios"][0]["price"] == "512345" and "88189" in rig.state.numbers   # 512,345 − 424,156
+    g.log_web("WebFetch", {"url": WEB_URL, "prompt": "Is it Rs 512,345?"},
+              {"url": WEB_URL, "result": "(Illustrative) The page does not say whether it is Rs 512,345."})
     assert "512345" not in rig.state.numbers
+    assert "Rs 512,345 is not in your brief" in g.dispatch("write_reasoning", reasoning(rig.state, premise=claim))[
+        "errors"][0]["message"]
+
+
+def test_a_record_read_back_lends_its_numbers_to_the_reader(rig, kstore, settings):
+    """Stage 8: every stored record passed this check when written, so its numbers count once it is read with
+    get_report (a specialist's Report, a view, the reasoning; AJS2, CDTS and HJHQ refused them)."""
+    rig.gateway.log_web("WebFetch", {"url": WEB_URL, "prompt": "p"},
+                        {"url": WEB_URL, "result": "(Illustrative) The TT-bar rose Rs 512,345."})
+    claim = "(Illustrative) The TT-bar rose Rs 512,345."
+    assert rig.gateway.dispatch("write_reasoning", reasoning(rig.state, premise=claim))["status"] == "accepted"
+    two = make_rig(kstore, settings, state=make_state())
+    two.state.read_ids.extend(rig.state.read_ids)
+    assert "512345" not in two.state.numbers
+    assert "reasoning" in two.gateway_for("predictor_2").dispatch("get_report", {"report_id": rig.state.reasoning_id})
+    assert "512345" in two.state.numbers
 
 
 def test_each_write_has_its_own_two_resends(rig):

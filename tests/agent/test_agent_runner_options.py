@@ -67,9 +67,9 @@ def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
 
     def val(flag):
         return cmd[cmd.index(flag) + 1]
-    assert val("--tools") == "Skill,WebSearch,WebFetch"
+    assert val("--tools") == "WebSearch,WebFetch"
     allowed = val("--allowedTools").split(",")
-    assert allowed == GOLD + WEB + [f"Skill({n})" for n in spec.skills]   # never a bare 'Skill'
+    assert allowed == GOLD + WEB and o.skills == []   # no skill listing: they are in the system prompt
     disallowed = val("--disallowedTools").split(",")
     assert set(disallowed) == set(rn.DISALLOWED_TOOLS) and not set(WEB) & set(disallowed)
     assert {"Bash", "Write", "Edit", "NotebookEdit", "Task", "Agent", "Read", "ToolSearch"} <= set(disallowed)
@@ -77,7 +77,7 @@ def test_build_options_and_the_cli_flags_the_sdk_builds(spec, settings):
     assert val("--model") == EXAMPLE_MODEL_ID
     assert (o.thinking, o.effort) == ({"type": "adaptive"}, "high") and o.max_thinking_tokens is None
     assert val("--thinking") == "adaptive" and val("--effort") == "high", "high reasoning effort by default"
-    assert val("--system-prompt-file") == str(Path(settings.agent_home) / "predictor" / "CLAUDE.md")
+    assert val("--system-prompt") == spec.system_text() and "--system-prompt-file" not in cmd
     assert "--setting-sources=project" in cmd and "--strict-mcp-config" in cmd and "--no-session-persistence" in cmd
     assert json.loads(val("--mcp-config")) == {"mcpServers": {"predictor": {"type": "sdk", "name": "predictor"}}}
     assert json.loads(val("--settings")) == rn.FLAG_SETTINGS
@@ -104,15 +104,30 @@ def test_the_critic_gets_its_own_server_and_home_no_skills_and_no_view_or_decisi
     assert allowed == list(gold_tool_ids("critic")) + WEB and "mcp__critic__write_critique" in allowed
     assert not [t for t in allowed if t.endswith(("write_view", "write_decision", "write_reasoning")) or "Skill" in t]
     assert json.loads(val("--mcp-config")) == {"mcpServers": {"critic": {"type": "sdk", "name": "critic"}}}
-    assert val("--system-prompt-file") == str(Path(settings.agent_home) / "critic" / "CLAUDE.md")
+    assert val("--system-prompt") == (Path(settings.agent_home) / "critic" / "CLAUDE.md").read_text(encoding="utf-8")
     ok, why = rn.tool_allowed("Skill", {"skill": "research"}, spec)
-    assert not ok and "skills" not in why
+    assert not ok and "skills" in why
     doc = rn.policy_document(spec)
     assert (doc["session"], doc["mcp_server"], doc["skills"], doc["tools"]) == ("critic", "critic", [], WEB)
 
 
-def test_disallowed_tools_are_unique_and_keep_skill():
-    assert "Skill" not in rn.DISALLOWED_TOOLS and not any(t.startswith("mcp__") for t in rn.DISALLOWED_TOOLS)
+def test_each_role_always_sees_its_skills_without_frontmatter(spec, settings, tmp_path, agent):
+    """Stage 8: the skills are in the system prompt, never loaded on demand (13 live runs loaded view 3 times)."""
+    home = Path(spec.agent_home)
+    claude, orch = ((home / f).read_text(encoding="utf-8") for f in ("CLAUDE.md", rn.ORCHESTRATOR_FILE))
+    text = spec.system_text()
+    assert text.startswith(claude + "\n\n")
+    for name in ("research", "view", "decide-trade"):
+        head, body = (home / f".claude/skills/{name}/SKILL.md").read_text(encoding="utf-8").split("\n---\n", 1)
+        assert body.strip() in text and head.split("\n")[2] not in text   # the body, not its description
+    assert replace(spec, system_prompt=("CLAUDE.md", rn.ORCHESTRATOR_FILE)).system_text() == text.replace(
+        claude, claude + "\n\n" + orch, 1)
+    critic = make_spec(settings, tmp_path, agent.FAKE_TOKEN, "critic")
+    assert critic.system_text() == (Path(critic.agent_home) / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+def test_disallowed_tools_are_unique_and_include_skill():
+    assert "Skill" in rn.DISALLOWED_TOOLS and not any(t.startswith("mcp__") for t in rn.DISALLOWED_TOOLS)
     assert len(set(rn.DISALLOWED_TOOLS)) == len(rn.DISALLOWED_TOOLS)
 
 
@@ -122,7 +137,8 @@ def test_policy_hash_is_stable_and_holds_no_secret(spec, agent):
     assert "CLAUDE_CODE_OAUTH_TOKEN" in doc["env_keys"]
     assert rn.policy_document(spec) == rn.policy_document(replace(spec, prompt="another brief"))
     assert rn.policy_document(spec) != rn.policy_document(replace(spec, max_turns=31))
-    assert doc["tools"] == ["Skill", "WebSearch", "WebFetch"] and len(doc["hooks"]) == 2
+    assert doc["tools"] == ["WebSearch", "WebFetch"] and len(doc["hooks"]) == 2
+    assert doc["skills"] == ["research", "view", "decide-trade"]
     assert (doc["thinking"], doc["effort"]) == ({"type": "adaptive"}, "high")
     assert rn.policy_document(spec) != rn.policy_document(replace(spec, effort="max")), "the effort is pinned"
 
@@ -251,14 +267,11 @@ def blocker(blocked):
     return lambda name: blocked.append(name) or len(blocked)
 
 
-def test_hook_allows_only_the_gold_tools_the_web_tools_and_listed_skills(spec):
+def test_hook_allows_only_the_gold_tools_and_the_web_tools(spec):
     blocked = []
     hook = rn.make_pretool_hook(spec, blocker(blocked))
     for t in GOLD + WEB:
         assert run_hook(hook, t) == {}                       # no decision: it never grants, rules still apply
-    assert run_hook(hook, "Skill", {"skill": "research"}) == {}
-    assert run_hook(hook, "Skill", {"skill": "/decide-trade"}) == {}
-    assert run_hook(hook, "Skill", {"skill": "view"}) == {}
     assert blocked == []
 
 
@@ -266,6 +279,7 @@ def test_hook_allows_only_the_gold_tools_the_web_tools_and_listed_skills(spec):
     ("Bash", {"command": "cat /etc/goldpaper/config.toml"}), ("Read", {"file_path": "/proc/self/environ"}),
     ("Write", {"file_path": "/var/lib/goldpaper/store/live.sqlite3"}), ("Edit", {}), ("Task", {}), ("Agent", {}),
     ("NotebookEdit", {}), ("ToolSearch", {}), ("WebBrowser", {}), ("mcp__predictor__write_critique", {}),
+    ("Skill", {"skill": "research"}),
     ("mcp__critic__ask", {}), ("mcp__gold__ask", {}), ("Skill", {"skill": "challenge-premises"}),
     ("mcp__predictor__place_order", {}), ("mcp__broker__buy", {}), ("mcp__evil__ask", {}), ("paper_order", {}),
     ("Skill", {"skill": "update-config"}), ("Skill", {}), ("", {}), ("SomethingNew", {}),
@@ -309,7 +323,6 @@ def test_the_post_hook_logs_each_web_search_and_fetch(spec):
     ({"cwd": "/home/claude/project"}, "cwd"),
     ({"plugins": [{"name": "p", "path": "/x"}]}, "plugins"),
     ({"plugins": [{"name": p.split("@")[0], "path": "builtin", "source": p} for p in BUILTIN_PLUGINS]}, "plugins"),
-    ({"skills": ["research"]}, "skills"),
 ])
 def test_startup_check_finds_each_mismatch(spec, change, field):
     init = default_init(spec, "s1") | change
@@ -319,7 +332,7 @@ def test_startup_check_finds_each_mismatch(spec, change, field):
 
 
 def test_startup_check_ignores_extra_skills_but_records_them(spec):
-    init = default_init(spec, "s1") | {"skills": list(spec.skills) + ["simplify"]}
+    init = default_init(spec, "s1") | {"skills": ["research", "simplify"]}
     assert rn.startup_check(init, spec) == []
 
 

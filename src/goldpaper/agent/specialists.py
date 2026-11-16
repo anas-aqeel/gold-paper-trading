@@ -14,7 +14,7 @@ import copy
 import json
 import re
 import unicodedata
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -30,7 +30,7 @@ from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import ORCHESTRATOR_TOOLS, TOOL_NAMES
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.write_tools import WriteTools, numbers_in, swing_levels
-from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, to_utc_str
+from goldpaper.timeutil import Clock, fmt_day, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, RunState
 
 ORCHESTRATOR = "predictor"
@@ -121,27 +121,36 @@ def pick_passes(store: Any, state: RunState, cards: Mapping[str, dict], *, regis
     return picks
 
 
+def skill_text(home: Path, name: str) -> str:
+    """A skill's text without its frontmatter: always in its role's prompt, never loaded on demand."""
+    return re.sub(r"\A---\n.*?\n---\n+", "", (home / f".claude/skills/{name}/SKILL.md").read_text(encoding="utf-8"),
+                  flags=re.S)
+
+
 def definition(settings: Settings, card: Mapping[str, Any], pass_: str) -> dict:
     """<name>_<pass>: its home's CLAUDE.md and its skill's text as the prompt, its card's tools only (never the
     sub-agent tool, a decision tool or the portfolio), the fast model for a surface pass and the top one for a deep
     pass, a cap on its turns."""
     home = Path(settings.agent_home) / card["name"]
-    skill = (home / f".claude/skills/{card['name']}/SKILL.md").read_text(encoding="utf-8")
     return {"description": f"The {card['name']} specialist, {pass_} pass: one Report on code's fixed question.",
-            "prompt": (home / "CLAUDE.md").read_text(encoding="utf-8") + "\n"
-                      + re.sub(r"\A---\n.*?\n---\n+", "", skill, flags=re.S),
+            "prompt": (home / "CLAUDE.md").read_text(encoding="utf-8") + "\n" + skill_text(home, card["name"]),
             "tools": [t if t in WEB_TOOLS else f"mcp__{ORCHESTRATOR}__{t}" for t in card["tools"]],
-            "model": settings.fast_model if pass_ == "surface" else settings.model_for(ORCHESTRATOR),
+            "model": (settings.surface_model or settings.fast_model) if pass_ == "surface"
+            else settings.model_for(ORCHESTRATOR),
             "max_turns": settings.rules.specialist_max_turns, "specialist": card["name"], "pass": pass_}
 
 
-def shared_facts(store: Any, cutoff: Cutoff, registries: Any) -> tuple[str, list[str]]:
-    """What every specialist sees (§3.9): the TT-bar prices, the long-view numbers and the calendar's events in the
-    next 91 days; with the ids behind them."""
+def shared_facts(store: Any, cutoff: Cutoff, registries: Any, packing: Decimal) -> tuple[str, list[str]]:
+    """What every specialist sees (§3.9): the TT-bar prices, the flat band, the long-view numbers and the calendar's
+    events in the next 91 days; with the ids behind them."""
     st, now = RunState(cutoff=cutoff), parse_utc(cutoff.as_of)
     tt = [o for o in (rp.readable_latest(store, st, rp.TT_SERIES, s) for s in ("buy", "sell")) if o]
+    band = [rp.flat_band(tt[1].value, tt[0].value, packing)] if len(tt) == 2 else []
     lines = [f"- TT-bar {o.side}: {rp.fmt_rs(o.value)} (read {fmt_pkt(o.observed_at)}, id {o.observation_id})."
-             for o in tt] + [f"- {x}" for x in analysis.long_view(store, st)] + [
+             for o in tt] + [f"- Flat band: {rp.fmt_rs(rs)} ({pct}% of the TT-bar buy now), the TT-bar sell − buy + "
+                             "packing. Flat means the TT-bar buy ends within it of today's; every view is scored on "
+                             "it. Use it for move_odds on every horizon: leave move_pct out." for rs, pct in band] + [
+        f"- {x}" for x in analysis.long_view(store, st)] + [
         f"- {e['name']}: {fmt_pkt(e['at'])}." for e in rp.calendar_events(registries)
         if now < parse_utc(e["at"]) <= now + timedelta(days=AHEAD_DAYS)]
     return "\n".join(lines), [o.observation_id for o in tt] + st.read_ids
@@ -154,7 +163,10 @@ def level_facts(store: Any, cutoff: Cutoff, levels: Mapping[str, Any], buy: Deci
     sup, res = (levels[k] and dec(levels[k]) for k in ("support", "resistance"))
     history, day = {s: analysis.points(store, cutoff, s) for s in ("tt_bar_buy", "parity")}, karachi_date(cutoff.as_of)
     where = ("the TT-bar buy's own swings" if levels["basis"] == "tt_bar_buy" else
-             "parity's swings scaled to the TT-bar buy by today's premium (a proxy while its own closes are few)")
+             "parity's swings scaled to the TT-bar buy by today's premium (a proxy while its own closes are few)") + (
+        f"; support from parity's swing low of {fmt_day(date.fromisoformat(levels['support_day']))}, scaled the same "
+        f"way: no swing low in the last {analysis.SWING_DAYS} days is a daily range below"
+        if levels.get("support_day") else "")
     lines = [f"Code's levels on the TT-bar buy ({rp.fmt_rs(buy)}), from {where}. Your chances on each horizon are "
              "not direction: up is resistance reached first, flat neither by the horizon's end, down support first. "
              "Start from the base rate (past closes at these distances); move only for chart reasons."]
@@ -168,15 +180,18 @@ def level_facts(store: Any, cutoff: Cutoff, levels: Mapping[str, Any], buy: Deci
 
 
 def question(cutoff: Cutoff, card: Mapping[str, Any], p: Mapping[str, Any], last: Mapping[str, Any] | None,
-             facts: str, own: str = "") -> str:
-    """Code's fixed question, the same for every specialist: the cutoff, its categories, its pass, its last Report
-    (its cutoff in UTC), the shared facts (and its own: technicals' levels); a follow-up's question quoted. No
-    position, no open call, no Report of this cycle but its own."""
+             facts: str, own: str = "", askable: Sequence[str] = ()) -> str:
+    """Code's fixed question, the same for every specialist: the cutoff, its categories, the producers it may ask, its
+    pass (a surface pass: its skill's checklist), its last Report (its cutoff in UTC), the shared facts (and its own:
+    technicals' levels); a follow-up's question quoted. No position, no open call, no Report of this cycle but its
+    own."""
     tags = " and ".join(card.get("parent_tags", ()))
     return "\n".join([
         f"Cutoff: {cutoff.as_of} ({fmt_pkt(cutoff.as_of)}). Nothing stored after it exists for you.",
         f"Your categories: {', '.join(card['categories'])}" + f"; and the tags {tags}" * bool(tags) + ".",
-        f"This is a {p['pass']} pass: {PASS_REASONS[p['reason']]}.",
+        *[f"The producers you may ask (the ask tool): {', '.join(askable)}; no other."] * bool(askable),
+        f"This is a {p['pass']} pass: {PASS_REASONS[p['reason']]}." + (
+            " Follow your skill's surface-pass checklist." if p["pass"] == "surface" else ""),
         f"Your last Report: {last['report_id']} (cutoff {last['as_of']}, {fmt_pkt(last['as_of'])}); read it with "
         "get_report." if last else "You have no earlier Report.", "Facts at the cutoff:", facts, QUESTION,
         *[own] * bool(own),
@@ -207,7 +222,8 @@ class Frame:
         self.served = tuple(dict.fromkeys([*ORCHESTRATOR_TOOLS, *(t for a in self.agents.values()
                                                                   for t in cards[a["specialist"]]["tools"]
                                                                   if t in TOOL_NAMES)]))
-        self.facts, self.fact_ids = shared_facts(readers.store, state.cutoff, readers.registries)
+        self.facts, self.fact_ids = shared_facts(readers.store, state.cutoff, readers.registries,
+                                                 rules.packing_per_tola_pkr)
         self.callers: dict[str, str] = {}   # tool_use_id → the predictor or an agent type
         mine = copy.copy(readers)
         mine.scope = orchestrator_scope(state, readers.registries)
@@ -306,7 +322,9 @@ class Frame:
             p["levels"] = swing_levels(store, c, buy)   # one computation: shown here, stored with its Report
             own = level_facts(store, c, p["levels"], dec(buy.value))
         good = rp.good_reports(store, c, name)
-        text = question(c, self.cards[name], p, good[-1].body if good else None, self.facts, own)
+        card = self.cards[name]
+        text = question(c, card, p, good[-1].body if good else None, self.facts, own,
+                        rp.askable(self.readers.registries, rp.card_scope(card)) if "ask" in card["tools"] else ())
         self.state.passes.append(p)
         st = RunState(cutoff=self.state.cutoff, role=name, trigger=self.state.trigger, picks=self.state.picks,
                       passes=self.state.passes, read_ids=list(self.fact_ids), numbers=numbers_in(text))
