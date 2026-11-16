@@ -1,5 +1,6 @@
-"""The dashboard (Stage 9): each API view built by code from the fixture store and from an empty one, and the server's
-handlers in-process over a Unix socket (rule 2): routes, the host check, the control's token and origin, 404s."""
+"""The dashboard (Stage 9): each API view built by code from the fixture store and from an empty one, the page's
+views rendered by node when it is installed (plain words, every model string escaped), and the server's handlers
+in-process over a Unix socket (rule 2): routes, the host check, the control's token and origin, 404s."""
 from __future__ import annotations
 
 import http.client
@@ -8,13 +9,18 @@ import re
 import shutil
 import socket
 import socketserver
+import subprocess
 import threading
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
+from goldpaper.agent import gateway
+from goldpaper.config import EXAMPLE_MODEL_ID, REPO_ROOT
 from goldpaper.output import dashboard
+from goldpaper.records import write_tools
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import Run
@@ -22,7 +28,9 @@ from goldpaper.types import Run
 from kfixtures import RUN_AT, decide, full_run, shift
 
 LATER = shift(RUN_AT, hours=2)                       # Tue 27 Oct, 8 PM PKT
-TIMERS = {"goldpaper-run-daily.timer": "2026-10-28T07:00:00Z"}
+TIMERS = {"goldpaper-run-daily.timer": "2026-10-28T07:00:00Z", "other.timer": "2026-10-28T07:00:00Z"}
+NODE = shutil.which("node")
+UNSOURCED = write_tools.WriteTools._unsourced(["(Illustrative) Gold rose 4.57%."], [])[0].message
 
 
 def plain(x):
@@ -36,7 +44,8 @@ def desk(kstore, settings, at=LATER):
 
 @pytest.fixture
 def decided(kstore, settings):
-    """The 27 Oct run: BUY 1, its run row, one session that opened an article and a refused write."""
+    """The 27 Oct run: BUY 1, its run row, one session that opened an article, a web page and had four writes
+    refused (one of each kind), the critic's that opened an article, and a run the owner skipped."""
     rig = full_run(kstore, settings, decision=decide("BUY", 1))
     c = rig.state.cutoff
     kstore.writer.append_run(Run(run_id=c.run_id, root_run_id=c.root_run_id, mode="live", kind="daily",
@@ -47,9 +56,19 @@ def decided(kstore, settings):
     kstore.at(shift(RUN_AT, minutes=1))
     log.log("session_start", "runner", data={"session": "predictor_1", "n": 1})
     log.log_tool_call("read_news", {"item_id": "nws_x"})
+    log.log("web", "gateway", data={"tool": "WebFetch", "url": "https://example.org/a"})
+    log.log("refusal", "write_tools", data={"tool": "write_view", "errors": [
+        {"message": UNSOURCED}, {"message": f"Driver 1 cites nws_y, which you have not read: {write_tools.UNREAD}"}]})
+    log.log("refusal", "guardrail", data={"tool": "mcp__x__guess", "reason": "not a tool of this session"})
     log.log("refusal", "write_tools", data={"tool": "write_view", "errors": [{"message": "(Illustrative) No basis."}]})
     log.log("session_end", "runner", data={"session": "predictor_1", "n": 1, "ok": True, "minutes": 9,
                                            "total_cost_usd_estimate": 1.25})
+    log.log("session_start", "runner", data={"session": "critic", "n": 1})   # the same second: told apart by order
+    log.log_tool_call("read_news", {"item_id": "nws_x"})
+    log.log("session_end", "runner", data={"session": "critic", "n": 1, "ok": True, "minutes": 3})
+    kstore.writer.append_run(Run(run_id="run_01M5Z80K90E4M2JBPP4EF0ZKA3", root_run_id="run_01M5Z80K90E4M2JBPP4EF0ZKA3",
+                                 mode="live", kind="daily", scheduled_for=shift(RUN_AT, hours=1), as_of=LATER,
+                                 started_at=LATER, finished_at=LATER, status="skipped_owner"))
     return desk(kstore, settings), c.run_id
 
 
@@ -58,7 +77,7 @@ def test_every_view_builds_from_the_store(decided):
     now = plain(dashboard.now(d))
     assert (now["decision"]["head"], now["decision"]["trade"], now["view"]["stage"]) == ("BUY 1 TOLA", "BUY 1", "final")
     assert [h["horizon"] for h in now["view"]["horizons"]] == ["days", "weeks", "months"]
-    assert now["view"]["drivers"][0]["size_basis"].startswith("(Illustrative)") and now["critic"]["objections"] == 0
+    assert now["critic"]["objections"] == 0
     a = plain(dashboard.account(d))   # bought at the TT-bar sell 422,156 + 2,000; worth at the buy 420,956
     assert [Decimal(a[k]) for k in ("cash", "net_worth", "pnl", "pnl_pct")] == [575844, 996800, -3200, Decimal("-0.32")]
     assert a["tolas"] == 1 and a["trades"][0]["trade"] == "BUY 1" and Decimal(a["series"][-1]["net_worth"]) == 996800
@@ -66,18 +85,23 @@ def test_every_view_builds_from_the_store(decided):
     assert p["tt_buy"][-1] == {"day": "2026-10-27", "value": "420956"} and p["world"]
     tt = next(q for q in p["now"] if q["name"].endswith("tt_bar.tola_24k") and q["side"] == "buy")
     assert tt["premium_pct"] is not None and "<" not in json.dumps(p)
-    (r,) = plain(dashboard.runs(d))
-    assert (r["decision"], r["minutes"], r["cost_usd"], r["status"]) == ("BUY 1", "14.0", "1.25", "decided")
+    skipped, r = plain(dashboard.runs(d))
+    assert (r["decision"], r["minutes"], r["cost_usd"], r["status"]) == ("Buy 1 tola", "14.0", "1.25", "done")
+    assert skipped["status"] == "skipped by you", "the email's words"
     inside = plain(dashboard.run(d, run_id))
-    (s,) = inside["sessions"]
-    assert (s["calls"], s["articles"], s["cost_usd"]) == ({"read_news": 1}, 1, 1.25)
-    assert s["refusals"] == ["(Illustrative) No basis."], "in plain words"
-    assert inside["decision"]["trade"] == "BUY 1" and inside["objections"] == [] and inside["peak_memory_mb"] is None
-    with pytest.raises(LookupError):
-        dashboard.run(d, "run_01M5Z80K90E4M2JBPP4EF0ZKYF")
+    s, critic = inside["sessions"]
+    assert (s["articles"], s["web"], s["problems"], s["cost_usd"]) == (1, 1, 3, "1.25"), "a Decimal string"
+    assert (critic["articles"], critic["web"], critic["problems"]) == (1, 0, 0)
+    assert inside["problems"] == {"number without a source": 1, "citation not read": 1, "made-up tool": 1, "other": 1}
+    assert inside["decision"]["said"] == "Buy 1 tola" and inside["objections"] == []
+    assert dashboard.run(d, "run_01M5Z80K90E4M2JBPP4EF0ZKYF") is None
     assert plain(dashboard.scores(d))["keep_after"] == 40
     h = plain(dashboard.health_view(d))
-    assert len(h["feeds"]) == len(d.registries.feeds) and h["timers"] == TIMERS and h["checks"]
+    assert [f["name"] for f in h["feeds"]] == [dashboard.FEEDS[f["feed_id"].removeprefix("feed_")]
+                                               for f in d.registries.feeds if f["status"] == "active"]
+    assert {f["status"] for f in h["feeds"]} <= {"working", "paused by the site", "error", "not read this week"}
+    assert h["timers"] == {"Next run": "2026-10-28T07:00:00Z"} and {c["name"] for c in h["checks"]} == set(
+        dashboard.HEALTH.values())
     sch = plain(dashboard.schedule(d))
     assert sch["slots"] == ["12:00", "18:00"] and sch["next"][0] == {"at": "2026-10-28T07:00:00Z", "skipped": False}
     assert len(sch["next"]) == 4 and sch["paused"] is None and sch["controls"] == []
@@ -140,6 +164,7 @@ def test_get_routes_and_404s(served):
     assert json.loads(call("GET", f"/api/runs/{run_id}")[2])["run_id"] == run_id
     for path in ("/api/nope", "/nope", "/api/now/x", "/api/runs/run_01M5Z80K90E4M2JBPP4EF0ZKYF"):
         assert call("GET", path)[0] == 404, path
+    assert json.loads(call("GET", "/api/runs/run_01M5Z80K90E4M2JBPP4EF0ZKA3")[2])["status"] == "skipped by you"
     assert call("GET", "/api/now", Host="evil.example.org")[0] == 403, "no DNS rebinding"
     assert call("GET", "/", Host="desk.example.org:8787")[0] == 200, "the url's own host"
 
@@ -160,8 +185,11 @@ def test_a_control_needs_its_origin_and_the_token_and_only_spools(served):
                                                                   "evening": "17:00", "requested_at": "x"}
     code, _, out = call("POST", "/api/control", json.dumps({"action": "reboot"}), **ok)
     assert code == 400 and "one of run_now, pause, resume, skip_next, set_times" in json.loads(out)["error"]
-    assert call("POST", "/api/control", "x" * 5000, **ok)[0] == 413
+    code, _, out = call("POST", "/api/control", json.dumps({"action": ["run_now"]}), **ok)
+    assert code == 400 and "one of" in json.loads(out)["error"]
+    assert call("POST", "/api/control", None, **(ok | {"Content-Length": "5000"}))[0] == 413   # no body sent
     assert call("POST", "/api/other", body, **ok)[0] == 404
+    assert call("POST", "/api/control", "[" * 4000, **ok)[0] == 400
     assert len(list(spool.glob("*.json"))) == 1, "nothing else was spooled"
     shutil.rmtree(spool)
     assert call("POST", "/api/control", body, **ok)[0] == 500, "a spool it cannot write: said, never a crash"
@@ -171,3 +199,93 @@ def test_the_page_loads_nothing_but_google_fonts_from_elsewhere():
     page = dashboard.PAGE.read_text(encoding="utf-8")
     assert "<script src" not in page and page.count("<script") == 1
     assert set(re.findall(r"https://[a-z.]+", page)) == {"https://fonts.googleapis.com", "https://fonts.gstatic.com"}
+
+
+def test_a_broken_view_reads_as_one_not_as_no_such_run(served, monkeypatch, capsys):
+    call, *_ = served
+    monkeypatch.setitem(dashboard.API, "now", lambda d: {}["boom"])
+    code, _, body = call("GET", "/api/now")
+    assert (code, json.loads(body)["error"]) == (500, "This view could not be built; the journal has the details.")
+    assert "KeyError" in capsys.readouterr().err
+
+
+def test_the_hourly_check_wording_follows_the_check_timer():
+    """The page names the check timer's hours: one change to the timer fails here until the words follow it."""
+    cal = next(x for x in (REPO_ROOT / "deploy" / "systemd" / "goldpaper-check.timer").read_text().splitlines()
+               if x.startswith("OnCalendar="))
+    hour = lambda h: f"{h - 12 if h > 12 else h} {'PM' if h >= 12 else 'AM'}"   # noqa: E731
+    spans = [[int(h) for h in part.split("..")] for part in re.search(r" ([\d,.]+):00:00 ", cal).group(1).split(",")]
+    words = [hour(a[0]) if len(a) == 1 else f"{hour(a[0]).split()[0]} to {hour(a[1])}" for a in spans]
+    assert f'const CHECKS = "{", ".join(words[:-1])} and {words[-1]}";' in dashboard.PAGE.read_text(encoding="utf-8")
+
+
+def test_the_problem_groups_are_the_words_the_refusals_use():
+    """Each group's words are in the refusal its producer writes, so a reworded refusal fails here, not on screen."""
+    said = UNSOURCED + Path(write_tools.__file__).read_text() + Path(gateway.__file__).read_text()
+    assert all(words in said for _, words in dashboard.PROBLEMS)
+
+
+def _render(tmp_path: Path, data: dict) -> dict:
+    (tmp_path / "data.json").write_text(json.dumps(data, default=str))
+    r = subprocess.run([NODE, str(Path(__file__).with_name("dashboard_views.js")), str(dashboard.PAGE),
+                        str(tmp_path / "data.json")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    views = json.loads(r.stdout)
+    assert "ERR" not in json.dumps(views), views
+    return views
+
+
+def _api(d, run_id) -> dict:
+    return {f"/api/{n}": plain(f(d)) for n, f in dashboard.API.items()} | {f"/api/runs/{run_id}":
+                                                                           plain(dashboard.run(d, run_id))}
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_page_shows_plain_words_only(decided, tmp_path):
+    """Every view as the browser builds it from the API: no tool, check, status, feed, job or model id on screen,
+    times as the emails write them; the minute's refresh leaves a run time being edited alone."""
+    d, run_id = decided
+    views = _render(tmp_path, _api(d, run_id))
+    assert views.pop("refresh") == {"edited": False, "idle": True}, "the minute's refresh never undoes an edit"
+    for name, html in views.items():
+        text = re.sub(r"<[^>]*>", " ", html)
+        assert not re.search(rf"_|\.timer|undefined|NaN|{EXAMPLE_MODEL_ID}", text), (name, text)
+    assert "Buy 1 tola" in views["runs"] and "skipped by you" in views["runs"] and "5:45 PM" in views["runs"]
+    assert "read 1 article, 1 web page; 3 problems fixed" in views["run"] and "Number without a source" in views["run"]
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_page_escapes_every_string_the_api_gives(decided, tmp_path):
+    """Every free text and name the API gives (model text, the store's, the owner's) set to markup: none of it
+    reaches the page as markup. Times, numbers and the fixed words the page looks up stay as they are."""
+    d, run_id = decided
+    x = "<img src=x onerror=alert(1)>\"'<script>alert(2)</script>"
+    keep = {"horizon", "action", "side", "stage", "unit", "answer"}   # schema enums the page compares
+
+    def taint(v, key=""):
+        if isinstance(v, dict):
+            return {(x + k if key in ("week_use_usd", "timers", "problems") else k): taint(w, k) for k, w in v.items()}
+        if isinstance(v, list):
+            return [taint(w, key) for w in v]
+        return v if not isinstance(v, str) or key in keep or re.fullmatch(r"[-\d.:TZ]*", v) else x
+    data = taint(_api(d, run_id)) | {"/api/schedule": taint(_api(d, run_id)["/api/schedule"] | {
+        "paused": {"reason": "r"}, "from_tomorrow": ["a", "b"], "controls": [{"action": "pause", "result": "r",
+                                                                              "done_at": LATER, "ok": False}],
+        "wake_ups": [{"words": "w", "reason": "r", "expires_at": LATER, "fired": False}]})}
+    views = _render(tmp_path, data)
+    for name, html in views.items():
+        assert "<img" not in html and "<script" not in html, name
+
+
+
+def test_a_refused_control_is_answered_only_after_its_body_is_read(served, tmp_path):
+    """Answered before its body arrived, a request's sender would meet a closed socket (a broken pipe, a reset)."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(str(tmp_path / "desk.sock"))
+        s.sendall(b"POST /api/control HTTP/1.1\r\nHost: 100.64.0.7:8787\r\nContent-Length: 2\r\n\r\n")
+        s.settimeout(0.3)
+        with pytest.raises(TimeoutError):
+            s.recv(100)
+        s.settimeout(5)
+        s.sendall(b"{}")
+        assert s.recv(100).startswith(b"HTTP/1.0 403")

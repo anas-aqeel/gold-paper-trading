@@ -58,9 +58,6 @@ hourly check (code only) ──▶ the last final view's wake-ups; the safety ne
   finding's news item must be opened with `read_news`, its page fetched with WebFetch; session 1's draft needs every
   specialist Report of the run read in full with `get_report`.
 - Levels are points to re-decide, never orders, stop-losses or paper fills; wake-ups are the analyst's, checked by code.
-- The dashboard never writes the store: a control is a spooled request that `control apply` (root, no network)
-  checks against a fixed whitelist, carries out, records and confirms by email. The run times live in one file,
-  `control/schedule.json`, which the code's run slots and the run timer's drop-in both follow.
 
 ## 5. Data sources
 Keyless, each a `feeds.json` row of an active `sources.json` source (its terms and how to cite it), read at each run's

@@ -70,12 +70,14 @@ def test_systemd_analyze_verifies_the_units_with_their_drop_in(tmp_path):
     for p in good.rglob("*"):
         if p.is_file():
             p.write_text(p.read_text().replace("/opt/goldpaper/current/.venv/bin/python", sys.executable))
+    shutil.copy(good / "goldpaper-run@.service", good / "goldpaper-run@owner.service")   # as install.sh verifies it
     r = verify(good)
     ours = [l for l in r.stderr.splitlines() if str(good) in l or "goldpaper" in l]   # not the host's own units
     assert r.returncode == 0 and ours == [], r.stderr
-    conf = good / "goldpaper-.service.d" / "hardening.conf"
-    conf.write_text(conf.read_text() + "NoSuchKey=yes\n")
-    assert "NoSuchKey" in verify(good).stderr                   # the drop-in is read
+    for conf in (good / "goldpaper-.service.d" / "hardening.conf", good / "goldpaper-run@owner.service.d" /
+                 "collect.conf"):
+        conf.write_text(conf.read_text() + "NoSuchKey=yes\n")
+        assert f"{conf.name}:" in verify(good).stderr            # each drop-in is read
     (good / "goldpaper-run-daily.timer").write_text(
         (UNITS / "goldpaper-run-daily.timer").read_text().replace("12,18,19:00:00", "12:00,18:00:00"))
     r = verify(good)
@@ -124,8 +126,8 @@ def test_the_dashboard_reads_on_the_tailnet_only_and_root_carries_out_its_spoole
     root's oneshot, started by a path unit, has no network and writes the control folder, the queue and the drop-in."""
     dash, ctl = SERVICES["goldpaper-dashboard.service"], SERVICES["goldpaper-control.service"]
     assert one(dash, "User") == "goldpaper-dashboard" and rw("goldpaper-dashboard.service") == {f"{DATA}/control/spool"}
-    assert one(dash, "IPAddressDeny") == "any" and one(dash, "IPAddressAllow").split() == [
-        "localhost", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+    assert one(dash, "IPAddressDeny") == "any" and one(dash, "IPAddressAllow").split() == ["localhost", "100.64.0.0/10"]
+    assert one(dash, "RestrictAddressFamilies") == "AF_UNIX AF_INET", "the tailnet's IPv4 address only"
     assert one(dash, "ExecStart") == f"{PY} dashboard serve" and one(dash, "WantedBy", "Install") == "goldpaper.target"
     assert one(ctl, "User") is None and (one(ctl, "PrivateNetwork"), one(ctl, "CapabilityBoundingSet")) == ("yes", "")
     assert rw("goldpaper-control.service") == {f"{DATA}/control", f"{DATA}/outbox/queue", DROPIN}
@@ -155,8 +157,12 @@ def test_each_run_collects_first_retries_once_30_minutes_after_a_failure_then_ba
     """The run's unit pulls in the collection and starts after it ends (the collector's user and network, so the
     run's egress and writer role stay as they are); exit 75, a timeout or a kill restarts it, a refusal never."""
     run = SERVICES["goldpaper-run@.service"]
+    owner = parse_unit(UNITS / "goldpaper-run@owner.service.d" / "collect.conf")   # `due` skips collect.service then
     for key in ("Wants", "After"):
         assert "goldpaper-collect.service" in " ".join(run["Unit"][key]).split()
+        assert owner["Unit"][key] == ["goldpaper-collect-hourly.service"]
+    assert 'cp "$TESTDIR/units/goldpaper-run@.service" "$TESTDIR/units/goldpaper-run@owner.service"' in (
+        DEPLOY / "install.sh").read_text(), "the installer verifies the owner's run with its drop-in"
     assert (one(run, "Restart"), one(run, "RestartSec")) == ("on-failure", "30min")
     prevented, success = one(run, "RestartPreventExitStatus").split(), one(run, "SuccessExitStatus").split()
     assert sorted(prevented + success) == [str(c) for c in (cli.FAILED, cli.NOT_BUILT, cli.SKIPPED)]

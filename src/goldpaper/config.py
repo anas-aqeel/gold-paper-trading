@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
@@ -71,6 +72,8 @@ class Rules:
     weekly_usage_skip_pct: int = 80
     blocked_tool_limit: int = 3
     run_slots_pkt: tuple[str, ...] = ("12:00", "18:00")     # Mon–Sat; a failed run is retried 30 min later
+    run_slots_later: tuple[str, ...] = ()                   # the owner's new times (control.scheduled)...
+    run_slots_from: str = ""                                # ...from this Karachi day (YYYY-MM-DD)
     token_expiry_alert_days: tuple[int, ...] = (30, 14, 7, 1)
     light_run_moved_pkt: str = "19:00"                      # the 18:00 run on a US CPI or jobs day (out at 18:30)
     # The hourly check and event runs (plan §2c; decided 2 Nov): code only, a quick check by the fast model on a story
@@ -103,6 +106,11 @@ class Rules:
     # Operations
     disk_free_min_pct: int = 15
     backup_max_age_minutes: int = 46 * 60                   # one after each run: Sat 18:00 to Mon 12:00 + retry
+
+    def slots_on(self, day: date) -> tuple[str, ...]:
+        """The run slots on a Karachi day from today on."""
+        return self.run_slots_later if self.run_slots_later and day.isoformat() >= self.run_slots_from \
+            else self.run_slots_pkt
 
     @property
     def run_cap_minutes(self) -> int:

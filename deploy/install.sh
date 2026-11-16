@@ -166,6 +166,7 @@ say "Running the test suite as 'nobody' (no network, no secrets)..."
     || die "the tests failed; nothing was switched. The release folder is removed."
 cp -r "$REL/deploy/systemd" "$TESTDIR/units"      # the units and drop-ins as they will run, pointed at this release
 find "$TESTDIR/units" -type f -exec sed -i "s#/opt/goldpaper/current#$REL#g" {} +
+cp "$TESTDIR/units/goldpaper-run@.service" "$TESTDIR/units/goldpaper-run@owner.service"   # with its own drop-in
 mapfile -t unit_files < <(find "$TESTDIR/units" -maxdepth 1 -type f)
 verify_out=$(systemd-analyze verify --man=no "${unit_files[@]}" 2>&1) || die "a systemd unit does not verify: $verify_out"
 ours=$(grep -e "$TESTDIR" -e goldpaper <<<"$verify_out" || true)   # other packages' units warn too (snapd, cloud agents)

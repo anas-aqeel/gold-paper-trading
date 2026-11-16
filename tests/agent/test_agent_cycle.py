@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from goldpaper.agent.budget import BudgetGovernor
+from goldpaper import cli
 from goldpaper.agent import cycle as cy
 from goldpaper.agent.cycle import Cycle
 from goldpaper.agent.fake_model import FakeCycle, FakeModel, FakeStep
@@ -264,6 +265,15 @@ def test_a_slot_the_owner_skipped_is_recorded_as_skipped(make_cycle, day):
     assert (run.status, run.reason, run.scheduled_for) == ("skipped_owner", "Skipped by the owner from the dashboard.",
                                                            "2026-10-27T13:00:00Z")
     assert cycle.run().run_id == run.run_id and ns.notifier.sent == [], "once, and no email: the owner asked"
+
+
+def test_a_slot_while_the_owner_paused_the_runs_is_skipped_without_an_email(make_cycle, day):
+    day.writer.append_state("budget", "stop_all", {"active": True, "error_class": "owner",
+                                                   "since": "2026-10-27T10:00:00Z", "reason": "Paused by you."})
+    cycle, ns = make_cycle(FakeCycle())
+    run = cycle.run()
+    assert (run.status, run.reason) == ("skipped_owner", "Runs are paused (you paused them on 27 Oct 2026, 15:00 PKT).")
+    assert ns.notifier.sent == [] and cli.RUN_EXIT[run.status] == cli.SKIPPED, "no fault: no email, no OnFailure"
 
 
 def test_two_runs_a_day_one_per_slot_and_holidays_skipped(make_cycle, scripts, day):

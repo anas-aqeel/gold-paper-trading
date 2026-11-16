@@ -15,10 +15,10 @@ RestartSec=30s
 MemoryMax=300M
 MemoryDenyWriteExecute=yes
 ReadWritePaths=/var/lib/goldpaper/control/spool
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET
 # the tailnet only (and this host, for a look over SSH): never the internet; caddy keeps 80 and 443
 IPAddressDeny=any
-IPAddressAllow=localhost 100.64.0.0/10 fd7a:115c:a1e0::/48
+IPAddressAllow=localhost 100.64.0.0/10
 
 [Install]
 WantedBy=goldpaper.target

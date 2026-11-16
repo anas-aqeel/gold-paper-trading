@@ -361,7 +361,9 @@ WRITER_ROLES: dict[str, WriterRole] = {
                         else None),
     "sender": WriterRole("sender", frozenset({"append_state"}), frozenset(), frozenset({"alert"})),
     "control": WriterRole("control", frozenset({"append_state"}), frozenset(), frozenset({"control", "budget",
-                                                                                          "schedule"})),
+                                                                                          "schedule"}),
+                          lambda k, key, _d: "the dashboard's controls touch the budget's stop-all only"
+                          if k == "budget" and key != "stop_all" else None),
     "admin": WriterRole("admin", frozenset(_OPS)),
 }
 

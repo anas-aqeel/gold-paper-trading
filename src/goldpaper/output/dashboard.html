@@ -127,13 +127,16 @@ const srs = x => (N(x) > 0 ? "+" : "") + rs(x);
 const kk = x => Math.round(N(x) / 1000).toLocaleString("en-US") + "k";
 const pct = x => Math.round(N(x) * 100) + "%";
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-const when = ts => ts ? new Date(ts).toLocaleString("en-GB", { timeZone: "Asia/Karachi", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(":00", "") : "—";
+const when = ts => ts ? new Date(ts).toLocaleString("en-GB", { timeZone: "Asia/Karachi", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).replace(":00", "").replace(/\b[ap]m\b/, m => m.toUpperCase()) : "—";
 const day = d => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 const T = (x, y, s, o = {}) => `<text x="${x}" y="${y}" fill="${o.c || C.muted}" font-size="${o.s || 11}" font-weight="${o.w || 500}" text-anchor="${o.a || "start"}" font-family="Inter, system-ui, sans-serif">${esc(s)}</text>`;
 const card = (cls, title, sub, body) => `<section class="card ${cls}"><div class="title"><h3>${esc(title)}</h3><span>${esc(sub || "")}</span></div>${body}</section>`;
 const HZ = { days: "Few days", weeks: "Few weeks", months: "Few months" };
+const CHECKS = "11 AM, 1 to 5 PM and 7 to 9 PM";   // goldpaper-check.timer's hours (a test holds them together)
 const NAMES = { news: "News", voices: "Market voices", macro: "Macro (Fed, dollar)", local: "Local (rupee, demand)", technicals: "Chart reader" };
 const ICONS = { now: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>', account: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/>', prices: '<path d="M3 17l5-6 4 3 6-8 3 3"/>', specialists: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19c1-3 3-4 5-4s4 1 5 4M11 19c1-3 3-4 5-4s4 1 5 4"/>', runs: '<path d="M4 6h16M4 12h16M4 18h10"/>', health: '<path d="M3 12h4l2-5 4 10 2-5h6"/>', schedule: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>' };
+const KIND = { event: "extra run", check: "hourly check" }, ST = { done: "ok", "no decision": "bad", stopped: "bad" };
+const SESSION = { predictor_1: "Research and draft call", critic: "Critic checked it", predictor_2: "Final call and decision" };
 const LABEL = { now: "Now", account: "Account", prices: "Prices", specialists: "Specialists", runs: "Runs", health: "Health", schedule: "Schedule" };
 const icon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
 let cache = {};
@@ -208,7 +211,7 @@ function againCard(nw) {
   const rows = v.levels.map(l => `<div class="row2"><span class="ic ${l.action === "BUY" ? "u" : "d"}">${l.action === "BUY" ? "↓" : "↑"}</span><div class="t"><b>${esc(l.label || (l.action + " at " + rs(l.price)))}</b><span>${esc(l.reason)}</span></div><span class="v">${rs(l.price)}</span></div>`)
     .concat(v.wake_ups.map(w => `<div class="row2"><span class="ic">⏰</span><div class="t"><b>${esc(w.words)}</b><span>${esc(w.reason)}</span></div><span class="v">until ${esc(when(w.expires_at).split(",")[0])}</span></div>`));
   return card("s4", "We'll look again if…", "levels and wake-ups", (rows.join("") || `<p class="empty">${esc(v.no_level || "No level or wake-up set.")}</p>`) +
-    `<span class="cap">Checked by code every hour, 11 AM to 9 PM. If one happens, the analyst runs again.</span>`);
+    `<span class="cap">Checked by code at ${CHECKS}. If one happens, the analyst runs again.</span>`);
 }
 function specCard(nw, h = "days", cls = "s4") {
   const rows = nw.specialists.map(s => { const v = s.views.find(x => x.horizon === h);
@@ -223,10 +226,9 @@ function driversCard(nw, cls = "s4") {
   const mid = 170, max = Math.max(...D.map(d => Math.abs(N(d.rupees_per_tola)))) || 1, sc = 120 / max;
   let g = `<line x1="${mid}" x2="${mid}" y1="14" y2="${D.length * 40}" stroke="${C.line}"/>`;
   D.forEach((d, i) => { const v = N(d.rupees_per_tola), y = i * 40, len = Math.max(2, Math.abs(v) * sc), c = v < 0 ? C.down : C.up;
-    g += T(v < 0 ? mid - 4 : mid + 4, y + 11, d.title.length > 26 ? d.title.slice(0, 25) + "…" : d.title, { c: C.ink, s: 11.5, a: v < 0 ? "end" : "start" }) + `<rect x="${v < 0 ? mid - len : mid}" y="${y + 16}" width="${len}" height="14" rx="4" fill="${c}" opacity=".85"><title>${esc(d.size_basis || "")}</title></rect>` +
+    g += T(v < 0 ? mid - 4 : mid + 4, y + 11, d.title.length > 26 ? d.title.slice(0, 25) + "…" : d.title, { c: C.ink, s: 11.5, a: v < 0 ? "end" : "start" }) + `<rect x="${v < 0 ? mid - len : mid}" y="${y + 16}" width="${len}" height="14" rx="4" fill="${c}" opacity=".85"/>` +
       T(v < 0 ? mid - len - 4 : mid + len + 4, y + 27, (v < 0 ? "−" : "+") + kk(Math.abs(v)), { c, w: 700, a: v < 0 ? "end" : "start" }); });
-  return card(cls, "What moves the price", "Rs a tola", `<svg viewBox="0 0 340 ${D.length * 40 + 8}" role="img" aria-label="Reasons pushing the price down or up, in rupees a tola">${g}</svg><span class="cap">Red pushes the price <b>down</b>, green pushes it <b>up</b>.</span>` +
-    D.map(d => `<span class="cap"><b>${esc(d.title)}:</b> ${esc(d.size_basis || "no size basis stored")}</span>`).join(""));
+  return card(cls, "What moves the price", "Rs a tola", `<svg viewBox="0 0 340 ${D.length * 40 + 8}" role="img" aria-label="Reasons pushing the price down or up, in rupees a tola">${g}</svg><span class="cap">Red pushes the price <b>down</b>, green pushes it <b>up</b>.</span>`);
 }
 function nowPricesCard(p, cls = "s4") {
   const pick = n => p.now.filter(q => q.name.includes(n));
@@ -240,7 +242,7 @@ const worldCard = (p, cls = "s6") => card(cls, "World gold, last 90 days", "$ an
 const fxCard = (p, cls = "s6") => card(cls, "Dollar in rupees, open market", "Rs a dollar, buy-sell middle", line(series(p.usd_pkr), { w: 560, h: 220, R: 104, fmt: v => N(v).toFixed(1), aria: "Open-market dollar by day" }));
 function runsCard(runs, cls = "s6", n = 6) {
   return card(cls, "Recent runs", "tap a run to see inside", runs.length ? `<div class="tw"><table><thead><tr><th>When</th><th>Result</th><th>Decision</th><th class="r">Time</th><th class="r">Cost</th><th class="r">Specialists</th></tr></thead><tbody>` +
-    runs.slice(0, n).map(r => `<tr data-href="#run/${esc(r.run_id)}" tabindex="0"><td>${esc(when(r.scheduled_for))}${r.kind === "daily" ? "" : " · " + esc(r.kind)}</td><td><span class="st ${r.status === "decided" ? "ok" : /fail|no_decision/.test(r.status) ? "bad" : ""}">${esc(r.status.replaceAll("_", " "))}</span></td><td>${esc(r.decision || "—")}</td><td class="r">${r.minutes == null ? "—" : Math.round(N(r.minutes)) + " min"}</td><td class="r">${r.cost_usd == null ? "—" : "$" + N(r.cost_usd).toFixed(2)}</td><td class="r">${r.specialists}</td></tr>`).join("") + `</tbody></table></div>` : `<p class="empty">No runs yet.</p>`);
+    runs.slice(0, n).map(r => `<tr data-href="#run/${esc(r.run_id)}" tabindex="0"><td>${esc(when(r.scheduled_for))}${KIND[r.kind] ? " · " + KIND[r.kind] : ""}</td><td><span class="st ${ST[r.status] || ""}">${esc(r.status)}</span></td><td>${esc(r.decision || "—")}</td><td class="r">${r.minutes == null ? "—" : Math.round(N(r.minutes)) + " min"}</td><td class="r">${r.cost_usd == null ? "—" : "$" + N(r.cost_usd).toFixed(2)}</td><td class="r">${r.specialists}</td></tr>`).join("") + `</tbody></table></div>` : `<p class="empty">No runs yet.</p>`);
 }
 
 /* ---------- views ---------- */
@@ -274,23 +276,23 @@ async function vRuns() { return runsCard(await get("runs"), "", 40); }
 async function vRun(id) {
   const r = await get("runs/" + encodeURIComponent(id));
   let n = 0; const step = (ok, title, sub, rest) => `<div class="step"><span class="pt ${ok ? "" : "bad"}">${++n}</span><b>${esc(title)}</b><em>${esc(sub || "")}</em><span>${esc(rest || "")}</span></div>`;
-  const calls = c => Object.entries(c).map(([k, v]) => `${k} ${v}`).join(", ");
-  const steps = r.checks.map(c => step(c.ok !== false, "Check: " + c.check, "", (c.reasons || []).join("; ") || (c.ok === false ? "failed" : "passed")))
-    .concat(r.sessions.map(s => step(s.ok !== false, ({ predictor_1: "Research and draft call", critic: "Critic checked it", predictor_2: "Final call and decision" })[s.session] || s.session, s.minutes == null ? "" : Math.round(N(s.minutes)) + " min" + (s.cost_usd == null ? "" : " · $" + N(s.cost_usd).toFixed(2)), `${calls(s.calls) || "no tool calls"} · ${plural(s.articles, "article")} opened · ${plural(s.web, "web call")}` + (s.error ? ` · stopped: ${s.error}` : ""))))
-    .concat(r.passes.map(p => step(p.status !== "failed", `${NAMES[p.specialist] || p.specialist} · ${p.pass} pass`, (p.minutes == null ? "" : Math.round(N(p.minutes)) + " min") + (p.model ? " · " + p.model : ""), `${calls(p.calls) || "no tool calls"} · ${plural(p.articles, "article")} opened · ${plural(p.web, "web call")}`)));
-  const refusals = r.sessions.concat(r.passes).flatMap(x => x.refusals);
-  return [card("s7", `Inside the ${when(r.scheduled_for)} run`, `${r.status.replaceAll("_", " ")}${r.cost_usd == null ? "" : " · $" + N(r.cost_usd).toFixed(2)}`, steps.join("") || `<p class="empty">${esc(r.reason || "No steps recorded.")}</p>`),
-    card("s5", "The decision", r.decision ? r.decision.trade : "none", `<span class="cap">${esc(r.decision?.reason || r.reason || "")}</span><span class="cap">Peak memory: ${r.peak_memory_mb == null ? "not recorded" : r.peak_memory_mb + " MB"}</span>`),
-    card("s6", "The critique and the answers", plural(r.objections.length, "objection"), r.objections.map(o => `<div class="row2"><span class="ic ${o.answer === "accept" ? "u" : "d"}">${o.answer === "accept" ? "✓" : "✗"}</span><div class="t"><b>${esc(o.check)} · ${esc(o.title)}</b><span>${esc(o.statement)}</span><span>${o.answer ? (o.answer === "accept" ? "Accepted: " : "Rejected: ") + esc(o.answer_reason) : "not answered"}</span></div><span class="st">${esc(o.severity)}</span></div>`).join("") || `<p class="empty">${r.sessions.some(s => s.session === "critic") ? "No objections." : "No critique in this run."}</p>`),
-    card("s6", "Problems caught in this run", refusals.length ? "refused, then fixed or stopped" : "none", refusals.map(x => `<span class="cap">${esc(x)}</span>`).join("") || `<p class="empty">Nothing was refused.</p>`)].join("");
+  const did = x => `read ${plural(x.articles, "article")}, ${plural(x.web, "web page")}` + (x.problems ? `; ${plural(x.problems, "problem")} ${x.ok === false || x.status === "failed" ? "refused" : "fixed"}` : "");
+  const mins = m => m == null ? "" : Math.round(N(m)) + " min";
+  const steps = r.checks.map(c => step(c.ok !== false, c.check, "", (c.reasons || []).join("; ") || (c.ok === false ? "failed" : "passed")))
+    .concat(r.sessions.map(s => step(s.ok !== false, SESSION[s.session] || "A session", mins(s.minutes) + (s.cost_usd == null ? "" : " · $" + N(s.cost_usd).toFixed(2)), did(s) + (s.ok === false ? "; stopped early" : ""))))
+    .concat(r.passes.map(p => step(p.status !== "failed", `${NAMES[p.specialist] || "A specialist"} · ${p.pass} pass`, mins(p.minutes), did(p))));
+  const problems = Object.entries(r.problems);
+  return [card("s7", `Inside the ${when(r.scheduled_for)} run`, `${r.status}${r.cost_usd == null ? "" : " · $" + N(r.cost_usd).toFixed(2)}`, steps.join("") || `<p class="empty">${esc(r.reason || "No steps recorded.")}</p>`),
+    card("s5", "The decision", r.decision ? r.decision.said : "none", `<span class="cap">${esc(r.decision?.reason || r.reason || "")}</span>`),
+    card("s6", "The critique and the answers", plural(r.objections.length, "objection"), r.objections.map(o => `<div class="row2"><span class="ic ${o.answer === "accept" ? "u" : "d"}">${o.answer === "accept" ? "✓" : "✗"}</span><div class="t"><b>${esc(o.title)}</b><span>${esc(o.statement)}</span><span>${o.answer ? (o.answer === "accept" ? "Accepted: " : "Rejected: ") + esc(o.answer_reason) : "not answered"}</span></div><span class="st">${esc(o.severity)}</span></div>`).join("") || `<p class="empty">${r.sessions.some(s => s.session === "critic") ? "No objections." : "No critique in this run."}</p>`),
+    card("s6", "Problems caught in this run", problems.length ? "refused before anything was stored" : "none", problems.map(([k, v]) => `<div class="row2"><div class="t"><b>${esc(k.charAt(0).toUpperCase() + k.slice(1))}</b></div><span class="v">${v}</span></div>`).join("") || `<p class="empty">Nothing was refused.</p>`)].join("");
 }
 async function vHealth() {
-  const h = await get("health"), active = h.feeds.filter(f => f.status === "active");
-  const working = active.filter(f => !f.paused && ["ok", "not_modified"].includes(f.outcome)), bad = active.filter(f => f.paused || (f.outcome && !working.includes(f)));
-  return [card("s5", "System checks", h.checks.every(c => c.ok) ? "all working" : "needs a look", h.checks.map(c => `<div class="row2"><span class="ic ${c.ok ? "u" : "d"}">${c.ok ? "✓" : "!"}</span><div class="t"><b>${esc(c.name.replaceAll("_", " "))}</b><span>${esc(c.message || c.value)}</span></div></div>`).join("") + `<div class="row2"><div class="t"><b>Last hourly check</b></div><span class="v">${esc(when(h.last_check))}</span></div>`),
-    card("s7", "Sources", `${working.length} of ${active.length} working`, `<div class="tw"><table><thead><tr><th>Source</th><th>Last fetch</th><th>Result</th></tr></thead><tbody>${h.feeds.map(f => `<tr><td>${esc(f.source)}<br><span class="cap">${esc(f.feed_id.replace("feed_", ""))}</span></td><td>${esc(when(f.last))}</td><td><span class="st ${f.paused || bad.includes(f) ? "bad" : f.outcome ? "ok" : ""}">${f.paused ? "paused" : esc(f.outcome ? f.outcome.replaceAll("_", " ") + (f.http_status ? " " + f.http_status : "") : f.status === "active" ? "no fetch this week" : f.status)}</span></td></tr>`).join("")}</tbody></table></div><span class="cap">A site that limits or blocks us is paused, never forced.</span>`),
+  const h = await get("health"), working = h.feeds.filter(f => f.status === "working");
+  return [card("s5", "System checks", h.checks.every(c => c.ok) ? "all working" : "needs a look", h.checks.map(c => `<div class="row2"><span class="ic ${c.ok ? "u" : "d"}">${c.ok ? "✓" : "!"}</span><div class="t"><b>${esc(c.name)}</b><span>${esc(c.message)}</span></div></div>`).join("") + `<div class="row2"><div class="t"><b>Last hourly check</b></div><span class="v">${esc(when(h.last_check))}</span></div>`),
+    card("s7", "Sources", `${working.length} of ${h.feeds.length} working`, `<div class="tw"><table><thead><tr><th>Source</th><th>Last fetch</th><th>Result</th></tr></thead><tbody>${h.feeds.map(f => `<tr><td>${esc(f.name)}</td><td>${esc(when(f.last))}</td><td><span class="st ${f.status === "working" ? "ok" : f.last ? "bad" : ""}">${esc(f.status)}</span></td></tr>`).join("")}</tbody></table></div><span class="cap">A site that limits or blocks us is paused, never forced.</span>`),
     card("s6", "This week's usage", "API-price estimate", Object.entries(h.week_use_usd).map(([m, v]) => `<div class="row2"><div class="t"><b>${esc(m)}</b></div><span class="v">$${N(v).toFixed(2)}</span></div>`).join("") || `<p class="empty">No use recorded this week.</p>`),
-    card("s6", "Timers", "next start", Object.entries(h.timers).map(([t, v]) => `<div class="row2"><div class="t"><b>${esc(t.replace("goldpaper-", "").replace(".timer", ""))}</b></div><span class="v">${esc(when(v))}</span></div>`).join("") || `<p class="empty">systemd did not answer here.</p>`)].join("");
+    card("s6", "Jobs", "next start", Object.entries(h.timers).map(([t, v]) => `<div class="row2"><div class="t"><b>${esc(t)}</b></div><span class="v">${esc(when(v))}</span></div>`).join("") || `<p class="empty">The system did not say.</p>`)].join("");
 }
 function controls(full = true) {
   const s = cache.schedule || {}, paused = s.paused;
@@ -298,14 +300,14 @@ function controls(full = true) {
     <button class="btn p" type="button" data-act="run_now">Run full review now<small>All specialists and the critic; the email follows.</small></button>
     <button class="btn" type="button" data-act="${paused ? "resume" : "pause"}">${paused ? "Resume runs" : "Pause runs"}<small>${paused ? esc(paused.reason || "paused") : "No routine or extra runs until you resume."}</small></button>
     ${full ? `<button class="btn" type="button" data-act="skip_next">Skip the next run<small>${esc(s.next?.[0] ? when(s.next[0].at) : "")}</small></button></div>
-    <div class="times"><label>Review time<input id="t-review" type="time" min="10:00" max="21:00" value="${esc(s.slots?.[0] || "12:00")}"></label><label>Evening time<input id="t-evening" type="time" min="10:00" max="21:00" value="${esc(s.slots?.[1] || "18:00")}"></label><button class="btn" type="button" data-act="set_times">Save times</button></div>
+    <div class="times"><label>Review time<input id="t-review" type="time" min="10:00" max="21:00" value="${esc((s.from_tomorrow || s.slots)?.[0] || "12:00")}"></label><label>Evening time<input id="t-evening" type="time" min="10:00" max="21:00" value="${esc((s.from_tomorrow || s.slots)?.[1] || "18:00")}"></label><button class="btn" type="button" data-act="set_times">Save times</button></div>
     <span class="cap">Karachi time, Monday to Saturday; new times start the next day.</span>` : "</div>"}</section>`;
 }
 async function vSchedule() {
   const s = await get("schedule");
   return [card("s7", "Coming up", s.paused ? "paused" : "", (s.paused ? `<div class="row2"><span class="ic d">II</span><div class="t"><b>All runs paused</b><span>${esc(s.paused.reason || "")}</span></div></div>` : "") +
       s.next.map((n, i) => `<div class="row2"><span class="ic">${i + 1}</span><div class="t"><b>${esc(when(n.at))}</b><span>${n.skipped ? "skipped by you" : i ? "" : "next routine run"}</span></div><span class="st ${n.skipped ? "bad" : ""}">${n.skipped ? "skipped" : "run"}</span></div>`).join("") +
-      `<span class="cap">Runs at ${esc(s.slots.join(" and "))}${s.from_tomorrow ? `; from tomorrow ${esc(s.from_tomorrow.join(" and "))}` : ""}. Hourly checks 11 AM and 1 to 9 PM, Mon–Sat.</span>`),
+      `<span class="cap">Runs at ${esc(s.slots.join(" and "))}${s.from_tomorrow ? `; from tomorrow ${esc(s.from_tomorrow.join(" and "))}` : ""}. Hourly checks at ${CHECKS}, Mon–Sat.</span>`),
     controls(true),
     card("s6", "Wake-ups watched", `${s.wake_ups.length}`, s.wake_ups.map(w => `<div class="row2"><span class="ic">⏰</span><div class="t"><b>${esc(w.words)}</b><span>${esc(w.reason)}</span></div><span class="v">${w.fired ? "fired" : "until " + esc(when(w.expires_at))}</span></div>`).join("") || `<p class="empty">None set: a calm day needs none.</p>`),
     card("s6", "Your controls", "latest first", s.controls.map(c => `<div class="row2"><span class="ic ${c.ok ? "u" : "d"}">${c.ok ? "✓" : "!"}</span><div class="t"><b>${esc(c.action.replaceAll("_", " "))}</b><span>${esc(c.result)}</span></div><span class="v">${esc(when(c.done_at))}</span></div>`).join("") || `<p class="empty">None yet.</p>`)].join("");
@@ -348,7 +350,7 @@ function ask(ev) {
 }
 document.querySelectorAll(".topbar [data-act]").forEach(b => b.addEventListener("click", ask));
 window.addEventListener("hashchange", () => { window.scrollTo(0, 0); render(); });
-setInterval(render, 60000);
+setInterval(() => [...document.querySelectorAll("#view input")].some(i => i.value !== i.defaultValue || i === document.activeElement) || render(), 60000);   // never under an edit
 render();
 </script>
 </body>

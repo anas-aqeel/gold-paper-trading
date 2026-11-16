@@ -376,26 +376,32 @@ DESK = "http://desk.example.org:8787/"
 
 
 def test_short_style_is_the_subject_one_line_and_the_dashboard_link(msg_clock, tmp_path):
-    """[notifier] style short (Stage 9): a run, a no-decision and an alert are one line plus the link; the subject is
-    the run's first line without '· paper'; a test email or the Gate G report stays whole."""
+    """[notifier] style short (Stage 9): a run, a no-decision, an event check and an alert are one line plus the link
+    and (but for an alert) the disclaimer; the subject stays whole; a test email or the Gate G report stays whole."""
     run = compose.short(_message(msg_clock), DESK)
-    assert run.text.splitlines() == ["BUY 1 TOLA · Wed 11 Nov, 6 PM", "",
-                                     "Do: buy 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584.", DESK]
+    assert run.text.splitlines() == ["BUY 1 TOLA · Wed 11 Nov, 6 PM · paper", "",
+                                     "Do: buy 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584.", DESK, DISCLAIMER]
     held = compose.short(_message(msg_clock, "HOLD", 0, account=_account("1000000", 0, "0")), DESK)
-    assert held.text.splitlines()[0] == "STAY IN CASH · Wed 11 Nov, 6 PM" and "Do: nothing today." in held.text
+    assert held.text.splitlines()[0] == "STAY IN CASH · Wed 11 Nov, 6 PM · paper" and "Do: nothing today." in held.text
     none = compose.short(compose.no_decision_message(slot=SLOT, label="data", reason="The prices were suspect.",
                                                      failed_data=[], ledger_lines=[], clock=msg_clock), DESK)
     assert none.text.splitlines() == ["NO DECISION · Wed 11 Nov, 6 PM · data", "", "Why: The prices were suspect.",
-                                      DESK]
+                                      DESK, DISCLAIMER]
+    fired = [{"kind": "move", "text": "The TT-bar buy moved +2.15%."}, {"kind": "wake_up", "text": "CPI came.",
+                                                                       "reason": "a hot CPI hurts gold"}]
+    event = compose.short(compose.event_alert(fired, None, clock=msg_clock, key="k"), DESK)
+    assert event.text.splitlines() == ["Event check, 11 Nov 2026, 18:30 PKT: 2 new triggers.", "",
+                                       "The TT-bar buy moved +2.15%. CPI came because a hot CPI hurts gold.", DESK,
+                                       DISCLAIMER]
     alert = compose.short(compose.alert_message(key="k", text="The writer is down.", cleared=False, clock=msg_clock),
                           DESK)
-    assert alert.text.splitlines() == ["Alert: The writer is down.", DESK] and alert.priority == "high"
+    assert alert.text.splitlines() == ["Alert: The writer is down.", "", DESK] and alert.priority == "high"
     gate = compose.gate_report([("Views", True, "40 scored")], clock=msg_clock)
     assert compose.short(gate, DESK) is gate
     queued = nt.OutboxNotifier(tmp_path, msg_clock, functools.partial(compose.short, link=DESK))
     queued.send(_message(msg_clock))
     (text,) = [f.read_text() for f in (tmp_path / "queue").glob("*.txt")]
-    assert text.endswith(f"{DESK}\n") and len(text.splitlines()) == 4
+    assert text.endswith(f"{DESK}\n{DISCLAIMER}\n") and len(text.splitlines()) == 5
 
 
 def test_alert_and_all_clear_share_the_key(msg_clock):

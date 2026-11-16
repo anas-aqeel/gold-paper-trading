@@ -1,7 +1,7 @@
 """The owner's dashboard (plan §3.17): GET JSON built by code from the store (read-only), one static page, and POST
 /api/control, which only spools a checked request for `goldpaper control apply`. Every request must name this
 server's own host (no DNS rebinding); a control also needs its own origin and the page's per-process token. Model
-text goes out as text; the page escapes it."""
+text goes out as text; the page escapes it. What the owner reads is in plain words: no tool, check or model ids."""
 
 from __future__ import annotations
 
@@ -33,9 +33,31 @@ from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, t
 from goldpaper.types import Cutoff, RunState
 
 PAGE = Path(__file__).with_name("dashboard.html")
-TIMERS = ("goldpaper-run-daily.timer", "goldpaper-check.timer", "goldpaper-health.timer",
-          "goldpaper-verify-chain.timer")
-DAYS, RUNS_SHOWN, MAX_POST = 90, 40, 4096
+TIMERS = {"goldpaper-run-daily.timer": "Next run", "goldpaper-check.timer": "Next hourly check",
+          "goldpaper-health.timer": "Next health check", "goldpaper-verify-chain.timer": "Next records check"}
+DAYS, RUNS_SHOWN = 90, 40
+STATUS = {"decided": "done", "failed": "stopped", "aborted": "stopped", "skipped_owner": "skipped by you",
+          "skipped_holiday": "not a run day", "started": "running", "checked": "checked"}   # else: no decision
+CHECKS = {"preflight": "Ready to start", "chain": "Records intact", "data": "Prices and news",
+          "budget": "Claude use"}
+PROBLEMS = (("number without a source", "no answer, page, record or brief"),
+            ("citation not read", "which you have not read"), ("made-up tool", "not a tool of this session"))
+HEALTH = {"disk_free": "Disk space", "clock_offset": "Clock", "backup_age": "Last backup",
+          "chain_verified": "Records verified", "token_expiry_days": "Claude login", "writer_alive": "Record keeper",
+          "notify_delivery": "Email delivery", "stuck_runs": "Runs finishing"}
+FEEDS = {"app_business": "APP business", "app_gold_prices": "APP gold prices", "app_interbank": "APP interbank USD/PKR",
+         "app_wp_tola": "APP tola rate", "bbc_world": "BBC World", "brecorder_latest": "Business Recorder",
+         "brecorder_markets": "Business Recorder markets", "brecorder_print": "Business Recorder print",
+         "bundesbank_usdpkr": "Bundesbank USD/PKR history", "cftc_gold": "CFTC positioning",
+         "cpm_substack": "CPM Group", "dawn_business": "Dawn business", "ecb_rates": "ECB dollar rates",
+         "fed_monetary": "Federal Reserve", "gdelt": "GDELT world news", "gold_api_xau": "World gold price",
+         "gold_api_history": "World gold history", "ing_think": "ING Think", "kalshi_fed": "Kalshi Fed odds",
+         "kalshi_gold": "Kalshi gold odds", "kitco_news": "Kitco news", "kitco_podcast": "Kitco podcast",
+         "kitco_spot": "Kitco spot", "lbma_survey": "LBMA survey", "live_gold_rate": "TT-bar board (pakgold.net)",
+         "marc_to_market": "Marc Chandler", "nbp_gold": "NBP gold history", "robin_brooks": "Robin Brooks",
+         "sarafa_card": "Karachi sarafa card", "saxo_hansen": "Saxo (Ole Hansen)",
+         "treasury_nominal": "US Treasury yields", "treasury_real": "US real yields",
+         "tribune_business": "Tribune business", "zeal_essays": "Adam Hamilton"}
 
 
 def next_fires() -> dict[str, str | None]:
@@ -64,7 +86,7 @@ class Desk:
         """Now, as the latest run saw prices: one read before its collection began is old ('failed')."""
         now, rid = self.clock.now(), new_id("run", self.clock.now())
         slot = max((r.scheduled_for for r in self.store.runs(since=to_utc_str(now - timedelta(days=7)))
-                    if r.kind in ("daily", "event")), default=to_utc_str(now))
+                    if r.kind in ("daily", "event") and not r.status.startswith("skipped")), default=to_utc_str(now))
         return RunState(cutoff=Cutoff(run_id=rid, root_run_id=rid, mode=self.settings.mode, as_of=to_utc_str(now),
                                       slot=slot))
 
@@ -164,7 +186,7 @@ def prices(d: Desk) -> dict:
                         for day, o in fx["buy"].items() if day in fx["sell"]]}
 
 
-def _cost(evs: list) -> Decimal | None:
+def _cost(evs: list) -> Decimal | None:   # JSON: a Decimal string
     costs = [Decimal(str(c)) for e in evs if e.type == "session_end"
              if (c := e.data.get("total_cost_usd_estimate")) is not None]
     return sum(costs) if costs else None
@@ -175,70 +197,79 @@ def _minutes(start: str | None, end: str | None) -> Decimal | None:
         Decimal("0.1"))
 
 
+def _said(d: Desk) -> dict[str, str]:
+    """Each decision in the email's words (Stay in cash, Keep your 1 tola, Buy 2 tolas...), by its root run."""
+    decisions = ledger.decisions(d.store, d.state().cutoff)
+    return {r.run.root_run_id: compose.headline(r.body, ledger.book_of(decisions[:i + 1], d.settings.rules).tolas)[0]
+            .capitalize() for i, r in enumerate(decisions)}
+
+
 def runs(d: Desk) -> list[dict]:
-    """The latest runs, newest first: status, the decision, minutes, cost and how many specialists answered."""
-    decided, agents = {r.run.root_run_id: trade(r.body) for r in d.store.records("decision")}, set(_agents(d))
+    """The latest runs, newest first: done or not, the decision, minutes, cost and how many specialists answered."""
+    said, agents = _said(d), set(_agents(d))
     out = []
     for r in sorted(d.store.runs(since=_since(d, DAYS)), key=lambda r: r.as_of or "", reverse=True)[:RUNS_SHOWN]:
         evs = d.store.run_events(r.run_id)
-        out.append({"run_id": r.run_id, "kind": r.kind, "scheduled_for": r.scheduled_for, "status": r.status,
-                    "reason": r.reason, "attempt": r.attempt, "decision": decided.get(r.root_run_id),
-                    "minutes": _minutes(r.started_at, r.finished_at), "cost_usd": _cost(evs),
+        out.append({"run_id": r.run_id, "kind": r.kind, "scheduled_for": r.scheduled_for,
+                    "status": STATUS.get(r.status, "no decision"), "reason": r.reason, "attempt": r.attempt,
+                    "decision": said.get(r.root_run_id), "minutes": _minutes(r.started_at, r.finished_at),
+                    "cost_usd": _cost(evs),
                     "specialists": len({e.actor for e in evs if e.type == "report" and e.actor in agents})})
     return out
 
 
-def _refusal(e: Any) -> str:
-    x = e.data
-    return str(x.get("reason") or "; ".join(p.get("message", "") for p in x.get("errors") or ()) or
-               f"{x.get('tool', 'a call')} was refused")[:300]
+def _problems(refusals: list) -> dict[str, int]:
+    """Refused items in plain groups: a number without a source, a citation not read, a made-up tool, other."""
+    texts = [t for e in refusals for t in [p.get("message", "") for p in e.data.get("errors") or ()]
+             or [str(e.data.get("reason", ""))]]
+    return dict(Counter(next((k for k, words in PROBLEMS if words in t), "other") for t in texts))
 
 
-def run(d: Desk, run_id: str) -> dict:
-    """Inside one run: its steps, each session and specialist pass (minutes, calls by tool, articles opened, web
-    calls, refusals in plain words), the critique's objections and their answers, the decision and the cost."""
+def run(d: Desk, run_id: str) -> dict | None:
+    """Inside one run, in plain words: its checks, each session and specialist pass (minutes, articles and web pages
+    read, problems refused), the problems by group, the critique's objections and their answers, the decision and the
+    cost; None for no such run."""
     r = next((x for x in d.store.runs() if x.run_id == run_id), None)
     if r is None:
-        raise LookupError(run_id)
+        return None
     evs, agents = d.store.run_events(run_id), set(_agents(d))
 
-    def part(who: str, start: str, end: str) -> dict:
-        mine = [e for e in evs if start <= e.ts <= end and (e.actor == who or (who == "gateway" and e.type == "web"
-                                                                                and e.actor not in agents))]
-        calls = Counter(e.data.get("tool") for e in mine if e.type == "tool_call")
-        return {"calls": dict(calls), "articles": calls.get("read_news", 0), "web": sum(e.type == "web" for e in mine),
-                "refusals": [_refusal(e) for e in evs if e.type == "refusal" and start <= e.ts <= end
-                             and (e.actor == who or (who == "gateway" and e.actor not in agents))]}
+    def part(who: str, start: int, end: int) -> dict:   # its events, by their order in the run
+        mine = [e for e in evs if start <= e.seq <= end and (e.actor == who or (who == "gateway" and e.actor not in
+                                                                                 agents))]
+        return {"articles": sum(e.type == "tool_call" and e.data.get("tool") == "read_news" for e in mine),
+                "web": sum(e.type == "web" for e in mine), "problems": sum(e.type == "refusal" for e in mine)}
     sessions = []
     for s in (e for e in evs if e.type == "session_start"):
         end = next((e for e in evs if e.type == "session_end" and e.data.get("session") == s.data.get("session")
                     and e.data.get("n") == s.data.get("n") and e.seq > s.seq), None)
         x = end.data if end else {}
         sessions.append({"session": s.data.get("session"), "started_at": s.ts, "minutes": x.get("minutes"),
-                         "ok": x.get("ok"), "error": x.get("error_class"), "cost_usd": x.get("total_cost_usd_estimate"),
-                         **part("gateway", s.ts, end.ts if end else evs[-1].ts)})
+                         "ok": x.get("ok"), "cost_usd": _cost([end] if end else []),
+                         **part("gateway", s.seq, end.seq if end else evs[-1].seq)})
     passes = []
     for e in (e for e in evs if e.type == "report" and e.actor in agents):
-        rec = d.store.record(e.data.get("record_id", ""))
-        first = next((x.ts for x in evs if x.actor == e.actor and x.seq < e.seq), e.ts)
+        first = next((x for x in evs if x.actor == e.actor and x.seq < e.seq), e)
         passes.append({"specialist": e.actor, "pass": e.data.get("pass"), "status": e.data.get("status", "done"),
-                       "model": rec and rec.body["producer"].get("model"), "minutes": _minutes(first, e.ts),
-                       **part(e.actor, first, e.ts)})
+                       "minutes": _minutes(first.ts, e.ts), **part(e.actor, first.seq, e.seq)})
     mine = [x.body for x in d.store.records("report", root_run_id=r.root_run_id)]
     answers = {a["objection"]: a for v in mine if v.get("opinion_stage") == "final"
                for a in v["extensions"][SIGNALS]["answers"]}
     decision = next((x.body for x in d.store.records("decision", root_run_id=r.root_run_id)), None)
-    checks = [{"check": e.data.get("check"), "ok": e.data.get("ok"), "reasons": e.data.get("reasons") or
-               [e.data["reason"]] * bool(e.data.get("reason"))} for e in evs if e.type == "precheck"]
+    checks = [{"check": CHECKS.get(e.data.get("check"), "A check"), "ok": e.data.get("ok"),
+               "reasons": e.data.get("reasons") or [e.data["reason"]] * bool(e.data.get("reason"))}
+              for e in evs if e.type == "precheck"]
     return {"run_id": run_id, "kind": r.kind, "scheduled_for": r.scheduled_for, "started_at": r.started_at,
-            "finished_at": r.finished_at, "status": r.status, "reason": r.reason, "checks": checks,
-            "sessions": sessions, "passes": passes, "cost_usd": _cost(evs), "peak_memory_mb": None,
-            "objections": [{**f["extensions"][OBJECTION], "title": f["title"], "statement": f["statement"],
-                            "answer": answers.get(f["finding_id"], {}).get("verdict"),
+            "finished_at": r.finished_at, "status": STATUS.get(r.status, "no decision"), "reason": r.reason,
+            "checks": checks, "sessions": sessions, "passes": passes, "cost_usd": _cost(evs),
+            "problems": _problems([e for e in evs if e.type == "refusal"]),
+            "objections": [{"severity": f["extensions"][OBJECTION].get("severity"), "title": f["title"],
+                            "statement": f["statement"], "answer": answers.get(f["finding_id"], {}).get("verdict"),
                             "answer_reason": answers.get(f["finding_id"], {}).get("reason")}
                            for b in mine if b["producer"]["name"] == "critic" for f in b["findings"]
                            if OBJECTION in f["extensions"]],
-            "decision": decision and {"trade": trade(decision), "reason": decision["reason"], "fill": decision["fill"]}}
+            "decision": decision and {"said": _said(d).get(r.root_run_id), "reason": decision["reason"],
+                                      "fill": decision["fill"]}}
 
 
 def scores(d: Desk) -> dict:
@@ -249,23 +280,26 @@ def scores(d: Desk) -> dict:
 
 
 def health_view(d: Desk) -> dict:
-    """The health checks (backup, chain, token, writer, disk...), each feed's last fetch, the last hourly check, the
-    week's use per model and the timers' next starts."""
-    since = _since(d, 7)
-    feeds = []
-    for f in d.registries.feeds:
+    """The health checks (backup, records, login, disk...), each active source's last fetch (working, paused by the
+    site, error), the last hourly check, the week's use and the jobs' next starts, all by plain names."""
+    since, feeds = _since(d, 7), []
+    for f in (f for f in d.registries.feeds if f["status"] == "active"):
         last = (d.store.fetch_logs(feed_id=f["feed_id"], since=since) or [None])[-1]
-        feeds.append({"feed_id": f["feed_id"], "source": rp.source_name(d.registries, f["source_id"]),
-                      "status": f["status"], "paused": bool((d.store.state("source", f["source_id"]) or {})
-                                                            .get("paused")),
-                      "last": last and last.started_at, "outcome": last and last.outcome,
-                      "http_status": last and last.http_status})
-    gov = BudgetGovernor(store=d.store, writer=None, rules=d.settings.rules, clock=d.clock,
-                         weekly_budget=d.settings.weekly_budget)
+        paused = (d.store.state("source", f["source_id"]) or {}).get("paused") or last and last.outcome in (
+            "source_paused", "rate_limited")
+        feeds.append({"name": FEEDS.get(f["feed_id"].removeprefix("feed_"), rp.source_name(d.registries,
+                                                                                          f["source_id"])),
+                      "last": last and last.started_at,
+                      "status": "paused by the site" if paused else "not read this week" if not last else
+                      "working" if last.outcome in ("ok", "not_modified") else "error"})
+    gov, use = BudgetGovernor(store=d.store, writer=None, rules=d.settings.rules, clock=d.clock), Counter()
+    for model, usd in gov.week_use().items():
+        use["Hourly quick checks" if model == d.settings.fast_model else "Runs"] += usd
     check = max((r.as_of or "" for r in d.store.runs(since=since) if r.kind == "check"), default=None)
-    return {"checks": [{"name": h.name, "ok": h.ok, "value": h.value, "message": h.message}
+    return {"checks": [{"name": HEALTH.get(h.name, "A check"), "ok": h.ok, "message": h.message}
                        for h in health.run_health(d.settings, store=d.store, clock=d.clock)],
-            "feeds": feeds, "last_check": check, "week_use_usd": gov.week_use(), "timers": d.timers()}
+            "feeds": feeds, "last_check": check, "week_use_usd": dict(use),
+            "timers": {TIMERS[t]: at for t, at in d.timers().items() if t in TIMERS}}
 
 
 def schedule(d: Desk) -> dict:
@@ -275,10 +309,10 @@ def schedule(d: Desk) -> dict:
     rules = control.scheduled(d.settings, now).rules
     skip, t, upcoming = (d.store.state("schedule", "skip") or {}).get("slot"), st.cutoff.as_of, []
     for _ in range(4):
-        t = events.next_run(t, d.calendar, d.registries, control.scheduled(d.settings, parse_utc(t)).rules)
+        t = events.next_run(t, d.calendar, d.registries, rules)
         upcoming.append({"at": t, "skipped": t == skip})
     view, woken = events.last_final(d.store, st.cutoff), (d.store.state("event", "check") or {})
-    pending = control.slots(d.settings, now + timedelta(days=1))
+    pending = rules.slots_on(karachi_date(now) + timedelta(days=1))
     return {"slots": list(rules.run_slots_pkt), "from_tomorrow": list(pending) if pending != rules.run_slots_pkt
             else None, "next": upcoming, "paused": BudgetGovernor(
                 store=d.store, writer=None, rules=rules, clock=d.clock).stop_all_in_force(),
@@ -337,26 +371,24 @@ def handler(d: Desk, token: str) -> type[BaseHTTPRequestHandler]:
             try:
                 with store:
                     body = run(d, rid) if rid else API[name](d)
-                self._json(200, body)
-            except LookupError:
-                self._json(404, {"error": "No such run."})
+                self._json(200, body) if body is not None else self._json(404, {"error": "No such run."})
             except Exception as e:  # noqa: BLE001 - one view failing never takes the dashboard down
                 print(f"dashboard: {name}: {type(e).__name__}: {e}", file=sys.stderr)
                 self._json(500, {"error": "This view could not be built; the journal has the details."})
 
         def do_POST(self) -> None:
+            n = int(size) if (size := self.headers.get("Content-Length", "")).isdigit() else 0
+            if not 0 < n <= control.MAX_BYTES:
+                return self._json(413, {"error": "The request is too large."})
+            body = self.rfile.read(n)   # before any answer: a socket closed on unread bytes resets the sender
             if urlsplit(self.path).path != "/api/control":
                 return self._json(404, {"error": "Not found."})
             if self.headers.get("Host") not in hosts or self.headers.get("Origin") not in origins or \
                     not secrets.compare_digest(self.headers.get("X-Goldpaper-Token", ""), token):
                 return self._json(403, {"error": "Refused: reload the dashboard and try again."})
-            n = int(self.headers.get("Content-Length") or 0)
-            if not 0 < n <= MAX_POST:
-                return self._json(413, {"error": "The request is too large."})
             try:
-                rid = control.spool(Path(d.settings.data_dir) / "control" / "spool",
-                                    json.loads(self.rfile.read(n)), d.clock.now())
-            except ValueError as e:
+                rid = control.spool(Path(d.settings.data_dir) / "control" / "spool", json.loads(body), d.clock.now())
+            except (ValueError, RecursionError) as e:   # not JSON, or the whitelist's plain words
                 return self._json(400, {"error": str(e)})
             except OSError as e:
                 print(f"dashboard: control: {type(e).__name__}: {e}", file=sys.stderr)

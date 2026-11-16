@@ -180,3 +180,9 @@ def test_terminal_errors_stop_all_runs_until_cleared(gov, kstore, frozen_clock, 
     gov.clear_stop_all("token renewed")
     assert gov.stop_all_in_force() is None and gov.allow().allowed
     assert kstore.reader.state("budget", "stop_all")["note"] == "token renewed"
+
+
+def test_the_owners_pause_reads_as_his_not_as_a_fault(gov, kstore):
+    kstore.writer.append_state("budget", "stop_all", {"active": True, "error_class": "owner",
+                                                      "since": "2026-10-27T10:00:00Z", "reason": "Paused by you."})
+    assert gov.allow().reason == "Runs are paused (you paused them on 27 Oct 2026, 15:00 PKT)."

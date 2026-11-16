@@ -1,6 +1,6 @@
 """Messages in plain English: a run's decision email (an event run's marked EVENT), no decision, alerts, the hourly
 check's event alert, a control's confirmation; links are cut. A run's and a no-decision's first line is its email
-subject. [notifier] style short (short()) keeps the subject and one line, then the dashboard link."""
+subject. [notifier] style short (short()) keeps the subject and one line, then the dashboard link and the disclaimer."""
 
 from __future__ import annotations
 
@@ -329,15 +329,15 @@ def control_message(text: str, *, clock: Clock) -> Notification:
 
 
 def short(message: Notification, link: str) -> Notification:
-    """[notifier] style short: a run's, no-decision's or alert's subject line and its one line (Do:, Why:), then the
-    dashboard link."""
+    """[notifier] style short: the subject line, one line (a run's Do: or Why:, what an event check found), the
+    dashboard link and, but for an alert, the disclaimer."""
     if message.kind not in ("run", "no_decision", "alert", "alert_cleared", "event"):
         return message
     first, *rest = message.text.split("\n")
-    one = next((x for x in rest if x.startswith(("Do: ", "Why: "))), None) if message.kind in ("run", "no_decision") \
-        else None
-    lines = [first.removesuffix(" · paper"), "", one, link] if one else [first, link]
-    return replace(message, text="\n".join(lines))
+    one = " ".join(x[2:] for x in rest if x.startswith("- ")) if message.kind == "event" else next(
+        (x for x in rest if x.startswith(("Do: ", "Why: "))), None)
+    return replace(message, text="\n".join([first, "", *[one] * bool(one), link] + [DISCLAIMER] * (
+        "alert" not in message.kind)))
 
 
 def gate_report(conditions: Sequence[tuple[str, bool, str]], *, clock: Clock) -> Notification:

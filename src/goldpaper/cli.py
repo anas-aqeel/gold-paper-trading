@@ -597,9 +597,10 @@ def cmd_control(args: argparse.Namespace, settings: Settings) -> int:
         owner = pwd.getpwnam("goldpaper-dashboard").pw_uid
     except KeyError:
         owner = -1          # no dashboard user here: nothing it could have written is taken
-    n = control.apply(settings, writer=_writer(settings), notifier=_outbox(settings, clock), clock=clock,
-                      next_run=lambda: events.next_run(to_utc_str(clock.now()), _calendar(), registries,
-                                                       settings.rules), systemctl=control.systemctl, owner=owner)
+    n = control.apply(settings, store=_store(settings), writer=_writer(settings), notifier=_outbox(settings, clock),
+                      clock=clock, next_run=lambda: events.next_run(to_utc_str(clock.now()), _calendar(), registries,
+                                                                    settings.rules),
+                      systemctl=control.systemctl, owner=owner)
     say(f"{n} control request{'s' * (n != 1)} done.")
     return OK
 
