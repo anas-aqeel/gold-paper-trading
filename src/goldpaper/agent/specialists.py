@@ -164,8 +164,8 @@ def level_facts(store: Any, cutoff: Cutoff, levels: Mapping[str, Any], buy: Deci
     history, day = {s: analysis.points(store, cutoff, s) for s in ("tt_bar_buy", "parity")}, karachi_date(cutoff.as_of)
     where = ("the TT-bar buy's own swings" if levels["basis"] == "tt_bar_buy" else
              "parity's swings scaled to the TT-bar buy by today's premium (a proxy while its own closes are few)") + (
-        f"; support from parity's swing low of {fmt_day(date.fromisoformat(levels['support_day']))}, scaled the same "
-        f"way: no swing low in the last {analysis.SWING_DAYS} days is a daily range below"
+        f"; support from parity's swing low of {fmt_day(date.fromisoformat(levels['support_day']))}, scaled to the "
+        f"TT-bar buy by today's premium: no swing low in the last {analysis.SWING_DAYS} days is a daily range below"
         if levels.get("support_day") else "")
     lines = [f"Code's levels on the TT-bar buy ({rp.fmt_rs(buy)}), from {where}. Your chances on each horizon are "
              "not direction: up is resistance reached first, flat neither by the horizon's end, down support first. "

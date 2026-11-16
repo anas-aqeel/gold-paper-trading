@@ -9,7 +9,7 @@ from goldpaper.config import RULES
 from goldpaper.decision import ledger
 from goldpaper.output import compose
 from goldpaper.output.compose import DISCLAIMER, MAX_CHARS
-from goldpaper.records.write_tools import DRIVER, OBJECTION, SIGNALS
+from goldpaper.records.write_tools import DRIVER, OBJECTION, SIGNALS, call
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import NewsItem, PriceQuote
 
@@ -159,6 +159,16 @@ def _layout(subject: str, top: list[str], levels: list[str], change: list[str], 
             "Sources: Business Recorder ((Illustrative) Gold price falls by Rs1,300 per…); "
             "example.org (fed statement).",
             critic]
+
+
+def test_an_up_down_tie_reads_about_even_and_little_change_needs_flat_largest():
+    """Review (Stage 8): an up/down tie is called flat, but the owner reads it as even, not as little change."""
+    def words(up, flat, down):
+        ch = {"up": up, "flat": flat, "down": down}
+        return compose._chances({"call": call(ch), "chances": ch})
+    assert words("0.45", "0.10", "0.45") == "about even (up 45%, down 45%)"
+    assert words("0.3", "0.4", "0.3") == words("0.4", "0.4", "0.2") == "probably little change (40%)"
+    assert words("0.5", "0.2", "0.3") == "slightly more likely up (50%)"
 
 
 def _common_checks(text: str) -> None:

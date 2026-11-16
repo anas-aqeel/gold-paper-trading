@@ -115,6 +115,8 @@ def test_the_read_tools_take_known_series_ids_and_bounded_days(registries):
     for bad in ({"move_pct": 3}, {"move_pct": "3%"}, {"series": TT}, {"days": 0}):
         assert list(s["move_odds"].iter_errors(odds | bad)), bad
     bracket = {"target": "441000", "stop": "399000"}
+    assert "for a BUY level (a TT-bar sell), that level plus Rs 2,000 packing" in " ".join(
+        s["bracket_odds"].schema["properties"]["entry"]["description"].split())
     assert not list(s["bracket_odds"].iter_errors(bracket)) and not list(s["bracket_odds"].iter_errors(
         bracket | {"entry": "420000.50"}))
     for bad in ({"target": 441000}, {"stop": "Rs 399,000"}, {"entry": None}, {"tolas": 1}):

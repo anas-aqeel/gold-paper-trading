@@ -507,7 +507,7 @@
         "rupees_per_tola": { "$ref": "#/definitions/money", "description": "The move this driver alone would cause on the TT-bar, rupees a tola, signed, worked from its evidence (a world-gold or rupee move on today's price); never a distance to a level or a target." },
         "horizons": { "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": { "$ref": "#/definitions/horizon" } },
         "evidence": { "$ref": "#/definitions/evidence_handles" },
-        "size_basis": { "type": "string", "minLength": 1, "maxLength": 300, "description": "How rupees_per_tola was worked: a figure from its evidence read this run and the conversion that gives the rupees (convert_units, convert_currency); its numbers are checked. The write_view input requires it; views stored before Stage 8 have none." }
+        "size_basis": { "type": "string", "minLength": 1, "maxLength": 300, "description": "How rupees_per_tola was worked: a figure from its evidence read this run that gives the rupees (with convert_units and convert_currency where units differ), or why none sizes it (0); its numbers are checked. The write_view input requires it; views stored before Stage 8 have none." }
       }
     },
 

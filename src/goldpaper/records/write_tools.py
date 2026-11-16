@@ -13,7 +13,7 @@ from bisect import bisect_left, bisect_right
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from goldpaper.config import Rules, Settings
@@ -134,10 +134,17 @@ def found(claim: tuple[str, Decimal, bool], seen: Sequence[Decimal]) -> bool:
     return near(x, ulp) or (pct and near(x / 100, ulp / 100))
 
 
-def derived(claim: tuple[str, Decimal, bool], operands: Sequence[Decimal]) -> bool:
-    """A claim that is the difference or the midpoint of two operands, or a percentage the % change from one to the
-    other, exact at its written places. operands (sorted): the numbers written alongside it that were found, never
-    all the run has seen (price_history's closes alone give nearly every difference and % change)."""
+def written(cls: Sequence[tuple[str, Decimal, bool]], seen: Sequence[Decimal]) -> tuple[list[Decimal], set[Decimal]]:
+    """derived()'s operands and rates: the claims found among `seen`, and their percentages as fractions."""
+    ok = [cl for cl in cls if found(cl, seen)]
+    return sorted({cl[1] for cl in ok}), {cl[1] / 100 for cl in ok if cl[2]}
+
+
+def derived(claim: tuple[str, Decimal, bool], operands: Sequence[Decimal], rates: Iterable[Decimal] = ()) -> bool:
+    """A claim that is the difference or the midpoint of two operands, a percentage the % change from one to the
+    other, or an operand times a rate written with it (p%: a × p/100, a × (1 ± p/100)), exact at its written places.
+    operands (sorted) and rates: found numbers written alongside it (written()), never all the run has seen
+    (price_history's closes alone give nearly every difference and % change)."""
     _, x, pct = claim
     h = Decimal(1).scaleb(x.as_tuple().exponent) / 2
 
@@ -145,7 +152,8 @@ def derived(claim: tuple[str, Decimal, bool], operands: Sequence[Decimal]) -> bo
         i = bisect_left(operands, lo)   # [lo, hi): a tie rounds up, as written places are read
         return i < len(operands) and operands[i] < hi
     return any(within(a + x - h, a + x + h) or within(2 * (x - h) - a, 2 * (x + h) - a) or (pct and a > 0 and any(
-        within(a + a * (s * x - h) / 100, a + a * (s * x + h) / 100) for s in (1, -1))) for a in operands)
+        within(a + a * (s * x - h) / 100, a + a * (s * x + h) / 100) for s in (1, -1))) for a in operands) or any(
+        x - h <= a * m < x + h for a in operands for r in rates for m in (r, 1 + r, 1 - r))
 
 
 def _watch_texts(w: Mapping[str, Any]) -> list[str]:
@@ -279,11 +287,12 @@ def swing_levels(store: Any, cutoff: Cutoff, buy: Observation) -> dict:
     nearest swing low below the TT-bar buy and swing high above it (the technicals reader's swings), each at least the
     average daily range away. While the TT-bar's own closes give neither (too few for a swing), parity's (PKR a tola),
     scaled to the TT-bar buy by today's premium ratio: a parity proxy. With no support so near (the price at its
-    lows), the nearest swing low below in parity's longer history, scaled the same way, with its day."""
+    lows), the nearest swing low below in parity's last 3 years, scaled by that ratio, with its day."""
     now, today = dec(buy.value), karachi_date(cutoff.as_of)
-    for series in ("tt_bar_buy", "parity"):
-        pts = [p for p in analysis.points(store, cutoff, series) if not p.monthly]
-        ratio = now / pts[-1].value if series == "parity" and pts else Decimal(1)
+    closes = {s: [p for p in analysis.points(store, cutoff, s) if not p.monthly] for s in ("tt_bar_buy", "parity")}
+    proxy = now / closes["parity"][-1].value if closes["parity"] else Decimal(1)   # today's premium ratio
+    for series, pts in closes.items():
+        ratio = proxy if series == "parity" else Decimal(1)
         try:
             rng = max(dec(analysis.daily_range(pts, LEVEL_RANGE_DAYS, today)["average"]) * ratio, Decimal("0.01"))
         except ValueError:
@@ -296,13 +305,10 @@ def swing_levels(store: Any, cutoff: Cutoff, buy: Observation) -> dict:
     out = {"basis": "parity proxy" if series == "parity" else series,
            **{k: p and dec_str(p.value * ratio, 2) for k, p in (("support", support), ("resistance", resistance))},
            "evidence": list(dict.fromkeys(i for p in (support, resistance) if p for i in p.ids))}
-    if support is None:   # at its lows: the nearest swing low below in parity's longer history
-        pts = [p for p in analysis.points(store, cutoff, "parity") if not p.monthly]
-        ratio = now / pts[-1].value if pts else Decimal(1)
-        if low := max((p for p in analysis.swings(pts, today, LONG_SWING_DAYS)[1] if now - p.value * ratio >= rng),
-                      key=lambda p: p.value, default=None):
-            out |= {"support": dec_str(low.value * ratio, 2), "support_day": low.day.isoformat(),
-                    "evidence": out["evidence"] + list(low.ids)}
+    if support is None and (low := max((p for p in analysis.swings(closes["parity"], today, LONG_SWING_DAYS)[1]
+                                        if now - p.value * proxy >= rng), key=lambda p: p.value, default=None)):
+        out |= {"support": dec_str(low.value * proxy, 2), "support_day": low.day.isoformat(),   # at its lows
+                "evidence": out["evidence"] + list(low.ids)}
     return out
 
 
@@ -393,12 +399,10 @@ class WriteTools:
         """One refusal per number the texts claim that is not among `numbers` (sorted), nor derived from two that
         are and that the texts also claim."""
         cls = claims(texts)
-        ops = sorted({cl[1] for cl in cls if found(cl, numbers)})
-        return [_fe(f"{w} is not in your brief or question, nor in any tool answer, web page or record you read this "
-                    "run, nor the difference, midpoint or % change of two such numbers written with it (a number you "
-                    "only typed into a tool's input does not count): take it from a tool (such as price_history or "
-                    "remaining_move_after_costs), write the two numbers it comes from, or leave it out.", None)
-                for w in dict.fromkeys(cl[0] for cl in cls if not (found(cl, numbers) or derived(cl, ops)))]
+        ops, rates = written(cls, numbers)
+        return [_fe(f"{w}: no answer, page, record or brief of this run shows it (your tool input does not count), nor "
+                    "is it worked from numbers written with it. Take it from a tool, or write those numbers.", None)
+                for w in dict.fromkeys(cl[0] for cl in cls if not (found(cl, numbers) or derived(cl, ops, rates)))]
 
     def _tt(self) -> dict[str, Observation | None]:
         return {s: rp.readable_latest(self.store, self.state, rp.TT_SERIES, s) for s in ("sell", "buy")}
@@ -607,12 +611,12 @@ class WriteTools:
         errors += self._unsourced(view_texts(body), self._numbers(body))
         run = sorted(Decimal(n) for n in self.state.numbers)
         for i, x in enumerate(d["drivers"]):   # a size from a figure read and a conversion, not the view's own guess
-            size = ("", abs(dec(x["rupees_per_tola"])), False)
-            ops = sorted({c[1] for c in claims([x["size_basis"]]) if found(c, run)})
-            if size[1] and not (ops and (found(size, run) or derived(size, ops))):
+            size, (ops, rates) = ("", abs(dec(x["rupees_per_tola"])), False), written(claims([x["size_basis"]]), run)
+            if size[1] and not (ops and (found(size, run) or derived(size, ops, rates))):
                 errors.append(_fe(f"Driver {i + 1}'s {rp.fmt_rs(size[1])} a tola has no basis: write in size_basis the "
-                                  "figure from its evidence and the conversion (convert_units, convert_currency) that "
-                                  "gives these rupees, or give 0 if no source sizes it.", f"drivers/{i}/size_basis"))
+                                  "figure from its evidence that gives these rupees (with convert_units and "
+                                  "convert_currency where units differ), or give 0 and say no source sizes it.",
+                                  f"drivers/{i}/size_basis"))
         gaps = {abs(dec(lv["distance"])) for lv in s["levels"]}   # a live view gave a level's distance as an effect
         errors += [_fe(f"Driver {i + 1}'s {rp.fmt_rs(dec(f['extensions'][DRIVER]['rupees_per_tola']))} a tola is a "
                        "level's distance from the price now, not this driver's own effect: work it from its evidence "

@@ -23,11 +23,11 @@ TT = "gold.pk.rwp.tt_bar.tola_24k"
 def test_cost_line_matches_the_27_october_example_and_rounds_half_even():
     assert context.cost_line(Decimal("422156"), Decimal("420956"), RULES) == (
         "BUY n costs n × (TT-bar sell Rs 422,156 + Rs 2,000 packing) = n × Rs 424,156; SELL n pays n × TT-bar buy "
-        "Rs 420,956. A tola bought now and sold at once loses Rs 3,200 (0.75% of its cost). That is the flat band "
-        "every view is scored on: flat is the TT-bar buy ending within Rs 3,200 (0.76% of the TT-bar buy) of today's; "
-        "move_odds uses it when move_pct is left out.")
-    line = context.cost_line(Decimal("400000"), Decimal("401497.5"), RULES)      # 502.50 / 402,000 = 0.125%
-    assert "loses Rs 502.50 (0.12% of its cost)" in line
+        "Rs 420,956. A tola bought now and sold at once loses Rs 3,200 (0.76% of the TT-bar buy): the flat band every "
+        "view is scored on (flat: the TT-bar buy ends within it of today's); move_odds uses it when move_pct is left "
+        "out.")
+    line = context.cost_line(Decimal("398500"), Decimal("400000"), RULES)      # 500 / 400,000 = 0.125%
+    assert "loses Rs 500 (0.12% of the TT-bar buy)" in line
 
 
 def gate(kstore, state=None):

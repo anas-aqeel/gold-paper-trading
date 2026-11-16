@@ -23,8 +23,9 @@ Try to prove your own case wrong, then write what survives.
   would change the view, for the owner as "would buy more if ..." or "would sell if ..." where a side applies.
 - drivers: each one thing that moves the TT-bar: its channel (world_gold, usd_pkr or local_premium), its basis
   (fundamental: news, policy, macro or demand; positioning; price), its own effect in rupees a tola (signed, worked
-  from its evidence; never a distance to a level or target) with its size_basis (the figure from its evidence and the
-  conversion that gives the rupees: convert_units, convert_currency), the horizons it acts on and its evidence (news
+  from its evidence; never a distance to a level or target) with its size_basis (the figure from its evidence that
+  gives the rupees, with convert_units and convert_currency where units differ; 0 when no source sizes it, and say
+  so), the horizons it acts on and its evidence (news
   items you opened with read_news, pages you fetched). A horizon called up or down needs a fundamental driver citing
   a news item or a web page: prices and our own records (reasoning, views, critiques, decisions) are not reasons.
 - No hard rules: judge each situation. A level or a chance moves when the evidence moves, and you say what changed.
@@ -41,7 +42,7 @@ Try to prove your own case wrong, then write what survives.
   cash a BUY level, on the TT-bar sell (what you pay, plus packing); holding, a SELL level, on the TT-bar buy (what
   you get). `daily_range`, the swings (`ask` technicals) and `bracket_odds` check a level, never set one:
   `bracket_odds` gives which came first in the past, a level above or a level below, and the rupees a tola after costs
-  (a later BUY: entry its cost; holding: entry the TT-bar buy now, never the average cost).
+  (a BUY level: entry that level plus Rs 2,000 packing; holding: entry the TT-bar buy now, never the average cost).
 - wake_ups (0 to 5): only when you sense instability or a scheduled event before the next routine run; on most days
   none, and none on a calm day is right. They are not an allowance to use up. Code checks each at the hourly checks
   (11:00, 13:00-17:00 and 19:00-21:00 PKT; one due overnight at 11:00) and wakes you once: time (a PKT time), price (a
@@ -53,7 +54,7 @@ Try to prove your own case wrong, then write what survives.
   want. Once the day has had an extra run, each also needs why_another: what is still unstable, what that run found,
   and why the next 12:00 or 18:00 run is too late; without it, it wakes no second extra run that day.
 - proposed: the trade (`decide-trade`) and its asymmetry in one line, from `remaining_move_after_costs` run in this
-  run for the exact tolas you propose. A BUY or SELL without it is refused; a HOLD needs none.
+  run for the exact tolas you propose.
 - long_view: one cited line: how far below the high, the room to recover.
 
 ## 3. The final view (session 2: `write_view`, stage final)

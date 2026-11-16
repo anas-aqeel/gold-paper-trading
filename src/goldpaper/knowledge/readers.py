@@ -141,7 +141,8 @@ class Readers:
         if code := self._check(read):
             return self._refuse(code)
         self.state.read_ids.append(stored.record_id)
-        self.state.opened.add(stored.record_id)
+        if section in (None, "findings"):   # read in full: a summary or one finding is not the Report
+            self.state.opened.add(stored.record_id)
         if not report:
             return {"reasoning": dict(stored.body)}
         if section is None:   # a specialist never sees the question a follow-up asked (it may name the position)
@@ -158,7 +159,6 @@ class Readers:
         stored, finding = found
         if code := self._check(self._report_read(stored, "get_finding")):
             return self._refuse(code)
-        self.state.opened.add(stored.record_id)
         ev = [e for e in stored.body["evidence"] if e["evidence_id"] in finding["evidence_ids"]]
         mets = [m for m in stored.body["metrics"] if m["metric_id"] in finding["metric_ids"]]
         return {"report_id": stored.record_id, "finding": dict(finding), "evidence": ev, "metrics": mets}
@@ -267,7 +267,7 @@ class Readers:
 
     def remaining_move_after_costs(self, tolas: int, scenarios: list) -> dict:
         """At the TT-bar buy and sell stored by the cutoff; with the scenarios' chances of up, flat and down, each
-        price classed on the flat band as views are scored (scoreboard.dir3), kept for write_view."""
+        price classed on the flat band as views are scored (scoreboard.dir3), kept for write_view (the predictor's)."""
         st = self.state
         buy, sell = (rp.readable_latest(self.store, st, rp.TT_SERIES, s) for s in ("buy", "sell"))
         if buy is None or sell is None:
@@ -282,7 +282,8 @@ class Readers:
         for s in scenarios:
             split[scoreboard.dir3(dec(buy.value), dec(s["price"]), band)] += dec(s["chance"])
         st.read_ids.extend([buy.observation_id, sell.observation_id])
-        st.after_costs.setdefault(tolas, []).append(split)
+        if st.role == "predictor":   # only the predictor's own answers back its trade, never the critic's
+            st.after_costs.setdefault(tolas, []).append(split)
         return out | {"chances_by_flat_band": {k: str(v) for k, v in split.items()},
                       "ids": [buy.observation_id, sell.observation_id]}
 

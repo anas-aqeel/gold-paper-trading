@@ -255,9 +255,9 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
             "target", "stop", target=decimal("The target: a TT-bar buy above today's, rupees a tola."),
             stop=decimal("The stop: a TT-bar buy below today's, rupees a tola."),
             entry=decimal("Optional: the cost a tola the rupees count from. Default: the TT-bar sell now plus Rs "
-                          "2,000 packing (if we buy now); for a later buy, its cost (a BUY level): the windows then "
-                          "start at it less today's round trip. For a holding: the TT-bar buy now (if we hold instead "
-                          "of selling now), never the average cost."))),
+                          "2,000 packing (if we buy now); for a BUY level (a TT-bar sell), that level plus Rs 2,000 "
+                          "packing: the windows then start at it less today's round trip. For a holding: the TT-bar "
+                          "buy now (if we hold instead of selling now), never the average cost."))),
         ToolSpec("remaining_move_after_costs", "read", d["remaining_move_after_costs"], obj(
             "tolas", "scenarios", tolas={"type": "integer", "minimum": 1, "maximum": 1000},
             scenarios={"type": "array", "minItems": 1, "maxItems": 6, "items": obj(

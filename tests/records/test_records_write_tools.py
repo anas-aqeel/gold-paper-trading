@@ -104,7 +104,7 @@ def test_a_number_in_the_pre_mortem_needs_a_source_like_one_in_the_view(rig):
     """The pre-mortem reaches the owner's message ('What would change its mind'), so its numbers are checked too."""
     told = reasoning(rig.state)
     told["premortem"]["would_reverse_if"] = "(Illustrative) World spot closes above $4,135."
-    assert "$4,135 is not in your brief" in first(rig.tools.write_reasoning(told))
+    assert "$4,135: no answer, page, record or brief" in first(rig.tools.write_reasoning(told))
 
 
 def _without_counter_argument(state):

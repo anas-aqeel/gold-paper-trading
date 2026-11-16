@@ -137,11 +137,12 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 5. `WriteTools` takes each write only in its order (`write_tools.next_stage`, the twin of `reference.next_stage`):
    reasoning → draft → critique → final → decision, at most 2 critiques. Evidence is ids the run showed or URLs in
    `RunState.web`; a driver's or a finding's news item must be in `RunState.opened` (`read_news`), its URL fetched.
-   Numbers are ones a brief, read (records read with `get_report` or `get_finding` too) or web result showed
-   (`RunState.numbers`; never a write's receipt, nor a number only in the call's own input), or the difference,
-   midpoint or % change of two found numbers written with it (`write_tools.derived`). A driver's rupee size is
-   sourced through its `size_basis`; a BUY or SELL needs `RunState.after_costs` for its size with one horizon's
-   chances; a draft with specialists on needs every Report of the run in `RunState.opened`. A horizon called up or
+   Numbers are ones a brief, read (records read with `get_report` or `get_finding` too, never a critique) or web
+   result showed (`RunState.numbers`; never a write's receipt, nor `gateway.typed` input echoed back, but
+   `remaining_move_after_costs`' and `bracket_odds`' prices), or the difference, midpoint, % change or share of found
+   numbers written with it (`write_tools.derived`). A driver's rupee size is sourced through its `size_basis`; a BUY
+   or SELL needs the predictor's own `RunState.after_costs` for its size with one horizon's chances; a draft with
+   specialists on needs every Report of the run read in full (`RunState.opened`). A horizon called up or
    down needs a fundamental driver citing news or a web page. `write_decision`
    (one per run slot, `write_tools.decisions_on`) must match the final view's proposed trade; it is filled at the
    TT-bar prices stored by the cutoff and stored with its snapshot in one writer batch (`PendingRecord.links`).

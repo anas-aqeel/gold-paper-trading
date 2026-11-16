@@ -354,7 +354,7 @@ def test_write_report_fills_codes_part_and_checks_the_models(framed, rig, on, ks
     assert f"Finding 1 cites {seen}, which you have not read: open a news item with read_news" in errors[3]
     r.read_news(seen)
     unsourced = w.write_report(report([seen], summary="(Illustrative) Gold could add Rs 7,777 this week."))
-    assert "7,777 is not in your brief or question, nor in any tool answer, web page or record you read" in \
+    assert "7,777: no answer, page, record or brief of this run shows it" in \
         json.dumps(unsourced.contract())
     rcpt = w.write_report(report([seen]))
     body = rig.store.reader.record(rcpt.record_id).body
@@ -423,7 +423,7 @@ def test_watch_texts_and_thresholds_pass_the_number_check_new_or_carried(framed,
                          "425000"),
                         ({"text": "(Illustrative) A sharp jump", "test": dict(test, measure="pct_change", window=7,
                                                                                threshold="7.5")}, "7.5%")):
-        assert f"{words} is not in your brief or question" in json.dumps(w.write_report(report(
+        assert f"{words}: no answer, page, record or brief" in json.dumps(w.write_report(report(
             watch=[item])).contract()), words
     assert {e.actor for e in rig.runlog.events if e.type == "refusal"} == {"news"}, "logged under the pass"
     first = rig.store.reader.record(answer(frame, "news_deep").record_id)
@@ -1365,8 +1365,8 @@ def test_at_its_lows_the_support_is_parity_s_nearest_swing_low_of_up_to_3_years_
     support = parity("3700", mid) * Decimal("420956") / parity("4061.16", mid)
     assert (lv["basis"], lv["resistance"], lv["support"], lv["support_day"]) == (
         "tt_bar_buy", "435000.00", f"{support:.2f}", "2026-01-04")
-    assert ("from the TT-bar buy's own swings; support from parity's swing low of 4 Jan 2026, scaled the same way: no "
-            "swing low in the last 91 days is a daily range below.") in text
+    assert ("from the TT-bar buy's own swings; support from parity's swing low of 4 Jan 2026, scaled to the TT-bar "
+            "buy by today's premium: no swing low in the last 91 days is a daily range below.") in text
     assert f"support {rp.fmt_rs(lv['support'])};" in text
     rcpt = frame.parts("technicals_deep")[1].write_report(report())
     assert later.store.reader.record(rcpt.record_id).body["extensions"]["technicals/levels@1"] == lv, "a valid record"

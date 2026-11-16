@@ -471,14 +471,16 @@ News and voices come first: you asked above all for news, geopolitics and what t
 - **One flat band:** the TT-bar sell − buy + packing, in rupees and as % of the TT-bar buy, the band every view is
   scored on. The cost line and each specialist's question state it; `move_odds` uses it when move_pct is left out.
 - **Number check:** numbers in records read with `get_report` or `get_finding` count as seen (each passed the check
-  when written); a difference, midpoint or % change of two found numbers written with it is accepted; a number only
-  in a call's own input never becomes seen through its echo; the refusal says which of these it failed.
+  when written), a critique's not; a difference, midpoint, % change or share of found numbers written with it is
+  accepted; a number only typed into a call's input never becomes seen through its echo, but the analyst's own prices
+  in `remaining_move_after_costs` and `bracket_odds` do, like levels.
 - **Reading:** session 1's draft is refused until every specialist Report of the run (failed ones apart) was read
-  with `get_report`. A driver's or a finding's news item must have been opened with `read_news`, a URL fetched with
-  WebFetch (a search result is not the page).
-- **Sizes and costs:** a driver's rupee size needs `size_basis` (a figure read and the conversion giving the rupees),
-  its numbers checked; C12 judges it. A proposed BUY or SELL needs a `remaining_move_after_costs` answer for its size
-  whose scenarios, classed up, flat or down on the band as views are scored, give one horizon's chances within 0.01.
+  in full with `get_report`. A driver's or a finding's news item must have been opened with `read_news`, a URL
+  fetched with WebFetch (a search result is not the page).
+- **Sizes and costs:** a driver's rupee size needs `size_basis` (a figure read that gives the rupees, converted
+  where units differ; 0 when none sizes it), its numbers checked; C12 judges it. A proposed BUY or SELL needs the
+  predictor's own `remaining_move_after_costs` answer for its size whose scenarios, classed up, flat or down on the
+  band as views are scored, give one horizon's chances within 0.01.
 - **Levels:** `bracket_odds` measures from the TT-bar buy its entry implies. At its lows, technicals' support is the
   nearest swing low below in parity's last 3 years, its day named in the question.
 - **Surface passes:** a short checklist in each specialist skill, pointed to by the question; the question lists the

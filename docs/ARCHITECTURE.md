@@ -51,9 +51,12 @@ hourly check (code only) ──▶ the last final view's wake-ups; the safety ne
 ```
 - Model-written text (views, critiques, news) reaches a session only as a quoted tool result, never in a brief.
 - Each role's skills are in its system prompt, always in force; a specialist's is its sub-agent prompt.
-- One flat band (TT-bar sell − buy + packing) for every view, base rate and score. A number is written only if the
-  run showed it (records read included) or it is the difference, midpoint or % change of two written with it; a
-  citation only if it was read (`read_news`, WebFetch, `get_report`).
+- One flat band (TT-bar sell − buy + packing) for every view, base rate and score.
+- Code checks each number a record's text claims: a brief, tool answer, web result or record read showed it (not a
+  critique, not an echo of the call's own input but `remaining_move_after_costs`' and `bracket_odds`' prices), or it
+  is the difference, midpoint, % change or share of found numbers written with it. A driver's or a specialist
+  finding's news item must be opened with `read_news`, its page fetched with WebFetch; session 1's draft needs every
+  specialist Report of the run read in full with `get_report`.
 - Levels are points to re-decide, never orders, stop-losses or paper fills; wake-ups are the analyst's, checked by code.
 
 ## 5. Data sources

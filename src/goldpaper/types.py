@@ -302,8 +302,8 @@ class RunState:
     writes: list[dict] = field(default_factory=list)   # accepted writes in order: {tool, record_id, stage?, round2?}
     brief_hash: str | None = None
     read_ids: list[RecordId] = field(default_factory=list)
-    opened: set[str] = field(default_factory=set)       # news items read with read_news, Reports with get_report or
-    #                                                     get_finding (the Report's id): what was read, not only listed
+    opened: set[str] = field(default_factory=set)       # news items read with read_news, Reports read in full with
+    #                                                     get_report: what was read, not only listed
     seen: list[dict] = field(default_factory=list)
     web: list[dict] = field(default_factory=list)      # every web search and fetch, as the hook logged it
     numbers: set[str] = field(default_factory=set)     # every number in the briefs, tool answers and web results

@@ -11,7 +11,8 @@ question with one Report. The research skill's steps for a category a specialist
 - Technicals' chances are not direction: up is its resistance reached first, flat neither, down its support first,
   by each horizon's end; the map leaves them out. Its support and resistance on the TT-bar buy check your levels,
   never set them.
-- Inside a specialist's categories, rely on its Report, and ask it before using the web. Use the web to check a
+- Inside a specialist's categories, rely on its Report, and ask it before using the web; a driver there cites its
+  finding id. Use the web to check a
   source a specialist cites or to fill a gap no one owns.
 - Every view: the voices table (`voices`), a row for every specialist (technicals apart) whose chance on a horizon is
   0.6 or above against your call there (its stance, whether you agree, why, its Report id), and for any tracked voice

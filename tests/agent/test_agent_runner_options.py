@@ -124,6 +124,15 @@ def test_each_role_always_sees_its_skills_without_frontmatter(spec, settings, tm
         claude, claude + "\n\n" + orch, 1)
     critic = make_spec(settings, tmp_path, agent.FAKE_TOKEN, "critic")
     assert critic.system_text() == (Path(critic.agent_home) / "CLAUDE.md").read_text(encoding="utf-8")
+    # the review's rules, in what each role always sees: costs tied to the view, sizes with a basis, findings cited
+    flat = " ".join(text.split())
+    assert "(its chances_by_flat_band must equal that horizon's chances)" in flat
+    assert "a new size or new chances need `remaining_move_after_costs` again" in flat
+    assert "Its chances_by_flat_band must equal that horizon's chances; a new size or new chances need it again." \
+        in flat
+    assert "0 when no source sizes it, and say so" in flat and "a driver there cites its finding id" in " ".join(
+        orch.split())
+    assert "0 is right when the size_basis says no source sizes it" in " ".join(critic.system_text().split())
 
 
 def test_disallowed_tools_are_unique_and_include_skill():
