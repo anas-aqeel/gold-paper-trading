@@ -279,7 +279,8 @@ def test_writer_serve_wiring(env, monkeypatch):
     monkeypatch.setattr("goldpaper.data.db.connect_rw", lambda path: "conn")
     monkeypatch.setattr(cli, "WRITER_USER_ROLES", {"no-such-user-here": "agent"})
     assert cli.main(["writer", "serve"]) == 0 and made["served"] and made["writer"] == ("local", True)
-    assert {u: r.name for u, r in made["roles"].items()} == {os.getuid(): "admin"}   # a missing user gets no role
+    # a missing user gets no role; root keeps `control` unless the writer itself is root
+    assert {u: r.name for u, r in made["roles"].items()} == {0: "control", os.getuid(): "admin"}
 
 
 def test_init_db(env, capsys):
