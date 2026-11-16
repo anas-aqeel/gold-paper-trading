@@ -3,6 +3,7 @@ Description=goldpaper: the owner's dashboard on the tailnet ([dashboard] bind); 
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target tailscaled.service
 OnFailure=goldpaper-alert@%n.service
+PartOf=goldpaper.target
 
 [Service]
 Type=simple

@@ -129,6 +129,7 @@ def test_the_dashboard_reads_on_the_tailnet_only_and_root_carries_out_its_spoole
     assert one(dash, "IPAddressDeny") == "any" and one(dash, "IPAddressAllow").split() == ["localhost", "100.64.0.0/10"]
     assert one(dash, "RestrictAddressFamilies") == "AF_UNIX AF_INET", "the tailnet's IPv4 address only"
     assert one(dash, "ExecStart") == f"{PY} dashboard serve" and one(dash, "WantedBy", "Install") == "goldpaper.target"
+    assert one(dash, "PartOf", "Unit") == "goldpaper.target", "an update stops it with the timers, never waits on it"
     assert one(ctl, "User") is None and (one(ctl, "PrivateNetwork"), one(ctl, "CapabilityBoundingSet")) == ("yes", "")
     assert rw("goldpaper-control.service") == {f"{DATA}/control", f"{DATA}/outbox/queue", DROPIN}
     path = parse_unit(UNITS / "goldpaper-control.path")["Path"]
