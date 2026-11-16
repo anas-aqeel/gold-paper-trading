@@ -9,11 +9,12 @@ from goldpaper.config import RULES
 from goldpaper.decision import ledger
 from goldpaper.output import compose
 from goldpaper.output.compose import DISCLAIMER, MAX_CHARS
-from goldpaper.records.write_tools import DRIVER, OBJECTION, SIGNALS
+from goldpaper.records.write_tools import DRIVER, OBJECTION, SIGNALS, call
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import NewsItem, PriceQuote
 
-from kfixtures import RUN_AT, WEB_URL, answer, as_critic, critique, decide, fetched, objection, ok, reasoned, view
+from kfixtures import (RUN_AT, WEB_URL, answer, as_critic, costed, critique, decide, fetched, objection, ok, reasoned,
+                       view)
 
 LINK = re.compile(r"https?://|www\.", re.I)
 SLOT = "2026-11-11T13:00:00Z"              # Wed 11 Nov 2026, 18:00 PKT: the BUY run of the owner's example
@@ -158,6 +159,16 @@ def _layout(subject: str, top: list[str], levels: list[str], change: list[str], 
             "Sources: Business Recorder ((Illustrative) Gold price falls by Rs1,300 per…); "
             "example.org (fed statement).",
             critic]
+
+
+def test_an_up_down_tie_reads_about_even_and_little_change_needs_flat_largest():
+    """Review (Stage 8): an up/down tie is called flat, but the owner reads it as even, not as little change."""
+    def words(up, flat, down):
+        ch = {"up": up, "flat": flat, "down": down}
+        return compose._chances({"call": call(ch), "chances": ch})
+    assert words("0.45", "0.10", "0.45") == "about even (up 45%, down 45%)"
+    assert words("0.3", "0.4", "0.3") == words("0.4", "0.4", "0.2") == "probably little change (40%)"
+    assert words("0.5", "0.2", "0.3") == "slightly more likely up (50%)"
 
 
 def _common_checks(text: str) -> None:
@@ -396,13 +407,16 @@ RIG_QUOTES = [_quote(side, value, "2026-10-27T12:50:28Z") for side, value in (("
 def _driver(title, channel, rupees, horizons, evidence=(WEB_URL,)):
     return {"title": title, "statement": "(Illustrative) It reaches the TT-bar within the horizon.",
             "channel": channel, "basis": "fundamental", "rupees_per_tola": rupees, "horizons": horizons,
-            "evidence": list(evidence)}
+            "evidence": list(evidence), "size_basis": f"(Illustrative) Rs {rupees.lstrip('-')} a tola from the page's "
+                                                      "figure by convert_currency."}
 
 
 def _final_view(rig, answers=(), evidence=(WEB_URL,), stage="final"):
     """The run's view: the rupee firms over days and weeks, the dollar weakens over weeks and months; a BUY and a SELL
     level."""
     chances = {"days": ("0.2", "0.25", "0.55"), "weeks": ("0.6", "0.2", "0.2"), "months": ("0.7", "0.2", "0.1")}
+    rig.state.numbers.add("3000")   # convert_currency's answer sizing the rupee driver
+    costed(rig, 1, chances["weeks"])
     return ok(rig.tools.write_view(view(stage, answers=list(answers), evidence=evidence, drivers=[
         _driver("(Illustrative) The dollar weakens", "world_gold", "2500", ["weeks", "months"], evidence),
         _driver("(Illustrative) The rupee firms", "usd_pkr", "-3000", ["days", "weeks"], evidence)], views=[

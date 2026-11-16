@@ -88,9 +88,11 @@ def test_settings_from_admin_toml(tmp_path):
                                                       ).effort == "xhigh"
     s2 = config.load_settings({"GOLDPAPER_CONFIG": str(cfg), "GOLDPAPER_MODEL": "other-placeholder"})
     assert s2.model == "other-placeholder"                        # env wins
-    cfg.write_text(f'[agent]\nmodel = "{config.EXAMPLE_MODEL_ID}"\n[agent.critic]\nmodel = "top-placeholder"\n'
-                   '[budget.weekly]\n"top-placeholder" = "40"\n')
+    assert (s.fast_model, s.surface_model) == (None, None)
+    cfg.write_text(f'[agent]\nmodel = "{config.EXAMPLE_MODEL_ID}"\nsurface_model = "surface-placeholder"\n'
+                   '[agent.critic]\nmodel = "top-placeholder"\n[budget.weekly]\n"top-placeholder" = "40"\n')
     s3 = config.load_settings({"GOLDPAPER_CONFIG": str(cfg)})
+    assert (s3.fast_model, s3.surface_model) == (None, "surface-placeholder"), "the specialists' surface passes"
     assert (s3.model_for("predictor"), s3.model_for("critic")) == (config.EXAMPLE_MODEL_ID, "top-placeholder")
     assert s3.effort_for("critic") == "high" and s3.weekly_budget == {"top-placeholder": Decimal("40")}
 

@@ -171,6 +171,7 @@ def test_a_round_2_critic_that_writes_nothing_cuts_round_2_and_the_final_is_writ
             dict(a, evidence=evidence(st)) for a in scripts.answers(st, {"C12": "reject"})])
     p3 = [FakeStep("write_view", lambda st: final(st, lambda st: [WEB_URL]),
                    expect=lambda a: "is struck" in json.dumps(a) or {}["not struck"]),
+          FakeStep("read_news", lambda st: {"item_id": news_id(st)}),
           FakeStep("write_view", lambda st: final(st, lambda st: [news_id(st)]), expect=accepted),
           FakeStep("write_decision", CALL, expect=accepted)]
     fake = FakeCycle(predictor_1=FakeModel(scripts.predictor_1()),
@@ -206,6 +207,7 @@ def test_no_round_2_in_degrade_mode_or_when_time_is_short_the_target_is_struck(m
             dict(a, evidence=evidence(st)) for a in scripts.answers(st, {"C1": "reject"})])
     p2 = [FakeStep("write_view", lambda st: final(st, lambda st: [WEB_URL]),
                    expect=lambda a: "is struck" in json.dumps(a) or {}["not struck"]),
+          FakeStep("read_news", lambda st: {"item_id": news_id(st)}),
           FakeStep("write_view", lambda st: final(st, lambda st: [news_id(st)]), expect=accepted),
           FakeStep("write_decision", decide("BUY", 2), expect=accepted)]
     fake = FakeCycle(predictor_1=FakeModel(p1), critic=FakeModel(critic), predictor_2=FakeModel(p2))

@@ -93,11 +93,12 @@ def _levels(levels: Sequence[Mapping[str, Any]], held: int, no_level: str | None
 
 
 def _chances(v: Mapping[str, Any]) -> str:
-    """'slightly more likely down (48%)': the call's share of up and down sets the words, 'about even' up to 55%."""
+    """'slightly more likely down (48%)': the call's share of up and down sets the words, 'about even' up to 55% (an
+    up/down tie, though called flat); 'probably little change' only when flat is the largest."""
     ch = {k: dec(x) for k, x in v["chances"].items()}
-    if v["call"] == "flat":
+    if ch["flat"] >= max(ch["up"], ch["down"]):
         return f"probably little change ({fmt_pct(ch['flat'])})"
-    share = ch[v["call"]] / (ch["up"] + ch["down"])
+    share = ch["down" if v["call"] == "down" else "up"] / (ch["up"] + ch["down"])
     if share <= Decimal("0.55"):
         return f"about even (up {fmt_pct(ch['up'])}, down {fmt_pct(ch['down'])})"
     word = "slightly more likely" if share <= Decimal("0.65") else "more likely" if share <= Decimal("0.8") else \

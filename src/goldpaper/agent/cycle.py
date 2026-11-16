@@ -351,7 +351,7 @@ class Cycle:
                 "claude_code_version": init.get("claude_code_version"),
                 "tools": sorted(map(str, init.get("tools") or ())), "permission_mode": init.get("permissionMode"),
                 "api_key_source": init.get("apiKeySource"), "startup_ok": not problems,
-                "extra_skills": sorted(set(map(str, init.get("skills") or ())) - set(spec.skills)),
+                "extra_skills": sorted(map(str, init.get("skills") or ())),
                 "problems": [p.contract() for p in problems]})
             if not problems:   # provenance is read at write time: fill in what the runtime reports
                 prov.update(session_id=init.get("session_id"), model=str(init.get("model")),

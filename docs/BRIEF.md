@@ -81,6 +81,11 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   evidence, or why none), what changed since the last run, wake-ups the analyst sets itself (time, price, news, voice,
   calendar; code checks them hourly; no daily cap, `why_another` after a day's first extra run), critic check C13,
   and an email of plain instructions.
+- **Stage 8 is built** (branch `stage-8`, owner-approved fixes from an audit of 13 live runs; PLAN-P2P3 §3.16): skills
+  always in the predictor's prompt; one flat band everywhere; numbers from records read and simple arithmetic
+  accepted, input echoes not; every Report and cited item read before use; driver sizes with a basis; costs tied to
+  the view's chances; `bracket_odds` from its entry; technicals' support from parity's 3 years at the lows; surface
+  passes with a checklist and `[agent] surface_model`.
 - **Phase 3 switched on live (owner, 13 Nov), before Gate G, to measure its usage:** all five specialists from the
   Sat 14 Nov 12:00 review. The VPS reports each run's cost; the owner compares it with his plan's weekly %. Then set
   `[budget.weekly]`. Off again = an empty `specialists` list. Open cases stay on the plan (owner, 13 Nov).

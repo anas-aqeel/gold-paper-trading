@@ -31,7 +31,7 @@ from goldpaper.records import write_tools as wt
 from goldpaper.records.chain import verify_chain
 from goldpaper.timeutil import UTC, FrozenClock, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import RunState
-from kfixtures import SCENARIOS, answer, decide, must, objection, reasoning, shift, stage_events, view
+from kfixtures import answer, decide, must, objection, reasoning, scenarios, shift, stage_events, view
 
 FAKE_TOKEN = "oat-test-" + "y" * 24      # a stand-in login token: never a real one, never an API-key shape
 SAMPLE_READ_AT = "2026-10-27T17:50:28Z"  # when the live_gold_rate sample was read (its retrieved_at)
@@ -63,7 +63,8 @@ SEARCH = {"query": "gold price trend last three months", "durationSeconds": 1.2,
     {"tool_use_id": "srvtoolu_01", "content": [{"title": "(Illustrative) Gold weekly outlook", "url": WEEKLY_URL}]},
     "(Illustrative) Gold rose about 4% over three months as the dollar eased."]}
 PAGE = {"bytes": 1200, "code": 200, "codeText": "OK", "durationMs": 310, "url": FED_URL,
-        "result": "(Illustrative) The Fed held rates and signalled cuts next year."}
+        "result": "(Illustrative) The Fed held rates and signalled cuts next year: world gold +$25 an ounce, about "
+                  "Rs 2,500 a tola."}
 
 _ISO = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$")
 
@@ -309,13 +310,13 @@ def opinion(st: RunState, costs: dict, stage: str, action: str, tolas: int, *, e
 
 
 def session_1(action: str, tolas: int, costs: dict, *, levels: Sequence[dict] = (), read: bool = True,
-              checks: Sequence[FakeStep] = (), refused_views: Sequence[FakeStep] = ()) -> FakeModel:
+              checks: Sequence[FakeStep] = (), refused_views: Sequence[FakeStep] = (), buy: str = "420956"
+              ) -> FakeModel:
     """Session 1 as the agent might choose it: prices and conversions, the price history, news and its history, the
     first news item's article, the analysis tools, a web search and a fetch, the reasoning citing what it read (a
     brief price, the first news item, the fetched page), then the draft view (after any `refused_views`)."""
     cited = (lambda st: [st.read_ids[0], news_id(st), FED_URL]) if read else (lambda st: [st.read_ids[0], FED_URL])
     return FakeModel([
-        FakeStep("Skill", {"skill": "research"}),
         FakeStep("ask", {"producer": "prices"}, expect=must(lambda a: "digest" in a)),
         FakeStep("convert_units", {"value": "1", "from_unit": "troy_ounce", "to_unit": "tola", "kind": "amount"},
                  expect=must(lambda a: a["result"] == "2.6666666667")),
@@ -331,10 +332,10 @@ def session_1(action: str, tolas: int, costs: dict, *, levels: Sequence[dict] = 
             lambda a: "a base rate needs at least 20" in text_of(a))),
         FakeStep("daily_range", {"series": "tt_bar_buy", "days": 30}, expect=must(
             lambda a: "day-to-day changes" in text_of(a))),
-        FakeStep("remaining_move_after_costs", {"tolas": max(tolas, 1), "scenarios": SCENARIOS}, expect=costs.update),
+        FakeStep("remaining_move_after_costs", {"tolas": max(tolas, 1), "scenarios": scenarios(buy)},
+                 expect=costs.update),
         FakeStep("WebSearch", {"query": SEARCH["query"]}, response=SEARCH),
         FakeStep("WebFetch", {"url": FED_URL, "prompt": "What did the Fed decide?"}, response=PAGE),
-        FakeStep("Skill", {"skill": "view"}),
         FakeStep("write_reasoning", lambda st: reasoning(st, evidence=cited(st)), expect=accepted),
         *refused_views,
         FakeStep("write_view", lambda st: opinion(st, costs, "draft", action, tolas, evidence=[FED_URL],
@@ -363,7 +364,8 @@ def critic(d: Day, objections: Any = lambda st, view: []) -> FakeModel:
 
 def session_2(d: Day, decision: dict, costs: dict, *, evidence: Any = lambda st: [FED_URL],
               verdicts: dict | None = None, levels: Sequence[dict] = (), decide_too: bool = True,
-              refused_views: Sequence[Any] = (), refused_decisions: Sequence[FakeStep] = ()) -> FakeModel:
+              refused_views: Sequence[Any] = (), refused_decisions: Sequence[FakeStep] = (), buy: str = "420956"
+              ) -> FakeModel:
     """A fresh session: reads the critique by id, answers each objection that needs it (verdicts by check, default
     accept; a reject cites the first news item), checks the cost of a BUY or SELL, writes the final view (after any
     refused ones, each a function of the state giving the evidence) and, unless round 2, the decision."""
@@ -385,8 +387,8 @@ def session_2(d: Day, decision: dict, costs: dict, *, evidence: Any = lambda st:
     return FakeModel([
         FakeStep("get_report", lambda st: {"report_id": d.last(st, "write_critique")["report_id"]},
                  expect=must(lambda a: a["report"]["producer"]["name"] == "critic")),
-        FakeStep("Skill", {"skill": "decide-trade"}),
-        *[FakeStep("remaining_move_after_costs", {"tolas": n, "scenarios": SCENARIOS}, expect=costs.update)] * (n > 0),
+        *[FakeStep("remaining_move_after_costs", {"tolas": n, "scenarios": scenarios(buy)}, expect=costs.update)
+          ] * (n > 0),
         *[final(cite, must(lambda a: "is struck" in text_of(a))) for cite in refused_views],
         final(evidence, accepted),
         *refused_decisions,
@@ -398,7 +400,7 @@ def cycle_of(d: Day, decision: dict, **kw: Any) -> dict:
     costs: dict = {}
     n = decision.get("tolas") or 0
     return {"predictor_1": session_1(decision["action"], n, costs, **kw), "critic": critic(d),
-            "predictor_2": session_2(d, decision, costs)}
+            "predictor_2": session_2(d, decision, costs, buy=kw.get("buy", "420956"))}
 
 
 def email(text: str) -> tuple[str, str, list[str]]:
@@ -588,11 +590,11 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     sell = decide("SELL", 1)
     reject = {"C1": "reject", "C6": "reject"}
     run, cycle, fake = d.run(
-        cutoff(D3_NOON), predictor_1=session_1("SELL", 1, costs),
+        cutoff(D3_NOON), predictor_1=session_1("SELL", 1, costs, buy="430000"),
         critic=[critic(d, lambda st, v: [c1, c6]), critic(d, lambda st, v: [c1])],
-        predictor_2=[session_2(d, sell, costs, verdicts=reject, decide_too=False),
+        predictor_2=[session_2(d, sell, costs, verdicts=reject, decide_too=False, buy="430000"),
                      session_2(d, sell, costs, verdicts=reject, evidence=lambda st: [news_id(st)],
-                               refused_views=[lambda st: [FED_URL]])])
+                               refused_views=[lambda st: [FED_URL]], buy="430000")])
     assert all(m.expect_failures == [] for q in fake.sessions.values() for m in q)
     assert run.status == "decided" and fake.played == SESSIONS + ["critic", "predictor_2"], run.reason
     assert [x.timeout_seconds // 60 for x in cycle.specs] == [25, 12, 12, 8, 8]
@@ -608,7 +610,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
 
     # ---- Thu 18:00 PKT: SELL the last tola
     d.collect(D3_EVE, tt_sell="433700", tt_buy="432500")
-    run, cycle, fake = d.run(cutoff(D3_EVE), **cycle_of(d, decide("SELL", 1)))
+    run, cycle, fake = d.run(cutoff(D3_EVE), **cycle_of(d, decide("SELL", 1), buy="432500"))
     assert run.status == "decided" and f"Tolas held: {AVG1}" in cycle.specs[0].prompt, run.reason
 
     # ---- the record chain and the final books; one email per run

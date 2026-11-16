@@ -10,8 +10,8 @@ from goldpaper.records import write_tools as wt
 from goldpaper.timeutil import parse_utc
 from goldpaper.types import Run
 
-from kfixtures import (RUN_AT, WEB_URL, answer, as_critic, brief, costed, critique, decide, fetched, level, make_rig,
-                       make_state, objection, ok, reasoned, seeded_rig, shift, stage_events, view)
+from kfixtures import (RUN_AT, SIZE_BASIS, WEB_URL, answer, as_critic, brief, costed, critique, decide, fetched, level,
+                       make_rig, make_state, objection, ok, reasoned, reasoning, seeded_rig, shift, stage_events, view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 FED = "https://example.org/illustrative/fed-holds"
@@ -66,8 +66,41 @@ def test_a_drivers_effect_is_never_a_levels_distance(rig):
     """A live view gave a driver the BUY level's distance from the price (Rs 12,156) as its effect: refused."""
     reasoned(rig)
     told = view(drivers=[dict(view()["drivers"][0], rupees_per_tola="-12156")])
-    assert "a level's distance from the price now" in first(rig.tools.write_view(told))
+    assert "a level's distance from the price now" in str(rig.tools.write_view(told).errors)
     ok(rig.tools.write_view(view()))
+
+
+def test_a_drivers_size_needs_a_basis_a_figure_read_and_a_conversion(rig):
+    """Stage 8: sizes were level distances, $100-an-ounce rules of thumb or guesses (HJHQ, J75Y), taken as the view's
+    own numbers. The size is a number this run showed (a conversion's answer) or worked from figures its size_basis
+    writes, and that basis names at least one figure it read; a size of 0 needs none."""
+    reasoned(rig)
+    for basis in ("(Illustrative) The page moves gold.", "(Illustrative) $25 an ounce on the page, roughly Rs 2,600."):
+        told = view(drivers=[dict(view()["drivers"][0], rupees_per_tola="2600", size_basis=basis)])
+        assert "Driver 1's Rs 2,600 a tola has no basis: write in size_basis the figure from its evidence that gives " \
+               "these rupees (with convert_units and convert_currency where units differ), or give 0 and say no " \
+               "source sizes it." in [e.message for e in rig.tools.write_view(told).errors], basis
+    worked = "(Illustrative) Rs 2,500 a tola for the $25 on the page, less Rs 25 for the rupee: Rs 2,475."
+    ok(rig.tools.write_view(view(drivers=[dict(view()["drivers"][0], rupees_per_tola="2475", size_basis=worked)])))
+
+
+def test_a_world_gold_size_through_the_conversions_and_a_rupee_size_from_a_percentage_pass(rig):
+    """Review (Stage 8): a target's dollar gap through convert_units and convert_currency; a usd_pkr driver sized as
+    a cited 1% on the TT-bar buy (420,956 × 1% = 4,209.56, so Rs 4,210), rupee-native: no conversion needed."""
+    g, ing, pkr = rig.gateway, "https://example.org/illustrative/ing-q1", "https://example.org/illustrative/pkr-1pct"
+    for url, page in ((ing, "(Illustrative) ING sees gold at $4,250 in Q1."),
+                      (pkr, "(Illustrative) The rupee could weaken 1% by December.")):
+        g.log_web("WebFetch", {"url": url, "prompt": "What does it say?"}, {"url": url, "code": 200, "result": page})
+    reasoned(rig)
+    tola = g.dispatch("convert_units", {"value": "188.84", "from_unit": "troy_ounce", "to_unit": "tola",
+                                        "kind": "price_per_unit"})["result"]
+    rs = Decimal(g.dispatch("convert_currency", {"amount": tola, "from": "USD", "to": "PKR"})["result"]).quantize(1)
+    gap = (f"(Illustrative) ING's $4,250 Q1 target is $188.84 above $4,061.16 an ounce: ${Decimal(tola):.2f} a tola, "
+           f"Rs {rs:,}.")
+    share = "(Illustrative) A 1% weaker rupee on the TT-bar buy of Rs 420,956 is Rs 4,210 a tola."
+    gold = dict(view()["drivers"][0], rupees_per_tola=str(rs), size_basis=gap, evidence=[ing])
+    rupee = dict(view()["drivers"][0], channel="usd_pkr", rupees_per_tola="4210", size_basis=share, evidence=[pkr])
+    ok(rig.tools.write_view(view(drivers=[gold, rupee])))
 
 
 def test_a_draft_is_a_predictor_report_with_three_horizons_and_its_drivers(rig):
@@ -79,7 +112,9 @@ def test_a_draft_is_a_predictor_report_with_three_horizons_and_its_drivers(rig):
     assert (driver["type"], driver["category"], driver["assigned_by"]) == ("driver", "gold.world", "model")
     assert driver["extensions"][wt.DRIVER] == {"channel": "world_gold", "basis": "fundamental",
                                                 "rupees_per_tola": "2500", "horizons": ["days", "weeks", "months"],
-                                                "evidence": [WEB_URL]}
+                                                "evidence": [WEB_URL], "size_basis": SIZE_BASIS}
+    del driver["extensions"][wt.DRIVER]["size_basis"]
+    assert validate(d) == [], "optional when stored: views before Stage 8 have none"
     buy = rig.store.reader.latest_observation(TT, "buy", stored_by=RUN_AT)
     assert [(v["horizon"], v["days"], v["ends_at"], v["call"], v["drivers"]) for v in d["views"]] == [
         ("days", 7, "2026-11-03T13:00:00Z", "up", [driver["finding_id"]]),
@@ -100,6 +135,9 @@ def test_a_draft_is_a_predictor_report_with_three_horizons_and_its_drivers(rig):
 def test_the_call_is_the_largest_chance_a_tie_flat():
     assert wt.call({"up": "0.4", "flat": "0.4", "down": "0.2"}) == "flat"
     assert wt.call({"up": "0.2", "flat": "0.25", "down": "0.55"}) == "down"
+    assert wt.call({"up": "0.40", "flat": "0.2", "down": "0.4"}) == "flat", "up tied with down: no direction (7920)"
+    assert [wt.call({"up": u, "flat": "0.2", "down": d}) for u, d in (("0.41", "0.39"), ("0.39", "0.41"))] == [
+        "up", "down"]
     views = [{"horizon": h, "call": c, "chances": {c: p}}
              for h, c, p in (("days", "down", "0.55"), ("weeks", "up", "0.6"), ("months", "up", "0.70"))]
     assert wt.horizons_line({"views": views}) == "days down 55% · weeks up 60% · months up 70%"
@@ -120,7 +158,7 @@ def _driver(**kw):
     (lambda st: view(evidence=["https://example.org/never-fetched"]), "evidence",
      "https://example.org/never-fetched is cited, but this run did not show it"),
     (lambda st: view(drivers=_driver(statement="(Illustrative) The TT-bar rose Rs 1,234 today.")), None,
-     "Rs 1,234 is in no brief, tool answer or web result of this run"),
+     "Rs 1,234: no answer, page, record or brief of this run shows it"),
     (lambda st: view(proposed={"action": "HOLD", "tolas": 1, "asymmetry": "(Illustrative) Little either way."}),
      "proposed/tolas", "HOLD proposes 0 tolas; BUY and SELL at least 1."),
     (lambda st: view(tolas=3), "proposed/tolas", "BUY 3 costs Rs 1,272,468: 3 × (TT-bar sell Rs 422,156 + Rs 2,000 "
@@ -154,16 +192,72 @@ def test_without_a_level_on_the_side_that_matters_the_view_says_why(rig, action,
 
 
 def test_a_buy_or_sell_of_n_tolas_needs_its_cost_for_n_tolas_and_a_hold_none(rig):
-    costs_first = ("Call remaining_move_after_costs for 1 tolas first: a BUY or SELL rests on its rupee risk and "
-                   "reward after costs for that size.")
+    costs_first = ("Call remaining_move_after_costs for 1 tolas with scenarios whose chances of up, flat and down (its "
+                   "chances_by_flat_band) are one horizon's chances in this view, within 0.01: a BUY or SELL rests on "
+                   "its rupee risk and reward after costs for that size and that view.")
     reasoned(rig, 0)
     assert [(e.field, e.message) for e in rig.tools.write_view(view()).errors] == [("proposed/tolas", costs_first)]
     ok(rig.tools.write_view(view(action="HOLD")))
     ok(as_critic(rig, critique()))
     costed(rig, 2)
     assert first(rig.tools.write_view(view("final"))) == costs_first, "an answer for 2 tolas does not cover 1"
-    costed(rig, 1)
+    # Stage 8 (7920, AG28): scenarios unlike the view's chances. At a TT-bar buy of 420,956 and a band of 3,200,
+    # 430,956 is up, 420,956 flat and 410,956 down: up 0.6, flat 0.2, down 0.2 against the view's 0.5, 0.3, 0.2
+    assert costed(rig, 1, ("0.6", "0.2", "0.2"))["chances_by_flat_band"] == {"up": "0.6", "flat": "0.2", "down": "0.2"}
+    assert first(rig.tools.write_view(view("final"))) == costs_first, "the asymmetry must be of this view's chances"
+    assert costed(rig, 1, ("0.505", "0.295", "0.2"))["chances_by_flat_band"]["up"] == "0.505"   # within 0.01
     ok(rig.tools.write_view(view("final")))
+
+
+def test_session_2_s_new_chances_need_a_new_answer_and_only_the_predictor_s_own_counts(rig):
+    """Review (Stage 8): the shared run state keeps the critic's remaining_move_after_costs out of the predictor's
+    trade; chances changed after an accepted objection need an answer of their own."""
+    reasoned(rig, 0)
+    ok(rig.tools.write_view(view(action="HOLD")))
+    c = rig.store.reader.record(ok(as_critic(rig, critique(objection("C5", "major")))).record_id).body
+    answers = [answer(c["findings"][0]["finding_id"])]
+    rig.state.role = "critic"
+    costed(rig, 1)                                            # the critic's check of a BUY 1 at the view's chances
+    rig.state.role = "predictor"
+    costs = "Call remaining_move_after_costs for 1 tolas with scenarios"
+    assert first(rig.tools.write_view(view("final", answers=answers))).startswith(costs), "not the predictor's"
+    costed(rig, 1)                                            # 0.5, 0.3, 0.2: the draft's chances
+    changed = view("final", answers=answers, views=with_chances(up="0.45", flat="0.35", down="0.2"))
+    assert first(rig.tools.write_view(changed)).startswith(costs), "new chances need a new answer"
+    costed(rig, 1, ("0.45", "0.35", "0.2"))
+    ok(rig.tools.write_view(changed))
+
+
+def _pass_of(rig, rid, status="done"):
+    rig.state.passes.append({"use_id": "u1", "specialist": "news", "agent_type": "news_deep", "pass": "deep",
+                             "kind": "first", "status": status, "report_id": rid})
+
+
+@pytest.mark.parametrize("status", ["done", "failed"])
+def test_a_specialist_report_is_read_only_in_full_and_a_failed_one_is_exempt(rig, status):
+    """Review (Stage 8): a summary section or one finding is not the Report; a failed pass's Report needs no read."""
+    rid = rig.readers.ask("prices", {})["digest"]["report_id"]
+    body = rig.store.reader.record(rid).body
+    _pass_of(rig, rid, status)
+    reasoned(rig)
+    rig.readers.get_report(rid, "summary"), rig.readers.get_finding(body["findings"][0]["finding_id"])
+    if status == "done":
+        assert first(rig.tools.write_view(view())) == (
+            f"Read every specialist Report of this run with get_report before the draft; not read yet: {rid}.")
+        rig.readers.get_report(rid, "findings")
+    ok(rig.tools.write_view(view()))
+
+
+def test_a_news_item_the_critic_opened_counts_for_session_2(rig):
+    """The run's sessions share one state: what any of them read with read_news is read (§3.16)."""
+    reasoned(rig, 0)
+    news = next(i for i in rig.state.read_ids if i.startswith("nws_"))
+    ok(rig.tools.write_view(view(action="HOLD")))
+    rig.state.role = "critic"
+    rig.readers.read_news(news)
+    ok(as_critic(rig, critique()))
+    costed(rig, 1)
+    ok(rig.tools.write_view(view("final", evidence=[news])))
 
 
 def test_a_prices_report_or_our_own_record_is_no_reason_but_a_flat_call_needs_none(rig):
@@ -173,8 +267,12 @@ def test_a_prices_report_or_our_own_record_is_no_reason_but_a_flat_call_needs_no
     news = next(i for i in rig.state.read_ids if i.startswith("nws_"))
     for own in (rpt, rig.state.reasoning_id):
         assert "no fundamental driver acts on it" in first(rig.tools.write_view(view(evidence=[own])))
-    ok(rig.tools.write_view(view(evidence=[rpt], views=with_chances(up="0.2", flat="0.6", down="0.2"))))
+    ok(rig.tools.write_view(view(evidence=[rpt], action="HOLD", views=with_chances(up="0.2", flat="0.6", down="0.2"))))
     ok(as_critic(rig, critique()))
+    assert first(rig.tools.write_view(view("final", evidence=[news]))) == (   # listed, not read (Stage 8)
+        f"Driver 1 cites {news}, which you have not read: open a news item with read_news, and a page with WebFetch "
+        "(a search result is not the page), before citing it; or leave it out.")
+    rig.readers.read_news(news)
     ok(rig.tools.write_view(view("final", evidence=[news])))                    # a news item is a reason
 
 
@@ -210,10 +308,37 @@ def test_numbers_in_the_text_come_from_the_run():
         "$850", "Rs 2,050", "2,050"]                   # years are no claims; money, and a number with a comma, are
 
 
+def test_a_difference_midpoint_or_change_of_two_numbers_written_with_it_is_derived():
+    """Stage 8 (AJS2, CDTS, HJHQ refused 3.875%, Rs 19,144 and 5.28%): pairs of the found numbers written alongside,
+    exact at the written places; never pairs of all the run has seen (a question's dates and times alone gave 7.5%)."""
+    ops = sorted(Decimal(x) for x in ("3.75", "4", "420956", "440100"))
+    for w in ("3.875%", "3.88%", "Rs 19,144", "Rs 430,528", "4.55%", "4.35%", "4.5%"):
+        assert wt.derived(wt.claims([w])[0], ops), w   # 440,100 / 420,956 − 1 = 4.548%; 420,956 / 440,100 − 1 = −4.350%
+    for w in ("3.87%", "Rs 19,145", "Rs 19,143", "4.54%", "4.36%", "4.55", "Rs 861,056", "Rs 4,210"):
+        assert not wt.derived(wt.claims([w])[0], ops), w   # a % change only as a percentage; a sum is no pair rule
+    # a share of a percentage written with it (review): 1% of 420,956 = 4,209.56; 420,956 × 1.01 = 425,165.56
+    ops, rates = wt.written(wt.claims(["Rs 420,956, 1%"]), sorted(Decimal(x) for x in ("1", "420956")))
+    assert (ops, rates) == ([Decimal(1), Decimal(420956)], {Decimal("0.01")})
+    assert [wt.derived(wt.claims([w])[0], ops, rates)
+            for w in ("Rs 4,210", "Rs 425,166", "Rs 416,746", "Rs 4,211")] == [True, True, True, False]
+
+
+def test_a_derived_number_needs_both_numbers_written_with_it(rig):
+    rig.state.numbers |= wt.numbers_in({"result": "(Illustrative) The 9 Nov high was Rs 440,100."})
+    told = reasoning(rig.state)
+    told["premortem"]["would_reverse_if"] = "(Illustrative) The TT-bar buy climbs Rs 19,144, or 4.55%, to the high."
+    assert first(rig.tools.write_reasoning(told)) == (
+        "Rs 19,144: no answer, page, record or brief of this run shows it (your tool input does not count), nor is it "
+        "worked from numbers written with it. Take it from a tool, or write those numbers.")
+    told["premortem"]["would_reverse_if"] = ("(Illustrative) The TT-bar buy climbs from Rs 420,956 by Rs 19,144, or "
+                                             "4.55%, to the Rs 440,100 high.")
+    ok(rig.tools.write_reasoning(told))
+
+
 def test_a_number_from_a_tool_answer_or_the_view_itself_may_be_claimed(rig):
     reasoned(rig)
     told = view(drivers=_driver(statement="(Illustrative) Gold fell Rs 1,300 a tola; a 50% chance it recovers."))
-    assert "Rs 1,300 is in no brief" in first(rig.tools.write_view(told)), "the view's own 50% is fine"
+    assert "Rs 1,300: no answer, page, record" in first(rig.tools.write_view(told)), "the view's own 50% is fine"
     rig.state.numbers |= wt.numbers_in({"title": "(Illustrative) Gold price falls by Rs1,300 per tola"})
     ok(rig.tools.write_view(told))
 
@@ -263,7 +388,11 @@ def test_prechecks_count_the_cited_urls_opened_when_the_view_is_written(rig):
     st.web.append({"at": RUN_AT, "tool": "WebSearch", "input": "gold", "result_hash": "sha256:" + "0" * 64,
                    "urls": ["https://example.org/search-hit"]})
     reasoned(rig)
-    ok(rig.tools.write_view(view(evidence=[WEB_URL, "https://example.org/search-hit", st.read_ids[0]])))
+    cites = [WEB_URL, "https://example.org/search-hit", st.read_ids[0]]
+    assert "Driver 1 cites https://example.org/search-hit, which you have not read" in first(
+        rig.tools.write_view(view(evidence=cites))), "a driver cites only pages it opened (Stage 8)"
+    long_view = {"text": "(Illustrative) Gold sits below its high.", "evidence": cites}
+    ok(rig.tools.write_view(view(evidence=[WEB_URL, st.read_ids[0]], long_view=long_view)))
     facts = {"urls_cited": 2, "urls_opened": 1}
     assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["prechecks"] == facts, "a search result is not opened"
     fetched(st, "https://example.org/search-hit")                      # the critic opens it later: facts stand

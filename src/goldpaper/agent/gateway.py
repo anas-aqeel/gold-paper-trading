@@ -2,7 +2,7 @@
 backends call Gateway.dispatch (tool on the session's list, input checked against its schema once, refusals counted,
 reads gated); a fake-model test runs exactly the code a session runs. log_web records each built-in web search and
 fetch (the PostToolUse hook). Every number a read's answer or a web result shows goes into the run's numbers; never one
-from a write's receipt or refusal, a reasoning record or a Report a model wrote. With specialists on (a Frame), one
+from a write's receipt or refusal, a critique, or an answer's echo of its own input. With specialists on (a Frame), one
 server serves the predictor and its sub-agents: each call's caller is the one the hook recorded for the call's
 toolUseId (none: refused), and it gets only its own tools, readers and state."""
 
@@ -30,6 +30,13 @@ UNKNOWN_TOOL, INVALID_INPUT, INTERNAL_FAILURE = "UNKNOWN_VALUE", "LLM_OUTPUT_INV
 _ID_OR_HASH = re.compile(r"^(?:[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}|sha256:[0-9a-f]{64}|\d{4}-\d{2}-\d{2}T[\d:]+Z?)$")
 _QUOTED_FIELDS = ("title", "statement", "excerpt", "text", "wording")
 _ID_FIELDS = ("finding_id", "evidence_id", "item_id", "record_id", "report_id")
+OWN_PRICES = ("remaining_move_after_costs", "bracket_odds")   # their inputs are the analyst's own prices, like levels
+
+
+def typed(tool_input: Mapping[str, Any]) -> set[str]:
+    """The numbers a call's input typed (not an id's, days, since or a URL's): their echo in its answer is no source."""
+    return numbers_in({k: v for k, v in tool_input.items()
+                       if not k.endswith("_id") and k not in ("days", "since", "url")})
 USE_ID = contextvars.ContextVar("tool_use_id", default=None)   # the tools/call's _meta["claudecode/toolUseId"]
 
 
@@ -165,7 +172,7 @@ class Gateway:
             "read_news": lambda: r.read_news(d["item_id"]),
             "get_report": lambda: r.get_report(d["report_id"], d.get("section")),
             "get_finding": lambda: r.get_finding(d["finding_id"]),
-            "move_odds": lambda: r.move_odds(d["series"], d["days"], d["move_pct"]),
+            "move_odds": lambda: r.move_odds(d["series"], d["days"], d.get("move_pct")),
             "daily_range": lambda: r.daily_range(d["series"], d["days"]),
             "bracket_odds": lambda: r.bracket_odds(d["target"], d["stop"], d.get("entry")),
             "remaining_move_after_costs": lambda: r.remaining_move_after_costs(d["tolas"], d["scenarios"]),
@@ -188,10 +195,9 @@ class Gateway:
         if name in ("get_finding", "news_history", "read_news") or (maker.get("name"), maker.get("kind")) == (
                 "news", "tool"):   # the news tool's quoted text, never a specialist's own
             self._collect_quoted(answer)
-        rid = body.get("report_id")
-        if self.specs[name].kind != "write" and "reasoning" not in answer and not (
-                rid and r.store.record(rid).body["producer"]["kind"] != "tool"):   # a model wrote it
-            r.state.numbers |= numbers_in(answer)
+        rid = body.get("report_id")   # a record the model wrote passed this check; a critique did not (none runs)
+        if self.specs[name].kind != "write" and not (rid and r.store.record(rid).body["producer"]["name"] == "critic"):
+            r.state.numbers |= numbers_in(answer) - (set() if name in OWN_PRICES else typed(d))
         return answer
 
     def _done(self, name: str, tool_input: Any, answer: dict, *, log: bool = True, reads: Sequence[dict] = (),
@@ -231,13 +237,15 @@ class Gateway:
             {"result_hash": bytes_hash(json.dumps(response, sort_keys=True, ensure_ascii=False, default=str).encode(
                 "utf-8")), "urls": web_urls(tool, tool_input, response)})
         state.web.append(entry)
-        if error is None:
-            state.numbers |= numbers_in(response)
+        if error is None:   # never the input's echo; a URL's digits are no figure
+            shown = {k: v for k, v in response.items() if k != "url"} if isinstance(response, Mapping) else response
+            state.numbers |= numbers_in(shown) - typed(tool_input)
         self._log("web", actor=actor, data=entry)
 
     def input_refused(self, tool: str, parent: str | None) -> None:
-        """A specialist pass's call the CLI refused for its input before any hook ran (InputValidationError, seen on
-        the message stream): logged under the pass, and a write counts toward its resends."""
+        """A specialist pass's call refused for its input before our handler ran (the CLI's InputValidationError or
+        the SDK MCP server's 'Input validation error:', seen on the message stream): logged under the pass, and a
+        write counts toward its resends."""
         p = next((p for p in self.frame.state.passes if parent and p["use_id"] == parent), None) if self.frame else None
         if p is None:
             return
@@ -245,7 +253,7 @@ class Gateway:
         if bare in self.specs and self.specs[bare].kind == "write":
             st.rejected_writes[bare] = st.rejected_writes.get(bare, 0) + 1
         self._log("refusal", actor=p["specialist"], data={"tool": tool[:120], "pass": p["agent_type"],
-                                                          "reason": "the CLI refused its input (InputValidationError)"})
+                                                          "reason": "its input failed the tool's schema"})
 
     def unknown_tool(self, tool: str, parent: str | None) -> None:
         """A tool name the session does not offer, answered 'No such tool' by the CLI before any hook: a specialist

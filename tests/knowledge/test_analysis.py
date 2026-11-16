@@ -83,7 +83,7 @@ def test_bracket_odds_counts_which_close_comes_first_with_ranges_on_effective_wi
     # The target +5% and the stop -5% of each start, over the next 7 days' closes. Targets: days 0-4 (110 on day 5),
     # 9 (90, then 102) and 18-19 (102, then 110 on day 25). Stops: days 5-8 (110, then 100; 100, then 90). Neither:
     # days 10-17, ending flat (10-12) or at 100 from 102 (13-17): on average 5 × -2/102 / 8 = -1.23%.
-    out = an.bracket_odds({"tt_bar_buy": pts, "parity": []}, now=Decimal(400000), target="420000", stop="380000",
+    out = an.bracket_odds({"tt_bar_buy": pts, "parity": []}, start=Decimal(400000), target="420000", stop="380000",
                           entry=Decimal(403200))
     week, month, quarter = out["horizons"]
     assert (week["series"], week["windows"], week["effective_windows"], week["neither_average_move_pct"]) == (
@@ -99,17 +99,18 @@ def test_bracket_odds_counts_which_close_comes_first_with_ranges_on_effective_wi
                                             "effective windows (the stretch's days / 28); at least 20 are needed."}
     assert quarter["refused"].startswith("91 days: too little daily history, tt_bar_buy 1.8 and parity 0.0")
     assert out["note"].startswith("Daily closes only: a touch within a day is missed.")
-    short = an.bracket_odds({"tt_bar_buy": pts[:140], "parity": pts}, now=Decimal(400000), target="420000",
+    short = an.bracket_odds({"tt_bar_buy": pts[:140], "parity": pts}, start=Decimal(400000), target="420000",
                             stop="380000", entry=Decimal(403200))["horizons"][0]
     assert short == week | {"series": "parity"}, "139 days of TT-bar are 19.9 windows of 7 days: parity stands in"
 
 
 def test_bracket_odds_refuses_crossed_levels_and_needs_20_independent_windows():
     for target, stop in (("380000", "420000"), ("400000", "380000"), ("420000", "400000")):
-        with pytest.raises(ValueError, match=r"The stop \(Rs \d+\) must be below the TT-bar buy now \(Rs 400000\)"):
-            an.bracket_odds({}, now=Decimal(400000), target=target, stop=stop, entry=Decimal(403200))
+        with pytest.raises(ValueError, match=r"The stop \(Rs \d+\) must be below the TT-bar buy the windows start "
+                                             r"from \(Rs 400000\)"):
+            an.bracket_odds({}, start=Decimal(400000), target=target, stop=stop, entry=Decimal(403200))
     weekdays = [p for p in daily(*[100] * 141) if p.day.weekday() < 5]      # 101 closes, 1 Sep 2026 to 19 Jan 2027
-    flat = an.bracket_odds({"tt_bar_buy": weekdays}, now=Decimal(400000), target="420000", stop="380000",
+    flat = an.bracket_odds({"tt_bar_buy": weekdays}, start=Decimal(400000), target="420000", stop="380000",
                            entry=Decimal(400000))["horizons"]
     # 140 days / 7 = 20 windows, as move_odds counts them, though only 96 weekdays start one; Wilson for 0 of 20: up
     # to 2 × (q/2) / (1 + q) = 0.16, q = 1.96² / 20
@@ -117,9 +118,9 @@ def test_bracket_odds_refuses_crossed_levels_and_needs_20_independent_windows():
     assert (flat[0]["target_first"], flat[0]["neither"], flat[0]["expected_pkr_per_tola"]) == (
         {"share": "0.00", "low": "0.00", "high": "0.16"}, {"share": "1.00", "low": "0.84", "high": "1.00"}, "0")
     assert "refused" in flat[1] and "refused" in an.bracket_odds(
-        {"tt_bar_buy": weekdays[:-1]}, now=Decimal(400000), target="420000", stop="380000",
+        {"tt_bar_buy": weekdays[:-1]}, start=Decimal(400000), target="420000", stop="380000",
         entry=Decimal(400000))["horizons"][0]
-    near = an.bracket_odds({"tt_bar_buy": daily(*[100] * 560)}, now=Decimal(400000), target="420000", stop="380000",
+    near = an.bracket_odds({"tt_bar_buy": daily(*[100] * 560)}, start=Decimal(400000), target="420000", stop="380000",
                            entry=Decimal(400000))["horizons"][1]
     assert near["refused"].startswith("28 days: too little daily history, tt_bar_buy 19.9 effective windows"), \
         "559 days / 28 = 19.96, rounded down: never 20.0 on a refusal"
@@ -129,7 +130,7 @@ def test_bracket_odds_counts_a_close_exactly_at_the_target():
     # the level 420,956 × 432,000 / 420,956 as a 28-digit ratio is 432,000.0…01: compared cross-multiplied, a close of
     # 432,000 reaches it; 115 of 134 windows meet one within 7 days, the 19 starting on one do not
     pts = daily(*[432000 if i % 7 == 6 else 420956 for i in range(141)])
-    week = an.bracket_odds({"tt_bar_buy": pts}, now=Decimal(420956), target="432000", stop="400000",
+    week = an.bracket_odds({"tt_bar_buy": pts}, start=Decimal(420956), target="432000", stop="400000",
                            entry=Decimal(424156))["horizons"][0]
     assert (week["windows"], week["target_first"]["share"], week["stop_first"]["share"]) == (134, "0.86", "0.00")
 
@@ -154,6 +155,19 @@ def test_the_bracket_odds_tool_uses_parity_while_the_tt_bar_history_is_short(kst
     assert week["expected_pkr_per_tola"] == "-1059" and rig.state.read_ids == out["ids"]
     held = rig.readers.bracket_odds("441000", "399000", "420000")["horizons"][0]    # if we hold instead of selling
     assert held["expected_pkr_per_tola"] == "2141"            # 0.4 × 21,000 − 0.2 × 21,000 − 0.4 × 5,147.06
+    # A dip buy costing Rs 408,200 starts at a TT-bar buy of 405,000 (less the 3,200 round trip): the target is +8.89%
+    # and the stop -1.48% from there, so the 102 → 100 fall (-1.96%) now stops days 13-19. Per 20 days: target 0-4
+    # and 9, stop 5-8 and 13-19, neither 10-12 (ending flat).
+    dip = rig.readers.bracket_odds("441000", "399000", "408200")
+    week = dip["horizons"][0]
+    assert (dip["tt_bar_buy_now"], dip["start_tt_bar_buy"], dip["entry"]) == ("420000", "405000", "408200")
+    assert [week[k]["share"] for k in ("target_first", "stop_first", "neither")] == ["0.30", "0.55", "0.15"]
+    assert week["expected_pkr_per_tola"] == "4300"     # 0.3 × 32,800 − 0.55 × 9,200 − 0.15 × 3,200
+    (p,) = rig.readers.bracket_odds("441000", "406000", "408200")["problems"]
+    assert p["field"] == "stop" and "(Rs 405000)" in p["message"]
+    # move_pct left out: the flat band, 3,200 / 420,000 = 0.76% of the TT-bar buy, as every view is scored
+    odds = rig.gateway_for("critic").dispatch("move_odds", {"series": "parity", "days": 7})
+    assert odds["move_pct"] == "0.76" and odds == rig.readers.move_odds("parity", 7, "0.76")
     (p,) = rig.readers.bracket_odds("399000", "441000")["problems"]
     assert p["code"] == "LLM_OUTPUT_INVALID" and p["message"].startswith("The stop (Rs 441000) must be below")
     assert [rig.readers.bracket_odds(t, s)["problems"][0]["field"] for t, s in (

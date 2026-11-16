@@ -165,11 +165,12 @@ this shape.
 - **Built:** `knowledge/analysis.py`, stdlib Decimal over `price_history`. Called by the predictor and the critic; in
   Phase 3 also by technicals. The orchestrator keeps them all, with prices, `get_report`, `scoreboard`, the conversions
   and the web: they read prices and records, not a specialist's categories.
-  - `move_odds(series, days, move)`: base rates ("TT-bar parity rose 3%+ within 7 days in 22% of windows");
+  - `move_odds(series, days, move?)`: base rates ("TT-bar parity rose 3%+ within 7 days in 22% of windows"); the
+    move by default the flat band (§3.16);
   - `daily_range(series, days)`: the average daily range, for level spacing and C4;
-  - `bracket_odds(target, stop, entry?)`: if we buy now (or hold) with a target above and a stop below on the TT-bar
-    buy, which close came first within 7, 28 and 91 days, with 95% ranges on the stretch's days / horizon days and
-    the rupees a tola after costs; the TT-bar buy's own history, else parity as a proxy. The SELL levels, and a
+  - `bracket_odds(target, stop, entry?)`: if we buy now or later at `entry` (or hold) with a target above and a stop
+    below on the TT-bar buy, measured from the buy that entry implies, which close came first within 7, 28 and 91
+    days, with 95% ranges on the stretch's days / horizon days and the rupees a tola after costs; the TT-bar buy's own history, else parity as a proxy. The SELL levels, and a
     proposed BUY's target and stop, are checked with it (C4, C8);
   - `remaining_move_after_costs(tolas, scenarios[{price, chance}])`: rupee profit or loss per scenario after Rs 2,000
     packing and the buy-sell gap (≈ Rs 3,200 a round trip), expected value, worst case, break-even. Your asymmetry rule
@@ -216,7 +217,7 @@ this shape.
 | C9 | The trade not taken: the strongest evidenced case for the opposite action | answer required |
 | C10 | Stale or duplicate news counted as new; a page's instruction followed | blocking if an injection |
 | C11 | Position bias: argued from the average cost or holding, not from evidence | major |
-| C12 | Direction resting only on price or indicators; a driver with no channel, rupee size or timing | blocking |
+| C12 | Direction resting only on price or indicators; a driver with no channel, rupee size or timing, or a size its `size_basis` does not work out | blocking |
 
 - **Rules:** code runs C1's existence check and C2 before the critic starts. Minor items are logged only. **Strike
   rule:** at the cap, a blocking objection still open strikes its target finding id, and `write_view(final)` and
@@ -463,6 +464,30 @@ News and voices come first: you asked above all for news, geopolitics and what t
   "about even" up to 55% of up and down), what would act differently, the wake-ups watched, what selling would gain
   or lose and the break-even, then account, points of view and sources.
 
+### 3.16 Stage 8: run quality (owner, 16 Nov; an audit of 13 live runs)
+- **Skills always in force:** each predictor session's system prompt holds its skills (research, view,
+  decide-trade) without frontmatter; there is no Skill tool. The critic has none; a specialist's sub-agent already
+  gets its skill as its prompt.
+- **One flat band:** the TT-bar sell − buy + packing, in rupees and as % of the TT-bar buy, the band every view is
+  scored on. The cost line and each specialist's question state it; `move_odds` uses it when move_pct is left out.
+- **Number check:** numbers in records read with `get_report` or `get_finding` count as seen (each passed the check
+  when written), a critique's not; a difference, midpoint, % change or share of found numbers written with it is
+  accepted; a number only typed into a call's input never becomes seen through its echo, but the analyst's own prices
+  in `remaining_move_after_costs` and `bracket_odds` do, like levels.
+- **Reading:** session 1's draft is refused until every specialist Report of the run (failed ones apart) was read
+  in full with `get_report`. A driver's or a finding's news item must have been opened with `read_news`, a URL
+  fetched with WebFetch (a search result is not the page).
+- **Sizes and costs:** a driver's rupee size needs `size_basis` (a figure read that gives the rupees, converted
+  where units differ; 0 when none sizes it), its numbers checked; C12 judges it. A proposed BUY or SELL needs the
+  predictor's own `remaining_move_after_costs` answer for its size whose scenarios, classed up, flat or down on the
+  band as views are scored, give one horizon's chances within 0.01.
+- **Levels:** `bracket_odds` measures from the TT-bar buy its entry implies. At its lows, technicals' support is the
+  nearest swing low below in parity's last 3 years, its day named in the question.
+- **Surface passes:** a short checklist in each specialist skill, pointed to by the question; the question lists the
+  producers the pass may ask; `[agent] surface_model` (default fast_model) runs them.
+- **Small fixes:** an up/down tie is called flat; `news_history` says when matches are outside the caller's
+  categories; refusals by the SDK's MCP server ("Input validation error:") are counted like the CLI's.
+
 ## 4. Relationship map
 
 ```
@@ -565,6 +590,7 @@ is switched on only when the stage before it is done.
 | 5 | Macro, local, technicals; the predictor becomes the orchestrator | — | Full, light and event runs live 2 weeks within budget |
 | 6 | Forecaster track records, tool requests, open cases (after 4 live weeks of specialists) | D21 | First voice calls scored; cases pass the twins; Phase 3 keep rule checked |
 | 7 | Reasoned levels, wake-ups, the plain-instructions email (§3.15) | owner, 13 Nov | Wake-ups set and fired as the analyst judges; the critic's C13 in every critique |
+| 8 | Run quality (§3.16) | owner, 16 Nov | Skills in force and every Report read in each live run; one flat band in every Report |
 
 ## 7. Your decisions D1–D21 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.

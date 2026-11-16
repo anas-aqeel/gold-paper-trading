@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 import jsonschema
 import pytest
@@ -10,7 +11,8 @@ from goldpaper.agent import gateway as gw
 from goldpaper.agent.gateway import Gateway
 from goldpaper.knowledge.registries import SESSION_TOOLS, session_tools
 
-from kfixtures import WEB_URL, decide, fetched, reasoning, stage_events, view
+from kfixtures import (WEB_URL, as_critic, brief, critique, decide, fetched, make_rig, make_state, objection, ok,
+                       reasoned, reasoning, stage_events, view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
@@ -118,19 +120,88 @@ def test_numbers_answers_and_web_results_show_go_into_the_run(rig):
     assert {"11.6638038", "2.75"} <= rig.state.numbers and "9876" not in rig.state.numbers
 
 
-def test_no_number_comes_from_a_write_or_a_record_the_model_wrote(rig):
+REFUSED = "Rs 512,345: no answer, page, record or brief of this run shows it (your tool input does not count)"
+
+
+def test_no_number_comes_from_a_write_or_the_echo_of_its_own_input(rig):
     """The reasoning's text is checked like the view's (its pre-mortem reaches the owner's message); a refusal echoing
-    an unfound number and the reasoning read back add nothing to the run's numbers: the same claim stays refused."""
+    an unfound number, a conversion echoing its typed value (7920 t139) and a page echoing its prompt (even one that
+    states it: the summariser answers the prompt) add nothing to the run's numbers: the same claim stays refused."""
     g, claim = rig.gateway, "(Illustrative) The TT-bar rose Rs 512,345."
     fetched(rig.state)
-    assert "Rs 512,345 is in no brief" in g.dispatch("write_reasoning", reasoning(rig.state, premise=claim))[
-        "errors"][0]["message"]
-    assert g.dispatch("write_reasoning", reasoning(rig.state))["status"] == "accepted"
-    assert "reasoning" in g.dispatch("get_report", {"report_id": rig.state.reasoning_id})
-    told = view(drivers=[dict(view()["drivers"][0], statement=claim)])
-    for _ in range(2):
-        assert "Rs 512,345 is in no brief" in g.dispatch("write_view", told)["errors"][0]["message"]
+    assert g.dispatch("write_reasoning", reasoning(rig.state, premise=claim))["errors"][0]["message"].startswith(
+        REFUSED)
+    typed = {"value": "512345", "from_unit": "tola", "to_unit": "tola", "kind": "price_per_unit"}
+    assert g.dispatch("convert_units", typed)["result"] == "512345"
+    g.log_web("WebFetch", {"url": WEB_URL, "prompt": "Is it Rs 512,345?"},
+              {"url": WEB_URL, "result": "(Illustrative) The page says Rs 512,345."})
     assert "512345" not in rig.state.numbers
+    assert g.dispatch("write_reasoning", reasoning(rig.state, premise=claim))["errors"][0]["message"].startswith(
+        REFUSED)
+
+
+def test_the_analysts_own_scenario_and_level_prices_may_be_quoted(rig, monkeypatch):
+    """Review (Stage 8): remaining_move_after_costs' scenario prices and bracket_odds' target and stop are the
+    analyst's own prices, like levels: an asymmetry line quoting one is accepted in the draft and in session 2's
+    final, a pre-mortem quoting a checked level too."""
+    g, two = rig.gateway, rig.gateway_for("predictor_2")
+    fetched(rig.state)
+    prices = [{"price": "431000", "chance": "0.5"}, {"price": "420956", "chance": "0.3"},
+              {"price": "410000", "chance": "0.2"}]
+    out = g.dispatch("remaining_move_after_costs", {"tolas": 1, "scenarios": prices})
+    line = f"(Illustrative) Up to Rs 431,000 (50%) nets Rs {int(out['scenarios'][0]['bought_pkr']):,} after costs."
+    monkeypatch.setattr(rig.readers, "bracket_odds", lambda target, stop, entry=None: {"target": target, "stop": stop})
+    g.dispatch("bracket_odds", {"target": "441000", "stop": "405000"})
+    told = reasoning(rig.state)
+    told["premortem"]["would_reverse_if"] = "(Illustrative) The TT-bar buy breaks below Rs 405,000 before Rs 441,000."
+    assert g.dispatch("write_reasoning", told)["status"] == "accepted"
+    proposed = {"action": "BUY", "tolas": 1, "asymmetry": line}
+    assert g.dispatch("write_view", view(proposed=proposed))["status"] == "accepted"
+    ok(as_critic(rig, critique()))
+    assert two.dispatch("write_view", view("final", proposed=proposed))["status"] == "accepted"
+
+
+def test_an_ids_days_since_or_urls_digits_are_no_typed_figure(rig, kstore, settings):
+    """Review (Stage 8): the echo rule drops only what the model typed as a figure. An article whose figure shares a
+    digit run with its own id, and a page whose figure is in its URL, still show it; a URL's digits alone show none."""
+    assert gw.typed({"item_id": "nws_01M5Z80K90E4M2JBPP4EF0ZKYE", "days": 365, "since": "2026-11-01",
+                     "url": "https://example.org/illustrative/gold-hits-4100", "value": "512345"}) == {"512345"}
+    item = kstore.news("(Illustrative) Gold outlook", categories=("gold",))
+    run = max(re.findall(r"\d{2,}", item.item_id), key=len)
+    two = make_rig(kstore, settings, article_text=lambda i: f"(Illustrative) Gold fell ${run} an ounce this week.")
+    brief(two)
+    two.state.numbers.discard(run)
+    two.gateway.dispatch("read_news", {"item_id": item.item_id})
+    assert run in two.state.numbers, (item.item_id, run)
+    for url, page, shown in (("https://example.org/illustrative/gold-hits-4100", "Gold hit $4,100 an ounce.", "4100"),
+                             ("https://example.org/illustrative/note-7777", "Gold was steady.", None)):
+        rig.gateway.log_web("WebFetch", {"url": url, "prompt": "What happened?"}, {"url": url, "result": page})
+        assert ("4100" in rig.state.numbers, "7777" in rig.state.numbers) == (True, False), url
+
+
+def test_a_critiques_numbers_never_count(rig):
+    """Review (Stage 8): write_critique checks no numbers, so its text lends none to session 2, which re-derives a
+    figure with a tool if it wants one."""
+    reasoned(rig)
+    ok(rig.tools.write_view(view()))
+    o = objection("C4", "major", statement="(Illustrative) The dip level should be Rs 413,777, not Rs 410,000.")
+    cid = ok(as_critic(rig, critique(o))).record_id
+    assert "report" in rig.gateway_for("predictor_2").dispatch("get_report", {"report_id": cid})
+    assert "413777" not in rig.state.numbers
+
+
+def test_a_record_read_back_lends_its_numbers_to_the_reader(rig, kstore, settings):
+    """Stage 8: every stored record passed this check when written, so its numbers count once it is read with
+    get_report (a specialist's Report, a view, the reasoning; AJS2, CDTS and HJHQ refused them)."""
+    rig.gateway.log_web("WebFetch", {"url": WEB_URL, "prompt": "p"},
+                        {"url": WEB_URL, "result": "(Illustrative) The TT-bar rose Rs 512,345."})
+    claim = "(Illustrative) The TT-bar rose Rs 512,345."
+    assert rig.gateway.dispatch("write_reasoning", reasoning(rig.state, premise=claim))["status"] == "accepted"
+    two = make_rig(kstore, settings, state=make_state())
+    two.state.read_ids.extend(rig.state.read_ids)
+    assert "512345" not in two.state.numbers
+    assert "reasoning" in two.gateway_for("predictor_2").dispatch("get_report", {"report_id": rig.state.reasoning_id})
+    assert "512345" in two.state.numbers
 
 
 def test_each_write_has_its_own_two_resends(rig):

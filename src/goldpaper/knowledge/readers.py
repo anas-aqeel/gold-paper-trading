@@ -108,10 +108,9 @@ class Readers:
                             field="categories", reg=self.registries).contract() for x in asked if x not in kept]
         if self.scope and (pool := kept or serves):   # every category it covers that this caller's readers serve
             if not (kept := scoped(self.registries, pool, self.scope)):
-                ok = [p for p in ("prices", "macro", "technicals", "news", "voices") if p == "prices" or scoped(
-                    self.registries, self.registries.card(p, "tool")["categories"], self.scope)]
                 return self._refuse("UNKNOWN_VALUE", (f"{producer} serves none of your categories here: ask "
-                                                      f"{', '.join(ok)}; there are no other tools."
+                                                      f"{', '.join(rp.askable(self.registries, self.scope))}; there "
+                                                      "are no other tools."
                                                       if self.scope.own else f"A specialist owns what {producer} "
                                                       "covers here: ask the specialist (the Agent tool)."),
                                     field="categories")
@@ -142,6 +141,8 @@ class Readers:
         if code := self._check(read):
             return self._refuse(code)
         self.state.read_ids.append(stored.record_id)
+        if section in (None, "findings"):   # read in full: a summary or one finding is not the Report
+            self.state.opened.add(stored.record_id)
         if not report:
             return {"reasoning": dict(stored.body)}
         if section is None:   # a specialist never sees the question a follow-up asked (it may name the position)
@@ -188,12 +189,15 @@ class Readers:
         """Stored, tagged items first stored in the last `days`, newest first, at most NEWS_HISTORY_MAX."""
         self.last_reads = []
         self._check({"tool": "news_history", "record_type": "news", "days": days, "query": query})
-        items = [i for i in rp.readable_news(self.store, self.state, since=self._since(days), categories=None,
-                                             query=(query or "").strip() or None)
-                 if self.scope is None or self.scope.any(i.categories)][:NEWS_HISTORY_MAX]
+        found = rp.readable_news(self.store, self.state, since=self._since(days), categories=None,
+                                 query=(query or "").strip() or None)
+        items = [i for i in found if self.scope is None or self.scope.any(i.categories)][:NEWS_HISTORY_MAX]
         self.state.read_ids.extend(i.item_id for i in items)
-        return {"items": [self._item(i) | {"excerpt": rp.cut(self._text(i), NEWS_EXCERPT_CHARS)} for i in items],
-                "count": len(items)}
+        out = {"items": [self._item(i) | {"excerpt": rp.cut(self._text(i), NEWS_EXCERPT_CHARS)} for i in items],
+               "count": len(items)}
+        return out | ({"note": f"{len(found)} stored items match, none in your categories: " + (
+            "they are not yours to read." if self.scope.own else "a specialist owns them: ask it (the Agent tool).")}
+            if found and not items else {})
 
     def _text(self, item: NewsItem) -> str | None:
         return self.article_text(item) if self.article_text else None
@@ -213,6 +217,7 @@ class Readers:
         if code := self._check({"tool": "read_news", "record_type": "news", "gate": news_gate(item)}):
             return self._refuse(code)
         self.state.read_ids.append(item.item_id)
+        self.state.opened.add(item.item_id)
         return self._item(item) | {"text": rp.cut(self._text(item), NEWS_TEXT_CHARS)}
 
     # --- move_odds, daily_range and remaining_move_after_costs
@@ -226,34 +231,43 @@ class Readers:
         except ValueError as e:
             return self._refuse(NOT_AVAILABLE, str(e))
 
-    def move_odds(self, series: str, days: int, move_pct: str) -> dict:
+    def move_odds(self, series: str, days: int, move_pct: str | None = None) -> dict:
+        """move_pct by default the run's flat band (rp.flat_band), so its flat is the views' flat."""
+        if move_pct is None:
+            buy, sell = (rp.readable_latest(self.store, self.state, rp.TT_SERIES, s) for s in ("buy", "sell"))
+            if buy is None or sell is None:
+                return self._refuse(NOT_AVAILABLE, "No TT-bar buy and sell were stored by the cutoff: give move_pct.")
+            move_pct = str(rp.flat_band(sell.value, buy.value, self.rules.packing_per_tola_pkr)[1])
         return self._analysis(an.move_odds, series, days, move_pct)
 
     def daily_range(self, series: str, days: int) -> dict:
         return self._analysis(an.daily_range, series, days, karachi_date(self.state.cutoff.as_of))
 
     def bracket_odds(self, target: str, stop: str, entry: str | None = None) -> dict:
-        """From the TT-bar buy stored by the cutoff; entry by default its sell plus packing."""
+        """From the TT-bar buy and sell stored by the cutoff; entry by default the sell plus packing. The windows
+        start at the TT-bar buy now for a holding (entry the TT-bar buy now), else at the entry less the flat band."""
         self.last_reads = []
         self._check({"tool": "bracket_odds", "record_type": "observation", "series": "tt_bar_buy"})
         st = self.state
         buy, sell = (rp.readable_latest(self.store, st, rp.TT_SERIES, s) for s in ("buy", "sell"))
         if buy is None or sell is None:
             return self._refuse(NOT_AVAILABLE, "No TT-bar buy and sell were stored by the cutoff.")
+        now, band = dec(buy.value), rp.flat_band(sell.value, buy.value, self.rules.packing_per_tola_pkr)[0]
+        cost = dec(entry) if entry else now + band
+        start = now if cost == now else cost - band
         try:
             out = an.bracket_odds({s: an.points(self.store, st.cutoff, s) for s in ("tt_bar_buy", "parity")},
-                                  now=dec(buy.value), target=target, stop=stop,
-                                  entry=dec(entry) if entry else dec(sell.value) + self.rules.packing_per_tola_pkr)
+                                  start=start, target=target, stop=stop, entry=cost)
         except ValueError as e:
-            field = "target" if dec(target) <= dec(buy.value) else "stop"
-            return self._refuse("LLM_OUTPUT_INVALID", str(e), field=field)
+            return self._refuse("LLM_OUTPUT_INVALID", str(e), field="target" if dec(target) <= start else "stop")
         if all("refused" in h for h in out["horizons"]):
             return self._refuse(NOT_AVAILABLE, " ".join(h["refused"] for h in out["horizons"]))
         st.read_ids.extend([buy.observation_id, sell.observation_id])
-        return out | {"ids": [buy.observation_id, sell.observation_id]}
+        return {"tt_bar_buy_now": str(now)} | out | {"ids": [buy.observation_id, sell.observation_id]}
 
     def remaining_move_after_costs(self, tolas: int, scenarios: list) -> dict:
-        """At the TT-bar buy and sell stored by the cutoff."""
+        """At the TT-bar buy and sell stored by the cutoff; with the scenarios' chances of up, flat and down, each
+        price classed on the flat band as views are scored (scoreboard.dir3), kept for write_view (the predictor's)."""
         st = self.state
         buy, sell = (rp.readable_latest(self.store, st, rp.TT_SERIES, s) for s in ("buy", "sell"))
         if buy is None or sell is None:
@@ -263,9 +277,15 @@ class Readers:
                                  packing=self.rules.packing_per_tola_pkr)
         except ValueError as e:
             return self._refuse("LLM_OUTPUT_INVALID", str(e), field="scenarios")
+        band = rp.flat_band(sell.value, buy.value, self.rules.packing_per_tola_pkr)[0]
+        split = dict.fromkeys(("up", "flat", "down"), Decimal(0))
+        for s in scenarios:
+            split[scoreboard.dir3(dec(buy.value), dec(s["price"]), band)] += dec(s["chance"])
         st.read_ids.extend([buy.observation_id, sell.observation_id])
-        st.after_costs.add(tolas)
-        return out | {"ids": [buy.observation_id, sell.observation_id]}
+        if st.role == "predictor":   # only the predictor's own answers back its trade, never the critic's
+            st.after_costs.setdefault(tolas, []).append(split)
+        return out | {"chances_by_flat_band": {k: str(v) for k, v in split.items()},
+                      "ids": [buy.observation_id, sell.observation_id]}
 
     def strategy_signals(self) -> dict:
         """The three price rules over parity's daily closes at the cutoff (knowledge.strategy), with the round trip

@@ -10,6 +10,7 @@ import re
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,8 +18,8 @@ import pytest
 from goldpaper.agent import runner as rn
 from goldpaper.agent.fake_model import FakeCycle, FakeModel, FakeStep, default_init
 from goldpaper.agent.gateway import Gateway
-from goldpaper.agent.specialists import (BUILTIN_AGENTS, QUESTION, Frame, level_facts, pick_passes,
-                                         trigger_categories)
+from goldpaper.agent.specialists import (BUILTIN_AGENTS, QUESTION, Frame, definition, level_facts, pick_passes,
+                                         skill_text, trigger_categories)
 from goldpaper.config import RULES
 from goldpaper.contracts import content_hash
 from goldpaper.decision import events, ledger, scoreboard
@@ -90,6 +91,11 @@ def news_id(st):
     return next(i for i in st.read_ids if i.startswith("nws_"))
 
 
+def read_reports(n):
+    """The orchestrator reads the first n passes' Reports, as a draft needs (Stage 8)."""
+    return [FakeStep("get_report", lambda st, i=i: {"report_id": st.passes[i]["report_id"]}) for i in range(n)]
+
+
 # --- a frame on the 27 Oct rig
 
 @pytest.fixture
@@ -148,9 +154,16 @@ def test_the_first_call_is_rewritten_to_codes_fixed_question_the_same_for_all(fr
     for p, n in zip(prompts, ("news", "voices")):
         assert QUESTION in p and RUN_AT in p and f"Your categories: {CATS[n]}." in p and "deep pass: its first run" in p
         assert f"- TT-bar buy: Rs 420,956 (read 27 Oct 2026, 17:50 PKT, id {tt.observation_id})." in p
+        assert "- Flat band: Rs 3,200 (0.76% of the TT-bar buy now), the TT-bar sell − buy + packing." in p
+        assert "Use it for move_odds on every horizon: leave move_pct out." in p
         assert "TT-bar buy premium over parity" in p and "\n- FOMC" in p, "the long view and the calendar ahead"
         assert not any(w in p.lower() for w in ("424,156", "151,688", "average cost", "ignore", "sell our"))
-    assert prompts[0].replace(CATS["news"], "-") == prompts[1].replace(CATS["voices"], "-"), "one template for all"
+    asks = {"news": "prices, news", "voices": "prices, macro, voices"}   # only its own producers (Stage 8)
+    assert all(f"\nThe producers you may ask (the ask tool): {asks[n]}; no other.\n" in p
+               for p, n in zip(prompts, ("news", "voices")))
+    assert prompts[0].replace(CATS["news"], "-").replace(asks["news"], "-") == prompts[1].replace(
+        CATS["voices"], "-").replace(asks["voices"], "-"), "one template for all"
+    assert "surface-pass checklist" not in prompts[0], "a deep pass has the whole workflow"
     assert [(p["specialist"], p["kind"], p["pass"], p["reason"], p["status"]) for p in rig.state.passes] == [
         ("news", "first", "deep", "first_run", "running"), ("voices", "first", "deep", "first_run", "running")]
     st = frame.parts("news_deep")[0].state
@@ -169,7 +182,8 @@ def test_follow_ups_after_every_first_pass_on_the_deep_definition_at_most_two(fr
     frame = framed({n: dict(DEEP, reason="no_trigger", **{"pass": "surface"}) for n in ("news", "voices")})
     assert set(frame.agents) == {"news_surface", "news_deep", "voices_surface", "voices_deep"}
     assert ask(frame, "news_deep") == "Ask news first, with news_surface."
-    ask(frame, "news_surface", use_id="n1")
+    surface = ask(frame, "news_surface", use_id="n1")["hookSpecificOutput"]["updatedInput"]["prompt"]
+    assert "This is a surface pass: nothing fired. Follow your skill's surface-pass checklist." in surface
     assert ask(frame, "news_surface") == "news_surface is still answering: wait for its Report."
     assert answer(frame, "news_surface", report(change_size="minor")).status == "accepted"
     end(frame, "n1")
@@ -323,7 +337,7 @@ def test_write_report_fills_codes_part_and_checks_the_models(framed, rig, on, ks
     r, w = frame.parts("news_deep")
     items = r.news_history(30)["items"]
     assert [i["categories"] for i in items] == [["geopolitics.conflict", "gold"]], "its own categories"
-    seen = items[0]["item_id"]
+    seen = items[0]["item_id"]   # listed, not read: a finding may not cite it yet (Stage 8)
     tripped = dict(report()["watch"][0]["test"], op="lt")
     bad = report([seen, "nws_01M5Z80K90M4Y44N9C69NTYZYP"], category="sentiment.voices",
                  views=report()["views"][:2] + [dict(report()["views"][2], chances={"up": "0.5", "flat": "0.2",
@@ -334,10 +348,14 @@ def test_write_report_fills_codes_part_and_checks_the_models(framed, rig, on, ks
     errors = [e["message"] for e in w.write_report(bad).contract()["errors"]]
     assert [m.split(":")[0].split(",")[0] for m in errors] == [
         "The months chances sum to 0.9", "Finding 1 is in sentiment.voices", "Finding 1 cites "
-        "nws_01M5Z80K90M4Y44N9C69NTYZYP", "Watch item 1", "Watch item 2 is already true at the cutoff",
+        "nws_01M5Z80K90M4Y44N9C69NTYZYP", f"Finding 1 cites {seen}", "Watch item 1",
+        "Watch item 2 is already true at the cutoff",
         "wch_01M5Z80K90M4Y44N9C69NTYZYP is not an open watch item of your last Report (carry each once)."]
+    assert f"Finding 1 cites {seen}, which you have not read: open a news item with read_news" in errors[3]
+    r.read_news(seen)
     unsourced = w.write_report(report([seen], summary="(Illustrative) Gold could add Rs 7,777 this week."))
-    assert "7,777 is in no brief, tool answer or web result" in json.dumps(unsourced.contract())
+    assert "7,777: no answer, page, record or brief of this run shows it" in \
+        json.dumps(unsourced.contract())
     rcpt = w.write_report(report([seen]))
     body = rig.store.reader.record(rcpt.record_id).body
     c = body["continuity"]
@@ -358,6 +376,7 @@ def test_each_pass_has_its_own_state_what_it_was_shown_and_its_resends(framed, r
                 tool_specs=session_tools(registries, "predictor_1", frame.served), clock=rig.clock, frame=frame)
     ask(frame, "news_deep", use_id="n1")
     seen = frame.parts("news_deep")[0].news_history(30)["items"][0]["item_id"]
+    frame.parts("news_deep")[0].read_news(seen)
     for i in range(2):
         assert call(frame, "mcp__predictor__write_report", use_id=f"w{i}", agent="news_deep") == {}
         g.dispatch("write_report", report(category="sentiment.voices", evidence=[seen]), f"w{i}")
@@ -404,7 +423,7 @@ def test_watch_texts_and_thresholds_pass_the_number_check_new_or_carried(framed,
                          "425000"),
                         ({"text": "(Illustrative) A sharp jump", "test": dict(test, measure="pct_change", window=7,
                                                                                threshold="7.5")}, "7.5%")):
-        assert f"{words} is in no brief, tool answer or web result" in json.dumps(w.write_report(report(
+        assert f"{words}: no answer, page, record or brief" in json.dumps(w.write_report(report(
             watch=[item])).contract()), words
     assert {e.actor for e in rig.runlog.events if e.type == "refusal"} == {"news"}, "logged under the pass"
     first = rig.store.reader.record(answer(frame, "news_deep").record_id)
@@ -648,6 +667,12 @@ def test_news_and_voices_own_their_categories_and_the_predictors_readers_leave_t
         item(kstore, NOTE)
     assert [i["item_id"] for i in me.news_history(30)["items"]] == [local], "the gold-tagged story is news's"
     assert [i["item_id"] for i in news.news_history(30)["items"]] == [geo], "the parent tag gold goes to news"
+    assert news.news_history(30, "falls") == {"items": [], "count": 0, "note": "1 stored items match, none in your "
+                                              "categories: they are not yours to read."}, "never a silent 0 (Stage 8)"
+    assert me.news_history(30, "Missile")["note"] == ("1 stored items match, none in your categories: a specialist "
+                                                      "owns them: ask it (the Agent tool).")
+    assert "note" not in news.news_history(30, "Missile") and news.news_history(30, "nothing like it") == {
+        "items": [], "count": 0}
     assert "problems" in me.read_news(geo) and "problems" in news.read_news(note)
     assert voices.read_news(note)["text"] == ING
     assert me.ask("voices", {})["problems"][0]["message"] == ("A specialist owns what voices covers here: ask the "
@@ -669,6 +694,10 @@ def test_news_and_voices_own_their_categories_and_the_predictors_readers_leave_t
     ask(frame, "news_deep", "(Illustrative) Who is buying the dip?", use_id="n2")
     followup = answer(frame, "news_deep").record_id
     reasoned(rig)
+    assert rig.tools.write_view(view()).errors[0].message == (   # the news pass that failed is exempt (Stage 8)
+        f"Read every specialist Report of this run with get_report before the draft; not read yet: {theirs}, "
+        f"{followup}.")
+    me.get_report(theirs), me.get_report(followup)
     draft = rig.tools.write_view(view()).record_id
     prices = me.ask("prices", {})["digest"]["report_id"]
     for rid, readable_by_news in ((draft, False), (rig.state.reasoning_id, False), (theirs, False), (prices, True),
@@ -779,7 +808,7 @@ def test_the_options_give_the_sub_agents_their_definitions_and_the_cli_its_flags
     t = SubprocessCLITransport(prompt="brief", options=o)
     t._cli_path = "/opt/claude-code/claude"
     cmd = t._build_command()
-    assert cmd[cmd.index("--tools") + 1] == "Skill,Agent,WebSearch,WebFetch"
+    assert cmd[cmd.index("--tools") + 1] == "Agent,WebSearch,WebFetch"
     allowed = cmd[cmd.index("--allowedTools") + 1].split(",")
     assert "Agent" in allowed and "mcp__predictor__write_report" in allowed and "--agents" not in cmd
     doc = rn.policy_document(spec)
@@ -804,7 +833,11 @@ def test_preflight_wants_the_fast_model_and_each_specialists_home(on, agent_home
     ok = {"CLAUDE_CODE_OAUTH_TOKEN": "oat-test-" + "y" * 20}
     assert rn.preflight(on, ok, euid=1000) == []
     (p,) = rn.preflight(replace(on, fast_model=None), ok, euid=1000)
-    assert p.code == rn.P_MODEL_MISSING and "no fast model" in p.message
+    assert p.code == rn.P_MODEL_MISSING and "Set [agent] surface_model or fast_model" in p.message
+    surface = replace(on, fast_model=None, surface_model="surface-placeholder")   # Stage 8: its own setting
+    assert rn.preflight(surface, ok, euid=1000) == []
+    assert [definition(s, {"name": "news", "tools": ["ask"]}, "surface")["model"] for s in (on, surface)] == [
+        "fast-placeholder", "surface-placeholder"]
     (agent_home / "voices" / ".claude" / "skills" / "voices" / "SKILL.md").unlink()
     (p,) = rn.preflight(on, ok, euid=1000)
     assert p.code == rn.P_HOME_MISSING and p.message.endswith("missing: voices/.claude/skills/voices/SKILL.md.")
@@ -969,7 +1002,7 @@ def test_a_light_run_with_new_stories_runs_surface_passes_without_follow_ups(nv_
         FakeStep("Agent", {"subagent_type": "news_deep", "description": "x", "prompt": "(Illustrative) More?"},
                  expect=must(lambda a: "not a specialist of this run: ask only news_surface, voices_surface." in
                              a["reason"]))]
-    cycle, ns = nv_cycle(FakeCycle(predictor_1=FakeModel(p1 + scripts.predictor_1()),
+    cycle, ns = nv_cycle(FakeCycle(predictor_1=FakeModel(p1 + read_reports(2) + scripts.predictor_1()),
                                    critic=FakeModel(scripts.critic()), predictor_2=FakeModel(scripts.predictor_2())))
     run = cycle.run()
     assert run.status == "decided", run.reason
@@ -1310,6 +1343,45 @@ def test_technicals_levels_are_codes_the_nearest_swings_a_daily_range_away(frame
     assert "technicals/levels@1" not in later.store.reader.record(macro.record_id).body["extensions"]
 
 
+def test_at_its_lows_the_support_is_parity_s_nearest_swing_low_of_up_to_3_years_named_by_its_day(framed, kstore, on):
+    """Stage 8 (13-16 Nov: no support, so down was 0 on every horizon): the TT-bar buy falls to 26 Oct, so its own
+    swings give the high at Rs 435,000 and no low; parity's swing low of 4 Jan 2026 (world $3,700, 10 months back) is
+    the support, scaled by today's premium ratio, and the question names its day."""
+    from goldpaper.units import parity
+    for i, v in enumerate([429, 430, 435, 428, 427, 426, 425, 424, 423, 422, 421]):   # thousands, to 26 Oct
+        kstore.obs(TT, "buy", f"{v}000", shift(RUN_AT, days=i - 11, hours=-1))
+    for i, v in enumerate([4100, 4100, 3700, 4100, 4100]):                        # world $/oz, 2 to 6 Jan 2026
+        at = f"2026-01-0{i + 2}T10:00:00Z"
+        kstore.obs("gold.world.spot.usd_oz", "spot", f"{v}.00", at)
+        kstore.obs("fx.usdpkr.open_market", "buy", "277.50", at)
+        kstore.obs("fx.usdpkr.open_market", "sell", "280.00", at)
+    kstore.prices()   # 27 Oct: buy 420,956, world 4,061.16
+    later = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
+                                                  as_of=shift(RUN_AT, minutes=1)))
+    frame = framed(dict.fromkeys(FIVE, DEEP), at=later)
+    text = ask(frame, "technicals_deep", use_id="t1")["hookSpecificOutput"]["updatedInput"]["prompt"]
+    lv = frame.state.passes[0]["levels"]
+    mid = Decimal("278.75")
+    support = parity("3700", mid) * Decimal("420956") / parity("4061.16", mid)
+    assert (lv["basis"], lv["resistance"], lv["support"], lv["support_day"]) == (
+        "tt_bar_buy", "435000.00", f"{support:.2f}", "2026-01-04")
+    assert ("from the TT-bar buy's own swings; support from parity's swing low of 4 Jan 2026, scaled to the TT-bar "
+            "buy by today's premium: no swing low in the last 91 days is a daily range below.") in text
+    assert f"support {rp.fmt_rs(lv['support'])};" in text
+    rcpt = frame.parts("technicals_deep")[1].write_report(report())
+    assert later.store.reader.record(rcpt.record_id).body["extensions"]["technicals/levels@1"] == lv, "a valid record"
+
+
+@pytest.mark.parametrize("name", FIVE)
+def test_each_skill_has_a_surface_checklist_and_the_one_flat_band_on_parity(on, name):
+    """Stage 8: surface passes ran the deep workflow (J75Y opened 0 articles); each specialist picked its own band
+    (14 Nov: ±2/4/7%) and asked the TT-bar's short history (NOT_AVAILABLE batches)."""
+    text = skill_text(Path(on.agent_home) / name, name)
+    assert "\n## A surface pass\nWhen the question says surface pass, only this:\n1. Read your last Report" in text
+    assert name == "technicals" or ("`move_odds` on parity for 7, 28 and 91 days with move_pct left out: the "
+                                    "question's flat band" in " ".join(text.split()))
+
+
 def test_technicals_question_gives_the_scoreboards_base_rate_of_each_level_first(kstore):
     """40 flat closes before the run: no 7-day window reaches either level; weeks and months have too few windows."""
     for day in range(40):
@@ -1510,8 +1582,8 @@ def test_five_twelve_minute_asks_in_a_row_do_not_end_session_1(five_cycle, scrip
               for n in ("news", "macro")]
     p1 = [agent_step(n, before=slow) for n in ("news", "voices", "macro", "local")] + [
         FakeStep("Agent", {"subagent_type": "technicals_deep", "description": "x", "prompt": "x"}, expect=must(
-            lambda a: a["reason"] == "technicals was not asked in time: its latest Report is reused."))] + follow + [
-        FakeStep("get_report", lambda st: {"report_id": st.passes[1]["report_id"]})] + answered(scripts.predictor_1())
+            lambda a: a["reason"] == "technicals was not asked in time: its latest Report is reused."))] + follow + \
+        read_reports(4) + answered(scripts.predictor_1())
     fake = FakeCycle(predictor_1=FakeModel(p1), critic=FakeModel(scripts.critic()),
                      predictor_2=FakeModel(answered(scripts.predictor_2())))
     cycle, ns = five_cycle(fake)
@@ -1537,7 +1609,7 @@ def test_an_event_run_asks_the_owners_of_its_trigger_for_deep_passes(five_cycle,
         "Agent", {"subagent_type": f"{other}_deep", "description": "x", "prompt": "x"},
         expect=must(lambda a: f"ask only {', '.join(f'{n}_deep' for n in owners)}." in a["reason"]))]
     day.clock.set(shift(RUN_AT, minutes=3))
-    cycle, ns = five_cycle(FakeCycle(predictor_1=FakeModel(p1 + scripts.predictor_1()),
+    cycle, ns = five_cycle(FakeCycle(predictor_1=FakeModel(p1 + read_reports(len(owners)) + scripts.predictor_1()),
                                      critic=FakeModel(scripts.critic()), predictor_2=FakeModel(scripts.predictor_2())))
     cycle.kind, cycle.trigger = "event", trigger
     run = cycle.run()

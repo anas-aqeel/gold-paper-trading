@@ -36,9 +36,11 @@ AVERAGE_DAYS, RSI_DAYS, RANGE_DAYS, SWING_DAYS, SWING_SIDE = (20, 50, 200), 14, 
 Z95 = Decimal("1.96")
 BRACKET_NOTE = ("Daily closes only: a touch within a day is missed. Every stored day starts a window, so the 95% "
                 "ranges count the stretch's days / horizon days as the sample, as move_odds' independent windows. "
-                "Rupees a tola after costs from entry: the target and the stop at their levels, neither at its average "
-                "end move. Where the TT-bar buy's own daily history is too short, parity stands in: its moves, not the "
-                "TT-bar's premium.")
+                "Windows start at the TT-bar buy the entry implies: the entry less today's round trip (TT-bar sell − "
+                "buy + packing) for a buy, the TT-bar buy now for a holding; the target's and the stop's distances "
+                "are from it. Rupees a tola after costs from entry: the target and the stop at their levels, neither "
+                "at its average end move. Where the TT-bar buy's own daily history is too short, parity stands in: "
+                "its moves, not the TT-bar's premium.")
 
 
 class Point(NamedTuple):
@@ -166,21 +168,21 @@ def _wilson(k: int, n: int, m: Decimal) -> dict:
             "high": _num(min(mid + half, Decimal(1)), 2)}
 
 
-def bracket_odds(series: Mapping[str, Sequence[Point]], *, now: Decimal, target: Any, stop: Any,
+def bracket_odds(series: Mapping[str, Sequence[Point]], *, start: Decimal, target: Any, stop: Any,
                  entry: Decimal) -> dict:
-    """If we buy (or hold) now at `entry` a tola, with a target above and a stop below `now` on the TT-bar buy: over
-    7, 28 and 91 days from each stored day, which close came first, one at the target's distance up or one at the stop's
-    down, or neither. Each series in turn (the TT-bar buy, then parity) until one has MIN_WINDOWS windows per day of
-    horizon; a horizon none has is a refused row."""
+    """If we buy (or hold) at `entry` a tola, the TT-bar buy then `start`, with a target above and a stop below `start`
+    on the TT-bar buy: over 7, 28 and 91 days from each stored day, which close came first, one at the target's
+    distance from `start` up or one at the stop's down, or neither. Each series in turn (the TT-bar buy, then parity)
+    until one has MIN_WINDOWS windows per day of horizon; a horizon none has is a refused row."""
     target, stop = dec(target), dec(stop)
-    if not stop < now < target:
-        raise ValueError(f"The stop (Rs {stop}) must be below the TT-bar buy now (Rs {now}) and the target "
-                         f"(Rs {target}) above it.")
+    if not stop < start < target:
+        raise ValueError(f"The stop (Rs {stop}) must be below the TT-bar buy the windows start from (Rs {start}) and "
+                         f"the target (Rs {target}) above it.")
     rows = []
     for _, days in rp.HORIZONS:
         short = []
         for name, pts in series.items():
-            run, hits, ends = _first_hits(pts, days, now, target, stop)
+            run, hits, ends = _first_hits(pts, days, start, target, stop)
             n, t = len(hits) + len(ends), sum(hits)
             m = Decimal((run[-1].day - run[0].day).days if run else 0) / days
             move = sum(ends) / len(ends) if ends else Decimal(0)
@@ -192,13 +194,13 @@ def bracket_odds(series: Mapping[str, Sequence[Point]], *, now: Decimal, target:
                          "stop_first": _wilson(len(hits) - t, n, m), "neither": _wilson(len(ends), n, m),
                          "neither_average_move_pct": _num(move * 100, 2) if ends else None,
                          "expected_pkr_per_tola": _num((t * (target - entry) + (len(hits) - t) * (stop - entry)
-                                                        + len(ends) * (now * (1 + move) - entry)) / n)})
+                                                        + len(ends) * (start * (1 + move) - entry)) / n)})
             break
         else:
             rows.append({"days": days, "refused": f"{days} days: too little daily history, {' and '.join(short)} "
                                                   f"effective windows (the stretch's days / {days}); at least "
                                                   f"{MIN_WINDOWS} are needed."})
-    return {"tt_bar_buy_now": str(now), "target": str(target), "stop": str(stop), "entry": str(entry),
+    return {"start_tt_bar_buy": str(start), "target": str(target), "stop": str(stop), "entry": str(entry),
             "horizons": rows, "note": BRACKET_NOTE}
 
 
@@ -277,9 +279,9 @@ def rsi(pts: Sequence[Point], n: int = RSI_DAYS) -> Decimal:
     return Decimal(100) if not down else 100 - 100 / (1 + up / down)
 
 
-def swings(pts: Sequence[Point], today: date) -> tuple[list[Point], list[Point]]:
-    """The swing highs and lows of the last SWING_DAYS: a close above (below) the SWING_SIDE closes on each side."""
-    recent, k = [p for p in pts if p.day > today - timedelta(days=SWING_DAYS)], SWING_SIDE
+def swings(pts: Sequence[Point], today: date, days: int = SWING_DAYS) -> tuple[list[Point], list[Point]]:
+    """The swing highs and lows of the last `days`: a close above (below) the SWING_SIDE closes on each side."""
+    recent, k = [p for p in pts if p.day > today - timedelta(days=days)], SWING_SIDE
 
     def turns(sign: int) -> list[Point]:
         return [p for i, p in enumerate(recent[k:len(recent) - k], k)

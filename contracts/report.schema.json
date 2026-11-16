@@ -506,7 +506,8 @@
         "basis": { "enum": ["fundamental", "positioning", "price"], "description": "fundamental: news, policy, macro, demand; positioning: who holds what; price: the price or indicators only." },
         "rupees_per_tola": { "$ref": "#/definitions/money", "description": "The move this driver alone would cause on the TT-bar, rupees a tola, signed, worked from its evidence (a world-gold or rupee move on today's price); never a distance to a level or a target." },
         "horizons": { "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": { "$ref": "#/definitions/horizon" } },
-        "evidence": { "$ref": "#/definitions/evidence_handles" }
+        "evidence": { "$ref": "#/definitions/evidence_handles" },
+        "size_basis": { "type": "string", "minLength": 1, "maxLength": 300, "description": "How rupees_per_tola was worked: a figure from its evidence read this run that gives the rupees (with convert_units and convert_currency where units differ), or why none sizes it (0); its numbers are checked. The write_view input requires it; views stored before Stage 8 have none." }
       }
     },
 
@@ -695,7 +696,8 @@
         "basis": { "enum": ["tt_bar_buy", "parity proxy"], "description": "The TT-bar buy's own swings, or parity's scaled to it by today's premium ratio while the TT-bar's closes are too few." },
         "support": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/money" }] },
         "resistance": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/money" }] },
-        "evidence": { "$ref": "#/definitions/handles", "description": "The swings' observation ids." }
+        "evidence": { "$ref": "#/definitions/handles", "description": "The swings' observation ids." },
+        "support_day": { "$ref": "#/definitions/date", "description": "With no swing low a daily range below in the last 91 days: the day of the nearest one in parity's longer history (up to 3 years), the support scaled by today's premium ratio. Added in Stage 8." }
       }
     },
     "voices_digest": {

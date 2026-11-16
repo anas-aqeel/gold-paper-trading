@@ -39,6 +39,8 @@ def test_each_session_has_its_own_closed_tool_list(registries):
         ask = kr.session_tools(registries, session)[0]
         assert ask.name == "ask" and ask.input_schema["properties"]["producer"]["enum"] == readers
         assert [r for r in kr.ASKABLE["predictor"] if f"- {r}:" in ask.description] == readers
+        assert 'Optional: ask with params {"series": ...}, series tt_bar_buy (default), tt_bar_sell, world, ' \
+               "interbank or parity." in ask.description, "a parameter, never read as a tool name (Stage 8)"
     for bad in ({"producer": "critic"}, {"producer": "predictor"},
                 {"producer": "news", "as_of": "2026-10-27T13:00:00Z"}):
         assert list(Draft7Validator(ask.input_schema).iter_errors(bad)), bad
@@ -65,7 +67,8 @@ def test_the_view_input_is_the_judgement_the_model_writes():
                 {"views": [dict(x, chances={"up": 0.5, "flat": 0.3, "down": 0.2}) for x in view()["views"]]},
                 {"views": [dict(x, call="up") for x in view()["views"]]}, {"drivers": [dict(d, channel="gold")]},
                 {"drivers": [dict(d, rupees_per_tola=2500)]}, {"drivers": [dict(d, horizons=["years"])]},
-                {"drivers": [dict(d, evidence=["the dollar"])]},
+                {"drivers": [dict(d, evidence=["the dollar"])]}, {"drivers": [dict(d, size_basis="")]},
+                {"drivers": [{k: x for k, x in d.items() if k != "size_basis"}]},   # required as input (Stage 8)
                 {"levels": [{"action": "HOLD", "tolas": 1, "price": "1", "reason": "x"}]},
                 {"levels": [{"action": "BUY", "tolas": 1, "price": "1", "reason": "x", "board_now": "1"}]},
                 {"levels": [{"action": "BUY", "tolas": 1, "price": "1", "reason": "x", "evidence": []}]},
@@ -108,9 +111,12 @@ def test_the_read_tools_take_known_series_ids_and_bounded_days(registries):
     odds = {"series": "parity", "days": 7, "move_pct": "-3"}
     assert not list(s["move_odds"].iter_errors(odds)) and not list(s["daily_range"].iter_errors({"series": "world",
                                                                                                  "days": 30}))
+    assert not list(s["move_odds"].iter_errors({"series": "parity", "days": 7})), "move_pct defaults to the flat band"
     for bad in ({"move_pct": 3}, {"move_pct": "3%"}, {"series": TT}, {"days": 0}):
         assert list(s["move_odds"].iter_errors(odds | bad)), bad
     bracket = {"target": "441000", "stop": "399000"}
+    assert "for a BUY level (a TT-bar sell), that level plus Rs 2,000 packing" in " ".join(
+        s["bracket_odds"].schema["properties"]["entry"]["description"].split())
     assert not list(s["bracket_odds"].iter_errors(bracket)) and not list(s["bracket_odds"].iter_errors(
         bracket | {"entry": "420000.50"}))
     for bad in ({"target": 441000}, {"stop": "Rs 399,000"}, {"entry": None}, {"tolas": 1}):
