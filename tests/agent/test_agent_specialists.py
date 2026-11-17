@@ -202,11 +202,14 @@ def test_follow_ups_after_every_first_pass_on_the_deep_definition_at_most_two(fr
     assert frame.agents["news_surface"]["model"] == "fast-placeholder"
     end(frame, "n2")
     ask(frame, "voices_deep", "(Illustrative) Who is most bearish?", use_id="v2")
+    good = answer(frame, "voices_deep").record_id
     end(frame, "v2")
     assert ask(frame, "news_deep", "(Illustrative) One more?") == \
         "No follow-up questions are left in this run (at most 2)."
     assert [(p["kind"], p["status"]) for p in rig.state.passes] == [
-        ("first", "done"), ("first", "failed"), ("followup", "failed"), ("followup", "failed")]
+        ("first", "done"), ("first", "failed"), ("followup", "failed"), ("followup", "done")]
+    assert rp.specialist_firsts(rig.store.reader, rig.state)["voices"].record_id == good, \
+        "a follow-up that answered stands for a failed first pass in the map and the email (17 Nov)"
 
 
 @pytest.mark.parametrize("q", [

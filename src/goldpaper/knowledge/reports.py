@@ -404,12 +404,18 @@ def model_time(value: str | None, *, end: bool = False) -> str | None:
 
 
 def specialist_firsts(store: SqliteStoreReader, state: RunState) -> dict[str, StoredRecord | None]:
-    """Each picked specialist's Report for this run: its first pass's, else (not asked) its latest one."""
+    """Each picked specialist's Report for this run: its first pass's (a failed one gives way to the latest follow-up
+    that answered), else (not asked) its latest one."""
     out = {}
     for name, pick in state.picks.items():
-        first = next((p for p in state.passes if p["specialist"] == name and p["kind"] == "first"), None)
+        mine = [p for p in state.passes if p["specialist"] == name and p.get("report_id")]
+        first = next((p for p in mine if p["kind"] == "first"), None)
         rid = first["report_id"] if first else None if pick["pass"] else pick["last"]
-        out[name] = store.record(rid) if rid else None
+        rec = store.record(rid) if rid else None
+        if rec and rec.body["status"] == "failed":
+            rec = next((r for p in reversed(mine) if p["kind"] != "first" for r in [store.record(p["report_id"])]
+                        if r.body["status"] != "failed"), rec)
+        out[name] = rec
     return out
 
 
