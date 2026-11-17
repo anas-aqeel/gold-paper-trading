@@ -70,10 +70,10 @@ class Readers:
         self.last_reads.append({"read": read, "answer": code or "ok"})
         return code
 
-    def _absent(self, tool: str, record_type: str) -> dict:
+    def _absent(self, tool: str, record_type: str, why: str | None = None) -> dict:
         gate = {"root_run_id": None, "mode": "live", "as_of": NEVER, "stored_at": NEVER, "available_at": None}
         self._check({"tool": tool, "record_type": record_type, "gate": gate})
-        return self._refuse(NOT_AVAILABLE)
+        return self._refuse(NOT_AVAILABLE, why)
 
     def _report_read(self, stored: StoredRecord, tool: str) -> dict:
         return {"tool": tool, "record_type": "report", "producer": stored.body["producer"]["name"],
@@ -154,8 +154,9 @@ class Readers:
         self.last_reads = []
         reports = (self.store.record(i) for i in reversed(self.state.read_ids) if i.startswith("rpt_"))
         found = next(((r, f) for r in reports for f in r.body["findings"] if f["finding_id"] == finding_id), None)
-        if found is None or self._hidden(found[0]):
-            return self._absent("get_finding", "report")
+        if found is None or self._hidden(found[0]):   # it looks only in Reports this session or pass has read
+            return self._absent("get_finding", "report", f"{finding_id} is in no Report you have read: read the "
+                                                         "Report that holds it with get_report first.")
         stored, finding = found
         if code := self._check(self._report_read(stored, "get_finding")):
             return self._refuse(code)

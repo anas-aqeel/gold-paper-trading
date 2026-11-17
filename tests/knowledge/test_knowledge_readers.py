@@ -87,8 +87,10 @@ def test_get_finding_with_its_evidence(rig, reference):
     out = rig.readers.get_finding(f["finding_id"])
     assert out["report_id"] == rid and out["finding"] == f
     assert [e["evidence_id"] for e in out["evidence"]] == f["evidence_ids"]
-    assert rig.readers.get_finding("fnd_01M5Z80K90M4Y44N9C69NTYZYP")["problems"][0]["code"] == \
-        "NOT_AVAILABLE_AT_CUTOFF"
+    missing = rig.readers.get_finding("fnd_01M5Z80K90M4Y44N9C69NTYZYP")["problems"][0]
+    assert (missing["code"], missing["message"]) == ("NOT_AVAILABLE_AT_CUTOFF", "fnd_01M5Z80K90M4Y44N9C69NTYZYP is in "
+                                                     "no Report you have read: read the Report that holds it with "
+                                                     "get_report first."), "says what to do, never just 'not available'"
     assert_answers_match_reference(rig, reference)
 
 
