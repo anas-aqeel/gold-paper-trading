@@ -329,10 +329,16 @@ def test_a_derived_number_needs_both_numbers_written_with_it(rig):
     told["premortem"]["would_reverse_if"] = "(Illustrative) The TT-bar buy climbs Rs 19,144, or 4.55%, to the high."
     assert first(rig.tools.write_reasoning(told)) == (
         "Rs 19,144: no answer, page, record or brief of this run shows it (your tool input does not count), nor is it "
-        "worked from numbers written with it. Take it from a tool, or write those numbers.")
+        "one step (difference, midpoint, product, ratio or %) from two numbers written with it. Take it from a tool "
+        "(convert_currency and convert_units for longer sums), write those two numbers, or leave it out.")
+    rig.state.numbers |= wt.numbers_in({"result": "(Illustrative) Parity Rs 404,142; world $3,871.09 an ounce."})
+    told["premortem"]["would_reverse_if"] = ("(Illustrative) Parity Rs 404,142 over world $3,871.09 an ounce and "
+                                             "0.375 is a dollar of 278.4.")
+    assert first(rig.tools.write_reasoning(told)).startswith("278.4: no answer"), "a chain of two steps never is"
     told["premortem"]["would_reverse_if"] = ("(Illustrative) The TT-bar buy climbs from Rs 420,956 by Rs 19,144, or "
-                                             "4.55%, to the Rs 440,100 high.")
-    ok(rig.tools.write_reasoning(told))
+                                             "4.55%, to the Rs 440,100 high; parity Rs 404,142 over world $3,871.09 "
+                                             "an ounce is 104.4 rupees a dollar-ounce.")
+    ok(rig.tools.write_reasoning(told)), "one step each: a difference, a % change, a ratio (17 Nov)"
 
 
 def test_a_number_from_a_tool_answer_or_the_view_itself_may_be_claimed(rig):

@@ -132,8 +132,9 @@ class Gateway:
         write, rejected = self.specs[name].kind == "write", w.state.rejected_writes
         if write and rejected.get(name, 0) > self.rules.write_resends:
             return self._done(name, tool_input, {"problems": [_problem(INVALID_INPUT, (
-                f"No resends left for {name}: it was refused {rejected[name]} times. This run is recorded as no "
-                "decision (agent)."))]}, caller=who)
+                f"No resends left for {name}: it was refused {rejected[name]} times. " + (
+                    "Your pass is over: its Report is recorded as failed and the run goes on." if self.frame and who
+                    in self.frame.agents else "This run is recorded as no decision (agent).")))]}, caller=who)
         answer = self._checked_call(name, tool_input, r, w)
         if write and answer_code(answer) == "ok":
             rejected.pop(name, None)   # each write has its own two resends: the final after the draft

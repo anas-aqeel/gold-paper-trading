@@ -498,7 +498,9 @@ def test_a_call_the_cli_refused_for_its_input_counts_toward_its_pass_resends(fra
     assert frame.parts("news_deep")[0].state.rejected_writes == {"write_report": 3} and rig.state.rejected_writes == {}
     assert [(e.actor, e.data["pass"]) for e in rig.runlog.events if e.type == "refusal"] == [("news", "news_deep")] * 3
     assert call(frame, "mcp__predictor__write_report", use_id="w1", agent="news_deep") == {}
-    assert "No resends left for write_report" in json.dumps(g.dispatch("write_report", report(), "w1"))
+    capped = json.dumps(g.dispatch("write_report", report(), "w1"))
+    assert "No resends left for write_report" in capped and "Your pass is over" in capped and "no decision" not in \
+        capped, "a pass's cap ends the pass, never the run (17 Nov)"
 
 
 def test_write_reasoning_waits_for_every_picked_specialists_first_pass(framed, rig):
