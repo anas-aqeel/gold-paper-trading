@@ -19,7 +19,9 @@ description: Choose and size the trade the view proposes - BUY n or SELL n whole
      60% down against 40% up, but with high confidence in the recovery, is a weak case for selling. Never because a
      price was touched, and never only because of a quick rise while months is still up. n is at most what you hold;
    - HOLD: neither case is strong enough. A level says where you would re-decide, only where the forecast supports
-     acting there; otherwise none, with why.
+     acting there; otherwise none, with why. Code stamps each level with history's odds of reaching it within 7 and
+     28 days (write_view's answer lists them; the stored view holds them): the final view's level reason weighs them
+     and says why where the case departs from them. They are history, not a rule.
 4. Size to how sure you are and what you could lose: n whole tolas, at least 1. Argue from the evidence, never from
    your average cost or what you hold.
 5. In session 2, after the final view: `write_decision` with its proposed action and tolas. reason: one or two plain

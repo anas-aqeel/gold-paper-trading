@@ -372,6 +372,27 @@ def test_levels_are_points_to_re_decide_on_the_board_prices_each_with_its_eviden
         "board_now": "420956.00", "distance": "-1956.00", "other_board_now": "422156.00"}
 
 
+def test_each_level_carries_historys_odds_of_reaching_it_and_the_answer_lists_them(rig, monkeypatch):
+    """Code's history_odds on each level, 7 and 28 days (its own board's closes, else parity's), never the model's
+    claim, and in write_view's answer so the final view's reason may quote them; none when history is short."""
+    from datetime import date, timedelta
+    from goldpaper.knowledge import analysis as an
+    closes = [an.Point(date(2025, 1, 1) + timedelta(days=i), Decimal(98 if i % 10 == 2 else 100), ("x",))
+              for i in range(600)]
+    monkeypatch.setattr(an, "points", lambda store, cutoff, s: closes if s == "parity" else [])
+    reasoned(rig)
+    r = rig.tools.write_view(view(levels=[level("BUY", 1, "424000"), level("SELL", "all", "412537")]))
+    buy, sell = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"]
+    assert validate(rig.tools.latest_view()) == [] and buy["history_odds"][0]["reached"]["share"] == "0.10"
+    assert [(x["days"], x["series"], x["reached"]["share"]) for x in sell["history_odds"]] == [
+        (7, "parity", "0.70"), (28, "parity", "0.90")]   # 2% under the TT-bar buy: every dip but from one
+    assert [w.message for w in r.warnings] == [wt.level_history(1, buy), wt.level_history(2, sell)]
+    assert r.warnings[1].message.startswith(
+        "Level 2 (sell all at Rs 412,537, 2.0% below the TT-bar buy): in history it was reached within 7 days 70% of "
+        "the time (") and r.warnings[1].message.endswith(f"; parity {closes[0].day} to {closes[-1].day}.")
+    assert {"70", "90"} <= rig.state.numbers, "shown by code: a reason may quote them"
+
+
 def test_a_critique_is_a_critic_report_with_its_objections_and_checklist(rig):
     d = drafted(rig)
     driver = ids(d)[0]

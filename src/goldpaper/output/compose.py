@@ -83,15 +83,25 @@ def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
 
 
 def _levels(levels: Sequence[Mapping[str, Any]], held: int, no_level: str | None) -> list[str]:
-    """'At Rs 392,000 (TT-bar buy, now Rs 413,440): we re-decide; we'd sell all only if <its reason>.' Without a
-    level on the side that matters (sell while holding, buy in cash): 'No sell level: <why>.'"""
+    """'At Rs 392,000 (TT-bar buy, now Rs 413,440): we re-decide; we'd sell all only if <its reason>.', then history's
+    odds of getting there. Without a level on the side that matters (sell while holding, buy in cash): 'No sell level:
+    <why>.'"""
     side = "SELL" if held else "BUY"
     rows = [f"At {_rs(lv['price'])} (TT-bar {lv['board']['side']}, now {_rs(lv['board_now'])}): we re-decide; we'd "
             + level_act(lv) + " more" * bool(held and lv["action"] == "BUY")
-            + f" only if {_one_line(lv['reason'], 300).rstrip('.')}." for lv in levels]
+            + f" only if {_one_line(lv['reason'], 300).rstrip('.')}." + _history(lv) for lv in levels]
     if not any(lv["action"] == side for lv in levels):
         rows.append(f"No {side.lower()} level" + f": {_one_line(no_level, 300).rstrip('.')}" * bool(no_level) + ".")
     return rows
+
+
+def _history(lv: Mapping[str, Any]) -> str:
+    """' In the past, the price got this far within a week 31% of the time, and within 4 weeks 52%.' (code's
+    history_odds); nothing without them."""
+    rows = [f"within {'a week' if r['days'] == 7 else '4 weeks'} {fmt_pct(r['reached']['share'])}"
+            for r in lv.get("history_odds", ())]
+    return f" In the past, the price got this far {rows[0]} of the time" + "".join(
+        f", and {x}" for x in rows[1:]) + "." if rows else ""
 
 
 def likely(v: Mapping[str, Any]) -> str:

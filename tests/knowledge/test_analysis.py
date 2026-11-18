@@ -268,3 +268,25 @@ def test_averages_rsi_and_swings_against_hand_values():
         an.rsi(pts[:14])
     highs, lows = an.swings(daily(100, 101, 103, 102, 100, 98, 99, 101, 104, 103), START + timedelta(days=9))
     assert [(p.day.day, p.value) for p in highs] == [(3, 103)] and [(p.day.day, p.value) for p in lows] == [(6, 98)]
+
+
+def test_reach_odds_count_each_close_that_got_the_levels_distance_within_the_days():
+    """A dip to 98 every 10 days: from a close of 100, a level 2% down (98, a close at it counts) is reached within 7
+    days from 7 of each 10 starts (from the dip itself, never: 2% under 98 is not seen); 193 windows end by the last
+    close, 135 reached; 199 days / 7 = 28.4 effective windows."""
+    dips = daily(*[98 if i % 10 == 2 else 100 for i in range(200)])
+    row = an.reach_odds({"tt_bar_buy": dips}, now=Decimal(400000), price=Decimal(392000), days=7)
+    assert (row["series"], row["days"], row["from"], row["to"], row["effective_windows"]) == (
+        "tt_bar_buy", 7, dips[0].day.isoformat(), dips[-1].day.isoformat(), "28.4")
+    assert row["reached"]["share"] == "0.70" and Decimal(row["reached"]["low"]) < Decimal("0.70") < Decimal(
+        row["reached"]["high"])
+    up = an.reach_odds({"tt_bar_buy": dips}, now=Decimal(400000), price=Decimal(401000), days=7)
+    assert up["reached"]["share"] == "0.10", "one-sided: 0.25% above is reached from the dips only (back to 100)"
+    rising = daily(*[100 + i for i in range(200)])   # +5% within 7 days from a close of 140 at most (147, at it)
+    assert an.reach_odds({"tt_bar_buy": rising}, now=Decimal(100), price=Decimal(105), days=7)["reached"]["share"] \
+        == str((Decimal(41) / 193).quantize(Decimal("0.01")))
+    short = daily(*[100] * 100)
+    assert an.reach_odds({"tt_bar_sell": short, "parity": dips}, now=Decimal(400000), price=Decimal(392000),
+                         days=7)["series"] == "parity", "the level's own board first, parity when it is too short"
+    assert an.reach_odds({"tt_bar_sell": short, "parity": short}, now=Decimal(400000), price=Decimal(392000),
+                         days=28) is None

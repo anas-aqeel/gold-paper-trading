@@ -607,6 +607,7 @@ is switched on only when the stage before it is done.
 | 7 | Reasoned levels, wake-ups, the plain-instructions email (§3.15) | owner, 13 Nov | Wake-ups set and fired as the analyst judges; the critic's C13 in every critique |
 | 8 | Run quality (§3.16) | owner, 16 Nov | Skills in force and every Report read in each live run; one flat band in every Report |
 | 9 | The owner's dashboard and controls; one-line emails (§3.17) | owner, 17 Nov | The owner opens it on his phone over Tailscale; each control done and confirmed; style short switched on |
+| 10 | History's odds on each level: how often the price got that far within 7 and 28 days, in the view, the email and the dashboard; guidance only (C13, major) | owner, 18 Nov | Every live level carries its odds; a reason departing from them says why |
 
 ## 7. Your decisions D1–D21 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.

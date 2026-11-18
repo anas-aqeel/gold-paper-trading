@@ -90,7 +90,9 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   Tailscale only (Now, Account, Prices, Specialists, Runs, Health, Schedule; PLAN-P2P3 §3.17), controls carried out
   by root from a spool (run now, pause, skip the next run, run times), tested live except run now and skip. The
   emails stay full until the owner confirms the dashboard; then `[notifier] style = "short"`. Surface passes on the
-  mid-tier model since Stage 8 (`surface_model` in the VPS config). Next: the statistical price-range tool.
+  mid-tier model since Stage 8 (`surface_model` in the VPS config). Stage 10: each level carries history's odds
+  of reaching it within 7 and 28 days (the analogs tested worse than the base rate, docs/EVALUATIONS.md). Next: the
+  odds watched in live runs.
 - **Phase 3 switched on live (owner, 13 Nov), before Gate G, to measure its usage:** all five specialists from the
   Sat 14 Nov 12:00 review. The VPS reports each run's cost; the owner compares it with his plan's weekly %. Then set
   `[budget.weekly]`. Off again = an empty `specialists` list. Open cases stay on the plan (owner, 13 Nov).

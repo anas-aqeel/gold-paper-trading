@@ -304,7 +304,11 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
     """Every view as the browser builds it from the API: no tool, check, status, feed, job or model id on screen,
     times as the emails write them; the minute's refresh leaves a run time being edited alone."""
     d, run_id = decided
-    views = _render(tmp_path, _api(d, run_id))
+    data = _api(d, run_id)
+    data["/api/now"]["view"]["levels"][0]["history_odds"] = [{"days": 7, "reached": {"share": "0.31"}},
+                                                             {"days": 28, "reached": {"share": "0.52"}}]
+    views = _render(tmp_path, data)
+    assert "History: reached in 1 week 31% · in 4 weeks 52%" in views["now"]
     assert views.pop("refresh") == {"edited": False, "idle": True}, "the minute's refresh never undoes an edit"
     for name, html in views.items():
         text = re.sub(r"<[^>]*>", " ", html)

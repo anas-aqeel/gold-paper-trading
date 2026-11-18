@@ -200,6 +200,19 @@ def cited(view: Mapping[str, Any]) -> list[str]:
 REASONING_TEXTS = ("premise", "why_it_could_happen", "what_we_would_see", "counter_argument", "verdict_reason")
 
 
+def level_history(n: int, lv: Mapping[str, Any]) -> str:
+    """'Level 1 (sell all at Rs 396,000, 2.2% below the TT-bar buy): in history it was reached within 7 days 31% of the
+    time (28-34%), within 28 days 52% (49-55%); parity 2013-01-15 to 2026-11-18.'"""
+    gap, odds = dec(lv["distance"]) / dec(lv["board_now"]) * 100, lv["history_odds"]
+    pct = lambda x: (dec(x) * 100).quantize(Decimal(1))   # noqa: E731
+    return (f"Level {n} ({level_act(lv)} at {rp.fmt_rs(dec(lv['price']))}, {abs(gap).quantize(Decimal('0.1'))}% "
+            f"{'above' if gap > 0 else 'below'} the TT-bar {lv['board']['side']}): in history it was reached "
+            + ", ".join(f"within {r['days']} days {pct(r['reached']['share'])}%" + " of the time" * (not i)
+                        + f" ({pct(r['reached']['low'])}-{pct(r['reached']['high'])}%)" for i, r in enumerate(odds))
+            + "; " + "; ".join(dict.fromkeys(f"{r['series'].replace('tt_bar_', 'the TT-bar ')} {r['from']} to "
+                                              f"{r['to']}" for r in odds)) + ".")
+
+
 def view_texts(view: Mapping[str, Any]) -> list[str]:
     """Every text the model wrote in a stored view."""
     s = view["extensions"][SIGNALS]
@@ -492,8 +505,11 @@ class WriteTools:
             return self._refuse(tool, "report", errors)
         body["extensions"][SIGNALS]["prechecks"] = self._prechecks(body)
         round2 = body["extensions"][SIGNALS]["round2"]
-        warn = [Problem(code="ROUND_TWO", message="Stored. The critic checks this final view again (round 2): stop "
-                        "here; a fresh session writes the decision.", level="warning")] if round2 else []
+        odds = [Problem(code="LEVEL_HISTORY", message=level_history(i, lv), level="warning")
+                for i, lv in enumerate(body["extensions"][SIGNALS]["levels"], 1) if lv.get("history_odds")]
+        self.state.numbers |= numbers_in([p.message for p in odds])   # shown by code: the text may quote them
+        warn = odds + [Problem(code="ROUND_TWO", message="Stored. The critic checks this final view again (round 2): "
+                               "stop here; a fresh session writes the decision.", level="warning")] * round2
         return self._accept(tool, self._pending(body), "report", warn, stage=stage, round2=round2)
 
     def _horizons(self, d: Mapping[str, Any], tt: Mapping[str, Observation], drivers: Any) -> list[dict]:
@@ -515,7 +531,9 @@ class WriteTools:
         views = self._horizons(d, tt, lambda v: [f["finding_id"] for f in drivers
                                                  if v["horizon"] in f["extensions"][DRIVER]["horizons"]])
         draft, critique = (self._bodies("draft") or [None])[0], (self._bodies("critique") or [None])[-1]
-        signals = {"levels": [self._level(lv, now) for lv in d.get("levels", [])], "changed": d["changed"],
+        pts = {s: analysis.points(self.store, self.state.cutoff, s) for s in ("tt_bar_sell", "tt_bar_buy", "parity")
+               if d.get("levels")}
+        signals = {"levels": [self._level(lv, now, pts) for lv in d.get("levels", [])], "changed": d["changed"],
                    **{k: d[k] for k in ("no_level",) if d.get(k)}, "wake_ups": wakes,
                    "proposed": dict(d["proposed"]),
                    "long_view": dict(d["long_view"]), "answers": [dict(a) for a in d.get("answers", [])],
@@ -526,16 +544,19 @@ class WriteTools:
         return self._report("predictor", drivers, summary, opinion_stage=stage, views=views,
                             extensions={SIGNALS: signals})
 
-    def _level(self, lv: Mapping[str, Any], now: Mapping[str, Decimal]) -> dict:
-        """A BUY level on the TT-bar sell (what you pay), a SELL level on the TT-bar buy (what you get)."""
+    def _level(self, lv: Mapping[str, Any], now: Mapping[str, Decimal], pts: Mapping[str, Sequence[Any]]) -> dict:
+        """A BUY level on the TT-bar sell (what you pay), a SELL level on the TT-bar buy (what you get); code stamps
+        history's odds of reaching it within 7 and 28 days (its own board's daily closes, else parity's)."""
         side, other = ("sell", "buy") if lv["action"] == "BUY" else ("buy", "sell")
-        price = dec(lv["price"])
+        price, board = dec(lv["price"]), f"tt_bar_{side}"
+        odds = [r for days in (7, 28) if (r := analysis.reach_odds({board: pts[board], "parity": pts["parity"]},
+                                                                   now=now[side], price=price, days=days))]
         return {"action": lv["action"], "tolas": lv["tolas"], "price": dec_str(price, 2), "reason": lv["reason"],
                 "evidence": list(lv["evidence"]),
                 "label": f"{level_act(lv)} if the case holds",
                 "board": {"series": rp.TT_SERIES, "side": side}, "crosses": "above" if price > now[side] else "below",
                 "board_now": dec_str(now[side], 2), "distance": dec_str(price - now[side], 2),
-                "other_board_now": dec_str(now[other], 2)}
+                "other_board_now": dec_str(now[other], 2)} | ({"history_odds": odds} if odds else {})
 
     def _wake_ups(self, d: Mapping[str, Any]) -> tuple[list[dict], list[Problem]]:
         """The view's wake-ups as stored (times in UTC; a calendar event's time filled in) and what is wrong with each:

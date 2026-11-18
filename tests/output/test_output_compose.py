@@ -552,3 +552,13 @@ def test_a_calls_words_are_one_rule_for_the_email_and_the_dashboard(up, flat, do
     ("399600", "432497", "support Rs 400,000; resistance Rs 432,000"), (None, None, "no chart levels found")])
 def test_the_chart_levels_in_plain_words_to_rs_1000(support, resistance, words):
     assert compose.chart_levels({"support": support, "resistance": resistance}) == words
+
+
+def test_a_levels_history_odds_follow_its_reason_in_whole_percents():
+    lv = {"action": "SELL", "tolas": "all", "price": "396000", "reason": "(Illustrative) The case breaks there.",
+          "board": {"series": TT, "side": "buy"}, "board_now": "405000"}
+    odds = [{"days": 7, "reached": {"share": "0.31"}}, {"days": 28, "reached": {"share": "0.524"}}]
+    line = compose._levels([lv | {"history_odds": odds}], 1, None)[0]
+    assert line.endswith("only if (Illustrative) The case breaks there. In the past, the price got this far within a "
+                         "week 31% of the time, and within 4 weeks 52%.")
+    assert compose._levels([lv], 1, None)[0].endswith("breaks there."), "no odds: no sentence"

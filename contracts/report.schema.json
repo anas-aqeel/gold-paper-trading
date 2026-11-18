@@ -529,7 +529,26 @@
         "crosses": { "enum": ["above", "below"], "description": "Code: the board price rises above or falls below price." },
         "board_now": { "$ref": "#/definitions/money" },
         "distance": { "$ref": "#/definitions/money", "description": "Code: price minus board_now." },
-        "other_board_now": { "$ref": "#/definitions/money", "description": "Code: the other TT-bar board price at the cutoff." }
+        "other_board_now": { "$ref": "#/definitions/money", "description": "Code: the other TT-bar board price at the cutoff." },
+        "history_odds": {
+          "type": "array", "minItems": 1, "maxItems": 2,
+          "description": "Code: how often history got this far from the board within 7 and 28 days, from each stored daily close (the level's own board, else parity's moves), with the 95% range; guidance, never a rule. Absent when history is too short.",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["days", "series", "from", "to", "effective_windows", "reached"],
+            "properties": {
+              "days": { "enum": [7, 28] },
+              "series": { "enum": ["tt_bar_sell", "tt_bar_buy", "parity"] },
+              "from": { "$ref": "#/definitions/date" },
+              "to": { "$ref": "#/definitions/date" },
+              "effective_windows": { "$ref": "#/definitions/decimal", "description": "The stretch's days / the horizon." },
+              "reached": {
+                "type": "object", "additionalProperties": false, "required": ["share", "low", "high"],
+                "properties": { "share": { "$ref": "#/definitions/chance" }, "low": { "$ref": "#/definitions/chance" }, "high": { "$ref": "#/definitions/chance" } }
+              }
+            }
+          }
+        }
       }
     },
 

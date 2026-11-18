@@ -208,7 +208,7 @@ function ttCard(p, nw, cls = "s8", days = 8) {
 function againCard(nw) {
   const v = nw.view;
   if (!v) return card("s4", "We'll look again if…", "", `<p class="empty">No view yet.</p>`);
-  const rows = v.levels.map(l => `<div class="row2"><span class="ic ${l.action === "BUY" ? "u" : "d"}">${l.action === "BUY" ? "↓" : "↑"}</span><div class="t"><b>${esc(l.label || (l.action + " at " + rs(l.price)))}</b><span>${esc(l.reason)}</span></div><span class="v">${rs(l.price)}</span></div>`)
+  const rows = v.levels.map(l => `<div class="row2"><span class="ic ${l.action === "BUY" ? "u" : "d"}">${l.action === "BUY" ? "↓" : "↑"}</span><div class="t"><b>${esc(l.label || (l.action + " at " + rs(l.price)))}</b><span>${esc(l.reason)}</span>${l.history_odds ? `<span>History: reached ${l.history_odds.map(r => `in ${r.days === 7 ? "1 week" : "4 weeks"} ${pct(r.reached.share)}`).join(" · ")}</span>` : ""}</div><span class="v">${rs(l.price)}</span></div>`)
     .concat(v.wake_ups.map(w => `<div class="row2"><span class="ic">⏰</span><div class="t"><b>${esc(w.words)}</b><span>${esc(w.reason)}</span></div><span class="v">until ${esc(when(w.expires_at).split(",")[0])}</span></div>`));
   return card("s4", "We'll look again if…", "levels and wake-ups", (rows.join("") || `<p class="empty">${esc(v.no_level || "No level or wake-up set.")}</p>`) +
     `<span class="cap">Checked by code at ${CHECKS}. If one happens, the analyst runs again.</span>`);

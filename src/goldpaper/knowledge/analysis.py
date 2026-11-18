@@ -204,6 +204,20 @@ def bracket_odds(series: Mapping[str, Sequence[Point]], *, start: Decimal, targe
             "horizons": rows, "note": BRACKET_NOTE}
 
 
+def reach_odds(series: Mapping[str, Sequence[Point]], *, now: Decimal, price: Decimal, days: int) -> dict | None:
+    """How often a close got `price`'s distance from `now` (up for a price above, down for one below) within `days` of
+    each stored daily close, a close at it counting, with its 95% range: each series in turn (a level's own board,
+    then parity's moves) until one has MIN_WINDOWS windows per day of horizon; None when none has."""
+    up, down = (price, Decimal(0)) if price >= now else (Decimal("Infinity"), price)
+    for name, pts in series.items():
+        run, hits, ends = _first_hits(pts, days, now, up, down)
+        m = Decimal((run[-1].day - run[0].day).days if run else 0) / days
+        if m >= MIN_WINDOWS:
+            return {"days": days, "series": name, "from": run[0].day.isoformat(), "to": run[-1].day.isoformat(),
+                    "effective_windows": _num(m, 1), "reached": _wilson(len(hits), len(hits) + len(ends), m)}
+    return None
+
+
 def after_costs(tolas: int, scenarios: Sequence[Mapping[str, Any]], *, tt_sell: Any, tt_buy: Any,
                 packing: Decimal) -> dict:
     """Each scenario's price is the TT-bar buy (what you would get) at its horizon. bought: n tolas bought now at the

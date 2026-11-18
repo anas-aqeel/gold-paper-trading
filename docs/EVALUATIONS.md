@@ -27,3 +27,35 @@ Full-potential round on the VPS (7 Nov), each tool on its own job, re-checked:
 
 Lesson so far: chart rules and price models alone have not beaten holding after costs; an edge must come from
 information (news, geopolitics, macro, local), as the system is designed.
+
+Stage 10, `price_range` (the analogs; 18 Nov 2026), set before the run: the 40 nearest past days, at least the horizon
+apart, at least 20, the five features equally weighted in units of their spread, raw shares; the flat band Rs 3,200 on
+a TT-bar buy of Rs 400,000. Parity's daily closes 15 Jan 2013 to 17 Nov 2026 (3,489, from NBP and the Bundesbank by
+our backfill); a forecast at every close from 1 Jan 2018 whose outcome is known, from closes to that day only
+(the walk-forward on branch stage-10, commit dc54d7f). Daily forecasts overlap: about n / horizon outcomes are
+independent.
+
+| Horizon | Forecasts | Brier tool | Brier base rate | Skill | Log tool | Log base rate |
+|---|---|---|---|---|---|---|
+| 7 days | 2,235 | 0.674 | 0.660 | -2.1% | -1.110 | -1.089 |
+| 28 days | 2,220 | 0.625 | 0.600 | -4.1% | -1.023 | -0.991 |
+
+- By period (2018-19, 2020-21, 2022-23, 2024-26): worse in 7 of 8; 28 days in 2022-23 only, +1.5%.
+- Overconfident: said 50-60% happened 38% (7 days) and 47% (28 days); said 60-70%, 50% and 47%.
+- A BUY level 2% under the TT-bar sell, 28 days: said reached 49.6%, reached 39.5%. Of 790 outcomes, 12.7% fell under
+  its P10, 45.4% under its P50, 79.1% under its P90: the middle right, the upside too low. By its P50 in thirds,
+  it said -Rs 6,279, -Rs 4,288 and -Rs 1,748 (medians); the realised medians were -Rs 4,077, -Rs 1,409 and -Rs 2,077:
+  no order.
+- Not set before the run, a look only: 20 and 100 analogs also lost to the base rate (-4.1% and -1.2% at 7 days,
+  -4.1% and -5.2% at 28); every past window gave that level 46.7% to be reached, its outcomes under P10, P50 and P90
+  9.9%, 48.3% and 82.6%.
+
+Verdict: worse than the base rate. A fall like today's, below the averages, says nothing usable about the next 7 or 28
+days; the analogs add noise and overconfidence. Their rupee ranges are about right in the middle and short on the
+upside.
+
+The VPS's live store confirms it: parity 2013-01-15 to 2026-11-18, 2,236 and 2,221 forecasts, Brier skill -2.1% at
+7 days and -4.1% at 28; the tool overconfident, the base rate calibrated.
+
+Shipped instead (Stage 10, option A): the analogs dropped; plain history on each level (`history_odds`: how often the
+price got that far within 7 and 28 days), guidance the analyst weighs, never a rule.

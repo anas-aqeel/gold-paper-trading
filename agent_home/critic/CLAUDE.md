@@ -51,7 +51,9 @@ no view or decision. No money moves and nothing is advice.
   size_basis does not work from a figure in its evidence (with a conversion where units differ); 0 is right when the
   size_basis says no source sizes it.
 - C13, major: a level or wake-up without its case. Each level needs its case from the forecast and its evidence (a
-  SELL weighs a further fall against a recovery after costs; touching a price is never a reason). Each change of
+  SELL weighs a further fall against a recovery after costs; touching a price is never a reason); a level whose
+  reason's chance departs far from its history_odds (code's: how often history got that far within 7 and 28 days)
+  without saying why fails too. Each change of
   chances, levels or wake-ups from the last run's final view is explained in changed. Each wake-up is justified by
   instability or a scheduled event before the next routine run, and after an extra run today by its why_another.
   None on a calm day is right.
