@@ -312,10 +312,10 @@ def test_a_difference_midpoint_or_change_of_two_numbers_written_with_it_is_deriv
     """Stage 8 (AJS2, CDTS, HJHQ refused 3.875%, Rs 19,144 and 5.28%): pairs of the found numbers written alongside,
     exact at the written places; never pairs of all the run has seen (a question's dates and times alone gave 7.5%)."""
     ops = sorted(Decimal(x) for x in ("3.75", "4", "420956", "440100"))
-    for w in ("3.875%", "3.88%", "Rs 19,144", "Rs 430,528", "4.55%", "4.35%", "4.5%"):
+    for w in ("3.875%", "3.88%", "Rs 19,144", "Rs 430,528", "4.55%", "4.35%", "4.5%", "Rs 861,056"):
         assert wt.derived(wt.claims([w])[0], ops), w   # 440,100 / 420,956 − 1 = 4.548%; 420,956 / 440,100 − 1 = −4.350%
-    for w in ("3.87%", "Rs 19,145", "Rs 19,143", "4.54%", "4.36%", "4.55", "Rs 861,056", "Rs 4,210"):
-        assert not wt.derived(wt.claims([w])[0], ops), w   # a % change only as a percentage; a sum is no pair rule
+    for w in ("3.87%", "Rs 19,145", "Rs 19,143", "4.54%", "4.36%", "4.55", "Rs 861,057", "Rs 4,210"):
+        assert not wt.derived(wt.claims([w])[0], ops), w   # a % change only as a percentage; a sum only exact
     # a share of a percentage written with it (review): 1% of 420,956 = 4,209.56; 420,956 × 1.01 = 425,165.56
     ops, rates = wt.written(wt.claims(["Rs 420,956, 1%"]), sorted(Decimal(x) for x in ("1", "420956")))
     assert (ops, rates) == ([Decimal(1), Decimal(420956)], {Decimal("0.01")})
@@ -331,7 +331,8 @@ def test_a_derived_number_needs_both_numbers_written_with_it(rig):
         "Rs 19,144: no answer, page, record or brief of this run shows it (your tool input does not count), nor is it "
         "one step (sum, difference, midpoint, product, ratio or %) from two numbers written with it. Take it from a "
         "tool (convert_currency and convert_units for longer sums), write those two numbers, or leave it out.")
-    rig.state.numbers |= wt.numbers_in({"result": "(Illustrative) Parity Rs 404,142; world $3,871.09 an ounce."})
+    rig.state.numbers |= wt.numbers_in({"result": "(Illustrative) Parity Rs 404,142; world $3,871.09 an ounce; "
+                                                  "TT-bar buy Rs 404,878; flat band Rs 3,200."})
     told["premortem"]["would_reverse_if"] = ("(Illustrative) Parity Rs 404,142 over world $3,871.09 an ounce and "
                                              "0.375 is a dollar of 278.4.")
     assert first(rig.tools.write_reasoning(told)).startswith("278.4: no answer"), "a chain of two steps never is"
