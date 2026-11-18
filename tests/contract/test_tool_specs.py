@@ -122,6 +122,12 @@ def test_the_read_tools_take_known_series_ids_and_bounded_days(registries):
     for bad in ({"target": 441000}, {"stop": "Rs 399,000"}, {"entry": None}, {"tolas": 1}):
         assert list(s["bracket_odds"].iter_errors(bracket | bad)), bad
     assert list(s["bracket_odds"].iter_errors({"target": "441000"}))
+    for ok in ({}, {"level": "396000", "action": "BUY"}, {"level": "441000.50", "action": "SELL"}):
+        assert not list(s["price_range"].iter_errors(ok)), ok
+    for bad in ({"level": "396000"}, {"action": "BUY"}, {"level": 396000, "action": "BUY"},
+                {"level": "396000", "action": "HOLD"}, {"days": 28}):
+        assert list(s["price_range"].iter_errors(bad)), bad
+    assert "price_range" in registries.card("technicals", "agent")["tools"], "the technicals specialist's too"
     trip = {"tolas": 2, "scenarios": [{"price": "430000", "chance": "0.6"}, {"price": "415000", "chance": "0.4"}]}
     assert not list(s["remaining_move_after_costs"].iter_errors(trip))
     for bad in ({"tolas": 0}, {"scenarios": []}, {"scenarios": [{"price": 430000, "chance": "1"}]},

@@ -30,7 +30,7 @@ UNKNOWN_TOOL, INVALID_INPUT, INTERNAL_FAILURE = "UNKNOWN_VALUE", "LLM_OUTPUT_INV
 _ID_OR_HASH = re.compile(r"^(?:[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}|sha256:[0-9a-f]{64}|\d{4}-\d{2}-\d{2}T[\d:]+Z?)$")
 _QUOTED_FIELDS = ("title", "statement", "excerpt", "text", "wording")
 _ID_FIELDS = ("finding_id", "evidence_id", "item_id", "record_id", "report_id")
-OWN_PRICES = ("remaining_move_after_costs", "bracket_odds")   # their inputs are the analyst's own prices, like levels
+OWN_PRICES = ("remaining_move_after_costs", "bracket_odds", "price_range")   # their inputs are the analyst's own prices, like levels
 
 
 def typed(tool_input: Mapping[str, Any]) -> set[str]:
@@ -178,6 +178,7 @@ class Gateway:
             "bracket_odds": lambda: r.bracket_odds(d["target"], d["stop"], d.get("entry")),
             "remaining_move_after_costs": lambda: r.remaining_move_after_costs(d["tolas"], d["scenarios"]),
             "strategy_signals": r.strategy_signals,
+            "price_range": lambda: r.price_range(d.get("level"), d.get("action")),
             "scoreboard": r.scoreboard,
             "convert_units": lambda: r.convert_units(d),
             "convert_currency": lambda: r.convert_currency(d),

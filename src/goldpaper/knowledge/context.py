@@ -76,6 +76,10 @@ TOOL_TEXT = {
                                   "buy-sell gap, the expected value, the worst case and the break-even.",
     "strategy_signals": "three price rules (MA 50/200, volatility trend, the Dec-Jan season) on parity: IN or OUT, "
                         "what flips each, base rates; basis price: they time entries, never set direction or levels.",
+    "price_range": "the past days most like today (fall from the year's high, against the 200- and 50-day "
+                   "averages, 20-day move and range): what followed them in 7, 28 and 91 days, as chances on the flat "
+                   "band, P10/P50/P90 TT-bar buys, holding against selling now and, for a level, how often it was "
+                   "reached and what buying or selling there gave after costs; the history alone, never a reason.",
     "scoreboard": "how past views scored, the critic's keep-or-drop line, levels hit and the rules' paper books.",
     "convert_units": "tola, gram, 10g, troy_ounce, kg.",
     "convert_currency": "dollars and rupees at the stored open-market dollar.",

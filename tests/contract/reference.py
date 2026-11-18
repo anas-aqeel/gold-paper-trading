@@ -8,7 +8,7 @@ import copy
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 STATEMENT_DIGEST_CHARS = 300
@@ -258,3 +258,79 @@ def trimmed_mean(views):
         mean[k] = sum(xs) / len(xs)
     total = sum(mean.values())
     return {k: str((v / total).quantize(Decimal("0.0001"))) for k, v in mean.items()}
+
+
+# ------------------------------------------------------------------ price_range's analogs (knowledge.analogs)
+
+def analog_features(days, values):
+    """Each close's five features in percent, from it and earlier closes; None before 200 closes and a year: the close
+    against the highest of the 365 days to it, against its 200- and 50-close averages, against the close 20 back, and
+    the average absolute day-to-day change of its last 20."""
+    out = []
+    for i, v in enumerate(values):
+        if i < 199 or days[i] - days[0] < timedelta(days=365):
+            out.append(None)
+            continue
+        high = max(values[j] for j in range(i + 1) if days[i] - days[j] < timedelta(days=365))
+        out.append(tuple(x * 100 for x in (
+            v / high - 1, v * 200 / sum(values[i - 199:i + 1]) - 1, v * 50 / sum(values[i - 49:i + 1]) - 1,
+            v / values[i - 20] - 1, sum(abs(values[k] / values[k - 1] - 1) for k in range(i - 19, i + 1)) / 20)))
+    return out
+
+
+def analog_order(feats, t):
+    """The closes before t with features, nearest to t's first (ties: earlier): the sum over features of the squared
+    difference over the feature's variance across every close to t with features (a zero variance left out)."""
+    seen = [f for f in feats[:t + 1] if f is not None]
+    dims = range(len(seen[0]))
+    mean = [sum(f[k] for f in seen) / len(seen) for k in dims]
+    var = [sum((f[k] - mean[k]) ** 2 for f in seen) / len(seen) for k in dims]
+    scored = [(sum((feats[i][k] - feats[t][k]) ** 2 / var[k] for k in dims if var[k] > 0), i)
+              for i in range(t) if feats[i] is not None]
+    return [i for _, i in sorted(scored)]
+
+
+def analog_pick(order, days, t, horizon, k):
+    """The first k of order whose horizon ended by day t, none within horizon days of one taken before it."""
+    taken = []
+    for i in order:
+        if len(taken) < k and days[i] + timedelta(days=horizon) <= days[t] and \
+                not any(abs((days[i] - days[j]).days) < horizon for j in taken):
+            taken.append(i)
+    return taken
+
+
+def forward_close(days, i, horizon):
+    """The index of the last close on or before horizon days after close i."""
+    return max(j for j in range(i, len(days)) if days[j] <= days[i] + timedelta(days=horizon))
+
+
+def analog_chances(moves, now, band):
+    """The shares (2 places) of moves that, applied to now, end up or down on the band (dir3); flat the rest of 1."""
+    ends = [dir3(now, now * (1 + m), band) for m in moves]
+    up, down = ((Decimal(ends.count(k)) / len(ends)).quantize(Decimal("0.01")) for k in ("up", "down"))
+    return {"up": str(up), "flat": str(1 - up - down), "down": str(down)}
+
+
+def percentile(xs, q):
+    """Linear between the two sorted values around position q × (n - 1)."""
+    s = sorted(xs)
+    pos = Decimal(q) * (len(s) - 1)
+    lo, hi = int(pos), min(int(pos) + 1, len(s) - 1)
+    return s[lo] * (1 - (pos - lo)) + s[hi] * (pos - lo)
+
+
+def level_outcomes(days, values, picked, t, horizon, now, target, cost):
+    """For each picked close: its first close within horizon days at or past target / now times it (below for a target
+    under now); bought at cost then, its TT-bar buy horizon days later less cost, when that ended by day t. Returns
+    (reached count, outcomes)."""
+    reached, outcomes = 0, []
+    for i in picked:
+        hit = next((j for j in range(i + 1, forward_close(days, i, horizon) + 1) if (
+            now * values[j] <= target * values[i] if target < now else now * values[j] >= target * values[i])), None)
+        if hit is None:
+            continue
+        reached += 1
+        if days[hit] + timedelta(days=horizon) <= days[t]:
+            outcomes.append(now * values[forward_close(days, hit, horizon)] / values[i] - cost)
+    return reached, outcomes

@@ -152,6 +152,9 @@ def test_the_analysts_own_scenario_and_level_prices_may_be_quoted(rig, monkeypat
     line = f"(Illustrative) Up to Rs 431,000 (50%) nets Rs {int(out['scenarios'][0]['bought_pkr']):,} after costs."
     monkeypatch.setattr(rig.readers, "bracket_odds", lambda target, stop, entry=None: {"target": target, "stop": stop})
     g.dispatch("bracket_odds", {"target": "441000", "stop": "405000"})
+    monkeypatch.setattr(rig.readers, "price_range", lambda level=None, action=None: {"level": level, "action": action})
+    assert g.dispatch("price_range", {"level": "396000", "action": "BUY"}) == {"level": "396000", "action": "BUY"}
+    assert "396000" in rig.state.numbers, "price_range's level is the analyst's own price, like bracket_odds'"
     told = reasoning(rig.state)
     told["premortem"]["would_reverse_if"] = "(Illustrative) The TT-bar buy breaks below Rs 405,000 before Rs 441,000."
     assert g.dispatch("write_reasoning", told)["status"] == "accepted"

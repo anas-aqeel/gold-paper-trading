@@ -205,3 +205,46 @@ def test_problem_codes(registries):
     raised = {a or b for p in (REPO_ROOT / "src" / "goldpaper").rglob("*.py")
               for a, b in PROBLEM_CALL.findall(p.read_text(encoding="utf-8"))}
     assert raised and raised <= {i["code"] for i in registries.problems["items"]}, "every code src raises is registered"
+
+
+def test_price_range_analogs_are_the_reference_twins(reference):
+    """Rule 10: the features, the distance and order, the analogs picked, their chances, percentiles and a level's
+    outcomes, on a made-up walk of 2,000 daily closes."""
+    from datetime import date, timedelta
+    from goldpaper.knowledge import analogs as al
+    days, values, v, x = [], [], Decimal(100000), 777
+    for i in range(2000):
+        x = (x * 1103515245 + 12345) % 2 ** 31
+        v *= 1 + (Decimal(x) / 2 ** 31 - Decimal("0.49")) / 25
+        days.append(date(2017, 1, 2) + timedelta(days=i))
+        values.append(v.quantize(Decimal("0.01")))
+    feats, ref = al.situation(days, values), reference.analog_features(days, values)
+    q = Decimal("1E-12")
+    assert [f and tuple(x.quantize(q) for x in f) for f in feats] == [f and tuple(x.quantize(q) for x in f)
+                                                                     for f in ref]
+    now, band, compared = Decimal(400000), Decimal(3200), 0
+    for t in (len(days) - 1, 1500):
+        order = al.ranked(feats, t)
+        assert order == reference.analog_order(ref, t)
+        for h in al.HORIZONS:
+            picked = al.pick(order, days, t, h)
+            assert picked == reference.analog_pick(order, days, t, h, al.K) and picked
+            moves = [values[al.end(days, i, h)] / values[i] - 1 for i in picked]
+            assert [reference.forward_close(days, i, h) for i in picked] == [al.end(days, i, h) for i in picked]
+            assert al.split(moves, now, band) == reference.analog_chances(moves, now, band)
+            prices = [now * (1 + m) for m in moves]
+            assert [al._num(al.quantile(prices, Decimal(p))) for p in ("0.1", "0.5", "0.9")] == [
+                al._num(reference.percentile(prices, p)) for p in ("0.1", "0.5", "0.9")]
+            for level, action in ((Decimal(392000), "BUY"), (Decimal(412000), "SELL")):
+                row = al.level_odds(days, values, picked, t, h, now=now, level=level, action=action,
+                                    spread_now=Decimal(1200), packing=Decimal(2000))
+                target = level - 1200 if action == "BUY" else level
+                n, outs = reference.level_outcomes(days, values, picked, t, h, now, target,
+                                                   level + 2000 if action == "BUY" else level)
+                assert (row["reached"], row["outcomes"]) == (str((Decimal(n) / len(picked)).quantize(
+                    Decimal("0.01"))), len(outs))
+                if "pkr_per_tola" in row:   # selling at the level against holding: the reference's sign turned
+                    mine = [-x for x in outs] if action == "SELL" else outs
+                    assert row["pkr_per_tola"]["p50"] == al._num(reference.percentile(mine, "0.5"))
+                    compared += 1
+    assert compared >= 4, "levels reached often enough to compare their outcomes"

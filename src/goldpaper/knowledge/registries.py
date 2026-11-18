@@ -13,7 +13,7 @@ from goldpaper.knowledge import analysis as an
 from goldpaper.units import GRAMS, KINDS
 
 READS = ("price_history", "news_history", "read_news", "get_report", "get_finding", "move_odds", "daily_range",
-         "bracket_odds", "remaining_move_after_costs", "strategy_signals")
+         "bracket_odds", "remaining_move_after_costs", "strategy_signals", "price_range")
 _PREDICTOR = ("ask", *READS, "scoreboard", "convert_units", "convert_currency")
 SESSION_TOOLS = {   # the critic writes no view or decision; session 1 no decision; session 2 no reasoning
     "predictor_1": (*_PREDICTOR, "write_reasoning", "write_view"),
@@ -265,6 +265,12 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
                 chance=_defs()["chance"])})),
         ToolSpec("strategy_signals", "read", d["strategy_signals"] + " Returns {series, label, last_close, "
                  "round_trip_pct, rules, note}.", obj()),
+        ToolSpec("price_range", "read", d["price_range"] + " Returns {basis, tt_bar_buy_now, flat_band, today, "
+                 "horizons, method, ids}.", obj(
+                     level=decimal("Optional: a level's price, rupees a tola: a BUY level is a TT-bar sell, a SELL "
+                                   "level a TT-bar buy."),
+                     action={"type": "string", "enum": ["BUY", "SELL"], "description": "The level's action; with a "
+                             "level only."}) | {"dependencies": {"level": ["action"], "action": ["level"]}}),
         ToolSpec("scoreboard", "read", d["scoreboard"] + " Returns {as_of, scored, open, unresolved, lines}.", obj()),
         ToolSpec("convert_units", "read", d["convert_units"] + " Returns {result, unit, kind}.",
                  obj("value", "from_unit", "to_unit", "kind", value=decimal("The number to convert."),

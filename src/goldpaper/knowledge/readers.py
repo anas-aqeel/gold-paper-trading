@@ -18,7 +18,7 @@ from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter
 from goldpaper.ids import new_id
 from goldpaper.decision import scoreboard
-from goldpaper.knowledge import analysis as an, reports as rp, strategy
+from goldpaper.knowledge import analogs, analysis as an, reports as rp, strategy
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 from goldpaper.knowledge.gate import NOT_AVAILABLE, gateway, news_gate, record_gate
 from goldpaper.knowledge.reports import Scope, scoped
@@ -287,6 +287,24 @@ class Readers:
             st.after_costs.setdefault(tolas, []).append(split)
         return out | {"chances_by_flat_band": {k: str(v) for k, v in split.items()},
                       "ids": [buy.observation_id, sell.observation_id]}
+
+    def price_range(self, level: str | None = None, action: str | None = None) -> dict:
+        """analogs.price_range over parity's daily closes at the cutoff, from the TT-bar buy and sell stored by it."""
+        self.last_reads, st = [], self.state
+        self._check({"tool": "price_range", "record_type": "observation", "series": "parity"})
+        buy, sell = (rp.readable_latest(self.store, st, rp.TT_SERIES, s) for s in ("buy", "sell"))
+        if buy is None or sell is None:
+            return self._refuse(NOT_AVAILABLE, "No TT-bar buy and sell were stored by the cutoff.")
+        try:
+            out = analogs.price_range(
+                [p for p in an.points(self.store, st.cutoff, "parity") if not p.monthly], now=dec(buy.value),
+                band=rp.flat_band(sell.value, buy.value, self.rules.packing_per_tola_pkr)[0],
+                packing=self.rules.packing_per_tola_pkr, spread_now=dec(sell.value) - dec(buy.value),
+                level=dec(level) if level else None, action=action)
+        except ValueError as e:
+            return self._refuse(NOT_AVAILABLE, str(e))
+        st.read_ids.extend([buy.observation_id, sell.observation_id])
+        return out | {"ids": [buy.observation_id, sell.observation_id]}
 
     def strategy_signals(self) -> dict:
         """The three price rules over parity's daily closes at the cutoff (knowledge.strategy), with the round trip
