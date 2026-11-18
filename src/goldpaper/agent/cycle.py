@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import time
+import traceback
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -63,6 +64,13 @@ def due(store: SqliteStoreReader, registries: Registries, rules: Any, now: datet
     if to_utc_str(now) < slot or not mine:
         return slot <= to_utc_str(now) <= to_utc_str(parse_utc(slot) + timedelta(minutes=FIRST_START_MINUTES))
     return mine[-1].status in ("failed", "started") and mine[-1].attempt == 1
+
+
+def failed_at(exc: BaseException) -> str:
+    """Where `exc` was raised: its innermost frame in our package (file:line function), else its innermost frame."""
+    tb = traceback.extract_tb(exc.__traceback__)
+    f = next((f for f in reversed(tb) if "goldpaper" in Path(f.filename).parts[-3:-1]), tb[-1])
+    return f"{'/'.join(Path(f.filename).parts[-2:])}:{f.lineno} {f.name}"
 
 
 class Cycle:
@@ -176,9 +184,11 @@ class Cycle:
             checked = self._prechecks(run, log, state)
             return checked if isinstance(checked, Run) else self._sessions(run, attempt, log, state, *checked)
         except Exception as exc:  # our own code failed around a session: record it, alert, never leave 'started'
+            traceback.print_exc()   # the whole traceback goes to the journal
             shutil.rmtree(self._config_dir(run.run_id), ignore_errors=True)
             log.log("error", "runner", data={"where": "prechecks, session setup or wrap-up",
-                                             "error": type(exc).__name__})
+                                             "error": type(exc).__name__, "at": failed_at(exc),
+                                             "path": getattr(exc, "filename", None)})
             if state.decision_id:   # stored: the run is decided, never 'failed' (no second decision)
                 text = (f"The decision was stored; the wrap-up after it failed inside the system "
                         f"({type(exc).__name__}). The message was still sent.")

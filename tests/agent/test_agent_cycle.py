@@ -511,9 +511,21 @@ def test_an_internal_error_before_or_around_a_session_is_recorded_and_retried(ma
     assert (run.status, run.attempt) == ("failed", 1) and "KeyError" in run.reason
     assert ns.notifier.sent[-1].dedupe_key == "agent-internal"
     assert (Path(ns.settings.runs_dir) / run.run_id / "run.json").is_file()
+    error = next(e.data for e in ns.store.run_events(run.run_id) if e.type == "error")
+    assert error["at"].startswith("agent/cycle.py:") and error["path"] is None
     monkeypatch.setattr(context, where, real)
     assert (retry_later(cycle, day).status, cycle.run().attempt) == ("decided", 2)
 
+
+def test_a_permission_error_names_its_file_and_the_traceback_goes_to_stderr(make_cycle, scripts, monkeypatch, capsys):
+    def denied(*a, **k):
+        raise PermissionError(13, "Permission denied", "/var/lib/goldpaper/x")
+    monkeypatch.setattr(context, "data_gate", denied)
+    cycle, ns = make_cycle(scripts.cycle())
+    run = cycle.run()
+    error = next(e.data for e in ns.store.run_events(run.run_id) if e.type == "error")
+    assert (run.status, error["error"], error["path"]) == ("failed", "PermissionError", "/var/lib/goldpaper/x")
+    assert error["at"].startswith("agent/cycle.py:") and "PermissionError" in capsys.readouterr().err
 
 def test_a_failing_notifier_never_breaks_the_run(make_cycle, scripts):
     cycle, ns = make_cycle(scripts.cycle())
