@@ -59,3 +59,8 @@ The VPS's live store confirms it: parity 2013-01-15 to 2026-11-18, 2,236 and 2,2
 
 Shipped instead (Stage 10, option A): the analogs dropped; plain history on each level (`history_odds`: how often the
 price got that far within 7 and 28 days), guidance the analyst weighs, never a rule.
+
+Level odds, full history (A) against the trailing 365 days (B), set before the run (18 Nov): parity 2013-2026, a
+forecast at every close from 2018 for levels ±1, 2 and 3%, scored by Brier. B over A: +1.1% at 7 days, -0.4% at 28,
+positive in 2 of 4 periods at each; B overconfident at 28 days (said 84%, happened 73%). The bar (+2% at both, 3 of 4
+periods) is not met: the full history stays.
