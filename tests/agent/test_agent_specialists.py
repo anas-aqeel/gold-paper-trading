@@ -1383,6 +1383,7 @@ def test_each_skill_has_a_surface_checklist_and_the_one_flat_band_on_parity(on, 
     (14 Nov: ±2/4/7%) and asked the TT-bar's short history (NOT_AVAILABLE batches)."""
     text = skill_text(Path(on.agent_home) / name, name)
     assert "\n## A surface pass\nWhen the question says surface pass, only this:\n1. Read your last Report" in text
+    assert name != "voices" or "2. `ask` voices with `since` its cutoff" in text, "news_history never shows voices"
     assert name == "technicals" or ("`move_odds` on parity for 7, 28 and 91 days with move_pct left out: the "
                                     "question's flat band" in " ".join(text.split()))
 

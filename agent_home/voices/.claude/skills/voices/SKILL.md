@@ -37,7 +37,8 @@ Then `write_report` once and stop.
 ## A surface pass
 When the question says surface pass, only this:
 1. Read your last Report (`get_report`).
-2. `news_history` since its cutoff; `read_news` the new items that matter.
+2. `ask` voices with `since` its cutoff: the voices' new notes are only there, never in `news_history`. Then
+   `news_history` since its cutoff for the rest of your categories; `read_news` the new items that matter.
 3. Update the view from them and say what changed (change_size none, minor or major).
-4. No `ask` unless a new story needs one.
+4. No other `ask` unless a new story needs one.
 Then `write_report` once and stop.
