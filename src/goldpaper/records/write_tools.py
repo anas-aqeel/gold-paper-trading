@@ -141,8 +141,8 @@ def written(cls: Sequence[tuple[str, Decimal, bool]], seen: Sequence[Decimal]) -
 
 
 def derived(claim: tuple[str, Decimal, bool], operands: Sequence[Decimal], rates: Iterable[Decimal] = ()) -> bool:
-    """A claim that is the difference, midpoint, product or ratio of two operands, a percentage the % change from one
-    to the other or one as a share of the other, or an operand times a rate written with it (p%: a × p/100,
+    """A claim that is the sum, difference, midpoint, product or ratio of two operands, a percentage the % change from
+    one to the other or one as a share of the other, or an operand times a rate written with it (p%: a × p/100,
     a × (1 ± p/100)), exact at its written places: one step, never a chain.
     operands (sorted) and rates: found numbers written alongside it (written()), never all the run has seen
     (price_history's closes alone give nearly every difference and % change)."""
@@ -152,7 +152,8 @@ def derived(claim: tuple[str, Decimal, bool], operands: Sequence[Decimal], rates
     def within(lo: Decimal, hi: Decimal) -> bool:
         i = bisect_left(operands, lo)   # [lo, hi): a tie rounds up, as written places are read
         return i < len(operands) and operands[i] < hi
-    return any(within(a + x - h, a + x + h) or within(2 * (x - h) - a, 2 * (x + h) - a) or (pct and a > 0 and any(
+    return any(within(a + x - h, a + x + h) or within(x - a - h, x - a + h) or within(2 * (x - h) - a, 2 * (x + h) - a)
+               or (pct and a > 0 and any(
         within(a + a * (s * x - h) / 100, a + a * (s * x + h) / 100) for s in (1, -1))) for a in operands) or any(
         x - h <= a * m < x + h for a in operands for r in rates for m in (r, 1 + r, 1 - r)) or any(
         x - h <= v < x + h for a in operands for b in operands
@@ -404,7 +405,7 @@ class WriteTools:
         cls = claims(texts)
         ops, rates = written(cls, numbers)
         return [_fe(f"{w}: no answer, page, record or brief of this run shows it (your tool input does not count), nor "
-                    "is it one step (difference, midpoint, product, ratio or %) from two numbers written with it. "
+                    "is it one step (sum, difference, midpoint, product, ratio or %) from two numbers written with it. "
                     "Take it from a tool (convert_currency and convert_units for longer sums), write those two "
                     "numbers, or leave it out.", None)
                 for w in dict.fromkeys(cl[0] for cl in cls if not (found(cl, numbers) or derived(cl, ops, rates)))]
