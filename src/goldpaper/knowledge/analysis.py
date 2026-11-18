@@ -25,7 +25,7 @@ SERIES = {"tt_bar_buy": (TT_BAR, "buy"), "tt_bar_sell": (TT_BAR, "sell"), "world
 LABELS = {"tt_bar_buy": "TT-bar buy (what you get), Rs a tola", "tt_bar_sell": "TT-bar sell (what you pay before "
           "packing), Rs a tola", "world": "World gold, $ an ounce", "interbank": "SBP interbank dollar, Rs",
           "parity": "Parity (world gold × the open-market dollar mid, else the interbank dollar, × 0.375), Rs a tola"}
-MAX_GAP_DAYS = 5        # a weekend and a holiday; a longer gap breaks a daily stretch
+MAX_GAP_DAYS = 6        # a weekend and three holidays (24-26 Dec 2025); a longer gap breaks a daily stretch
 FX_CARRY_DAYS = 16      # the Bundesbank's twice-monthly rupee rate, carried forward (never interpolated)
 MIN_WINDOWS = 20
 MIN_CHANGES = 5
@@ -93,7 +93,7 @@ def _num(x: Decimal, places: int = 0) -> str:
 
 
 def _stretch(pts: Sequence[Point], days: int) -> Sequence[Point]:
-    """The latest stretch with no gap over max(5, days / 2) days."""
+    """The latest stretch with no gap over max(6, days / 2) days."""
     i = len(pts) - 1
     while i > 0 and (pts[i].day - pts[i - 1].day).days <= max(MAX_GAP_DAYS, days // 2):
         i -= 1
@@ -101,7 +101,7 @@ def _stretch(pts: Sequence[Point], days: int) -> Sequence[Point]:
 
 
 def move_odds(pts: Sequence[Point], days: int, move_pct: Any) -> dict:
-    """Base rates over every window of `days` in the latest stretch with no gap over max(5, days / 2) days, each from
+    """Base rates over every window of `days` in the latest stretch with no gap over max(6, days / 2) days, each from
     a point to the point nearest `days` later (never itself): the share that rose by at least |move_pct|% (up), fell
     by at least |move_pct|% (down) or neither (flat: unchanged too); `share` is the one move_pct's sign asks for."""
     band, run, moves, j = abs(dec(move_pct)) / 100, _stretch(pts, days), [], 0

@@ -290,3 +290,10 @@ def test_reach_odds_count_each_close_that_got_the_levels_distance_within_the_day
                          days=7)["series"] == "parity", "the level's own board first, parity when it is too short"
     assert an.reach_odds({"tt_bar_sell": short, "parity": short}, now=Decimal(400000), price=Decimal(392000),
                          days=28) is None
+
+
+@pytest.mark.parametrize("gap, start", [(6, 0), (7, 100)])
+def test_a_six_day_holiday_gap_keeps_the_daily_stretch_and_seven_days_break_it(gap, start):
+    """Parity's 24-26 Dec 2025 (Wed-Fri) and the weekend: 23 Dec to 29 Dec, 6 days; 7 days start a new stretch."""
+    pts = daily(*[100] * 100) + [an.Point(START + timedelta(days=99 + gap + i), Decimal(100), ()) for i in range(100)]
+    assert an.move_odds(pts, 7, "1")["from"] == pts[start].day.isoformat()
