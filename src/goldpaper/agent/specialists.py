@@ -128,12 +128,13 @@ def skill_text(home: Path, name: str) -> str:
 
 
 def definition(settings: Settings, card: Mapping[str, Any], pass_: str) -> dict:
-    """<name>_<pass>: its home's CLAUDE.md and its skill's text as the prompt, its card's tools only (never the
-    sub-agent tool, a decision tool or the portfolio), the fast model for a surface pass and the top one for a deep
-    pass, a cap on its turns."""
+    """<name>_<pass>: its home's CLAUDE.md, its skill's text and its tools' full names as the prompt, its card's
+    tools only (never the sub-agent tool, a decision tool or the portfolio), the fast model for a surface pass and the
+    top one for a deep pass, a cap on its turns."""
     home = Path(settings.agent_home) / card["name"]
     return {"description": f"The {card['name']} specialist, {pass_} pass: one Report on code's fixed question.",
-            "prompt": (home / "CLAUDE.md").read_text(encoding="utf-8") + "\n" + skill_text(home, card["name"]),
+            "prompt": (home / "CLAUDE.md").read_text(encoding="utf-8") + "\n" + skill_text(home, card["name"])
+            + f"\nCall your tools by their full names: `get_report` is mcp__{ORCHESTRATOR}__get_report, and so on.\n",
             "tools": [t if t in WEB_TOOLS else f"mcp__{ORCHESTRATOR}__{t}" for t in card["tools"]],
             "model": (settings.surface_model or settings.fast_model) if pass_ == "surface"
             else settings.model_for(ORCHESTRATOR),

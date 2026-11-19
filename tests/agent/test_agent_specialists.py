@@ -804,7 +804,8 @@ def test_the_options_give_the_sub_agents_their_definitions_and_the_cli_its_flags
                        ] + ["WebSearch", "WebFetch"] and "Agent" not in a.tools
     home = on.agent_home / "news"
     assert a.prompt == (home / "CLAUDE.md").read_text() + "\n" + (home / ".claude/skills/news/SKILL.md").read_text(
-        ).split("---\n", 2)[2].lstrip("\n")
+        ).split("---\n", 2)[2].lstrip("\n") + "\nCall your tools by their full names: `get_report` is " \
+        "mcp__predictor__get_report, and so on.\n"
     assert a.prompt.startswith("# News specialist") and "Your workflow follows.\n\n# News\n" in a.prompt
     assert "name: news" not in a.prompt and "description:" not in a.prompt
     assert not {"Agent", "Task"} & set(o.disallowed_tools) and "Bash" in o.disallowed_tools
