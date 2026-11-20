@@ -215,7 +215,8 @@ class Readers:
         item = rp.news_item(self.store, item_id)
         if item is None or (self.scope and not self.scope.any(item.categories)):
             return self._absent("read_news", "news")
-        if code := self._check({"tool": "read_news", "record_type": "news", "gate": news_gate(item)}):
+        if code := self._check({"tool": "read_news", "record_type": "news", "item_id": item.item_id,
+                                "gate": news_gate(item)}):
             return self._refuse(code)
         self.state.read_ids.append(item.item_id)
         self.state.opened.add(item.item_id)

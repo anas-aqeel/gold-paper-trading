@@ -623,6 +623,7 @@ is switched on only when the stage before it is done.
 | 9 | The owner's dashboard and controls; one-line emails (§3.17) | owner, 17 Nov | The owner opens it on his phone over Tailscale; each control done and confirmed; style short switched on |
 | 10 | History's odds on each level: how often the price got that far within 7 and 28 days, in the view, the email and the dashboard; guidance only (C13, major) | owner, 18 Nov | Every live level carries its odds; a reason departing from them says why |
 | 11 | Open cases: news, macro and local keep files on big stories to a fixed deadline; code measures the move and scores it (§3.12) | owner, 20 Nov | A live case opened, restated and scored at its deadline |
+| 12 | Each run's full report on the dashboard, from what the run stored: the decision and the trade weighed, prices at the cutoff, the outlook, each specialist's call and Report, the drivers, the reasoning, the critique and the sources read; no model call | owner, 20 Nov | The owner reads a live run's full report on his phone |
 
 ## 7. Your decisions D1–D21 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.

@@ -29,7 +29,7 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis as an, cases, reports as rp
 from goldpaper.ops import control, health
 from goldpaper.output import compose
-from goldpaper.records.write_tools import DRIVER, LEVELS, OBJECTION, SIGNALS, trade
+from goldpaper.records.write_tools import DIGEST, DRIVER, FINDING, LEVELS, OBJECTION, SIGNALS, cited, trade
 from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, RunState
 
@@ -124,6 +124,19 @@ def _specialists(d: Desk, st: RunState) -> list[dict]:
     return out
 
 
+def _view(d: Desk, v: dict) -> dict:
+    """A stored final view as the pages show it: levels, the trade weighed, horizons in words, drivers, wake-ups."""
+    s = v["extensions"][SIGNALS]
+    return {"stage": v["opinion_stage"], "as_of": v["as_of"], "levels": s["levels"], "no_level": s.get("no_level"),
+            "changed": s.get("changed"), "proposed": s["proposed"], "long_view": s["long_view"]["text"],
+            "horizons": [{k: h.get(k, []) for k in ("horizon", "chances", "call", "what_would_change", "counterpoints")}
+                         | {"likely": compose.likely(h)} for h in v["views"]],
+            "drivers": [{"title": f["title"], "statement": f["statement"], **f["extensions"][DRIVER]}
+                        for f in v["findings"] if f["type"] == "driver"],
+            "wake_ups": [{"words": events.wake_words(d.registries, w), "reason": w["reason"],
+                          "expires_at": w["expires_at"], "kind": w["kind"]} for w in s.get("wake_ups", ())]}
+
+
 def now(d: Desk) -> dict:
     """The latest decision, its final view, the critic's line, each specialist's latest view and the open cases."""
     st = d.state()
@@ -141,16 +154,7 @@ def now(d: Desk) -> dict:
     out["decision"] = {"head": head, "do": do, "trade": trade(rec.body), "reason": rec.body["reason"],
                        "as_of": rec.as_of, "run_id": rec.run.run_id, "contested": bool(rec.body.get("contested"))}
     if views:
-        v, s = views[-1], views[-1]["extensions"][SIGNALS]
-        out["view"] = {"stage": v["opinion_stage"], "as_of": v["as_of"], "levels": s["levels"],
-                       "no_level": s.get("no_level"), "changed": s.get("changed"), "proposed": s["proposed"],
-                       "long_view": s["long_view"]["text"],
-                       "horizons": [{k: h[k] for k in ("horizon", "chances", "call", "what_would_change")}
-                                    | {"likely": compose.likely(h)} for h in v["views"]],
-                       "drivers": [{"title": f["title"], "statement": f["statement"], **f["extensions"][DRIVER]}
-                                   for f in v["findings"] if f["type"] == "driver"],
-                       "wake_ups": [{"words": events.wake_words(d.registries, w), "reason": w["reason"],
-                                     "expires_at": w["expires_at"], "kind": w["kind"]} for w in s.get("wake_ups", ())]}
+        out["view"] = _view(d, views[-1])
         out["critic"] = {"line": compose.critic_line(views, critiques), "objections": sum(
             OBJECTION in f["extensions"] for c in critiques for f in c["findings"])}
     return out
@@ -281,6 +285,78 @@ def run(d: Desk, run_id: str) -> dict | None:
                                       "fill": decision["fill"]}}
 
 
+def _prices_at(d: Desk, st: RunState) -> dict:
+    """The brief's readings at the cutoff: world gold, its rupee price (parity's sum with the open-market mid), the
+    TT-bar buy and sell, and the buy's premium over that price."""
+    q = {(n, s): x for n, s, _, x in rp.readable_quotes(st, d.store, registries=d.registries) if x}
+    world, tt, fx = q.get(an.SERIES["world"]), {s: q.get((rp.TT_SERIES, s)) for s in ("buy", "sell")}, [
+        q.get((rp.FX_SERIES, s)) for s in ("buy", "sell")]
+    mid = units.fx_mid(fx[0].value, fx[1].value) if all(fx) else None
+    par = units.parity(world.value, mid).quantize(Decimal(1)) if world and mid else None
+    gap = dec(tt["buy"].value) - par if par and tt["buy"] else None
+    return {"world": world and {"value": world.value, "observed_at": world.observed_at,
+                                "source": rp.source_name(d.registries, world.source_id)},
+            "mid": mid and mid.quantize(Decimal("0.01")), "parity": par,
+            "tt": {s: x and {"value": x.value, "observed_at": x.observed_at, "closed": "market_closed" in x.flags}
+                   for s, x in tt.items()},
+            "premium": gap, "premium_pct": None if gap is None else (gap / par * 100).quantize(Decimal("0.01"))}
+
+
+def report(d: Desk, run_id: str) -> dict | None:
+    """The run's full report from what it stored (no model call): run()'s parts, then whether you started it, the
+    prices at its cutoff, its final view and the draft's changed chances, the critic's line, each specialist Report it
+    used (rp.specialist_firsts) with its open cases, the reasoning, and the sources: news items opened (read_news) or
+    cited, pages fetched. Without a final view, why."""
+    out = run(d, run_id)
+    if out is None:
+        return None
+    r, evs, agents = next(x for x in d.store.runs() if x.run_id == run_id), d.store.run_events(run_id), set(_agents(d))
+    mine = [x.body for x in d.store.records("report", root_run_id=r.root_run_id)]
+    views, critiques = ([b for b in mine if b["producer"]["name"] == who] for who in ("predictor", "critic"))
+    final, draft = (next((v for v in views[::-1] if v.get("opinion_stage") == k), None) for k in ("final", "draft"))
+    reasoning = next((x.body for x in d.store.records("reasoning", root_run_id=r.root_run_id)[::-1]), None)
+    decision = next((x.body for x in d.store.records("decision", root_run_id=r.root_run_id)), None)
+    snap = decision and d.store.record(decision["snapshot_ref"]).body
+    st = RunState(cutoff=Cutoff(run_id=r.run_id, root_run_id=r.root_run_id, mode=r.mode, as_of=r.as_of or
+                                r.scheduled_for, slot=r.scheduled_for),
+                  picks=next((e.data["picks"] for e in evs if e.type == "precheck" and "picks" in e.data), {}),
+                  passes=[{"specialist": b["producer"]["name"], "report_id": b["report_id"],
+                           "kind": "followup" if b["request"].get("question") else "first"}
+                          for b in mine if b["producer"]["name"] in agents])
+    open_cases = cases.rows(d.store, st, d.settings.rules.packing_per_tola_pkr)
+    ids = [x["read"].get("item_id") for e in evs if e.type == "tool_call" for x in e.data.get("reads", ())] + (
+        cited(final) if final else []) + [h for s in (reasoning or {}).get("scenarios", ()) for h in s["evidence"]] + [
+        h for b in mine for f in b["findings"] for h in f["extensions"].get(FINDING, {}).get("evidence", ())]
+    items = sorted((i for x in dict.fromkeys(ids) if x and x.startswith("nws_") and (i := rp.news_item(d.store, x))),
+                   key=lambda i: i.published_at or i.first_stored_at or "", reverse=True)
+    pages = dict.fromkeys(e.data.get("input") for e in evs if e.type == "web" and e.data.get("tool") == "WebFetch"
+                          and not e.data.get("error"))
+    return out | {
+        "as_of": st.cutoff.as_of, "minutes": _minutes(r.started_at, r.finished_at),
+        "by_owner": bool(snap) and events.OWNER in (snap.get("trigger") or {}).get("items", ()),
+        "why": None if final else r.reason or "The run stored no final view.", "prices": _prices_at(d, st),
+        "view": final and _view(d, final), "critic": final and compose.critic_line(views, critiques),
+        "draft_changes": final and draft and [
+            {"horizon": f["horizon"], "draft": v["chances"], "final": f["chances"]}
+            for f, v in zip(final["views"], draft["views"]) if any(dec(x) != dec(v["chances"][k])
+                                                                   for k, x in f["chances"].items())],
+        "reasoning": reasoning and {k: reasoning[k] for k in ("scenarios", "premortem")},
+        "specialists": [{"name": n, "pass": st.picks[n]["pass"], "as_of": b["as_of"], "status": b["status"],
+                         "summary": b["summary"], "views": [{k: v[k] for k in ("horizon", "chances", "call")}
+                                                            for v in b.get("views") or ()],
+                         "findings": [{k: f[k] for k in ("title", "statement", "impact")} for f in b["findings"]
+                                      if f.get("impact")],
+                         "digest": [{"name": k, "text": x["text"]} for k, x in (b["extensions"].get(DIGEST) or {})
+                                    .items() if x],
+                         "levels": (lv := b["extensions"].get(LEVELS)) and compose.chart_levels(lv),
+                         "cases": [{k: c[k] for k in ("label", "title", "status")} | {"facts": cases.facts(c)}
+                                   for c in open_cases if c["owner"] == n]}
+                        for n, rec in rp.specialist_firsts(d.store, st).items() if rec for b in [rec.body]],
+        "sources": [{"publisher": rp.publisher(i, d.registries), "title": i.title, "at": i.published_at, "url": i.url}
+                    for i in items] + [{"publisher": (u := urlsplit(x)).hostname, "title": None, "path": u.path,
+                                        "url": x} for x in pages if x]}
+
+
 def scores(d: Desk) -> dict:
     """The scoreboard's lines and the keep-or-drop progress."""
     s = scoreboard.compute(d.store, d.state().cutoff, d.settings.rules, d.calendar)
@@ -370,6 +446,7 @@ def handler(d: Desk, token: str) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
             name, _, rid = path.removeprefix("/api/").partition("/")
+            rid, full = rid.removesuffix("/report"), rid.endswith("/report")   # a run's full report
             if self.headers.get("Host") not in hosts:
                 return self._json(403, {"error": "Open the dashboard at its own address."})
             if path == "/":
@@ -378,7 +455,7 @@ def handler(d: Desk, token: str) -> type[BaseHTTPRequestHandler]:
                 return self._json(404, {"error": "Not found."})
             try:
                 with store:
-                    body = run(d, rid) if rid else API[name](d)
+                    body = (report if full else run)(d, rid) if rid or full else API[name](d)
                 self._json(200, body) if body is not None else self._json(404, {"error": "No such run."})
             except Exception as e:  # noqa: BLE001 - one view failing never takes the dashboard down
                 print(f"dashboard: {name}: {type(e).__name__}: {e}", file=sys.stderr)

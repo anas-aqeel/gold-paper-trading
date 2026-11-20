@@ -182,7 +182,9 @@ def test_get_routes_and_404s(served):
         code, _, body = call("GET", f"/api/{name}")
         assert code == 200, (name, body)
     assert json.loads(call("GET", f"/api/runs/{run_id}")[2])["run_id"] == run_id
-    for path in ("/api/nope", "/nope", "/api/now/x", "/api/runs/run_01M5Z80K90E4M2JBPP4EF0ZKYF"):
+    assert json.loads(call("GET", f"/api/runs/{run_id}/report")[2])["decision"]["said"] == "Buy 1 tola"
+    for path in ("/api/nope", "/nope", "/api/now/x", "/api/runs/run_01M5Z80K90E4M2JBPP4EF0ZKYF", "/api/now/report",
+                 "/api/runs/run_01M5Z80K90E4M2JBPP4EF0ZKYF/report", "/api/runs//report"):
         assert call("GET", path)[0] == 404, path
     assert json.loads(call("GET", "/api/runs/run_01M5Z80K90E4M2JBPP4EF0ZKA3")[2])["status"] == "skipped by you"
     assert call("GET", "/api/now", Host="evil.example.org")[0] == 403, "no DNS rebinding"
@@ -230,6 +232,9 @@ def test_every_run_opens_and_views_read_while_the_writer_writes(served, kstore):
         kstore.writer.append_run(Run(run_id=rid, root_run_id=rid, mode="live", kind=kind, status=status,
                                      scheduled_for=shift(RUN_AT, hours=1), as_of=LATER, started_at=LATER))
         assert call("GET", f"/api/runs/{rid}")[0] == 200, status
+        full = json.loads(call("GET", f"/api/runs/{rid}/report")[2])
+        assert (full["view"], full["why"], full["specialists"], full["sources"]) == (
+            None, "The run stored no final view.", [], []), "what exists, and why there is no report"
     stop, codes = threading.Event(), []
 
     def write():
@@ -295,8 +300,22 @@ def _render(tmp_path: Path, data: dict) -> dict:
 
 
 def _api(d, run_id) -> dict:
-    return {f"/api/{n}": plain(f(d)) for n, f in dashboard.API.items()} | {f"/api/runs/{run_id}":
-                                                                           plain(dashboard.run(d, run_id))}
+    """Every view's body; the full report with a specialist's Report and two sources besides the fixture's."""
+    full = plain(dashboard.report(d, run_id)) | {"sources": [
+        {"publisher": "Business Recorder", "title": "(Illustrative) Gold steadies", "at": RUN_AT,
+         "url": "https://example.org/a"}, {"publisher": "example.org", "title": None, "path": "/b", "url": "ftp://b"}],
+        "specialists": [{"name": "news", "pass": "deep", "as_of": RUN_AT, "status": "complete",
+                         "summary": "(Illustrative) Tension lifts haven demand.",
+                         "views": [{"horizon": "days", "chances": {"up": "0.6", "flat": "0.2", "down": "0.2"},
+                                    "call": "up"}],
+                         "findings": [{"title": "(Illustrative) Haven demand firms", "statement": "(Illustrative) x",
+                                       "impact": {"direction": "up", "acts_on": "world", "horizon": "days",
+                                                  "strength": "medium"}}],
+                         "digest": [{"name": "highest_target", "text": "(Illustrative) $4,500 by March, ING"}],
+                         "levels": None, "cases": [{"label": "GEO-1", "title": "(Illustrative) Haven demand firms",
+                                                    "status": "escalating", "facts": "opened 27 Oct 2026"}]}]}
+    return {f"/api/{n}": plain(f(d)) for n, f in dashboard.API.items()} | {
+        f"/api/runs/{run_id}": plain(dashboard.run(d, run_id)), f"/api/runs/{run_id}/report": full}
 
 
 @pytest.mark.skipif(not NODE, reason="node is not installed")
@@ -320,6 +339,17 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
         assert not re.search(rf"_|\.timer|undefined|NaN|{EXAMPLE_MODEL_ID}", text), (name, text)
     assert "Buy 1 tola" in views["runs"] and "skipped by you" in views["runs"] and "5:45 PM" in views["runs"]
     assert "read 1 article, 1 web page; 3 problems fixed" in views["run"] and "Number without a source" in views["run"]
+    assert f'href="#report/{run_id}"' in views["now"] and f'href="#report/{run_id}"' in views["run"]
+    full = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", views["report"]))
+    for words in ("scheduled · 14 min · $1.25 · 1 specialist deep, 0 quick", "Sources (2)", "Buy 1 tola",
+                  "The trade, weighed (Illustrative) More to gain than to lose after costs.", "× 0.375 × Rs 278.75",
+                  "From the draft: the chances are unchanged.", "News deep ▲ 60%", "Final view after the critic",
+                  "The reasoning: 3 scenarios weighed, 1 kept", "highest target (Illustrative) $4,500 by March, ING",
+                  "GEO-1 · escalating", "Sources: 1 article and 1 web page read", "example.org/b"):
+        assert words in full, words
+    assert '<a href="https://example.org/a" target="_blank" rel="noopener noreferrer">' in views["report"]
+    assert 'href="ftp' not in views["report"], "a link only to http(s)"
+    assert "<details class=\"card\" open>" in views["report"], "the reasoning open, the rest folded"
 
 
 @pytest.mark.skipif(not NODE, reason="node is not installed")

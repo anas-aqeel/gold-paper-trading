@@ -1893,3 +1893,73 @@ def test_a_case_with_no_reading_after_its_anchor_is_unscored(framed, rig, kstore
     (c,) = cases.fold(rig.store.reader, after.cutoff).values()
     assert (c["deadline_at"], c["open"]) == ("2026-10-28T18:59:59Z", False)
     assert cases.realised(rig.store.reader, c) is None, "its end price would be the anchor itself: unscored, not 0"
+
+
+
+def test_the_full_report_shows_what_the_run_stored(framed, rig, kstore, registries, settings):
+    """The dashboard's full report of a run with specialists, from what it stored: the decision and its trade weighed,
+    the prices at the cutoff, the final view and the draft's changed chances, each specialist's Report with its digest
+    and open case, the reasoning, the critique and its answer, the articles opened and the page fetched."""
+    from goldpaper import units
+    from goldpaper.output import dashboard
+    from goldpaper.timeutil import FrozenClock
+    from kfixtures import WEB_URL, answer as reply, as_critic, critique, objection, ok, reasoned, view
+    frame, c = framed(), rig.state.cutoff
+    g = Gateway(session="predictor_1", state=rig.state, readers=rig.readers, write_tools=rig.tools, runlog=rig.runlog,
+                tool_specs=session_tools(registries, "predictor_1", frame.served, voices=True), clock=rig.clock,
+                frame=frame)
+    rig.runlog.log("precheck", "runner", data={"check": "specialists", "picks": rig.state.picks, "asks": 0})
+    geo, note = item(kstore, GEO), item(kstore, NOTE)
+    for n, (agent, read) in enumerate((("news_deep", geo), ("voices_deep", note))):
+        ask(frame, agent, use_id=agent)
+        assert call(frame, "mcp__predictor__read_news", {"item_id": read}, use_id=f"r{n}", agent=agent) == {}
+        assert g.dispatch("read_news", {"item_id": read}, f"r{n}")["item_id"] == read
+    news = answer(frame, "news_deep", report([geo], cases={"opens": [opening()]})).record_id
+    assert call(frame, "mcp__predictor__write_report", use_id="w-voices", agent="voices_deep") == {}
+    voices = ok(frame.parts("voices_deep")[1].write_report(report(digest=DIGEST | {"highest_target": {
+        "text": "$4,500 by end-March, ING", "evidence": [note]}}))).record_id
+    end(frame, "news_deep"), end(frame, "voices_deep")
+    reasoned(rig)
+    g.log_web("WebFetch", {"url": WEB_URL}, {"url": WEB_URL, "result": "(Illustrative) The dollar weakens."})
+    g.log_web("WebFetch", {"url": "https://example.org/gone"}, error="404")   # never read: not a source
+    g.log_web("WebSearch", {"query": "gold"}, {"results": []})
+    rig.readers.get_report(news), rig.readers.get_report(voices)
+    ok(rig.tools.write_view(view()))
+    oid = rig.store.reader.record(ok(as_critic(rig, critique(objection("C3")))).record_id).body["findings"][0]
+    final = view("final", answers=[reply(oid["finding_id"])])
+    days = final["views"][0] | {"chances": {"up": "0.45", "flat": "0.3", "down": "0.25"}}
+    ok(rig.tools.write_view(final | {"views": [days] + final["views"][1:]}))
+    ok(rig.tools.write_decision(decide()))
+    kstore.writer.append_run(Run(run_id=c.run_id, root_run_id=c.root_run_id, mode="live", kind="daily",
+                                 scheduled_for=c.slot, as_of=c.as_of, started_at=c.as_of,
+                                 finished_at=shift(c.as_of, minutes=20), status="decided"))
+    d = dashboard.Desk(settings=settings, store=rig.store.reader, clock=FrozenClock(shift(RUN_AT, hours=1)),
+                       registries=kstore.registries, calendar=kstore.calendar, timers=dict)
+    r = json.loads(json.dumps(dashboard.report(d, c.run_id), default=str))
+    assert (r["status"], r["minutes"], r["by_owner"], r["why"], r["decision"]["said"]) == (
+        "done", "20.0", False, None, "Buy 1 tola")
+    assert r["view"]["proposed"]["asymmetry"] == "(Illustrative) More to gain than to lose after costs.", "verbatim"
+    assert [(x["price"], x["action"], x["tolas"]) for x in r["view"]["levels"]] == [("410000.00", "BUY", 1)]
+    assert r["critic"] == "Critic: 1 objection, 1 accepted." and [o["answer"] for o in r["objections"]] == ["accept"]
+    assert r["draft_changes"] == [{"horizon": "days", "draft": {"up": "0.5", "flat": "0.3", "down": "0.2"},
+                                   "final": days["chances"]}], "only the horizon whose chances moved"
+    assert r["view"]["horizons"][0]["counterpoints"] == ["(Illustrative) The rupee could firm."]
+    p, q = r["prices"], {(n, s): x for n, s, _, x in rp.readable_quotes(rig.state, rig.store.reader,
+                                                                         registries=registries) if x}
+    mid = units.fx_mid(q[(rp.FX_SERIES, "buy")].value, q[(rp.FX_SERIES, "sell")].value)
+    par = units.parity(q[("gold.world.spot.usd_oz", "spot")].value, mid).quantize(Decimal(1))
+    tt = q[(TT, "buy")].value
+    assert (p["world"]["source"], Decimal(p["mid"]), Decimal(p["parity"]), p["tt"]["buy"]["value"]) == (
+        rp.source_name(registries, q[("gold.world.spot.usd_oz", "spot")].source_id), mid.quantize(Decimal("0.01")),
+        par, tt)
+    assert (Decimal(p["premium"]), Decimal(p["premium_pct"])) == (
+        Decimal(tt) - par, ((Decimal(tt) - par) / par * 100).quantize(Decimal("0.01"))), "the TT-bar buy over parity"
+    assert len(r["reasoning"]["scenarios"]) == 3 and r["reasoning"]["premortem"]["would_reverse_if"]
+    news_row, voices_row = r["specialists"]
+    assert (news_row["name"], news_row["pass"], news_row["findings"][0]["impact"]["direction"],
+            [x["label"] for x in news_row["cases"]]) == ("news", "deep", "up", ["GEO-1"])
+    assert (voices_row["name"], voices_row["digest"]) == (
+        "voices", [{"name": "highest_target", "text": "$4,500 by end-March, ING"}])
+    assert [(s["publisher"], s["title"], s.get("path")) for s in r["sources"]] == [
+        ("Kitco NEWS", NOTE, None), ("Business Recorder", GEO, None),
+        ("example.org", None, "/illustrative/dollar-weakens")], "articles opened, newest first; a page: no title"

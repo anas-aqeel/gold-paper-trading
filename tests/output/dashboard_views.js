@@ -18,9 +18,10 @@ const ctx = {
 vm.createContext(ctx);
 vm.runInContext(src, ctx);
 (async () => {
-  const run = decodeURIComponent(Object.keys(DATA).find(u => u.startsWith("/api/runs/")).slice(10)), out = {};
+  const run = decodeURIComponent(Object.keys(DATA).find(u => /^\/api\/runs\/[^/]+$/.test(u)).slice(10)), out = {};
   const views = { now: "vNow()", account: "vAccount()", prices: "vPrices()", specialists: "vSpecialists()",
-    runs: "vRuns()", health: "vHealth()", schedule: "vSchedule()", run: `vRun(${JSON.stringify(run)})` };
+    runs: "vRuns()", health: "vHealth()", schedule: "vSchedule()", run: `vRun(${JSON.stringify(run)})`,
+    report: `vReport(${JSON.stringify(run)})` };
   for (const [k, f] of Object.entries(views)) {
     try { out[k] = await vm.runInContext(f, ctx); } catch (e) { out[k] = "ERR " + e.message; }
   }

@@ -94,7 +94,8 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   mid-tier model since Stage 8 (`surface_model` in the VPS config). Stage 10: each level carries history's odds
   of reaching it within 7 and 28 days (the analogs tested worse than the base rate, docs/EVALUATIONS.md). Stage 11:
   open cases, the news, macro and local specialists' files on big stories to a fixed deadline, measured and scored by
-  code (PLAN-P2P3 §3.12). Next: the odds and the first cases watched in live runs.
+  code (PLAN-P2P3 §3.12). Stage 12: each run's full report on the dashboard, from what the run stored. Next: the
+  odds and the first cases watched in live runs.
 - **Phase 3 switched on live (owner, 13 Nov), before Gate G, to measure its usage:** all five specialists from the
   Sat 14 Nov 12:00 review. The VPS reports each run's cost; the owner compares it with his plan's weekly %. Then set
   `[budget.weekly]`. Off again = an empty `specialists` list. Open cases stay on the plan (owner, 13 Nov).
