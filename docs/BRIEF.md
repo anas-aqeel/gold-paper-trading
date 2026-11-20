@@ -62,8 +62,8 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 - **Stage 0 is live** on the VPS since 9 Nov (local tags there: this session cannot push tags; secrets, backfill,
   Gmail, age backup key, the alert check; the owner's email layout since 12 Nov; Business Recorder's print feed read
   at 04:50 PKT, kept after its 7-day review on 20 Nov: it alone stores ~95 night items a week that BR's 30-item latest
-  feed drops before the next read; no print batch missed). ~20 runs over 2 weeks (usage, memory, failures, Kalshi's failure rate), then /ponytail-audit and
-  Gate G.
+  feed drops before the next read; no print batch missed). ~20 runs over 2 weeks (usage, memory, failures, Kalshi's
+  failure rate), then /ponytail-audit and Gate G.
 - **Stage 4 is built and merged, switched off** (`[agent] specialists = []`): news and voices specialists as Claude
   sub-agents in the orchestrator's session (owner, 11 Nov), each with its skill, tools and categories; code's fixed
   task text; follow-ups that never carry the position; voice calls scorable only on stored text. Smoke-tested on the
