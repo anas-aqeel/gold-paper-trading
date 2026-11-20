@@ -562,3 +562,11 @@ def test_a_levels_history_odds_follow_its_reason_in_whole_percents():
     assert line.endswith("only if (Illustrative) The case breaks there. In the past, the price got this far within a "
                          "week 31% of the time, and within 4 weeks 52%.")
     assert compose._levels([lv], 1, None)[0].endswith("breaks there."), "no odds: no sentence"
+
+
+def test_the_open_cases_follow_the_points_of_view_one_line_each(msg_clock):
+    line = ("GEO-1 (news): (Illustrative) Haven demand firms. Expected +0.4%, +1.0% has happened, about nothing left "
+            "after costs; 0 of 10 days used.")
+    t = _message(msg_clock, cases=[line]).text
+    assert f"\n\nOpen cases (the specialists' files on big stories; code's numbers):\n- {line}\n" in t
+    assert "Open cases" not in _message(msg_clock).text, "none open: no section"

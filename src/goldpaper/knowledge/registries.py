@@ -184,6 +184,29 @@ def report_input_schema() -> dict:
                 carry=d["id_watch"] | {"description": "To keep an item of your last Report: its watch_id."})
     v = d["voice_call"]["properties"]
     when = {"type": "string", "maxLength": 30, "description": "YYYY-MM-DD (Karachi) or a date-time with its zone."}
+    scen = obj("label", "probability", "move_low_pct", "move_high_pct",
+               **_part("case_scenario", "label", "probability"),
+               move_low_pct=decimal("The TT-bar sell's lowest % move in this scenario, signed (-1.5 for a 1.5% fall)."),
+               move_high_pct=decimal("Its highest % move, signed."))
+    scenarios = {"type": "array", "minItems": 2, "maxItems": 4, "items": scen,
+                 "description": "2 to 4 ways it could go, as % moves of the TT-bar sell from today, probabilities "
+                                "summing to 1."}
+    note, label = {"type": "string", "maxLength": 140}, d["case_update"]["properties"]["label"]
+    cases = obj(opens={"type": "array", "maxItems": 5, "items": obj(
+        "finding_ref", "status", "window_sessions", "scenarios", status=d["case_open"]["properties"]["status"],
+        finding_ref={"type": "integer", "minimum": 1, "maximum": 12, "description": "The finding of this Report it is "
+                     "about, by its number (1: the first); its title is the case's."},
+        window_sessions=d["case_open"]["properties"]["window_sessions"], scenarios=scenarios, note=note)},
+        updates={"type": "array", "maxItems": 5, "items": obj(
+            "case", "status", case=label | {"description": "The case's label, as your question lists it."},
+            status=d["case_update"]["properties"]["status"], note=note, scenarios_from_today=scenarios | {
+                "description": "New scenarios, as % moves from today's TT-bar sell: code converts them."},
+            reweight={"type": "array", "minItems": 2, "maxItems": 4, "items": obj(
+                "label", "probability", **_part("case_scenario", "label", "probability")),
+                "description": "New probabilities for the same labels."})}) | {
+        "description": "News, macro and local only: open a case on a deep pass, on a big story likely to move the "
+                       "TT-bar over days to weeks with a clear timeline (at most 5 open); restate each open case on a "
+                       "deep pass; update on any pass (reweight or scenarios_from_today, or only status or note)."}
     call = obj("name", "said_at", "claim", "excerpt", "direction", "series", "evidence", "category",
                **{k: v[k] for k in ("forecaster_id", "name", "claim", "excerpt", "direction", "series", "target",
                                     "invalidation", "conditions", "evidence")},
@@ -206,7 +229,7 @@ def report_input_schema() -> dict:
         digest=obj(*(lines := d["voices_digest"]["required"]), **dict.fromkeys(lines, d["digest_line"])) | {
             "description": "The voices specialist only: what others say, in six lines (null: nothing found)."},
         tool_requests={"type": "array", "maxItems": 2, "items": d["tool_request"], "description": "A tool you lack, "
-                       "for the owner to approve: nothing is built or run now. Rarely needed."}),
+                       "for the owner to approve: nothing is built or run now. Rarely needed."}, cases=cases),
         d)
 
 

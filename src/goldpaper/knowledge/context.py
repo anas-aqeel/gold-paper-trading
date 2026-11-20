@@ -15,7 +15,7 @@ from goldpaper.contracts import Registries, bytes_hash, dec
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import clock_offset
 from goldpaper.decision import events, ledger
-from goldpaper.knowledge import analysis, reports as rp
+from goldpaper.knowledge import analysis, cases, reports as rp
 from goldpaper.knowledge.reports import Scope, scoped
 from goldpaper.knowledge.registries import ASKABLE, ORCHESTRATOR_TOOLS, SESSION_TOOLS
 from goldpaper.records.write_tools import OBJECTION, SIGNALS, numbers_in, trade, write_stage
@@ -176,7 +176,7 @@ def _brief(state: RunState, session: str, who: str, minutes: int, rules: Rules, 
     text = "\n\n".join([
         f"Brief for run {c.run_id}, {who}.\nCutoff: {c.as_of} ({fmt_pkt(c.as_of)}). Nothing stored after it exists "
         f"for you.", f"{RULES}\n{SESSION_RULES[session]}\n- At most {rules.max_turns} turns and {minutes} minutes in "
-        "all: keep the last few turns for your writes.", *parts,
+        "all: keep the last few turns for your writes.", *filter(None, parts),
         f"Your tools (use any, in any order, as often as you judge useful):\n{tools}"])
     state.numbers |= numbers_in(text)
     h = bytes_hash(text.encode("utf-8"))
@@ -265,7 +265,7 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
                _shown(state, [i for d in recent for i in (d.record_id, d.body.get("view_ref")) if i],
                       [_past(d) for d in recent], "Your last decisions, newest first (read a final view with "
                       "get_report):", "- none yet"),
-               _last_view(state, store, registries),
+               _last_view(state, store, registries), cases.block(store, state, rules.packing_per_tola_pkr),
                _shown(state, [i.item_id for i, _, _ in news], [_story(i, registries) for i, _, _ in news] + more,
                       "News since the last run (id, source, time, categories; read an item with read_news):"),
                *[_specialists(state, asks, rules.specialist_parallel)] * bool(scope),
@@ -306,7 +306,9 @@ def critic_brief(state: RunState, store: SqliteStoreReader, *, registries: Regis
         f"- {p['specialist']}: {p['report_id']} ({p['pass']} pass, {store.record(p['report_id']).body['status']})"
         for p in mine], "This cycle's specialist Reports, for C5 and C9 (read them with get_report):")] * bool(mine)
     return _brief(state, "critic", f"critic round {rnd}", minutes or rules.critic_minutes, rules, todo, pre,
-                  _last_view(state, store, registries), *specialists, _portfolio(state, store, rules))
+                  _last_view(state, store, registries), *specialists, cases.block(store, state,
+                                                                                  rules.packing_per_tola_pkr),
+                  _portfolio(state, store, rules))
 
 
 def answer_brief(state: RunState, store: SqliteStoreReader, *, rules: Rules, goal_text: str,
@@ -322,7 +324,7 @@ def answer_brief(state: RunState, store: SqliteStoreReader, *, rules: Rules, goa
     return _brief(state, "predictor_2", f"predictor session {n}", minutes or rules.predictor_2_minutes, rules,
                   goal_text.strip(), _shown(state, [state.reasoning_id] + [w["record_id"] for w in done], ready,
                                             f"Ready for you; answer critique {last['record_id']}{cut}:"),
-                  _portfolio(state, store, rules))
+                  cases.block(store, state, rules.packing_per_tola_pkr), _portfolio(state, store, rules))
 
 
 def store_pack(brief: Brief, settings: Settings) -> Path:

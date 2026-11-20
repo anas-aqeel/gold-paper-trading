@@ -453,7 +453,8 @@
         "voice/call@1": { "$ref": "#/definitions/voice_call" },
         "voices/digest@1": { "$ref": "#/definitions/voices_digest" },
         "technicals/levels@1": { "$ref": "#/definitions/technicals_levels" },
-        "specialist/tool_request@1": { "$ref": "#/definitions/tool_request" }
+        "specialist/tool_request@1": { "$ref": "#/definitions/tool_request" },
+        "specialist/cases@1": { "$ref": "#/definitions/cases" }
       },
       "additionalProperties": { "type": "object" }
     },
@@ -549,6 +550,67 @@
             }
           }
         }
+      }
+    },
+
+    "case_scenario": {
+      "type": "object", "additionalProperties": false, "required": ["label", "probability", "move_low_pct", "move_high_pct"],
+      "description": "One way the story could go: the TT-bar sell's signed % move from the case's anchor, low to high.",
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "probability": { "$ref": "#/definitions/chance" },
+        "move_low_pct": { "$ref": "#/definitions/decimal" },
+        "move_high_pct": { "$ref": "#/definitions/decimal" }
+      }
+    },
+    "case_anchor": {
+      "oneOf": [{ "type": "null" }, {
+        "type": "object", "additionalProperties": false, "required": ["value", "observation_id", "observed_at"],
+        "properties": { "value": { "$ref": "#/definitions/decimal" }, "observation_id": { "type": "string", "pattern": "^obs_[0-9A-HJKMNP-TV-Z]{26}$" }, "observed_at": { "$ref": "#/definitions/utc" } }
+      }],
+      "description": "Code: the reading in force at the opening Report's cutoff (null: none)."
+    },
+    "case_open": {
+      "type": "object", "additionalProperties": false,
+      "required": ["case_id", "label", "finding_id", "title", "status", "window_sessions", "scenarios", "note", "anchors", "expected_move_pct", "deadline_at"],
+      "properties": {
+        "case_id": { "type": "string", "pattern": "^cas_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Code." },
+        "label": { "type": "string", "pattern": "^[A-Z]{3}-[0-9]{1,5}$", "description": "Code: the category's prefix (vocabularies case_prefixes) and its next number, never reused." },
+        "finding_id": { "$ref": "#/definitions/id_finding", "description": "The finding of the same Report the case is about." },
+        "title": { "type": "string", "maxLength": 300, "description": "Code: that finding's title." },
+        "status": { "enum": ["developing", "escalating"] },
+        "window_sessions": { "type": "integer", "minimum": 1, "maximum": 24, "description": "Run days the case runs, fixed at open." },
+        "scenarios": { "type": "array", "minItems": 2, "maxItems": 4, "items": { "$ref": "#/definitions/case_scenario" }, "description": "Probabilities rescaled to 1 when within 0.02 of it." },
+        "note": { "type": ["string", "null"], "maxLength": 140 },
+        "anchors": {
+          "type": "object", "additionalProperties": false, "required": ["tt_bar_sell", "world"],
+          "properties": { "tt_bar_sell": { "$ref": "#/definitions/case_anchor" }, "world": { "$ref": "#/definitions/case_anchor" } }
+        },
+        "expected_move_pct": { "$ref": "#/definitions/decimal", "description": "Code: Σ probability × (low + high) / 2, 4 places." },
+        "deadline_at": { "$ref": "#/definitions/utc", "description": "Code: 18:59:59Z on the window_sessions-th run day after the cutoff's Karachi date (Mon-Sat, not a calendar.json holiday). It never moves." }
+      }
+    },
+    "case_update": {
+      "type": "object", "additionalProperties": false,
+      "required": ["case_id", "label", "status", "note", "reweight", "scenarios_from_today", "scenarios", "expected_move_pct", "local_pct"],
+      "properties": {
+        "case_id": { "type": "string", "pattern": "^cas_[0-9A-HJKMNP-TV-Z]{26}$" },
+        "label": { "type": "string", "pattern": "^[A-Z]{3}-[0-9]{1,5}$" },
+        "status": { "enum": ["developing", "escalating", "fading", "resolved"], "description": "resolved closes the case." },
+        "note": { "type": ["string", "null"], "maxLength": 140 },
+        "reweight": { "oneOf": [{ "type": "null" }, { "type": "array", "minItems": 2, "maxItems": 4, "items": { "type": "object", "additionalProperties": false, "required": ["label", "probability"], "properties": { "label": { "type": "string", "maxLength": 60 }, "probability": { "$ref": "#/definitions/chance" } } } }], "description": "New probabilities for the same labels, as the model gave them." },
+        "scenarios_from_today": { "oneOf": [{ "type": "null" }, { "type": "array", "minItems": 2, "maxItems": 4, "items": { "$ref": "#/definitions/case_scenario" } }], "description": "Scenarios from today's TT-bar sell, as the model gave them." },
+        "scenarios": { "oneOf": [{ "type": "null" }, { "type": "array", "minItems": 2, "maxItems": 4, "items": { "$ref": "#/definitions/case_scenario" } }], "description": "Code: the new scenarios from the anchor (null: unchanged)." },
+        "expected_move_pct": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/decimal" }], "description": "Code: null exactly when scenarios is." },
+        "local_pct": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/decimal" }], "description": "Code: the TT-bar sell's % move since open that converted scenarios_from_today: (1 + m_open) = (1 + m_today)(1 + R_local)." }
+      }
+    },
+    "cases": {
+      "type": "object", "additionalProperties": false, "required": ["opens", "updates"],
+      "description": "A news, macro or local specialist's open cases: files on big ongoing stories, opened on a deep pass (at most 5 open), restated on each deep pass, updated on any. A case's state is a fold over its owner's Reports readable at the cutoff; it closes when resolved or at its deadline. Added in Stage 11.",
+      "properties": {
+        "opens": { "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/case_open" } },
+        "updates": { "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/case_update" } }
       }
     },
 

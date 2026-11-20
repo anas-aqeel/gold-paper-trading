@@ -205,3 +205,56 @@ def test_problem_codes(registries):
     raised = {a or b for p in (REPO_ROOT / "src" / "goldpaper").rglob("*.py")
               for a, b in PROBLEM_CALL.findall(p.read_text(encoding="utf-8"))}
     assert raised and raised <= {i["code"] for i in registries.problems["items"]}, "every code src raises is registered"
+
+
+def test_open_case_rules_are_the_reference_twins(reference):
+    """Rule 10: the deadline (holidays skipped, never moved), the expected move, the from-today conversion, the fold
+    (opens, updates, resolved, the deadline) and the scores."""
+    from goldpaper.knowledge import cases
+    from goldpaper.timeutil import MarketCalendar
+    for as_of, n, hol in (("2026-10-29T17:20:00Z", 12, ["2026-11-09"]), ("2026-10-31T20:30:00Z", 1, []),
+                          ("2026-11-07T06:00:00Z", 2, ["2026-11-09"]), ("2027-02-13T05:30:00Z", 10, [])):
+        assert cases.deadline(as_of, n, MarketCalendar(hol)) == reference.case_deadline(as_of, n, hol)
+    # 12 run days after Thu 29 Oct, Sundays and the 9 Nov holiday skipped; Sat 31 Oct 20:30Z is Sunday in Karachi
+    assert cases.deadline("2026-10-29T17:20:00Z", 12, MarketCalendar(["2026-11-09"])) == "2026-11-13T18:59:59Z"
+    assert cases.deadline("2026-10-31T20:30:00Z", 1, MarketCalendar()) == "2026-11-02T18:59:59Z"
+    geo = [{"label": "a", "probability": "0.2", "move_low_pct": "4", "move_high_pct": "7"},
+           {"label": "b", "probability": "0.6", "move_low_pct": "1.5", "move_high_pct": "3.5"},
+           {"label": "c", "probability": "0.2", "move_low_pct": "-1.5", "move_high_pct": "0.5"}]
+    assert cases.expected(geo) == reference.expected_move(geo) == "2.5000"
+    local = Decimal(431250) / Decimal(422690) * 100 - 100
+    today = [{"label": "a", "probability": "1", "move_low_pct": "0.5", "move_high_pct": "1.0"}]
+    assert cases.to_open(today, local) == reference.to_open_terms(today, local)
+    assert [(s["move_low_pct"], s["move_high_pct"]) for s in cases.to_open(today, local)] == [("2.5353", "3.0454")]
+    opened = {"case_id": "cas_A", "label": "GEO-1", "status": "escalating", "scenarios": geo, "note": None,
+              "expected_move_pct": "2.5000", "deadline_at": "2026-11-13T18:59:59Z"}
+
+    def upd(case_id, status, sc=None):
+        return {"case_id": case_id, "label": "GEO-1", "status": status, "note": None, "reweight": None,
+                "scenarios_from_today": None, "scenarios": sc, "expected_move_pct": sc and cases.expected(sc),
+                "local_pct": None}
+
+    def body(rid, as_of, opens=(), updates=()):
+        return {"report_id": rid, "as_of": as_of, "extensions": {cases.CASES: {"opens": list(opens),
+                                                                              "updates": list(updates)}}}
+    reports = [("news", body("rpt_1", "2026-10-29T17:20:00Z", [opened])),
+               ("news", body("rpt_2", "2026-11-02T07:00:00Z", updates=[upd("cas_A", "fading", geo[1:])])),
+               ("news", body("rpt_3", "2026-11-03T07:00:00Z", updates=[upd("cas_B", "resolved")]))]
+    for as_of in ("2026-11-02T08:00:00Z", "2026-11-13T18:59:59Z"):
+        mine, ref = cases.folded(reports, as_of)["cas_A"], reference.fold_cases(reports, as_of)["cas_A"]
+        assert {k: mine[k] for k in ref} == ref
+    assert cases.folded(reports, "2026-11-13T18:59:58Z")["cas_A"]["open"], "open to its last second"
+    closed = cases.folded(reports + [("news", body("rpt_4", "2026-11-04T07:00:00Z", updates=[
+        upd("cas_A", "resolved")])), ("news", body("rpt_5", "2026-11-05T07:00:00Z", updates=[
+            upd("cas_A", "developing", geo)]))], "2026-11-06T00:00:00Z")["cas_A"]
+    assert (closed["open"], closed["status"], closed["expected_move_pct"]) == (False, "resolved", "1.4000"), \
+        "resolved closes it: nothing after counts"
+    rows = [("news", Decimal("-2.1"), Decimal("-0.9")), ("news", Decimal("1.0"), Decimal("0.5")),
+            ("macro", Decimal("0"), Decimal("0.4"))]
+    assert cases.tally(rows) == reference.case_scores(rows)
+    assert cases.tally(rows)["news"] == (2, Decimal("-0.35"), 1 - Decimal("1.7") / Decimal("3.1"))
+    reg, defs = contracts.Registries(), contracts.load_schema("report")["definitions"]
+    assert reg.vocab["case_status"] == defs["case_update"]["properties"]["status"]["enum"]
+    prefixes = {x["category"] for x in reg.vocab["case_prefixes"]}
+    assert {c.split(".")[0] for n in cases.OWNERS for c in reg.card(n, "agent")["categories"]} - prefixes == {
+        "other"}, "every owned category but other has a label prefix"

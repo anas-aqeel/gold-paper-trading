@@ -1684,3 +1684,147 @@ def test_a_move_or_level_cross_the_hourly_check_kept_is_no_new_story_for_a_light
                         registries=registries, review=False, degrade=False, rules=RULES)
     assert {n: (k["pass"], k["reason"]) for n, k in picks.items()} == {"local": (None, None),
                                                                        "technicals": (None, None)}
+
+
+# --- open cases (Stage 11)
+
+SCEN = [{"label": "(Illustrative) Strikes widen", "probability": "0.3", "move_low_pct": "1", "move_high_pct": "3"},
+        {"label": "(Illustrative) Contained", "probability": "0.69", "move_low_pct": "-1", "move_high_pct": "0.5"}]
+
+
+def opening(**kw):
+    """A case on the Report's first finding: 30% +1% to +3%, 69% -1% to +0.5% (0.99: rescaled to 0.303 and 0.697),
+    expected +0.4318%."""
+    return {"finding_ref": 1, "status": "escalating", "window_sessions": 10, "scenarios": SCEN,
+            "note": "(Illustrative) Talks due next week."} | kw
+
+
+def news_pass(frame, kind="deep", cases_=None, read=True, **kw):
+    """A news pass that reads the Gulf story and writes one finding on it (with `cases_`)."""
+    ask(frame, f"news_{kind}", use_id=f"n-{len(frame.state.passes)}")
+    r, _ = frame.parts(f"news_{kind}")
+    seen = r.news_history(30)["items"][0]["item_id"]
+    r.read_news(seen)
+    return answer(frame, f"news_{kind}", report([seen], **({"cases": cases_} if cases_ else {}), **kw))
+
+
+def test_news_opens_a_case_on_a_deep_pass_and_the_next_run_restates_and_converts_it(framed, rig, kstore, on):
+    """A two-run cycle: news opens GEO-1 (code's label, anchors, expected move, deadline); the next run's question
+    lists it, a deep pass must restate it, and scenarios from today are converted to from-open terms."""
+    from goldpaper.knowledge import cases
+    frame = framed()
+    stored = rig.store.reader.record(news_pass(frame, cases_={"opens": [opening()]}).record_id).body
+    (o,) = stored["extensions"][cases.CASES]["opens"]
+    assert (o["label"], o["title"], o["finding_id"], o["status"], o["expected_move_pct"], o["deadline_at"]) == (
+        "GEO-1", "(Illustrative) Haven demand firms", stored["findings"][0]["finding_id"], "escalating", "0.4318",
+        "2026-11-07T18:59:59Z")   # 10 run days after Tue 27 Oct, the Sundays skipped
+    assert [s["probability"] for s in o["scenarios"]] == ["0.3030", "0.6970"], "0.99: rescaled to 1"
+    assert o["anchors"]["tt_bar_sell"]["value"] == "422156" and o["anchors"]["world"]["value"] == "4061.16"
+    kstore.prices(shift(RUN_AT, minutes=50), overrides={(TT, "sell"): "426378"})   # the TT-bar sell +1.0001%
+    later = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
+                                                  as_of=shift(RUN_AT, hours=1)))
+    frame2 = framed(at=later)
+    text = ask(frame2, "news_deep", use_id="n-q")["hookSpecificOutput"]["updatedInput"]["prompt"]
+    assert "Your open cases (code's facts; update each by its label" in text and "GEO-1 · news · (Illustrative)" \
+        " Haven demand firms · opened 27 Oct 2026 · 0 of 10 run days used · expected +0.43% · since open: TT-bar " \
+        "sell +1.00%" in text
+    frame2.state.passes.clear()
+    refused = news_pass(frame2, watch=[])
+    assert "A deep pass restates each open case of yours: add GEO-1 to cases.updates." in json.dumps(
+        refused.contract())
+    frame2.state.passes.clear()
+    today = [dict(s, move_low_pct="0", move_high_pct="2") for s in SCEN]
+    body = later.store.reader.record(news_pass(frame2, cases_={"updates": [
+        {"case": "GEO-1", "status": "fading", "scenarios_from_today": today}]}, watch=[]).record_id).body
+    (u,) = body["extensions"][cases.CASES]["updates"]
+    assert (u["local_pct"], [(s["move_low_pct"], s["move_high_pct"]) for s in u["scenarios"]]) == (
+        "1.0001", [("1.0001", "3.0201")] * 2), "(1 + m_open) = (1 + m_today)(1 + R_local)"
+    (c,) = cases.fold(later.store.reader, later.state.cutoff).values()
+    assert (c["status"], c["expected_move_pct"], c["expected_at_open"], c["open"]) == ("fading", "2.0101", "0.4318",
+                                                                                      True)
+
+
+def test_only_news_macro_and_local_keep_cases_opened_on_a_deep_pass_at_most_five(framed, rig, kstore, on):
+    from goldpaper.knowledge import cases
+    frame = framed()
+    ask(frame, "voices_deep", use_id="v1")
+    assert "Only the news, macro and local specialists keep cases." in json.dumps(answer(
+        frame, "voices_deep", report(cases={"opens": [opening()]})).contract())
+    bad = {"opens": [opening(finding_ref=2), opening(scenarios=SCEN[:1]),
+                     opening(scenarios=[SCEN[0], dict(SCEN[1], probability="0.5")]),
+                     opening(scenarios=[SCEN[0], dict(SCEN[1], move_low_pct="1", move_high_pct="0")])],
+           "updates": [{"case": "GEO-9", "status": "fading"}]}
+    errors = json.loads(json.dumps(news_pass(frame, cases_=bad).contract()))["errors"]
+    assert [e["message"] for e in errors if e["field"].startswith("cases")] == [
+        "GEO-9 is not an open case of yours; yours: none.",
+        "Case open 1: finding_ref 2 is not one of this Report's findings.",
+        "Case open 2: 2 to 4 scenarios, each with its own label.",
+        "Case open 3: the scenario probabilities sum to 0.8, not 1.",
+        "Case open 4: a scenario's move_low_pct is above its move_high_pct."]
+    frame.state.passes[:] = [p for p in frame.state.passes if p["specialist"] == "voices"]
+    assert news_pass(frame, cases_={"opens": [opening()] * 5}).status == "accepted"
+    assert [c["label"] for c in cases.fold(rig.store.reader, rig.state.cutoff).values()] == [
+        f"GEO-{n}" for n in range(1, 6)], "one sequence per prefix"
+    later = make_rig(kstore, on, state=make_state(run_id=new_id("run", parse_utc(RUN_AT)),
+                                                  as_of=shift(RUN_AT, hours=1)))
+    frame2 = framed(picks={"news": {"pass": "surface", "reason": "no_trigger", "last": None}}, at=later)
+    surface = news_pass(frame2, "surface", cases_={"opens": [opening()], "updates": [
+        {"case": "GEO-2", "status": "resolved"}, {"case": "GEO-3", "status": "fading", "reweight": [
+            {"label": SCEN[0]["label"], "probability": "0.5"},
+            {"label": "(Illustrative) Other", "probability": "0.5"}]},
+        {"case": "GEO-4", "status": "fading", "reweight": [{"label": s["label"], "probability": "0.5"} for s in SCEN],
+         "scenarios_from_today": SCEN}]}, change_size="minor")
+    msgs = [e["message"] for e in surface.contract()["errors"] if e["field"].startswith("cases")]
+    assert msgs == ["A case opens only on a deep pass.",
+                    "Case GEO-3: a reweight gives each of its scenarios' labels once, no other.",
+                    "Case GEO-4: give reweight or scenarios_from_today, not both."]
+    frame3 = framed(at=later)
+    six = news_pass(frame3, cases_={"opens": [opening()], "updates": [{"case": f"GEO-{n}", "status": "developing"}
+                                                                    for n in range(1, 6)]})
+    assert "At most 5 cases open at once; this would leave 6: resolve one or open fewer." in json.dumps(
+        six.contract())
+    frame3.state.passes.clear()
+    ok = news_pass(frame3, cases_={"opens": [opening()], "updates": [{"case": "GEO-1", "status": "resolved"}] + [
+        {"case": f"GEO-{n}", "status": "developing"} for n in range(2, 6)]})
+    assert ok.status == "accepted"
+    st = cases.fold(later.store.reader, later.state.cutoff)
+    assert sorted(c["label"] for c in st.values() if c["open"]) == ["GEO-2", "GEO-3", "GEO-4", "GEO-5", "GEO-6"]
+    assert cases.fold(later.store.reader, rig.state.cutoff) == cases.fold(rig.store.reader, rig.state.cutoff), \
+        "through the gate: a later Report is unseen at an earlier cutoff"
+    gone = make_state(run_id=new_id("run", parse_utc("2026-11-08T06:00:00Z")), as_of="2026-11-08T06:00:00Z")
+    assert not any(c["open"] for c in cases.fold(later.store.reader, gone.cutoff).values()), "past the deadline"
+
+
+def test_the_briefs_email_dashboard_and_scoreboard_show_the_open_cases(framed, rig, kstore, on, settings):
+    from goldpaper.knowledge import cases
+    from goldpaper.output import dashboard
+    from goldpaper.timeutil import FrozenClock
+    frame = framed()
+    rid = news_pass(frame, cases_={"opens": [opening()]}).record_id
+    kstore.prices(shift(RUN_AT, minutes=50), overrides={(TT, "sell"): "426378", (TT, "buy"): "425178",
+                                                        ("gold.world.spot.usd_oz", "spot"): "4101.77"})
+    st = make_state(run_id=new_id("run", parse_utc(RUN_AT)), as_of=shift(RUN_AT, hours=1))
+    text = cases.block(rig.store.reader, st, RULES.packing_per_tola_pkr)
+    assert text == ("Open cases (the specialists' files on big stories; code's facts at the cutoff, their Reports by "
+                    "id):\n- GEO-1 · news · (Illustrative) Haven demand firms · opened 27 Oct 2026 · 0 of 10 run days "
+                    "used · expected +0.43% · since open: TT-bar sell +1.00%, world +1.00% · remaining -0.56%, +0.00% "
+                    f"after the round trip · Report {rid}.")
+    assert rid in st.read_ids
+    from goldpaper.knowledge import context
+    brief = context.build_brief(st, rig.store.reader, registries=kstore.registries, rules=RULES, goal_text="x").text
+    assert f"\n\n{text}\n\n" in brief, "predictor session 1's brief; session 2's and the critic's alike"
+    (row,) = cases.rows(rig.store.reader, st, RULES.packing_per_tola_pkr)
+    assert cases.email_line(row) == ("GEO-1 (news): (Illustrative) Haven demand firms. Expected +0.4%, +1.0% has "
+                                     "happened, about nothing left after costs; 0 of 10 days used.")
+    d = dashboard.Desk(settings=settings, store=rig.store.reader, clock=FrozenClock(shift(RUN_AT, hours=1)),
+                       registries=kstore.registries, calendar=kstore.calendar, timers=dict)
+    assert [{k: c[k] for k in ("label", "owner", "status")} for c in dashboard.now(d)["cases"]] == [
+        {"label": "GEO-1", "owner": "news", "status": "escalating"}]
+    assert "Open cases scored at their deadlines (size, against no move): none yet." in scoreboard.compute(
+        rig.store.reader, st.cutoff, RULES, kstore.calendar)["lines"]
+    after = make_state(run_id=new_id("run", parse_utc("2026-11-09T07:00:00Z")), as_of="2026-11-09T07:00:00Z")
+    assert ("Open cases scored at their deadlines (size, against no move): none yet.") in scoreboard.compute(
+        rig.store.reader, after.cutoff, RULES, kstore.calendar)["lines"], "no TT-bar sell in its last 3 run days"
+    kstore.obs(TT, "sell", "426378", "2026-11-06T09:00:00Z")   # Fri 6 Nov: a day before the 7 Nov deadline
+    assert ("Open cases scored at their deadlines (size, against no move): news 1 (bias +0.57 points, size skill "
+            "0.43).") in scoreboard.compute(rig.store.reader, after.cutoff, RULES, kstore.calendar)["lines"]

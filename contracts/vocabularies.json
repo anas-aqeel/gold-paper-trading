@@ -4,5 +4,13 @@
     {"value": "gold.pk.24k"}
   ],
   "evidence_kinds": ["article", "video", "post", "data_feed", "official", "report", "transcript", "tool_output", "other"],
-  "units": ["PKR/tola", "PKR/10g", "USD/oz", "PKR/USD", "pct", "index", "contracts", "prob"]
+  "units": ["PKR/tola", "PKR/10g", "USD/oz", "PKR/USD", "pct", "index", "contracts", "prob"],
+  "case_status": ["developing", "escalating", "fading", "resolved"],
+  "case_prefixes": [
+    {"value": "GEO", "category": "geopolitics"},
+    {"value": "MKT", "category": "markets"},
+    {"value": "MAC", "category": "macro"},
+    {"value": "GLD", "category": "gold"},
+    {"value": "LOC", "category": "local"}
+  ]
 }

@@ -9,7 +9,7 @@ from datetime import datetime
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 ID_PATTERN = re.compile(r"^([a-z]{3})_([0-9A-HJKMNP-TV-Z]{26})$")
 PREFIXES = frozenset({"run", "rpt", "req", "rcp", "dcn", "snp", "rsn", "obs", "fnd", "evd", "met", "nws", "fch", "msg",
-                      "wch"})
+                      "wch", "cas"})
 
 
 def _encode(n: int, length: int) -> str:

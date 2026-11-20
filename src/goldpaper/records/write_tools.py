@@ -23,7 +23,7 @@ from goldpaper.data.db import SqliteStoreReader, read_article
 from goldpaper.data.writer import StoreWriter
 from goldpaper.decision import ledger
 from goldpaper.ids import new_id
-from goldpaper.knowledge import analysis, reports as rp
+from goldpaper.knowledge import analysis, cases, reports as rp
 from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, pkt_at, slot_at, to_utc_str
@@ -813,6 +813,7 @@ class WriteTools:
                        "and lowest dated target.", "digest")] * (voices and not d.get("digest"))
         errors += [_fe(f"The digest's {k} cites {h[:200]}, which this pass did not show you.", f"digest/{k}")
                    for k, line in (d.get("digest") or {}).items() if line for h in line["evidence"] if h not in seen]
+        errors += self._case_errors(d, p)
         calls, problems = self._calls(d.get("calls", ()), own, seen)
         asks = d.get("tool_requests", ())   # a tool it lacks: stored for the owner, never built or run here
         errors += [_fe(f"Tool request {x['name']}'s test {k + 1} cites {h[:200]}, which this pass did not show you.",
@@ -828,8 +829,13 @@ class WriteTools:
                                                                      f["impact"]["rationale"])] + [
             t for v in d["views"] for t in v.get("counterpoints", []) + v["what_would_change"]] + [
             x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())]
-        own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {
-            dec(lv) for x in d.get("calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None}
+        acts = [x for k in ("opens", "updates") for x in (d.get("cases") or {}).get(k, ())]
+        texts += [x["note"] for x in acts if x.get("note")] + [s["label"] for x in acts for k in (
+            "scenarios", "scenarios_from_today") for s in x.get(k) or ()]
+        own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {dec(lv) for x in d.get(
+            "calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None} | {
+            dec(s[k]) for x in acts for kk in ("scenarios", "scenarios_from_today", "reweight") for s in x.get(kk) or ()
+            for k in ("probability", "move_low_pct", "move_high_pct") if k in s}
         shown = sorted({Decimal(n) for n in st.numbers} | own_numbers)
         problems += self._unsourced(texts + [t for x in d["watch"] if not x.get("carry") for t in _watch_texts(x)],
                                     shown)
@@ -857,6 +863,8 @@ class WriteTools:
             "watch_id": new_id("wch", self.clock.now()), "text": w["text"], "until": until, "refs": [],
             "disposition": "new", "test": dict(w["test"])} for w in d["watch"]]
         extra = {DIGEST: dict(d["digest"])} if voices else {LEVELS: p["levels"]} if st.role == rp.TECHNICALS else {}
+        if (d.get("cases") or {}).get("opens") or (d.get("cases") or {}).get("updates"):
+            extra[cases.CASES] = self._cases(d["cases"], findings, tt["sell"])
         failed = ", ".join(dict.fromkeys(st.failed_tools))   # a tool that failed inside leaves the Report partial
         dropped = [{"watch_id": w["watch_id"], "disposition": "dropped"} for w in live.values()]   # its id only
         body = self._specialist_report(p, d["summary"], findings=findings + calls + requests, views=views,
@@ -872,6 +880,91 @@ class WriteTools:
                                                  "receipt_id": r.receipt_id, "hash": stored.hash},
                         refs=[stored.record_id, r.receipt_id])
         return r
+
+    def _case_errors(self, d: Mapping[str, Any], p: Mapping[str, Any]) -> list[Problem]:
+        """News, macro and local only: an open on a deep pass, on one of its findings, at most 5 open after this
+        Report's updates; an update to an open case of its own, once, with a reweight of the same labels or new
+        scenarios, not both; a deep pass restates every open case. Scenarios: 2 to 4, low to high, chances near 1."""
+        x, role = d.get("cases") or {}, self.state.role
+        opens, updates = x.get("opens", ()), x.get("updates", ())
+        if role not in cases.OWNERS:
+            return [_fe("Only the news, macro and local specialists keep cases.", "cases")] * bool(opens or updates)
+        mine = {c["label"]: c for c in cases.fold(self.store, self.state.cutoff).values()
+                if c["owner"] == role and c["open"]}
+        named = [u["case"] for u in updates]
+        errors = [_fe("A case opens only on a deep pass.", "cases/opens")] * bool(opens and p["pass"] != "deep")
+        errors += [_fe(f"{n} is not an open case of yours; yours: {', '.join(mine) or 'none'}.", f"cases/updates/{i}")
+                   for i, n in enumerate(named) if n not in mine]
+        errors += [_fe("Update each case once.", "cases/updates")] * (len(set(named)) < len(named))
+        left = [n for n in mine if n not in named] if p["pass"] == "deep" else []
+        errors += [_fe(f"A deep pass restates each open case of yours: add {', '.join(left)} to cases.updates.",
+                       "cases/updates")] * bool(left)
+        for i, u in enumerate(updates):
+            try:
+                if u.get("reweight") and u.get("scenarios_from_today"):
+                    raise ValueError("give reweight or scenarios_from_today, not both")
+                if u.get("reweight") and u["case"] in mine:
+                    new = {w["label"]: w["probability"] for w in u["reweight"]}
+                    if sorted(new) != sorted(s["label"] for s in mine[u["case"]]["scenarios"]) or len(new) < len(
+                            u["reweight"]):
+                        raise ValueError("a reweight gives each of its scenarios' labels once, no other")
+                    cases.checked([s | {"probability": new[s["label"]]} for s in mine[u["case"]]["scenarios"]])
+                if u.get("scenarios_from_today"):
+                    cases.checked(u["scenarios_from_today"])
+            except ValueError as e:
+                errors.append(_fe(f"Case {u['case']}: {e}.", f"cases/updates/{i}"))
+        for i, o in enumerate(opens):
+            try:
+                if not 1 <= o["finding_ref"] <= len(d["findings"]):
+                    raise ValueError(f"finding_ref {o['finding_ref']} is not one of this Report's findings")
+                if self._prefix(d["findings"][o["finding_ref"] - 1]["category"]) is None:
+                    raise ValueError("a case opens on a finding in a named category of yours, not other")
+                cases.checked(o["scenarios"])
+            except ValueError as e:
+                errors.append(_fe(f"Case open {i + 1}: {e}.", f"cases/opens/{i}"))
+        n = len(mine) - sum(u["status"] == "resolved" for u in updates if u["case"] in mine) + len(opens)
+        return errors + [_fe(f"At most {cases.MAX_OPEN} cases open at once; this would leave {n}: resolve one or "
+                             "open fewer.", "cases/opens")] * (n > cases.MAX_OPEN)
+
+    def _prefix(self, category: str) -> str | None:
+        return next((x["value"] for x in self.registries.vocab["case_prefixes"]
+                     if covers(x["category"], category)), None)
+
+    def _cases(self, x: Mapping[str, Any], findings: Sequence[dict], sell: Observation) -> dict:
+        """specialist/cases@1 with code's part: an open's id, label (its prefix's next number), the finding's title,
+        the TT-bar sell and world spot in force at the cutoff, the expected move and the deadline; an update's
+        scenarios from the anchor (new probabilities, or scenarios from today converted) and their expected move."""
+        c, known = self.state.cutoff, cases.fold(self.store, self.state.cutoff)
+        world = rp.readable_latest(self.store, self.state, *cases.WORLD)
+        anchor = lambda o: o and {"value": o.value, "observation_id": o.observation_id,   # noqa: E731
+                                  "observed_at": o.observed_at}
+        used, opens = [k["label"] for k in known.values()], []
+        for o in x.get("opens", ()):
+            f, sc = findings[o["finding_ref"] - 1], cases.checked(o["scenarios"])
+            pre = self._prefix(f["category"])
+            n = 1 + max((int(k.split("-")[1]) for k in used if k.startswith(f"{pre}-")), default=0)
+            used.append(f"{pre}-{n}")
+            opens.append({"case_id": new_id("cas", self.clock.now()), "label": f"{pre}-{n}",
+                          "finding_id": f["finding_id"], "title": f["title"], "status": o["status"],
+                          "window_sessions": o["window_sessions"], "scenarios": sc, "note": o.get("note"),
+                          "anchors": {"tt_bar_sell": anchor(sell), "world": anchor(world)},
+                          "expected_move_pct": cases.expected(sc),
+                          "deadline_at": cases.deadline(c.as_of, o["window_sessions"], cases.calendar())})
+        mine, updates = {k["label"]: k for k in known.values()}, []
+        for u in x.get("updates", ()):
+            k, today, sc = mine[u["case"]], u.get("scenarios_from_today"), None
+            local = (dec(sell.value) / dec(k["anchors"]["tt_bar_sell"]["value"]) - 1) * 100
+            if u.get("reweight"):
+                new = {w["label"]: w["probability"] for w in u["reweight"]}
+                sc = cases.checked([s | {"probability": new[s["label"]]} for s in k["scenarios"]])
+            elif today:
+                sc = cases.to_open(cases.checked(today), local)
+            updates.append({"case_id": k["case_id"], "label": u["case"], "status": u["status"],
+                            "note": u.get("note"), "reweight": [dict(w) for w in u.get("reweight") or ()] or None,
+                            "scenarios_from_today": [dict(s) for s in today] if today else None, "scenarios": sc,
+                            "expected_move_pct": sc and cases.expected(sc),
+                            "local_pct": str(local.quantize(Decimal("0.0001"))) if today else None})
+        return {"opens": opens, "updates": updates}
 
     def fail_report(self, p: dict, why: str) -> str:
         """A failed Report for a pass that ended without one (an error, its time cap, the session's end); the run goes

@@ -36,7 +36,7 @@ from goldpaper.data.db import SqliteStoreReader
 from goldpaper.data.writer import StoreWriter, prune_article_texts
 from goldpaper.decision import events, ledger, scoreboard
 from goldpaper.ids import new_id
-from goldpaper.knowledge import context
+from goldpaper.knowledge import cases, context
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import session_tools, specialist_cards
@@ -491,6 +491,8 @@ class Cycle:
                                        trigger=state.trigger, score=score, weekly=weekly, specialists=pov,
                                        tool_requests=[(b["producer"]["name"], f) for b in mine for f in b["findings"]
                                                       if TOOL_REQUEST in f["extensions"]],
+                                       cases=[cases.email_line(r) for r in cases.rows(
+                                           self.store, state, self.rules.packing_per_tola_pkr)],
                                        cited=[i for _, b in pov if b for x in (b["extensions"].get(DIGEST) or {})
                                               .values() if x and (i := rp.news_item(self.store, x["evidence"][0]))])
         self._send(log, make)

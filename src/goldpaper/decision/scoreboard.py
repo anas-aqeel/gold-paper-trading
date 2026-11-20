@@ -18,7 +18,7 @@ from typing import Any, Callable, Mapping, Sequence
 from goldpaper.config import Rules
 from goldpaper.contracts import dec
 from goldpaper.decision import ledger
-from goldpaper.knowledge import analysis as an, reports as rp, strategy
+from goldpaper.knowledge import analysis as an, cases, reports as rp, strategy
 from goldpaper.knowledge.gate import observation_gate, readable, record_gate
 from goldpaper.records.write_tools import CALL, LEVELS, SIGNALS
 from goldpaper.timeutil import MarketCalendar, fmt_pkt, karachi_date, parse_utc
@@ -244,6 +244,7 @@ def compute(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar) 
     n = sum(bool(v["extensions"][SIGNALS]["levels"]) for v in finals)
     lines.append(f"Levels: {sum(map(bool, hits))} of {n} final views with levels had one hit before the next one"
                  + "".join(f"; last: {h}" for h in [h for h in hits if h][-1:]) + ".")
+    lines += [x for x in [cases.scores(store, cutoff)] if x]
     buy = rp.readable_latest(store, RunState(cutoff=cutoff), rp.TT_SERIES, "buy")
     if decisions and buy is not None:
         lines.append("Rule benchmarks from the first decision (parity rules, our TT-bar fills and costs): "

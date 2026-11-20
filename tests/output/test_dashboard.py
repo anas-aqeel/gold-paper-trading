@@ -130,7 +130,7 @@ def test_every_view_builds_from_the_store(decided):
 def test_every_view_builds_from_an_empty_store(kstore, settings):
     d = desk(kstore, settings)
     assert plain(dashboard.now(d)) == {"as_of": LATER, "decision": None, "view": None, "critic": None,
-                                       "specialists": []}
+                                       "specialists": [], "cases": []}
     a = plain(dashboard.account(d))
     assert (a["cash"], a["net_worth"], a["hold"], a["series"], a["trades"]) == ("1000000", None, None, [], [])
     assert plain(dashboard.prices(d)) == {"tt_buy": [], "tt_sell": [], "world": [], "parity": [], "now": [],
@@ -307,8 +307,13 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
     data = _api(d, run_id)
     data["/api/now"]["view"]["levels"][0]["history_odds"] = [{"days": 7, "reached": {"share": "0.31"}},
                                                              {"days": 28, "reached": {"share": "0.52"}}]
+    data["/api/now"]["cases"] = [{"label": "GEO-1", "owner": "news", "title": "(Illustrative) Haven demand firms",
+                                  "status": "escalating", "deadline_at": "2026-11-07T18:59:59Z",
+                                  "facts": "opened 27 Oct 2026 · 0 of 10 run days used · expected +0.43%"}]
     views = _render(tmp_path, data)
     assert "History: reached in 1 week 31% · in 4 weeks 52%" in views["now"]
+    assert re.sub(r"<[^>]*>", "", views["specialists"]).count(
+        "GEO-1 · News · (Illustrative) Haven demand firmsescalating · opened 27 Oct 2026 · 0 of 10 run days used") == 1
     assert views.pop("refresh") == {"edited": False, "idle": True}, "the minute's refresh never undoes an edit"
     for name, html in views.items():
         text = re.sub(r"<[^>]*>", " ", html)

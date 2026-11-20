@@ -372,7 +372,7 @@ News and voices come first: you asked above all for news, geopolitics and what t
 | `local` | `local.*` | interbank and open-market USD/PKR, premium over parity, calendar (Eid, holidays, weddings), local news, web | days, weeks |
 | `technicals` | `technicals.*`, `gold.world` | analysis set, `move_odds`, `daily_range`; no web | days, weeks |
 
-- **News:** breaking events, the channel each moves and its likely duration (feeds open cases in Stage 6).
+- **News:** breaking events, the channel each moves and its likely duration (feeds open cases, Stage 11).
 - **Voices** extracts calls as `voice/call@1` findings: who (`forecasters.json`, which you approve) and when (`said_at`,
   never the run time); the claim plus a verbatim excerpt; target, invalidation and conditions ("above $X → up");
   `resolve_by`; `price_at_claim`, stamped by code. A call is **scorable** only when our collectors or the inbox stored
@@ -404,15 +404,28 @@ News and voices come first: you asked above all for news, geopolitics and what t
 - **Tests:** registry test that it holds no reader for an owned category; brief contents (code-built fields only); ask
   limits and order; integration full, light and event runs.
 
-### 3.12 Open cases, Idea 7 (Stage 6)
-- **Not built yet:** waits for 4 weeks of live specialists (D21).
-- **Recovered as designed:** the `case` and `case_event` schemas, the Report's `case_actions`, the reference functions.
-- **Rules:** only the owning specialist opens or updates a case, only on a deep pass, at most 5 open at once. Code
-  stamps the TT-bar and world price at open and a deadline 1–24 sessions away that never moves. The specialist gives
-  2–4 scenarios; code computes the expected move and the move so far, closes the case at its deadline and scores it.
-  The orchestrator sees cases as facts; `remaining_move_after_costs` gives the move left after costs. Labels like
-  GEO-17 appear only in emails.
-- **Tests:** the recovered twins and contract checks (deadline fixed, one owner, cap of 5, scoring).
+### 3.12 Open cases (Stage 11, owner, 20 Nov)
+- **What:** a specialist's file on one big ongoing story, kept across runs to a fixed deadline. Only news, macro and
+  local keep cases, on findings in their own categories; the predictor and the critic never write one.
+- **Storage:** no record type. Each case lives in its owner's Reports (`specialist/cases@1`: `opens`, `updates`); its
+  state is a fold over the owners' Reports readable at the cutoff (`knowledge/cases.py`), closed when resolved or once
+  its deadline has passed.
+- **Rules:** opened only on a deep pass, at most 5 open after the same Report's updates; a deep pass restates every
+  open case, else the write is refused; any pass may update. The model gives the finding, status, window (1-24 run
+  days, fixed), 2-4 scenarios (signed % on the TT-bar sell, probabilities summing to 1 within 0.02, then rescaled)
+  and a note; an update gives a status and either new probabilities for the same labels or scenarios from today,
+  which code converts: (1 + m_open) = (1 + m_today)(1 + R_local). Code fills the label (GEO, MKT, MAC, GLD or LOC and a
+  number never reused), the ids, the TT-bar sell and world spot at the cutoff, the expected move (Σ p × (low + high) /
+  2) and the deadline (18:59:59Z on the window's last run day; it never moves).
+- **Move since (code only):** the TT-bar sell's and world spot's % since open, run days used, the move left ((1 + E) /
+  (1 + R) - 1) and that less the round trip on 1 tola, toward zero; a missing price is n/a, never 0. The owner's
+  question lists its open cases with these numbers; the predictor's briefs and the critic's list up to 8 (their
+  Reports in the read ids); the full email has an Open cases section, the dashboard a card in Specialists.
+- **Scores:** at the deadline, R from the anchor to the last TT-bar sell stored by it (none in the last 3 run days:
+  unscored); error R - E at open; per specialist n, bias and size skill 1 - Σ|e| / Σ|R| against no move. One
+  scoreboard line; nothing feeds decisions.
+- **Tests:** the twins (deadline, expected move, conversion, fold, scores), the write rules, a two-run case, the
+  brief block, the email and dashboard lines, scoring at the deadline.
 
 ### 3.13 Tool requests (Stage 6)
 - Agents have no shell or files. A specialist asks for a tool with a finding of the new type `tool_request` (name,
@@ -543,7 +556,8 @@ News and voices come first: you asked above all for news, geopolitics and what t
   findings, objections) arrives only as tool results, treated as quoted material, as news is today.
 - **One contract:** every producer is asked with a Request (`ask.schema.json`) and answers with a Report
   (`report.schema.json`): Phase 2 tools, Phase 3 specialists, the predictor's view and the critic's critique. Other
-  records: `reasoning`, `decision`, `snapshot`, `receipt` (Phase 1, unchanged); `case`, `case_event` (Stage 6).
+  records: `reasoning`, `decision`, `snapshot`, `receipt` (Phase 1, unchanged). Open cases live in specialist Reports
+  (Stage 11).
 - **Who starts what:** only code starts sessions; agents call only their own gateway. Nothing contacts a real person,
   and nothing can place an order.
 
@@ -569,7 +583,7 @@ News and voices come first: you asked above all for news, geopolitics and what t
 | `agent/fake_model.py` | Scripted sessions per role |
 | `data/collectors/news.py`, `prices` | Atom feeds; the APP interbank parser |
 | `output/compose.py`, `cli.py` | New email sections; `run review\|light\|event`, `check`, `backfill` |
-| `contracts/` | `report.schema.json` gains recovered `views`, `opinion_stage`, `continuity` (and `case_actions` in Stage 6), all optional (Q19); `snapshot.schema.json` gains `trigger`; rows added to `producers`, `feeds`, `sources`, `metrics`, `calendar`; finding types `objection`, `tool_request`; new refusal codes |
+| `contracts/` | `report.schema.json` gains recovered `views`, `opinion_stage`, `continuity` (and `specialist/cases@1` in Stage 11), all optional (Q19); `snapshot.schema.json` gains `trigger`; rows added to `producers`, `feeds`, `sources`, `metrics`, `calendar`; finding types `objection`, `tool_request`; new refusal codes |
 | `deploy/` | `run@` MemoryMax from measurement, TimeoutStartSec = cap + 10 min, `OOMPolicy=continue`; a timer per run kind (light fires at 18:00 and 19:00, the calendar picks one) |
 | `agent_home/` | One folder per role; today's files move to `predictor/`; skills become `view` and `decide-trade`; `research` stays until Stage 5 is switched on |
 | Docs | `ARCHITECTURE.md`, the `DEV.md` §3 map; `PHASE2.md` and `PHASE3.md` as each phase starts |
@@ -603,11 +617,12 @@ is switched on only when the stage before it is done.
 | G | Gate report by email | D16 | §3.8's gate conditions met |
 | 4 | Specialist frame (sub-agents of session 1); news and voices; follow-up questions; voice-call extraction | D17–D20 | Memory and use per review measured; ownership test green; 2 live weeks within budget |
 | 5 | Macro, local, technicals; the predictor becomes the orchestrator | — | Full, light and event runs live 2 weeks within budget |
-| 6 | Forecaster track records, tool requests, open cases (after 4 live weeks of specialists) | D21 | First voice calls scored; cases pass the twins; Phase 3 keep rule checked |
+| 6 | Forecaster track records, tool requests (open cases moved to Stage 11) | D21 | First voice calls scored; Phase 3 keep rule checked |
 | 7 | Reasoned levels, wake-ups, the plain-instructions email (§3.15) | owner, 13 Nov | Wake-ups set and fired as the analyst judges; the critic's C13 in every critique |
 | 8 | Run quality (§3.16) | owner, 16 Nov | Skills in force and every Report read in each live run; one flat band in every Report |
 | 9 | The owner's dashboard and controls; one-line emails (§3.17) | owner, 17 Nov | The owner opens it on his phone over Tailscale; each control done and confirmed; style short switched on |
 | 10 | History's odds on each level: how often the price got that far within 7 and 28 days, in the view, the email and the dashboard; guidance only (C13, major) | owner, 18 Nov | Every live level carries its odds; a reason departing from them says why |
+| 11 | Open cases: news, macro and local keep files on big stories to a fixed deadline; code measures the move and scores it (§3.12) | owner, 20 Nov | A live case opened, restated and scored at its deadline |
 
 ## 7. Your decisions D1–D21 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.
@@ -663,7 +678,7 @@ is switched on only when the stage before it is done.
     - Option: remove both. It then checks specialist claims only through stored findings and the critic's C1.
 20. **Forecasters:** you approve the first entries (LBMA survey analysts, Reuters poll, Goldman Sachs, JPMorgan, UBS,
     ING, APSGJA, your channels). A voice counts only after 5 scored calls.
-21. **Open cases:** build in Stage 6 after 4 weeks of live specialists; otherwise defer to Phase 4.
+21. **Open cases:** built in Stage 11, ahead of the planned slot (owner, 20 Nov).
 
 **Your ongoing tasks:**
 - **Calendar:** US CPI and jobs dates once a year; FOMC once a year, checked after each of its 8 meetings; SBP MPC dates

@@ -26,7 +26,7 @@ from goldpaper.config import ROLES, Settings
 from goldpaper.contracts import Registries, dec
 from goldpaper.decision import events, ledger, scoreboard
 from goldpaper.ids import new_id
-from goldpaper.knowledge import analysis as an, reports as rp
+from goldpaper.knowledge import analysis as an, cases, reports as rp
 from goldpaper.ops import control, health
 from goldpaper.output import compose
 from goldpaper.records.write_tools import DRIVER, LEVELS, OBJECTION, SIGNALS, trade
@@ -125,11 +125,13 @@ def _specialists(d: Desk, st: RunState) -> list[dict]:
 
 
 def now(d: Desk) -> dict:
-    """The latest decision, its final view, the critic's line and each specialist's latest view."""
+    """The latest decision, its final view, the critic's line, each specialist's latest view and the open cases."""
     st = d.state()
     decisions = ledger.decisions(d.store, st.cutoff)
     out: dict = {"as_of": st.cutoff.as_of, "decision": None, "view": None, "critic": None,
-                 "specialists": _specialists(d, st)}
+                 "specialists": _specialists(d, st), "cases": [
+                     {k: r[k] for k in ("label", "owner", "title", "status", "deadline_at")} | {"facts": cases.facts(r)}
+                     for r in cases.rows(d.store, st, d.settings.rules.packing_per_tola_pkr)]}
     if not decisions:
         return out
     rec = decisions[-1]

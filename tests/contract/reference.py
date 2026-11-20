@@ -8,7 +8,7 @@ import copy
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 STATEMENT_DIGEST_CHARS = 300
@@ -258,3 +258,66 @@ def trimmed_mean(views):
         mean[k] = sum(xs) / len(xs)
     total = sum(mean.values())
     return {k: str((v / total).quantize(Decimal("0.0001"))) for k, v in mean.items()}
+
+
+# ------------------------------------------------------------------ open cases (knowledge.cases)
+
+def case_deadline(as_of, window_sessions, holidays=()):
+    """18:59:59Z on the window_sessions-th run day (Monday to Saturday, not a holiday) after the Karachi date of
+    as_of. Stored once: it never moves."""
+    hol = {date.fromisoformat(h) if isinstance(h, str) else h for h in holidays}
+    d, n = (utc(as_of) + timedelta(hours=5)).date(), 0
+    while n < window_sessions:
+        d += timedelta(days=1)
+        if d.weekday() < 6 and d not in hol:
+            n += 1
+    return f"{d.isoformat()}T18:59:59Z"
+
+
+def expected_move(scenarios):
+    """A case's expected move in %: Σ p × (low + high) / 2, 4 places."""
+    return str(sum(Decimal(s["probability"]) * (Decimal(s["move_low_pct"]) + Decimal(s["move_high_pct"])) / 2
+                   for s in scenarios).quantize(Decimal("0.0001")))
+
+
+def to_open_terms(scenarios_from_today, local_pct):
+    """Scenarios stated from today, from the case's open: (1 + m_open/100) = (1 + m_today/100)(1 + R_local/100)."""
+    k = 1 + Decimal(local_pct) / 100
+    return [dict(s, **{m: str((((1 + Decimal(s[m]) / 100) * k - 1) * 100).quantize(Decimal("0.0001")))
+                       for m in ("move_low_pct", "move_high_pct")}) for s in scenarios_from_today]
+
+
+def fold_cases(reports, as_of):
+    """{case_id: {owner, status, open, scenarios, expected_move_pct, expected_at_open}} from (owner, Report body)
+    pairs read in order: an open starts a case; an update to an open case sets its status, and its scenarios and
+    expected move when it gives them; resolved closes it; so does as_of at or past its deadline."""
+    out = {}
+    for owner, body in reports:
+        x = body["extensions"].get("specialist/cases@1") or {"opens": [], "updates": []}
+        for o in x["opens"]:
+            out[o["case_id"]] = {"owner": owner, "status": o["status"], "open": True, "scenarios": o["scenarios"],
+                                 "expected_move_pct": o["expected_move_pct"], "deadline_at": o["deadline_at"],
+                                 "expected_at_open": o["expected_move_pct"]}
+        for u in x["updates"]:
+            c = out.get(u["case_id"])
+            if c is None or not c["open"]:
+                continue
+            c["status"], c["open"] = u["status"], u["status"] != "resolved"
+            if u["scenarios"] is not None:
+                c["scenarios"], c["expected_move_pct"] = u["scenarios"], u["expected_move_pct"]
+    for c in out.values():
+        if utc(as_of) >= utc(c["deadline_at"]):
+            c["open"] = False
+    return out
+
+
+def case_scores(rows):
+    """Per owner, from (owner, realised %, expected % at open) at each scored deadline: n, the mean error (bias) and
+    size skill 1 - Σ|e| / Σ|R| against a zero move (None when nothing moved)."""
+    out = {}
+    for owner in sorted({r[0] for r in rows}):
+        rs = [Decimal(r[1]) for r in rows if r[0] == owner]
+        es = [Decimal(r[1]) - Decimal(r[2]) for r in rows if r[0] == owner]
+        out[owner] = (len(es), sum(es) / len(es), 1 - sum(abs(e) for e in es) / sum(abs(r) for r in rs)
+                      if any(rs) else None)
+    return out

@@ -269,6 +269,7 @@ async function vSpecialists() {
   const [nw, s] = await Promise.all([get("now"), get("scores")]);
   return [specCard(nw, "days", "s4"), specCard(nw, "weeks", "s4"), specCard(nw, "months", "s4"), driversCard(nw, "s6"),
     card("s6", "The critic checked the call", "", `<div class="row2"><span class="ic u">✓</span><div class="t"><b>${esc(nw.critic?.line || "No critique yet.")}</b><span>${esc(nw.view?.changed || "")}</span></div></div>`),
+    card("s6", "Open cases", "the specialists' files on big stories", (nw.cases || []).map(c => `<div class="row2"><div class="t"><b>${esc(c.label)} · ${esc(NAMES[c.owner] || c.owner)} · ${esc(c.title)}</b><span>${esc(c.status)} · ${esc(c.facts)}</span></div></div>`).join("") || `<p class="empty">None open.</p>`),
     card("s6", "In their own words", "latest Reports", nw.specialists.map(x => `<div class="row2"><div class="t"><b>${esc(NAMES[x.name] || x.name)}</b><span>${esc(x.summary)}</span><span>${esc(x.pass)} pass · ${esc(when(x.as_of))}</span></div></div>`).join("") || `<p class="empty">No Report yet.</p>`),
     card("s6", "Forecast accuracy and keep-or-drop", s.scored ? `${s.scored} scored` : "first scores after 7 days", (s.weekly.concat(s.lines)).map(l => `<span class="cap">${esc(l)}</span>`).join(""))].join("");
 }

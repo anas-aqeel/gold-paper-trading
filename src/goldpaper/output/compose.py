@@ -279,15 +279,15 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
                 slot: str, clock: Clock, web: Sequence[Mapping[str, Any]] = (), news: Sequence[NewsItem] = (),
                 trigger: Mapping | None = None, score: str | None = None,
                 specialists: Sequence[tuple[str, Mapping | None]] = (), cited: Sequence[NewsItem] = (),
-                weekly: Sequence[str] = (), tool_requests: Sequence[tuple[str, Mapping[str, Any]]] = ()
-                ) -> Notification:
+                weekly: Sequence[str] = (), tool_requests: Sequence[tuple[str, Mapping[str, Any]]] = (),
+                cases: Sequence[str] = ()) -> Notification:
     """Plain instructions: the subject line (what to do), who woke the run, what to do, the levels to re-decide at (or
     why there is none), why, what changed since the last run, the outlook in words, what would change its mind, the
     wake-ups watched, what selling would gain or lose while tolas are held, the account, the score once views are
     scored, and the footer: prices, sources, critic. With specialists on, their points of view follow the outlook
     (cited: the stored items their target lines cite); the
-    week's first review adds their keep-or-drop lines (weekly), and a run's new tool requests (specialist, finding)
-    come last.
+    week's first review adds their keep-or-drop lines (weekly), the open cases follow them (cases: one line each), and
+    a run's new tool requests (specialist, finding) come last.
     views and critiques: the run's, in order; account: ledger.summary() after the decision."""
     d, book = decision, account["book"]
     final, tt = views[-1], {q.side: q for q in prices if q.name == TT_SERIES}
@@ -303,6 +303,8 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
         "Why: " + " ".join(_one_line(x, 300) for x in sentences(d["reason"])[:2]),
         f"Changed since the last run: {_one_line(s.get('changed') or 'Nothing material.', 300)}", ""]
     lines += _outlook(final) + (_points_of_view(specialists, cited) if specialists else [])
+    lines += (["", "Open cases (the specialists' files on big stories; code's numbers):"] + [f"- {x}" for x in cases]
+              ) * bool(cases)
     if change := _would_change(final, d["action"]):
         lines += ["", "Would act differently if:", *(f"- {c}" for c in change)]
     lines += [""] + _watching(s.get("wake_ups", ())) + (_if_sold(book, s["levels"], tt.get("buy")) if book.tolas

@@ -24,7 +24,7 @@ from goldpaper.config import Rules, Settings
 from goldpaper.data.dedupe import group_stories
 from goldpaper.contracts import dec
 from goldpaper.decision import events, scoreboard
-from goldpaper.knowledge import analysis, reports as rp
+from goldpaper.knowledge import analysis, cases, reports as rp
 from goldpaper.knowledge.context import PASS_REASONS, orchestrator_scope
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import ORCHESTRATOR_TOOLS, TOOL_NAMES
@@ -322,6 +322,8 @@ class Frame:
         if name == rp.TECHNICALS and (buy := rp.readable_latest(store, self.state, rp.TT_SERIES, "buy")):
             p["levels"] = swing_levels(store, c, buy)   # one computation: shown here, stored with its Report
             own = level_facts(store, c, p["levels"], dec(buy.value))
+        elif name in cases.OWNERS:
+            own = cases.question(store, self.state, self.rules.packing_per_tola_pkr, name)
         good = rp.good_reports(store, c, name)
         card = self.cards[name]
         text = question(c, card, p, good[-1].body if good else None, self.facts, own,
