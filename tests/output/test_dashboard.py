@@ -308,7 +308,7 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
     data["/api/now"]["view"]["levels"][0]["history_odds"] = [{"days": 7, "reached": {"share": "0.31"}},
                                                              {"days": 28, "reached": {"share": "0.52"}}]
     data["/api/now"]["cases"] = [{"label": "GEO-1", "owner": "news", "title": "(Illustrative) Haven demand firms",
-                                  "status": "escalating", "deadline_at": "2026-11-07T18:59:59Z",
+                                  "status": "escalating",
                                   "facts": "opened 27 Oct 2026 · 0 of 10 run days used · expected +0.43%"}]
     views = _render(tmp_path, data)
     assert "History: reached in 1 week 31% · in 4 weeks 52%" in views["now"]

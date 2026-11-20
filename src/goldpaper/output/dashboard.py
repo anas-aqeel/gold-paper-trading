@@ -130,7 +130,7 @@ def now(d: Desk) -> dict:
     decisions = ledger.decisions(d.store, st.cutoff)
     out: dict = {"as_of": st.cutoff.as_of, "decision": None, "view": None, "critic": None,
                  "specialists": _specialists(d, st), "cases": [
-                     {k: r[k] for k in ("label", "owner", "title", "status", "deadline_at")} | {"facts": cases.facts(r)}
+                     {k: r[k] for k in ("label", "owner", "title", "status")} | {"facts": cases.facts(r)}
                      for r in cases.rows(d.store, st, d.settings.rules.packing_per_tola_pkr)]}
     if not decisions:
         return out

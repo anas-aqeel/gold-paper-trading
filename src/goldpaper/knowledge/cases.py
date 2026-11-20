@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_EVEN
+from functools import cache, lru_cache
 from typing import Any, Mapping, Sequence
 
 from goldpaper.contracts import CONTRACTS_DIR, dec
 from goldpaper.knowledge import reports as rp
+from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.timeutil import MarketCalendar, fmt_day, karachi_date
-from goldpaper.types import RunState
+from goldpaper.types import RunState, StoredRecord
 
 CASES = "specialist/cases@1"
 OWNERS = ("news", "macro", "local")
@@ -22,7 +24,7 @@ MAX_OPEN, ROWS, END_SESSIONS, TOLERANCE = 5, 8, 3, Decimal("0.02")
 Q4 = Decimal("0.0001")
 
 
-def _q4(x: Decimal) -> str:
+def q4(x: Decimal) -> str:
     return str(x.quantize(Q4, ROUND_HALF_EVEN))
 
 
@@ -43,7 +45,7 @@ def run_days(start: str, end: str, calendar: MarketCalendar) -> int:
 
 def expected(scenarios: Sequence[Mapping[str, Any]]) -> str:
     """Σ p × (low + high) / 2, in % of the TT-bar sell from the anchor, 4 places."""
-    return _q4(sum((dec(s["probability"]) * (dec(s["move_low_pct"]) + dec(s["move_high_pct"])) / 2
+    return q4(sum((dec(s["probability"]) * (dec(s["move_low_pct"]) + dec(s["move_high_pct"])) / 2
                     for s in scenarios), Decimal(0)))
 
 
@@ -57,26 +59,39 @@ def checked(scenarios: Sequence[Mapping[str, Any]]) -> list[dict]:
         raise ValueError("a scenario's move_low_pct is above its move_high_pct")
     if abs(total - 1) > TOLERANCE:
         raise ValueError(f"the scenario probabilities sum to {total}, not 1")
-    return [{"label": s["label"], "probability": _q4(dec(s["probability"]) / total),
-             "move_low_pct": _q4(dec(s["move_low_pct"])), "move_high_pct": _q4(dec(s["move_high_pct"]))}
+    return [{"label": s["label"], "probability": q4(dec(s["probability"]) / total),
+             "move_low_pct": q4(dec(s["move_low_pct"])), "move_high_pct": q4(dec(s["move_high_pct"]))}
             for s in scenarios]
 
 
-def to_open(scenarios: Sequence[Mapping[str, Any]], local_pct: Decimal) -> list[dict]:
-    """Scenarios stated from today, in from-open terms: (1 + m_open) = (1 + m_today)(1 + R_local), in %."""
-    conv = lambda m: _q4(((1 + dec(m) / 100) * (1 + local_pct / 100) - 1) * 100)   # noqa: E731
+def to_open(scenarios: Sequence[Mapping[str, Any]], local_pct: Decimal, back: bool = False) -> list[dict]:
+    """Scenarios stated from today, in from-open terms: (1 + m_open) = (1 + m_today)(1 + R_local), in %; back: from
+    open to today."""
+    k = (1 + local_pct / 100) ** (-1 if back else 1)
+    conv = lambda m: q4(((1 + dec(m) / 100) * k - 1) * 100)   # noqa: E731
     return [s | {"move_low_pct": conv(s["move_low_pct"]), "move_high_pct": conv(s["move_high_pct"])}
             for s in scenarios]
 
 
 def fold(store: Any, cutoff: Any) -> dict[str, dict]:
-    """Every case as it stands at the cutoff, from its owner's Reports readable then (the gate)."""
-    return folded([(n, r.body) for n in OWNERS for r in rp.good_reports(store, cutoff, n)], cutoff.as_of)
+    """Every case as it stands at the cutoff, from its owners' Reports readable then (the gate): one pass over the
+    Reports that hold cases, not repeated while the chain head and the cutoff stay the same. Shared: read only."""
+    head = store.chain_head()
+    return _fold(store, head and head.hash, tuple(cutoff.gate_run().items()))
+
+
+@lru_cache(maxsize=1)
+def _fold(store: Any, head: str | None, run: tuple) -> dict[str, dict]:
+    gate = dict(run)
+    return folded([(r.body["producer"]["name"], r.body) for r in store.select(StoredRecord, "record", [
+        ("record_type = ?", "report"), ("body LIKE ?", f'%"{CASES}"%')], "seq")
+        if r.body["producer"]["name"] in OWNERS and r.body["status"] != "failed" and CASES in r.body["extensions"]
+        and readable(record_gate(r), gate)], gate["as_of"])
 
 
 def folded(reports: Sequence[tuple[str, Mapping[str, Any]]], as_of: str) -> dict[str, dict]:
     """The cases of (owner, Report) pairs, each owner's oldest first: opened, then updated in turn; closed when
-    resolved, or once its deadline has passed at as_of."""
+    resolved, or once its deadline has passed at as_of. report_id: the Report holding its current scenarios."""
     out: dict[str, dict] = {}
     for name, body in reports:
         x, rid = body["extensions"].get(CASES) or {}, body["report_id"]
@@ -88,13 +103,15 @@ def folded(reports: Sequence[tuple[str, Mapping[str, Any]]], as_of: str) -> dict
                 c.update(status=u["status"], note=u["note"] or c["note"], reports=c["reports"] + [rid],
                          open=u["status"] != "resolved")
                 if u["scenarios"]:
-                    c.update(scenarios=u["scenarios"], expected_move_pct=u["expected_move_pct"])
+                    c.update(scenarios=u["scenarios"], expected_move_pct=u["expected_move_pct"], report_id=rid)
     for c in out.values():
         c["open"] = c["open"] and as_of < c["deadline_at"]
     return out
 
 
+@cache
 def calendar() -> MarketCalendar:
+    """calendar.json's, read once."""
     return MarketCalendar.from_registry(CONTRACTS_DIR)
 
 
@@ -153,31 +170,38 @@ def question(store: Any, state: RunState, packing: Decimal, owner: str) -> str:
     """The owner's part of its question: its open cases to restate (a deep pass) or update (a surface pass); none:
     nothing."""
     mine = rows(store, state, packing, owner)
+
+    def scenarios(r: Mapping[str, Any]) -> str:
+        today = to_open(r["scenarios"], r["local_pct"], back=True) if r["local_pct"] is not None else r["scenarios"]
+        return "; ".join(f"{s['label']} {s['probability']}, {s['move_low_pct']}% to {s['move_high_pct']}%"
+                         + f" (from today {t['move_low_pct']}% to {t['move_high_pct']}%)" * (r["local_pct"] is not None)
+                         for s, t in zip(r["scenarios"], today))
     return ("Your open cases (code's facts; update each by its label in write_report's cases.updates; a deep pass "
-            "restates every one):\n" + "\n".join(
-                f"- {line(r)}; status {r['status']}; scenarios: " + "; ".join(
-                    f"{s['label']} {s['probability']}, {s['move_low_pct']}% to {s['move_high_pct']}%"
-                    for s in r["scenarios"]) for r in mine)) if mine else ""
+            "restates every one; unchanged: send reweight with the same probabilities, or leave it out on a surface "
+            "pass):\n" + "\n".join(
+                f"- {line(r)}; status {r['status']}; scenarios from open (TT-bar sell "
+                f"{rp.fmt_rs(r['anchors']['tt_bar_sell']['value'])}): {scenarios(r)}" for r in mine)) if mine else ""
 
 
 def email_line(r: Mapping[str, Any]) -> str:
     """'GEO-3 (news): US-Iran strikes. Expected -0.9%, -2.1% has happened, about nothing left after costs; 3 of 10
     days used.'"""
-    left = "the move since is not known" if r["net_pct"] is None else "about nothing left after costs" \
-        if not r["net_pct"] else f"{_pc(r['net_pct'], 1)} left after costs"
+    left = "the move since is not known" if r["local_pct"] is None else "costs not known" if r["cost_pct"] is None \
+        else "about nothing left after costs" if not r["net_pct"] else f"{_pc(r['net_pct'], 1)} left after costs"
     done = "" if r["local_pct"] is None else f", {_pc(r['local_pct'], 1)} has happened"
     return (f"{r['label']} ({r['owner']}): {rp.cut(r['title'], 120).rstrip('.')}. Expected "
             f"{_pc(dec(r['expected_move_pct']), 1)}{done}, {left}; {r['used']} of {r['window_sessions']} days used.")
 
 
 def realised(store: Any, case: Mapping[str, Any]) -> Decimal | None:
-    """At the deadline: the TT-bar sell's % move from the anchor to the last one stored by deadline_at; None when
-    none was read in the 3 run days to the deadline (unscored)."""
-    end = store.latest_observation(rp.TT_SERIES, "sell", stored_by=case["deadline_at"],
-                                   observed_by=case["deadline_at"])
-    if end is None or run_days(end.observed_at, case["deadline_at"], calendar()) >= END_SESSIONS:
+    """At the deadline: the TT-bar sell's % move from the anchor to the last usable one stored by deadline_at; None
+    (unscored) when none was read after the anchor and in the 3 run days to the deadline."""
+    end, anchor = store.latest_observation(rp.TT_SERIES, "sell", stored_by=case["deadline_at"],
+                                           observed_by=case["deadline_at"], usable=True), case["anchors"]["tt_bar_sell"]
+    if end is None or end.observed_at <= anchor["observed_at"] or run_days(
+            end.observed_at, case["deadline_at"], calendar()) >= END_SESSIONS:
         return None
-    return (dec(end.value) / dec(case["anchors"]["tt_bar_sell"]["value"]) - 1) * 100
+    return (dec(end.value) / dec(anchor["value"]) - 1) * 100
 
 
 def tally(rows: Sequence[tuple[str, Decimal, Decimal]]) -> dict[str, tuple[int, Decimal, Decimal | None]]:

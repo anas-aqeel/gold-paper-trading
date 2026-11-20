@@ -829,16 +829,17 @@ class WriteTools:
                                                                      f["impact"]["rationale"])] + [
             t for v in d["views"] for t in v.get("counterpoints", []) + v["what_would_change"]] + [
             x["text"] for x in (d.get("digest") or {}).values() if x] + [x["claim"] for x in d.get("calls", ())]
-        acts = [x for k in ("opens", "updates") for x in (d.get("cases") or {}).get(k, ())]
-        texts += [x["note"] for x in acts if x.get("note")] + [s["label"] for x in acts for k in (
-            "scenarios", "scenarios_from_today") for s in x.get(k) or ()]
-        own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {dec(lv) for x in d.get(
-            "calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None} | {
-            dec(s[k]) for x in acts for kk in ("scenarios", "scenarios_from_today", "reweight") for s in x.get(kk) or ()
-            for k in ("probability", "move_low_pct", "move_high_pct") if k in s}
+        own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {
+            dec(lv) for x in d.get("calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None}
         shown = sorted({Decimal(n) for n in st.numbers} | own_numbers)
         problems += self._unsourced(texts + [t for x in d["watch"] if not x.get("carry") for t in _watch_texts(x)],
                                     shown)
+        acts = [x for k in ("opens", "updates") for x in (d.get("cases") or {}).get(k, ())]   # a case's own numbers
+        scen = [s for x in acts for k in ("scenarios", "scenarios_from_today", "reweight") for s in x.get(k) or ()]
+        problems += self._unsourced([x["note"] for x in acts if x.get("note")] + [s["label"] for s in scen
+                                                                                  if "move_low_pct" in s],
+                                    sorted(set(shown) | {abs(dec(s[k])) for s in scen for k in (
+                                        "probability", "move_low_pct", "move_high_pct") if k in s}))
         problems += [_fe(f"Watch item {i + 1} carries {c[0]} from your last Report, which this pass has not seen: "
                          "restate it with a number from a tool, or drop it.", f"watch/{i}")
                      for i, x in enumerate(d["watch"]) if x.get("carry") in live
@@ -952,18 +953,18 @@ class WriteTools:
                           "deadline_at": cases.deadline(c.as_of, o["window_sessions"], cases.calendar())})
         mine, updates = {k["label"]: k for k in known.values()}, []
         for u in x.get("updates", ()):
-            k, today, sc = mine[u["case"]], u.get("scenarios_from_today"), None
-            local = (dec(sell.value) / dec(k["anchors"]["tt_bar_sell"]["value"]) - 1) * 100
+            k, today, sc, local = mine[u["case"]], u.get("scenarios_from_today"), None, None
             if u.get("reweight"):
                 new = {w["label"]: w["probability"] for w in u["reweight"]}
                 sc = cases.checked([s | {"probability": new[s["label"]]} for s in k["scenarios"]])
             elif today:
+                local = (dec(sell.value) / dec(k["anchors"]["tt_bar_sell"]["value"]) - 1) * 100
                 sc = cases.to_open(cases.checked(today), local)
             updates.append({"case_id": k["case_id"], "label": u["case"], "status": u["status"],
                             "note": u.get("note"), "reweight": [dict(w) for w in u.get("reweight") or ()] or None,
                             "scenarios_from_today": [dict(s) for s in today] if today else None, "scenarios": sc,
                             "expected_move_pct": sc and cases.expected(sc),
-                            "local_pct": str(local.quantize(Decimal("0.0001"))) if today else None})
+                            "local_pct": None if local is None else cases.q4(local)})
         return {"opens": opens, "updates": updates}
 
     def fail_report(self, p: dict, why: str) -> str:

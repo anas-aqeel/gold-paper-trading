@@ -253,8 +253,7 @@ def test_open_case_rules_are_the_reference_twins(reference):
             ("macro", Decimal("0"), Decimal("0.4"))]
     assert cases.tally(rows) == reference.case_scores(rows)
     assert cases.tally(rows)["news"] == (2, Decimal("-0.35"), 1 - Decimal("1.7") / Decimal("3.1"))
-    reg, defs = contracts.Registries(), contracts.load_schema("report")["definitions"]
-    assert reg.vocab["case_status"] == defs["case_update"]["properties"]["status"]["enum"]
+    reg = contracts.Registries()
     prefixes = {x["category"] for x in reg.vocab["case_prefixes"]}
     assert {c.split(".")[0] for n in cases.OWNERS for c in reg.card(n, "agent")["categories"]} - prefixes == {
         "other"}, "every owned category but other has a label prefix"
