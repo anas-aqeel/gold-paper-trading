@@ -624,6 +624,7 @@ is switched on only when the stage before it is done.
 | 10 | History's odds on each level: how often the price got that far within 7 and 28 days, in the view, the email and the dashboard; guidance only (C13, major) | owner, 18 Nov | Every live level carries its odds; a reason departing from them says why |
 | 11 | Open cases: news, macro and local keep files on big stories to a fixed deadline; code measures the move and scores it (§3.12) | owner, 20 Nov | A live case opened, restated and scored at its deadline |
 | 12 | Each run's full report on the dashboard, from what the run stored: the decision and the trade weighed, prices at the cutoff, the outlook, each specialist's call and Report, the drivers, the reasoning, the critique and the sources read; no model call | owner, 20 Nov | The owner reads a live run's full report on his phone |
+| 13 | Premium realism on levels: code stamps each level's premium facts (the premium now and this week, the premium it needs at today's world price, the world price that reaches it at today's premium), in write_view's answer, the briefs, the email and the dashboard; the critic's C13 (major at most) | owner, 23 Nov | Every live level names the path that gets the bar there |
 
 ## 7. Your decisions D1–D21 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.

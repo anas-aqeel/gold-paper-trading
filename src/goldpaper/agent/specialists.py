@@ -151,7 +151,7 @@ def shared_facts(store: Any, cutoff: Cutoff, registries: Any, packing: Decimal) 
              for o in tt] + [f"- Flat band: {rp.fmt_rs(rs)} ({pct}% of the TT-bar buy now), the TT-bar sell − buy + "
                              "packing. Flat means the TT-bar buy ends within it of today's; every view is scored on "
                              "it. Use it for move_odds on every horizon: leave move_pct out." for rs, pct in band] + [
-        f"- {x}" for x in analysis.long_view(store, st)] + [
+        f"- {x}" for x in analysis.long_view(store, st)] + [f"- {analysis.premium_line(store, cutoff)}"] + [
         f"- {e['name']}: {fmt_pkt(e['at'])}." for e in rp.calendar_events(registries)
         if now < parse_utc(e["at"]) <= now + timedelta(days=AHEAD_DAYS)]
     return "\n".join(lines), [o.observation_id for o in tt] + st.read_ids

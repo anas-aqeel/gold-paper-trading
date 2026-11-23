@@ -331,6 +331,9 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
                                   "facts": "opened 27 Oct 2026 · 0 of 10 run days used · expected +0.43%"}]
     views = _render(tmp_path, data)
     assert "History: reached in 1 week 31% · in 4 weeks 52%" in views["now"]
+    reach = ("Reached if world gold falls to about $3,944 (−2.9%) with today&#39;s −0.8% premium; at today&#39;s world "
+             "price the premium would have to drop to −3.7% (this week −0.8% to −0.8%).")   # the level's premium_check
+    assert reach in views["now"] and reach in views["report"]
     assert re.sub(r"<[^>]*>", "", views["specialists"]).count(
         "GEO-1 · News · (Illustrative) Haven demand firmsescalating · opened 27 Oct 2026 · 0 of 10 run days used") == 1
     assert views.pop("refresh") == {"edited": False, "idle": True}, "the minute's refresh never undoes an edit"

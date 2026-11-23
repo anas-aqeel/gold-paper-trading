@@ -625,9 +625,12 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     assert msgs[0].splitlines() == [   # the whole email: plain instructions, the view's levels and outlook, the books
         EMAILS[0][0], "", EMAILS[0][1],
         "At Rs 430,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 tola more only if (Illustrative) A "
-        "rise through the recent high confirms the dollar's slide.",
+        "rise through the recent high confirms the dollar's slide. Reached if world gold rises to about $4,138 (+1.9%) "
+        "with today's −0.9% premium; at today's world price the premium would have to rise to 1.0% (this week −0.8% to "
+        "−0.8%).",
         "At Rs 412,000 (TT-bar buy, now Rs 420,956): we re-decide; we'd sell all only if (Illustrative) A fall this "
-        "deep breaks the case for holding.",
+        "deep breaks the case for holding. Reached if world gold falls to about $3,976 (−2.1%) with today's −0.9% "
+        "premium; at today's world price the premium would have to drop to −3.0% (this week −0.8% to −0.8%).",
         "Why: (Illustrative) World strength usually reaches the local rate late.",
         "Changed since the last run: (Illustrative) Nothing material.", "",
         "Next few days: more likely up (50%) — (Illustrative) The dollar weakens.",

@@ -8,6 +8,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from datetime import date, timedelta
 from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
+from statistics import median
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 from goldpaper import units
@@ -17,7 +18,7 @@ from goldpaper.data.collectors.prices import INTERBANK
 from goldpaper.data.db import SqliteStoreReader
 from goldpaper.knowledge import reports as rp
 from goldpaper.knowledge.gate import observation_gate, readable
-from goldpaper.timeutil import Clock, fmt_day, karachi_date
+from goldpaper.timeutil import Clock, fmt_day, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, Observation, PendingRecord, RunState
 
 SERIES = {"tt_bar_buy": (TT_BAR, "buy"), "tt_bar_sell": (TT_BAR, "sell"), "world": WORLD_SERIES,
@@ -30,6 +31,7 @@ FX_CARRY_DAYS = 16      # the Bundesbank's twice-monthly rupee rate, carried for
 MIN_WINDOWS = 20
 MIN_CHANGES = 5
 LONG_VIEW_DAYS = (30, 90, 365)
+WEEK_DAYS = 7           # the premium's recent range: this week's reads (before the fall, it was near 0)
 UNITS = {"tt_bar_buy": "PKR/tola", "tt_bar_sell": "PKR/tola", "world": "USD/oz", "interbank": "PKR/USD",
          "parity": "PKR/tola"}
 AVERAGE_DAYS, RSI_DAYS, RANGE_DAYS, SWING_DAYS, SWING_SIDE = (20, 50, 200), 14, 30, 91, 2
@@ -50,15 +52,21 @@ class Point(NamedTuple):
     monthly: bool = False
 
 
-def day_closes(store: SqliteStoreReader, cutoff: Cutoff, name: str, side: str, since: str | None = None,
-               usable: bool = False) -> list[tuple[date, Observation]]:
-    """The last reading of each Karachi day stored by the cutoff, oldest first; monthly averages only before the
-    first daily row; usable: no suspect reading."""
-    rows = [o for o in store.select(Observation, "observation", [
+def readings(store: SqliteStoreReader, cutoff: Cutoff, name: str, side: str, since: str | None = None,
+             usable: bool = False) -> list[Observation]:
+    """Every reading stored by the cutoff, oldest first; usable: no suspect reading."""
+    return [o for o in store.select(Observation, "observation", [
         ("name = ?", name), ("side = ?", side), ("mode = ?", "live"), ("stored_at <= ?", cutoff.as_of),
         ("observed_at <= ?", cutoff.as_of), ("observed_at >= ?", since),
         ("status != ?", "suspect" if usable else None)], "observed_at, stored_at, observation_id")
         if readable(observation_gate(o), cutoff.gate_run())]
+
+
+def day_closes(store: SqliteStoreReader, cutoff: Cutoff, name: str, side: str, since: str | None = None,
+               usable: bool = False) -> list[tuple[date, Observation]]:
+    """The last reading of each Karachi day stored by the cutoff, oldest first; monthly averages only before the
+    first daily row; usable: no suspect reading."""
+    rows = readings(store, cutoff, name, side, since, usable)
     daily = next((o.observed_at for o in rows if o.extra.get("backfill") != "monthly"), None)
     rows = [o for o in rows if o.extra.get("backfill") != "monthly" or daily is None or o.observed_at < daily]
     return sorted({karachi_date(o.observed_at): o for o in rows}.items())   # the last one of a day wins
@@ -269,10 +277,53 @@ def long_view(store: SqliteStoreReader, state: RunState) -> list[str]:
         state.read_ids.extend(ids)
         last[series] = now
     tt, par = last.get("tt_bar_buy"), last.get("parity")
-    if tt and par and tt.day == par.day:
+    if (pct := premium_pct(tt, par)) is not None:
         lines.append(f"TT-bar buy premium over parity on {fmt_day(tt.day)}: {rs(tt.value - par.value)} "
-                     f"({_num((tt.value - par.value) / par.value * 100, 2)}%).")
+                     f"({_num(pct, 2)}%).")
     return lines
+
+
+def premium_pct(tt: Point | None, par: Point | None) -> Decimal | None:
+    """The TT-bar buy's premium over parity, in %, from their last daily closes on the same day (else None)."""
+    return (tt.value - par.value) / par.value * 100 if tt and par and tt.day == par.day else None
+
+
+def premium_week(store: SqliteStoreReader, cutoff: Cutoff) -> dict | None:
+    """This week's premium: the TT-bar buy over parity at each usable read of the last 7 days with the board open, an
+    hour or more after the last one counted, as the price check stored it (world spot and the open-market mid in force
+    then); {min, median, max, n} in %, None without one."""
+    pcts, last = [], None
+    for o in readings(store, cutoff, TT_BAR, "buy", to_utc_str(parse_utc(cutoff.as_of) - timedelta(days=WEEK_DAYS)),
+                      usable=True):
+        t, gap = parse_utc(o.observed_at), o.extra.get("checks", {}).get("parity_gap_pct")
+        if gap is not None and "market_closed" not in o.flags and (last is None or t - last >= timedelta(hours=1)):
+            pcts.append(dec(gap))
+            last = t
+    return {"min": _num(min(pcts), 2), "median": _num(median(pcts), 2), "max": _num(max(pcts), 2),
+            "n": len(pcts)} if pcts else None
+
+
+def premium_line(store: SqliteStoreReader, cutoff: Cutoff) -> str:
+    """The briefs' line on this week's premium."""
+    w = premium_week(store, cutoff)
+    return "Local premium this week (the TT-bar buy over parity at each read with the board open, an hour apart): " + (
+        f"{w['min']}% to {w['max']}% (median {w['median']}%), {w['n']} reads." if w else "no read yet.")
+
+
+def premium_check(action: str, price: Decimal, spread: Decimal, pts: Mapping[str, Sequence[Point]],
+                  week: dict | None) -> dict | None:
+    """A level's premium facts: the TT-bar buy's premium over parity now (the long view's) and this week's; the
+    premium the level needs at today's parity (a BUY level, on the TT-bar sell, less today's sell - buy); and the world
+    price that reaches it at today's premium (parity's 0.375 and dollar mid, as today's world close × the parity
+    needed / today's), with its % from today's. None without parity or the board."""
+    tt, par = (pts[s][-1] if pts[s] else None for s in ("tt_bar_buy", "parity"))
+    world = next((w for w in reversed(pts["world"]) if par and w.day == par.day), None)
+    if (now := premium_pct(tt, par)) is None or world is None:
+        return None
+    need = (price - spread if action == "BUY" else price) / par.value
+    move = need / (1 + now / 100)
+    return {"now_pct": _num(now, 2), "week": week, "needs_pct": _num((need - 1) * 100, 2),
+            "world_needed": {"usd": _num(world.value * move, 2), "pct": _num((move - 1) * 100, 2)}}
 
 
 def average(pts: Sequence[Point], n: int) -> Decimal:

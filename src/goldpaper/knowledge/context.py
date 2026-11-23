@@ -242,6 +242,7 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
                       f"{rp.source_name(registries, obs.source_id)}, id {q.observation_id}).")
     if check := rp.kitco_check(store, state):
         prices.append(f"- Kitco check: {check}.")
+    prices.append(f"- {analysis.premium_line(store, c)}")
     tt = {s: rp.readable_latest(store, state, rp.TT_SERIES, s) for s in ("sell", "buy")}
     cost = cost_line(dec(tt["sell"].value), dec(tt["buy"].value), rules) if all(tt.values()) else \
         "not available (no TT-bar buy and sell at the cutoff)."
@@ -305,6 +306,7 @@ def critic_brief(state: RunState, store: SqliteStoreReader, *, registries: Regis
     specialists = [_shown(state, [p["report_id"] for p in mine], [
         f"- {p['specialist']}: {p['report_id']} ({p['pass']} pass, {store.record(p['report_id']).body['status']})"
         for p in mine], "This cycle's specialist Reports, for C5 and C9 (read them with get_report):")] * bool(mine)
+    pre += f"\n- {analysis.premium_line(store, state.cutoff)} Each level's premium_check holds what it needs (C13)."
     return _brief(state, "critic", f"critic round {rnd}", minutes or rules.critic_minutes, rules, todo, pre,
                   _last_view(state, store, registries), *specialists, cases.block(store, state,
                                                                                   rules.packing_per_tola_pkr),

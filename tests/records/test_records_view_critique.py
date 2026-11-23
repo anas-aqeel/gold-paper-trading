@@ -363,7 +363,8 @@ def test_levels_are_points_to_re_decide_on_the_board_prices_each_with_its_eviden
         ("levels/2/price", "Level 3 (sell 1 tola if the case holds) is the TT-bar buy now: a level is a price to "
                            "re-decide at, away from it.")]
     ok(rig.tools.write_view(view(levels=[level("BUY", 1, "424000"), level("SELL", "all", "419000")])))
-    buy, sell = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"]
+    buy, sell = ({k: v for k, v in x.items() if k != "premium_check"}   # its own test
+                 for x in rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"])
     assert buy == level("BUY", 1, "424000.00") | {
         "label": "buy 1 tola if the case holds", "board": {"series": TT, "side": "sell"}, "crosses": "above",
         "board_now": "422156.00", "distance": "1844.00", "other_board_now": "420956.00"}
@@ -485,7 +486,7 @@ def test_a_rejected_blocking_objection_goes_back_to_the_critic_then_strikes_its_
     (b1,) = ids(critiqued(rig, objection("C1", "blocking", WEB_URL)))
     r = ok(rig.tools.write_view(view("final", answers=[answer(b1, "reject", [FED])])))
     f1 = rig.tools.latest_view()
-    assert [w.code for w in r.warnings] == ["ROUND_TWO"] and f1["extensions"][wt.SIGNALS]["round2"] is True
+    assert [w.code for w in r.warnings] == ["LEVEL_PREMIUM", "ROUND_TWO"] and f1["extensions"][wt.SIGNALS]["round2"]
     assert f1["extensions"][wt.SIGNALS]["struck"] == []
     assert "The critic reviews your latest view next" in first(rig.tools.write_decision(decide()))
     c2 = critiqued(rig, objection("C1", "blocking", WEB_URL))
@@ -496,7 +497,7 @@ def test_a_rejected_blocking_objection_goes_back_to_the_critic_then_strikes_its_
         "your evidence, or accept the objection.")
     r2 = ok(rig.tools.write_view(view("final", evidence=[FED], answers=[answer(b2, "reject", [FED])])))
     s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
-    assert r2.warnings == () and (s["round2"], s["struck"]) == (False, [WEB_URL])
+    assert [w.code for w in r2.warnings] == ["LEVEL_PREMIUM"] and (s["round2"], s["struck"]) == (False, [WEB_URL])
     assert (s["draft_ref"], s["critique_ref"]) == (d["report_id"], c2["report_id"])
     assert first(as_critic(rig, critique())) == "There is no view waiting for a critique.", "at most two critiques"
     ok(rig.tools.write_decision(decide()))
@@ -508,7 +509,8 @@ def test_a_rejected_blocking_objection_goes_back_to_the_critic_then_strikes_its_
 def test_a_changed_trade_goes_back_to_the_critic(rig):
     drafted(rig)
     critiqued(rig)
-    assert [w.code for w in ok(rig.tools.write_view(view("final", action="HOLD"))).warnings] == ["ROUND_TWO"]
+    assert [w.code for w in ok(rig.tools.write_view(view("final", action="HOLD"))).warnings] == [
+        "LEVEL_PREMIUM", "ROUND_TWO"]
 
 
 def test_with_one_critique_allowed_a_rejected_blocking_objection_strikes_at_once(rig):
@@ -522,7 +524,8 @@ def test_with_one_critique_allowed_a_rejected_blocking_objection_strikes_at_once
         "your evidence, or accept the objection.")
     r = ok(rig.tools.write_view(view("final", action="HOLD", evidence=[FED], answers=[answer(b, "reject", [FED])])))
     s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
-    assert r.warnings == () and (s["round2"], s["struck"]) == (False, [driver, WEB_URL])
+    assert [w.code for w in r.warnings] == ["LEVEL_PREMIUM"] and (s["round2"], s["struck"]) == (False, [driver,
+                                                                                                         WEB_URL])
     ok(rig.tools.write_decision(decide("HOLD")))
 
 
@@ -600,3 +603,62 @@ def test_after_an_extra_run_today_each_wake_up_says_why_another_run(monday, ksto
     why = "(Illustrative) The 14:00 run found the rupee still sliding; at 18:00 the board will have moved."
     ok(monday.tools.write_view(view(wake_ups=[wake("price", {"test": BELOW}, why_another=why)])))
     assert monday.tools.latest_view()["extensions"][wt.SIGNALS]["wake_ups"][0]["why_another"] == why
+
+
+def premium_week(kstore, settings):
+    """World gold $4,000 and the dollar 280/282 all week: parity Rs 421,500. The TT-bar buy 4% over it at the cutoff;
+    this week 2%, 3% and 5% (a 4.5% read 30 minutes after the 3% one and a 9% read with the board shut not counted;
+    a 0% read 8 days back outside the week). The rig at RUN_AT with its brief shown."""
+    for days, hours, pct in ((-8, 0, 0), (-6, 0, 2), (-5, 0, 3), (-5, 0.5, 4.5), (-4, 5.17, 9), (-3, 0, 5), (0, 0, 4)):
+        buy = (Decimal(421500) * (100 + Decimal(str(pct))) / 100).quantize(Decimal(1))
+        kstore.prices(shift("2026-10-27T12:50:00Z", days=days, hours=hours), overrides={
+            ("gold.world.spot.usd_oz", "spot"): "4000.00", ("fx.usdpkr.open_market", "buy"): "280.00",
+            ("fx.usdpkr.open_market", "sell"): "282.00", (TT, "buy"): str(buy), (TT, "sell"): str(buy + 1200)})
+    rig = make_rig(kstore, settings)
+    brief(rig)
+    return rig
+
+
+def test_each_level_carries_its_premium_facts_and_the_answer_says_them(kstore, settings):
+    """premium_check on each level: the premium now (the long view's), this week's at each open-board read an hour
+    apart, the premium the level needs at today's parity, and the world price that reaches it at today's premium;
+    write_view's answer says it, so a reason may quote it."""
+    rig = premium_week(kstore, settings)
+    assert kstore.reader.latest_observation(TT, "buy", observed_by=shift(RUN_AT, days=-4, hours=5.17)).flags == (
+        "market_closed",), "23:00 PKT: the board is shut"
+    reasoned(rig)
+    reach = level("BUY", 1, "426915") | {"reason": "(Illustrative) World gold near $3,885 at today's premium."}
+    assert "3,885: no answer, page, record or brief" in first(rig.tools.write_view(view(levels=[reach])))
+    r = ok(rig.tools.write_view(view(levels=[level("BUY", 1, "426915"), level("SELL", "all", "446790")])))
+    buy, sell = (x["premium_check"] for x in rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"])
+    week = {"min": "2.00", "median": "3.50", "max": "5.00", "n": 4}
+    assert buy == {"now_pct": "4.00", "week": week, "needs_pct": "1.00",   # (426,915 - 1,200) / 421,500 - 1
+                   "world_needed": {"usd": "3884.62", "pct": "-2.88"}}  # $4,000 × 1.01 / 1.04
+    assert sell == {"now_pct": "4.00", "week": week, "needs_pct": "6.00",  # 446,790 / 421,500 - 1
+                    "world_needed": {"usd": "4076.92", "pct": "1.92"}}  # $4,000 × 1.06 / 1.04
+    assert validate(rig.tools.latest_view()) == []
+    assert [w.message for w in r.warnings if w.code == "LEVEL_PREMIUM"] == [
+        "Level 1 (buy 1 tola at Rs 426,915): reached if world gold falls to about $3,885 (−2.9%) with today's 4.0% "
+        "premium; at today's world price the premium would have to drop to 1.0% (this week 2.0% to 5.0%).",
+        "Level 2 (sell all at Rs 446,790): reached if world gold rises to about $4,077 (+1.9%) with today's 4.0% "
+        "premium; at today's world price the premium would have to rise to 6.0% (this week 2.0% to 5.0%)."]
+    as_critic(rig, critique())
+    ok(rig.tools.write_view(view("final", levels=[reach])))   # its numbers were shown by code
+    from goldpaper.agent.specialists import shared_facts
+    from goldpaper.knowledge.context import critic_brief
+    line = ("Local premium this week (the TT-bar buy over parity at each read with the board open, an hour apart): "
+            "2.00% to 5.00% (median 3.50%), 4 reads.")
+    assert f"- {line}\n" in brief(make_rig(kstore, settings)).text, "the predictor's prices block"
+    assert f"- {line} Each level's premium_check holds what it needs (C13)." in critic_brief(
+        rig.state, kstore.reader, registries=kstore.registries, rules=settings.rules).text
+    assert f"- {line}" in shared_facts(kstore.reader, rig.state.cutoff, kstore.registries, Decimal(2000))[0]
+
+
+def test_no_premium_check_without_parity(rig, monkeypatch):
+    from goldpaper.knowledge import analysis as an
+    closes = an.points(rig.store.reader, rig.state.cutoff, "tt_bar_buy")
+    monkeypatch.setattr(an, "points", lambda store, cutoff, s: [] if s == "parity" else closes)
+    reasoned(rig)
+    r = ok(rig.tools.write_view(view()))
+    (lv,) = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"]
+    assert "premium_check" not in lv and not [w for w in r.warnings if w.code == "LEVEL_PREMIUM"]

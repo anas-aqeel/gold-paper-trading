@@ -12,6 +12,7 @@
     {"code": "LLM_OUTPUT_INVALID", "level": "error", "meaning": "The model's output could not be made valid; nothing was kept."},
     {"code": "UNIT_SUSPECT", "level": "warning", "meaning": "A number looks like the wrong unit or scale (lakh, per 10 g)."},
     {"code": "LEVEL_HISTORY", "level": "warning", "meaning": "A level is stored with history's odds of reaching it within 7 and 28 days; weigh them in its reason."},
+    {"code": "LEVEL_PREMIUM", "level": "warning", "meaning": "A level is stored with its premium facts: the premium it needs at today's world price against this week's, and the world price that reaches it at today's premium; its reason says which path gets there."},
     {"code": "ROUND_TWO", "level": "warning", "meaning": "The final view is stored; the critic checks it again before the decision, which a fresh session writes."},
     {"code": "NOT_AVAILABLE_AT_CUTOFF", "level": "error", "meaning": "The record failed the time gate: it is from another run and was stored after the run's cutoff, or it is not a live record. Nothing is returned."}
   ]

@@ -213,6 +213,20 @@ def level_history(n: int, lv: Mapping[str, Any]) -> str:
                                               f"{r['to']}" for r in odds)) + ".")
 
 
+def premium_words(pc: Mapping[str, Any]) -> str:
+    """'Reached if world gold falls to about $3,431 (-5.3%) with today's 4.0% premium; at today's world price the
+    premium would have to drop to 1.0% (this week 2.0% to 5.1%).' (a level's premium_check)"""
+    w, now, need = pc["world_needed"], dec(pc["now_pct"]), dec(pc["needs_pct"])
+
+    def pct(x: Any, sign: str = "") -> str:
+        d = dec(x).quantize(Decimal("0.1"))
+        return f"{sign * (d > 0)}{d}%".replace("-", "−")
+    return (f"Reached if world gold {'rises' if dec(w['pct']) > 0 else 'falls'} to about ${dec(w['usd']):,.0f} "
+            f"({pct(w['pct'], '+')}) with today's {pct(now)} premium; at today's world price the premium would have "
+            f"to {'rise' if need > now else 'drop'} to {pct(need)}"
+            + (f" (this week {pct(pc['week']['min'])} to {pct(pc['week']['max'])})" if pc["week"] else "") + ".")
+
+
 def view_texts(view: Mapping[str, Any]) -> list[str]:
     """Every text the model wrote in a stored view."""
     s = view["extensions"][SIGNALS]
@@ -505,10 +519,13 @@ class WriteTools:
             return self._refuse(tool, "report", errors)
         body["extensions"][SIGNALS]["prechecks"] = self._prechecks(body)
         round2 = body["extensions"][SIGNALS]["round2"]
-        odds = [Problem(code="LEVEL_HISTORY", message=level_history(i, lv), level="warning")
-                for i, lv in enumerate(body["extensions"][SIGNALS]["levels"], 1) if lv.get("history_odds")]
-        self.state.numbers |= numbers_in([p.message for p in odds])   # shown by code: the text may quote them
-        warn = odds + [Problem(code="ROUND_TWO", message="Stored. The critic checks this final view again (round 2): "
+        facts = [Problem(code=code, message=words, level="warning")
+                for i, lv in enumerate(body["extensions"][SIGNALS]["levels"], 1) for code, words in (
+                    ("LEVEL_HISTORY", lv.get("history_odds") and level_history(i, lv)),
+                    ("LEVEL_PREMIUM", lv.get("premium_check") and f"Level {i} ({level_act(lv)} at "
+                     f"{rp.fmt_rs(dec(lv['price']))}): r{premium_words(lv['premium_check'])[1:]}")) if words]
+        self.state.numbers |= numbers_in([p.message for p in facts])   # shown by code: the text may quote them
+        warn = facts + [Problem(code="ROUND_TWO", message="Stored. The critic checks this final view again (round 2): "
                                "stop here; a fresh session writes the decision.", level="warning")] * round2
         return self._accept(tool, self._pending(body), "report", warn, stage=stage, round2=round2)
 
@@ -531,9 +548,10 @@ class WriteTools:
         views = self._horizons(d, tt, lambda v: [f["finding_id"] for f in drivers
                                                  if v["horizon"] in f["extensions"][DRIVER]["horizons"]])
         draft, critique = (self._bodies("draft") or [None])[0], (self._bodies("critique") or [None])[-1]
-        pts = {s: analysis.points(self.store, self.state.cutoff, s) for s in ("tt_bar_sell", "tt_bar_buy", "parity")
-               if d.get("levels")}
-        signals = {"levels": [self._level(lv, now, pts) for lv in d.get("levels", [])], "changed": d["changed"],
+        pts = {s: analysis.points(self.store, self.state.cutoff, s) for s in ("tt_bar_sell", "tt_bar_buy", "parity",
+                                                                              "world") if d.get("levels")}
+        week = d.get("levels") and analysis.premium_week(self.store, self.state.cutoff)
+        signals = {"levels": [self._level(lv, now, pts, week) for lv in d.get("levels", [])], "changed": d["changed"],
                    **{k: d[k] for k in ("no_level",) if d.get(k)}, "wake_ups": wakes,
                    "proposed": dict(d["proposed"]),
                    "long_view": dict(d["long_view"]), "answers": [dict(a) for a in d.get("answers", [])],
@@ -544,9 +562,11 @@ class WriteTools:
         return self._report("predictor", drivers, summary, opinion_stage=stage, views=views,
                             extensions={SIGNALS: signals})
 
-    def _level(self, lv: Mapping[str, Any], now: Mapping[str, Decimal], pts: Mapping[str, Sequence[Any]]) -> dict:
+    def _level(self, lv: Mapping[str, Any], now: Mapping[str, Decimal], pts: Mapping[str, Sequence[Any]],
+               week: dict | None) -> dict:
         """A BUY level on the TT-bar sell (what you pay), a SELL level on the TT-bar buy (what you get); code stamps
-        history's odds of reaching it within 7 and 28 days (its own board's daily closes, else parity's)."""
+        history's odds of reaching it within 7 and 28 days (its own board's daily closes, else parity's) and its
+        premium facts (analysis.premium_check)."""
         side, other = ("sell", "buy") if lv["action"] == "BUY" else ("buy", "sell")
         price, board = dec(lv["price"]), f"tt_bar_{side}"
         odds = [r for days in (7, 28) if (r := analysis.reach_odds({board: pts[board], "parity": pts["parity"]},
@@ -556,7 +576,9 @@ class WriteTools:
                 "label": f"{level_act(lv)} if the case holds",
                 "board": {"series": rp.TT_SERIES, "side": side}, "crosses": "above" if price > now[side] else "below",
                 "board_now": dec_str(now[side], 2), "distance": dec_str(price - now[side], 2),
-                "other_board_now": dec_str(now[other], 2)} | ({"history_odds": odds} if odds else {})
+                "other_board_now": dec_str(now[other], 2)} | ({"history_odds": odds} if odds else {}) | (
+            {"premium_check": pc} if (pc := analysis.premium_check(lv["action"], price, now["sell"] - now["buy"], pts,
+                                                                   week)) else {})
 
     def _wake_ups(self, d: Mapping[str, Any]) -> tuple[list[dict], list[Problem]]:
         """The view's wake-ups as stored (times in UTC; a calendar event's time filled in) and what is wrong with each:

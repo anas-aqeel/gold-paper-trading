@@ -549,6 +549,22 @@
               }
             }
           }
+        },
+        "premium_check": {
+          "type": "object", "additionalProperties": false, "required": ["now_pct", "week", "needs_pct", "world_needed"],
+          "description": "Code (Stage 13): the TT-bar buy's premium over parity now (the long view's, %), this week's at each read with the board open an hour apart (null: none), the premium the level needs at today's parity (a BUY level less today's TT-bar sell - buy), and the world price that reaches it at today's premium with its % from today's; facts, never a rule. Absent without parity or the board.",
+          "properties": {
+            "now_pct": { "$ref": "#/definitions/decimal" },
+            "week": { "oneOf": [{ "type": "null" }, {
+              "type": "object", "additionalProperties": false, "required": ["min", "median", "max", "n"],
+              "properties": { "min": { "$ref": "#/definitions/decimal" }, "median": { "$ref": "#/definitions/decimal" }, "max": { "$ref": "#/definitions/decimal" }, "n": { "type": "integer", "minimum": 1 } }
+            }] },
+            "needs_pct": { "$ref": "#/definitions/decimal" },
+            "world_needed": {
+              "type": "object", "additionalProperties": false, "required": ["usd", "pct"],
+              "properties": { "usd": { "$ref": "#/definitions/decimal" }, "pct": { "$ref": "#/definitions/decimal" } }
+            }
+          }
         }
       }
     },

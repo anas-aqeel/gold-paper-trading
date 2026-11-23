@@ -21,7 +21,8 @@ description: Choose and size the trade the view proposes - BUY n or SELL n whole
    - HOLD: neither case is strong enough. A level says where you would re-decide, only where the forecast supports
      acting there; otherwise none, with why. Code stamps each level with history's odds of reaching it within 7 and
      28 days (write_view's answer lists them; the stored view holds them): the final view's level reason weighs them
-     and says why where the case departs from them. They are history, not a rule.
+     and says why where the case departs from them. They are history, not a rule. A short-term BUY level must be
+     reachable at today's premium (world gold to $X, its premium_check), unless you show why the premium will narrow.
 4. Size to how sure you are and what you could lose: n whole tolas, at least 1. Argue from the evidence, never from
    your average cost or what you hold.
 5. In session 2, after the final view: `write_decision` with its proposed action and tolas. reason: one or two plain

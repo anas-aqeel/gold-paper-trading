@@ -492,9 +492,12 @@ def test_from_real_records_levels_outlook_account_and_a_contested_critic_line(ri
         "BUY 1 TOLA · Tue 27 Oct, 6 PM · paper", "",
         "Do: buy 1 tola: Rs 422,156 + Rs 2,000 packing = Rs 424,156.",
         "At Rs 430,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 tola more only if (Illustrative) a rise "
-        "past it confirms the trend.",
+        "past it confirms the trend. Reached if world gold rises to about $4,137 (+1.9%) with today's −0.8% premium; "
+        "at today's world price the premium would have to rise to 1.0% (this week −0.8% to −0.8%).",
         "At Rs 415,000 (TT-bar buy, now Rs 420,956): we re-decide; we'd sell all only if (Illustrative) the fall comes "
-        "with a firmer rupee and looks bigger than a recovery.",
+        "with a firmer rupee and looks bigger than a recovery. Reached if world gold falls to about $4,004 (−1.4%) "
+        "with today's −0.8% premium; at today's world price the premium would have to drop to −2.2% (this week −0.8% "
+        "to −0.8%).",
         "Why: (Illustrative) World strength usually reaches the local rate late.",
         "Changed since the last run: (Illustrative) Nothing material.", "",
         "Next few days: more likely down (55%) — (Illustrative) The rupee firms.",   # weeks: up beside a bigger push
@@ -533,7 +536,9 @@ def test_from_real_records_a_settled_critique_and_a_hold_in_cash_with_its_buy_le
     t = _email(rig, msg_clock, decide("HOLD", None)).splitlines()
     assert t[:4] == ["STAY IN CASH · Tue 27 Oct, 6 PM · paper", "", "Do: nothing today. Don't buy yet.",
                      "At Rs 410,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 tola only if "
-                     "(Illustrative) A move this far changes the case."]
+                     "(Illustrative) A move this far changes the case. Reached if world gold falls to about $3,944 "
+                     "(−2.9%) with today's −0.8% premium; at today's world price the premium would have to drop to "
+                     "−3.7% (this week −0.8% to −0.8%)."]
     assert not [x for x in t if x.startswith(("If you sell", "No buy level"))], "nothing held; a buy level is set"
     assert t[-1] == f"Critic: 1 objection, 1 accepted. {DISCLAIMER}"
 

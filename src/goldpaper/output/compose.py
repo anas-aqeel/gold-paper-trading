@@ -17,7 +17,7 @@ from goldpaper.decision.scoreboard import CAVEAT
 from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import TT_SERIES, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
 from goldpaper.records.write_tools import (CHECKS, DIGEST, DRIVER, LEVELS, OBJECTION, SIGNALS, TOOL_REQUEST,
-                                           horizons_line, level_act, sentences)
+                                           horizons_line, level_act, premium_words, sentences)
 from goldpaper.timeutil import Clock, fmt_pkt, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
@@ -89,7 +89,8 @@ def _levels(levels: Sequence[Mapping[str, Any]], held: int, no_level: str | None
     side = "SELL" if held else "BUY"
     rows = [f"At {_rs(lv['price'])} (TT-bar {lv['board']['side']}, now {_rs(lv['board_now'])}): we re-decide; we'd "
             + level_act(lv) + " more" * bool(held and lv["action"] == "BUY")
-            + f" only if {_one_line(lv['reason'], 300).rstrip('.')}." + _history(lv) for lv in levels]
+            + f" only if {_one_line(lv['reason'], 300).rstrip('.')}." + _history(lv)
+            + (f" {premium_words(lv['premium_check'])}" if lv.get("premium_check") else "") for lv in levels]
     if not any(lv["action"] == side for lv in levels):
         rows.append(f"No {side.lower()} level" + f": {_one_line(no_level, 300).rstrip('.')}" * bool(no_level) + ".")
     return rows

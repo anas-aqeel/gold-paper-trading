@@ -29,7 +29,8 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis as an, cases, reports as rp
 from goldpaper.ops import control, health
 from goldpaper.output import compose
-from goldpaper.records.write_tools import DIGEST, DRIVER, FINDING, LEVELS, OBJECTION, SIGNALS, cited, trade
+from goldpaper.records.write_tools import (DIGEST, DRIVER, FINDING, LEVELS, OBJECTION, SIGNALS, cited,
+                                           premium_words, trade)
 from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, RunState
 
@@ -127,7 +128,9 @@ def _specialists(d: Desk, st: RunState) -> list[dict]:
 def _view(d: Desk, v: dict) -> dict:
     """A stored final view as the pages show it: levels, the trade weighed, horizons in words, drivers, wake-ups."""
     s = v["extensions"][SIGNALS]
-    return {"stage": v["opinion_stage"], "as_of": v["as_of"], "levels": s["levels"], "no_level": s.get("no_level"),
+    return {"stage": v["opinion_stage"], "as_of": v["as_of"], "no_level": s.get("no_level"),
+            "levels": [lv | {"premium_line": (pc := lv.get("premium_check")) and premium_words(pc)}
+                       for lv in s["levels"]],
             "changed": s.get("changed"), "proposed": s["proposed"], "long_view": s["long_view"]["text"],
             "horizons": [{k: h.get(k, []) for k in ("horizon", "chances", "call", "what_would_change", "counterpoints")}
                          | {"likely": compose.likely(h)} for h in v["views"]],

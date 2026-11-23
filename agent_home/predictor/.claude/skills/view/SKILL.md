@@ -43,6 +43,12 @@ Try to prove your own case wrong, then write what survives.
   you get). `daily_range`, the swings (`ask` technicals) and `bracket_odds` check a level, never set one:
   `bracket_odds` gives which came first in the past, a level above or a level below, and the rupees a tola after costs
   (a BUY level: entry that level plus Rs 2,000 packing; holding: entry the TT-bar buy now, never the average cost).
+- A level must be reachable. This month, when world gold fell, the bar moved at once but only about 60–75% of the
+  move, and did not catch up within 3 days. So the premium over parity grew with each leg down (from about 0% on 9 Nov
+  to about 4%) and has not narrowed. How the bar follows a rise is not known yet: too few up-moves. A short-term BUY
+  level must be reachable at today's premium (world gold to $X), unless you show why the premium will narrow. Code
+  stamps each level's premium_check (write_view's answer says it in words): the premium it needs at today's world
+  price against this week's, and the world price that reaches it at today's premium. Its reason names the path.
 - wake_ups (0 to 5): only when you sense instability or a scheduled event before the next routine run; on most days
   none, and none on a calm day is right. They are not an allowance to use up. Code checks each at the hourly checks
   (11:00, 13:00-17:00 and 19:00-21:00 PKT; one due overnight at 11:00) and wakes you once: time (a PKT time), price (a
