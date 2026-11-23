@@ -45,7 +45,7 @@ SESSION_RULES = {
   C9 (accept it, or reject it with a reason and evidence), write your final view (write_view, stage final), then
   exactly one write_decision as it proposes: BUY n, SELL n or HOLD, n whole tolas. If write_view answers ROUND_TWO,
   stop there.""",
-    "critic": "- Check the view against C1 to C13 and write one critique (write_critique); you write no view or "
+    "critic": "- Check the view against C1 to C14 and write one critique (write_critique); you write no view or "
               "decision.",
 }
 ASK_TEXT = {
@@ -200,8 +200,9 @@ def _past(d: StoredRecord) -> str:
 
 
 def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries) -> str:
-    """The last run's final view in code-built fields, so a change can be explained: its chances, levels and
-    wake-ups (their reasons: in the view). Only the latest final view's wake-ups are watched."""
+    """The last run's final view in code-built fields, so a change can be explained: its chances, levels,
+    wake-ups and its call's test, true or not at this cutoff (the call and the reasons: in the view). Only the latest
+    final view's wake-ups are watched."""
     v = events.last_final(store, state.cutoff)
     if v is None:
         return "Last run: no final view yet."
@@ -216,7 +217,10 @@ def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries
                                   for lv in s["levels"]) or "none") + ".",
         "- wake-ups: " + ("; ".join(f"{w['kind']}, {events.wake_words(registries, w, words=False)}, until "
                                     f"{fmt_pkt(w['expires_at'])}" for w in s.get("wake_ups", ())) or "none")
-        + "."])
+        + ".", *[f"- its call, {rp.fmt_pct(t['confidence'])} by {t['by']}: its test ({test}) is "
+                 f"{'true' if rp.tripped(store, state, t['test']) else 'not true'} at this cutoff; say in changed "
+                 "whether you keep, revise or drop the call." for t in [s.get("thesis")] if t
+                 for test in [events.watch_words(registries, t["test"])]]])
 
 
 def _story(item: NewsItem, registries: Registries) -> str:

@@ -17,6 +17,9 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   knowledge graph, trust weights, replay harness.
 
 ## 2. How he trades (the agent must follow this)
+- **Goal (owner, 23 Nov):** he will buy gold; the system decides **when and how much** (buy n tolas now, or wait with
+  a plan), from one argued call a run. Buying costs are paid whenever he buys, so they are never a reason to wait; the
+  cost of waiting counts. No sells under this goal; the lines below on selling apply to earlier runs.
 - No fixed holding period: about one trade a day, 3-4 a week when signals are strong; hold for weeks or months when
   the long view supports it. Weigh **days, weeks and months** separately.
 - Decide on **rupee asymmetry after costs** (small chance of -Rs 5-10k against a big chance of +Rs 20-30k = buy).

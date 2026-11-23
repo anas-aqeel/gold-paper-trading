@@ -269,3 +269,32 @@ def test_a_contested_final_never_counts_toward_the_phase_2_baseline(kstore, sett
     (_, (_, met, why), _, _) = sb.gate_g(kstore.reader, make_state(as_of=shift(ENDS, minutes=30)).cutoff,
                                          settings.rules, calendar, None, None)
     assert (met, why) == (False, "0 uncontested scored 7-day final views (40 needed); skill n/a.")
+
+
+def test_each_call_is_scored_at_the_end_of_its_by(kstore, settings, calendar):
+    """Stage 14: the decided run's call (its final view's thesis: world spot above $3,900 by 29 Jan 2027, 60%) is
+    checked by code at the end of `by` on the stored series; Brier on its confidence."""
+    full_run(kstore, settings)
+    line = lambda at: next(x for x in scores(kstore, settings, calendar, at)["lines"]  # noqa: E731
+                           if x.startswith("Calls:"))
+    assert line(shift(ENDS, minutes=30)) == "Calls: 0 scored, 0 came true."
+    assert line("2027-01-29T18:00:00Z") == "Calls: 0 scored, 0 came true.", "29 Jan ends at 18:59:59 UTC"
+    assert line("2027-01-29T19:00:00Z") == "Calls: 1 scored, 1 came true, mean Brier 0.160.", "$4,061.16: (0.6 - 1)²"
+    kstore.obs("gold.world.spot.usd_oz", "spot", "3850.00", "2027-01-29T12:00:00Z")
+    assert line("2027-02-01T07:00:00Z") == "Calls: 1 scored, 0 came true, mean Brier 0.360."
+
+
+def test_the_timing_score_weighs_our_buys_against_the_days_since_the_goal(kstore, settings, calendar):
+    """Stage 14: what our buys since 24 Nov cost a tola, packing in, against the average TT-bar sell plus packing over
+    the same days (daily closes)."""
+    from goldpaper.decision import ledger
+    cutoff = make_state(as_of="2026-11-27T13:00:00Z").cutoff
+    assert ledger.timing(kstore.reader, cutoff, settings.rules) == "Buying since 24 Nov 2026: no purchase yet."
+    full_run(kstore, settings, run_id="run_01M78Y5E004V1Z5A3QTQ9RFAD8", as_of="2026-11-25T07:00:00Z")
+    full_run(kstore, settings, run_id="run_01M7BJMR8016G4GY1SKZP0BR4V", as_of="2026-11-26T07:00:00Z",
+             overrides={(TT, "sell"): "430156", (TT, "buy"): "428956"})
+    board(kstore, "2026-11-27T07:00:00Z", sell="440156", buy="438956")
+    assert ledger.timing(kstore.reader, cutoff, settings.rules) == (
+        "Bought 2 tolas at average Rs 428,156; the average TT-bar sell (+packing) over the same days was Rs 432,823.")
+    assert ledger.timing(kstore.reader, cutoff, settings.rules) in scores(kstore, settings, calendar,
+                                                                          cutoff.as_of)["lines"]

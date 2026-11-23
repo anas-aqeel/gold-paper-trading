@@ -160,8 +160,9 @@ def test_session_1_sees_the_last_final_views_chances_levels_and_wake_ups_by_code
     assert (f"\n\nLast run (27 Oct 2026, 18:00 PKT): final view {final} (its reasons: get_report).\n"
             "- chances: days up 50%, flat 30%, down 20%; weeks up 50%, flat 30%, down 20%; months up 50%, flat 30%, "
             "down 20%.\n- levels: buy 1 tola if the case holds at Rs 410,000 (TT-bar sell).\n"
-            "- wake-ups: price, TT-bar (Rawalpindi/Islamabad) buy below Rs 415,000, until 30 Oct 2026, 23:59 PKT.\n\n") \
-        in t, "so a change can be explained"
+            "- wake-ups: price, TT-bar (Rawalpindi/Islamabad) buy below Rs 415,000, until 30 Oct 2026, 23:59 PKT.\n"
+            "- its call, 60% by 2027-01-29: its test (World spot above $3,900.00/oz) is true at this cutoff; say in "
+            "changed whether you keep, revise or drop the call.\n\n") in t, "so a change can be explained"
     assert final in later.state.read_ids and "Illustrative" not in t, "its reasons stay in the view"
 
 

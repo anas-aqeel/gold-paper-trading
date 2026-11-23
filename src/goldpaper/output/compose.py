@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
@@ -18,7 +19,7 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge.reports import TT_SERIES, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
 from goldpaper.records.write_tools import (CHECKS, DIGEST, DRIVER, LEVELS, OBJECTION, SIGNALS, TOOL_REQUEST,
                                            horizons_line, level_act, premium_words, sentences)
-from goldpaper.timeutil import Clock, fmt_pkt, to_pkt, to_utc_str
+from goldpaper.timeutil import Clock, fmt_day, fmt_pkt, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
 DISCLAIMER = "Paper test, not advice."
@@ -29,9 +30,9 @@ SOURCES_MAX = 4
 CHECK_NAMES = dict(zip(CHECKS, (
     "a source that does not say this", "a number from no tool or record", "a missed driver",
     "more sure than past moves allow", "dissent not answered", "selling after a quick rise", "the long view ignored",
-    "the gain does not beat the costs", "the trade not taken", "old news or a page's instruction followed",
+    "buying against waiting not weighed in rupees", "the trade not taken", "old news or a page's instruction followed",
     "arguing from what we hold", "direction resting only on price",
-    "a level or wake-up without its case")))
+    "a level or wake-up without its case", "the call or the plan")))
 
 
 _URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]{1,20}://|www\.)\S+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}/\S*")
@@ -83,16 +84,14 @@ def _balance_sheet(ledger_lines: Sequence[str]) -> list[str]:
 
 
 def _levels(levels: Sequence[Mapping[str, Any]], held: int, no_level: str | None) -> list[str]:
-    """'At Rs 392,000 (TT-bar buy, now Rs 413,440): we re-decide; we'd sell all only if <its reason>.', then history's
-    odds of getting there. Without a level on the side that matters (sell while holding, buy in cash): 'No sell level:
-    <why>.'"""
-    side = "SELL" if held else "BUY"
+    """'At Rs 392,000 (TT-bar sell, now Rs 413,440): we re-decide; we'd buy 1 tola only if <its reason>.', then
+    history's odds and the premium's path to it. Without a BUY level (we only buy): 'No buy level: <why>.'"""
     rows = [f"At {_rs(lv['price'])} (TT-bar {lv['board']['side']}, now {_rs(lv['board_now'])}): we re-decide; we'd "
             + level_act(lv) + " more" * bool(held and lv["action"] == "BUY")
             + f" only if {_one_line(lv['reason'], 300).rstrip('.')}." + _history(lv)
             + (f" {premium_words(lv['premium_check'])}" if lv.get("premium_check") else "") for lv in levels]
-    if not any(lv["action"] == side for lv in levels):
-        rows.append(f"No {side.lower()} level" + f": {_one_line(no_level, 300).rstrip('.')}" * bool(no_level) + ".")
+    if not any(lv["action"] == "BUY" for lv in levels):
+        rows.append("No buy level" + f": {_one_line(no_level, 300).rstrip('.')}" * bool(no_level) + ".")
     return rows
 
 
@@ -260,19 +259,18 @@ def critic_line(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[
             + (f"; rejected: {', '.join(rejected)}" if rejected else "") + ".")
 
 
-def headline(d: Mapping[str, Any], held: int) -> tuple[str, str]:
-    """What to do, as the email's subject says it and its Do: line spells it (held: tolas after the decision)."""
+def headline(d: Mapping[str, Any], plan: str | None = None) -> tuple[str, str]:
+    """What to do, as the email's subject says it and its Do: line spells it (a wait's: the view's plan in one line;
+    a SELL only before Stage 14)."""
     f, n = d["fill"], d["tolas"]
     if d["action"] == "BUY":
         each = f"{_rs(f['price'])} + {_rs(f['packing_per_tola'])} packing"
-        return f"BUY {_tolas(n).upper()}", f"buy {_tolas(n)}: {each if n == 1 else f'{n} × ({each})'} = " \
-                                           f"{_rs(f['amount'])}."
+        return f"BUY {_tolas(n).upper()} NOW", f"buy {_tolas(n)}: {each if n == 1 else f'{n} × ({each})'} = " \
+                                               f"{_rs(f['amount'])}."
     if f:
         return f"SELL {_tolas(n).upper()}", f"sell {_tolas(n)} at {_rs(f['price'])}" + " each" * (n > 1) + \
             f" = {_rs(f['amount'])}."
-    if held:
-        return f"KEEP YOUR {_tolas(held).upper()}", f"keep {'it' if held == 1 else 'them'}. Don't buy more today."
-    return "STAY IN CASH", "nothing today. Don't buy yet."
+    return "WAIT", _one_line(plan, 160) if plan else "wait for a better entry."
 
 
 def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any]],
@@ -293,15 +291,19 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
     d, book = decision, account["book"]
     final, tt = views[-1], {q.side: q for q in prices if q.name == TT_SERIES}
     s, items = final["extensions"][SIGNALS], (trigger or {}).get("items", ())
-    head, do = headline(d, book.tolas)
+    head, do = headline(d, s.get("plan_summary"))
     checks = [i["text"] for i in items if i["kind"] not in ("wake_up", "owner")]
     lines = [f"{'EVENT · ' * bool(trigger)}{head} · {_at(d['as_of'] if trigger else slot)} · paper", ""]
     lines += ["Started by you."] * (events.OWNER in items) + [
         f"Woken by: {i['text'].rstrip('.')} because {_one_line(i['reason'], 300).rstrip('.')}."
         + f" Why another run today: {_one_line(i['why_another'], 300)}" * bool(i.get("why_another"))
         for i in items if i["kind"] == "wake_up"] + ["Started by the hourly check: " + "; ".join(checks)] * bool(checks)
-    lines += [f"Do: {do}"] + _levels(s["levels"], book.tolas, s.get("no_level")) + [
+    lines += [f"Do: {do}"] + [f"Plan: {_one_line(s['plan_summary'], 160)}"] * bool(
+        d["action"] != "HOLD" and s.get("plan_summary")) + _levels(s["levels"], book.tolas, s.get("no_level")) + [
         "Why: " + " ".join(_one_line(x, 300) for x in sentences(d["reason"])[:2]),
+        *[f"Our call: {_one_line(t['call'], 300).rstrip('.')} ({fmt_pct(t['confidence'])} by "
+          f"{fmt_day(date.fromisoformat(t['by']))}; wrong if {_one_line(t['wrong_if'], 300).rstrip('.')})."
+          for t in [s.get("thesis")] if t],
         f"Changed since the last run: {_one_line(s.get('changed') or 'Nothing material.', 300)}", ""]
     lines += _outlook(final) + (_points_of_view(specialists, cited) if specialists else [])
     lines += (["", "Open cases (the specialists' files on big stories; code's numbers):"] + [f"- {x}" for x in cases]

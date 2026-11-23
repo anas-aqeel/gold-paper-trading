@@ -314,8 +314,18 @@ def view(stage: str = "draft", *, action: str = "BUY", tolas: int = 1, answers: 
                    "what_would_change": ["(Illustrative) A stronger dollar."]} for h in ("days", "weeks", "months")],
         "proposed": {"action": action, "tolas": 0 if action == "HOLD" else tolas,
                      "asymmetry": "(Illustrative) More to gain than to lose after costs."},
+        "thesis": THESIS | {"evidence": list(evidence)},
+        "plan_summary": "(Illustrative) Buy now while the dollar slides; buy more on a dip if the case holds.",
         "long_view": {"text": "(Illustrative) Gold sits below its high, with room to recover.",
                       "evidence": list(evidence)}} | ({"answers": list(answers)} if stage == "final" else {}) | kw
+
+
+THESIS = {"call": "(Illustrative) The dollar's slide lifts world gold over the coming weeks.",
+          "why": "(Illustrative) A softer dollar lifts world gold, and the TT-bar follows within days.",
+          "expect": "(Illustrative) World gold stays above its recent floor.", "by": "2027-01-29",
+          "confidence": "0.6", "wrong_if": "(Illustrative) The dollar firms again.",
+          "test": {"series": "gold.world.spot.usd_oz", "side": "spot", "measure": "level", "window": None, "op": "gt",
+                   "threshold": "3900"}}
 
 
 def objection(check: str = "C3", severity: str = "major", target: str | None = None, **kw: Any) -> dict:
@@ -375,12 +385,11 @@ def costed(rig: Rig, tolas: int, chances: Sequence[str] = ("0.5", "0.3", "0.2"))
 
 
 def reasoned(rig: Rig, tolas: int = 1) -> None:
-    """What comes before a draft: the fetched page, the reasoning and remaining_move_after_costs for `tolas` (none for
-    0, a HOLD)."""
+    """What comes before a draft: the fetched page, the reasoning and remaining_move_after_costs for `tolas` (1 for a
+    HOLD: the cost of waiting)."""
     fetched(rig.state)
     ok(rig.tools.write_reasoning(reasoning(rig.state)))
-    if tolas:
-        costed(rig, tolas)
+    costed(rig, tolas or 1)
 
 
 def ready(rig: Rig, action: str = "BUY", tolas: int = 1) -> None:

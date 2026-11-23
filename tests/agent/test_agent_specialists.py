@@ -1938,7 +1938,7 @@ def test_the_full_report_shows_what_the_run_stored(framed, rig, kstore, registri
                        registries=kstore.registries, calendar=kstore.calendar, timers=dict)
     r = json.loads(json.dumps(dashboard.report(d, c.run_id), default=str))
     assert (r["status"], r["minutes"], r["by_owner"], r["why"], r["decision"]["said"]) == (
-        "done", "20.0", False, None, "Buy 1 tola")
+        "done", "20.0", False, None, "Buy 1 tola now")
     assert r["view"]["proposed"]["asymmetry"] == "(Illustrative) More to gain than to lose after costs.", "verbatim"
     assert [(x["price"], x["action"], x["tolas"]) for x in r["view"]["levels"]] == [("410000.00", "BUY", 1)]
     assert r["critic"] == "Critic: 1 objection, 1 accepted." and [o["answer"] for o in r["objections"]] == ["accept"]

@@ -86,7 +86,7 @@ a late decision moves every later date):
    (≤15 min) before its reasoning, so the answers shape the draft. Then `write_reasoning` (3–5 scenarios, a
    pre-mortem) and `write_view(stage=draft)`. Stored: follow-up Reports, reasoning, draft view.
 7. **Critic, fresh session.** Reads by id the draft, reasoning, this cycle's Reports, the portfolio and the brief's
-   facts; never a transcript. Runs C1–C13 (§3.4, §3.15) and calls `write_critique`. Stored: the critique (a Report).
+   facts; never a transcript. Runs C1–C14 (§3.4, §3.15) and calls `write_critique`. Stored: the critique (a Report).
 8. **Orchestrator, session 2 (fresh, never resumed).** Its prompt holds ids only ("Draft rpt_…, reasoning rsn_… and
    critique rpt_… are ready; read them with get_report"). It answers each blocking or major objection (accept, or
    reject with reason and evidence), then calls `write_view(stage=final)` and `write_decision`. Stored: the final view
@@ -625,6 +625,7 @@ is switched on only when the stage before it is done.
 | 11 | Open cases: news, macro and local keep files on big stories to a fixed deadline; code measures the move and scores it (§3.12) | owner, 20 Nov | A live case opened, restated and scored at its deadline |
 | 12 | Each run's full report on the dashboard, from what the run stored: the decision and the trade weighed, prices at the cutoff, the outlook, each specialist's call and Report, the drivers, the reasoning, the critique and the sources read; no model call | owner, 20 Nov | The owner reads a live run's full report on his phone |
 | 13 | Premium realism on levels: code stamps each level's premium facts (the premium now and this week, the premium it needs at today's world price, the world price that reaches it at today's premium), in write_view's answer, the briefs, the email and the dashboard; the critic's C13 (major at most) | owner, 23 Nov | Every live level names the path that gets the bar there |
+| 14 | The buying-timing goal: buy n tolas now or wait with a plan, from one argued call a run (its test scored by code at its date, Brier on its confidence); code stamps the waiting cost; plan_summary in the email and the dashboard; the timing score against the average TT-bar sell since 24 Nov; the critic's C14 (major at most); the predictor at effort xhigh | owner, 23 Nov | Every live view carries a call with a test and a plan that follows from it; calls scored |
 
 ## 7. Your decisions D1–D21 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.

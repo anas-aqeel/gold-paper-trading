@@ -242,6 +242,7 @@ def after_costs(tolas: int, scenarios: Sequence[Mapping[str, Any]], *, tt_sell: 
     bought, if_bought = outcome(cost)
     held, if_held = outcome(buy)
     return {"tolas": tolas, "tt_bar_sell": _num(dec(tt_sell)), "tt_bar_buy": _num(buy),
+            "waiting_cost": _num(sum(c * p for p, c in rows) - buy),   # a tola, likely dearer later when positive
             "packing_per_tola": _num(packing), "round_trip_per_tola": _num(cost - buy),
             "break_even_tt_bar_buy": _num(cost),
             "scenarios": [{"price": str(p), "chance": str(c), "bought_pkr": _num(b), "held_pkr": _num(h)}

@@ -420,12 +420,13 @@ def account(cash: str, gold: str, worth: str, vs: str = "Rs 0 ahead of simply ho
 
 
 TWO = "2 tolas (cost Rs 848,312)"
+PLAN = view()["plan_summary"]
 EMAILS = [   # every run's email over the three days, in order
-    ("BUY 2 TOLAS · Tue 27 Oct, 12 PM · paper", "Do: buy 2 tolas: 2 × (Rs 422,156 + Rs 2,000 packing) = Rs 848,312.",
+    ("BUY 2 TOLAS NOW · Tue 27 Oct, 12 PM · paper", "Do: buy 2 tolas: 2 × (Rs 422,156 + Rs 2,000 packing) = Rs 848,312.",
      account("151,688", TWO, "Rs 993,600   (P&L -Rs 6,400)")),
-    ("KEEP YOUR 2 TOLAS · Tue 27 Oct, 6 PM · paper", "Do: keep them. Don't buy more today.",
+    ("WAIT · Tue 27 Oct, 6 PM · paper", f"Do: {PLAN}",
      account("151,688", TWO, "Rs 993,600   (P&L -Rs 6,400)")),
-    ("KEEP YOUR 2 TOLAS · Wed 28 Oct, 12 PM · paper", "Do: keep them. Don't buy more today.",   # the retry; BUY 1
+    ("WAIT · Wed 28 Oct, 12 PM · paper", f"Do: {PLAN}",   # the retry; BUY 1
      account("151,688", TWO, "Rs 999,888   (P&L -Rs 112)")),                                     # refused for cash
     ("NO DECISION · Wed 28 Oct, 6 PM · data", "Why: The data below failed its checks, so no session was started.",
      ["- Cash: Rs 151,688", f"- Tolas held: {AVG2}", "- Realised P&L: Rs 0", "- Unrealised P&L and net worth: not "
@@ -566,7 +567,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     d2_checks = [FakeStep("ask", {"producer": "news"}, expect=must(      # news since the last run that saw news
         lambda a: BR_RATE_TITLE in text_of(a) and APP_RATE_TITLE not in text_of(a)))]
     run, cycle, fake = d.run(cutoff(retry_at), predictor_1=session_1("HOLD", 0, costs, checks=d2_checks,
-                                                                     refused_views=[cash]),
+                                                                     refused_views=[cash], buy="424100"),
                              critic=critic(d), predictor_2=session_2(d, decide("HOLD"), costs,
                                                                      refused_decisions=[mismatch]))
     assert all(m.expect_failures == [] for q in fake.sessions.values() for m in q)
@@ -624,7 +625,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     assert all(m.endswith("Paper test, not advice.\n") for m in msgs)
     assert not [x for m in msgs for x in m.splitlines() if "http" in x or SEARCH["query"] in x], "no links or searches"
     assert msgs[0].splitlines() == [   # the whole email: plain instructions, the view's levels and outlook, the books
-        EMAILS[0][0], "", EMAILS[0][1],
+        EMAILS[0][0], "", EMAILS[0][1], f"Plan: {PLAN}",
         "At Rs 430,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd buy 1 tola more only if (Illustrative) A "
         "rise through the recent high confirms the dollar's slide. Reached if world gold rises to about $4,138 (+1.9%) "
         "with today's −0.9% premium; at today's world price the premium would have to rise to 1.0% (this week −0.8% to "
@@ -633,7 +634,8 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
         "deep breaks the case for holding. Reached if world gold falls to about $3,976 (−2.1%) with today's −0.9% "
         "premium; at today's world price the premium would have to drop to −3.0% (this week −0.8% to −0.8%).",
         "Why: (Illustrative) World strength usually reaches the local rate late.",
-        "Changed since the last run: (Illustrative) Nothing material.", "",
+        "Our call: (Illustrative) The dollar's slide lifts world gold over the coming weeks (60% by 29 Jan 2027; wrong "
+        "if (Illustrative) The dollar firms again).", "Changed since the last run: (Illustrative) Nothing material.", "",
         "Next few days: more likely up (50%) — (Illustrative) The dollar weakens.",
         "Next few weeks: more likely up (50%) — (Illustrative) The dollar weakens.",
         "Next few months: more likely up (60%) — (Illustrative) The dollar weakens.", "",
@@ -704,7 +706,7 @@ def test_all_news_feeds_down_day_then_partial_news(day):
     assert run.status == "decided" and fake.played == SESSIONS, run.reason      # the run continues
     gate = [e for e in d.store.run_events(run.run_id) if e.type == "precheck" and e.data.get("check") == "data"]
     assert gate and gate[0].data["ok"] is True and gate[0].data["news_failed"] is True
-    assert len(d.outbox()) == 1 and d.outbox()[0].startswith("BUY 2 TOLAS · Tue 27 Oct, 6 PM · paper")
+    assert len(d.outbox()) == 1 and d.outbox()[0].startswith("BUY 2 TOLAS NOW · Tue 27 Oct, 6 PM · paper")
     tuesday_report = cycle.gateways[0].state.seen[0]["report_id"]
     tuesday = cycle.gateways[0].state.decision_id
 
@@ -722,5 +724,5 @@ def test_all_news_feeds_down_day_then_partial_news(day):
     assert "Tolas held: 2 (average cost Rs 424,156 a tola)" in brief2
     assert (f"- 27 Oct 2026, 18:05 PKT: BUY 2, paid Rs 848,312 (TT-bar sell Rs 422,156, buy Rs 420,956); decision "
             f"{tuesday}, final view ") in brief2
-    assert [m.splitlines()[0] for m in d.outbox()] == ["BUY 2 TOLAS · Tue 27 Oct, 6 PM · paper",
-                                                        "KEEP YOUR 2 TOLAS · Wed 28 Oct, 12 PM · paper"]
+    assert [m.splitlines()[0] for m in d.outbox()] == ["BUY 2 TOLAS NOW · Tue 27 Oct, 6 PM · paper",
+                                                        "WAIT · Wed 28 Oct, 12 PM · paper"]

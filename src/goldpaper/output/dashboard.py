@@ -126,9 +126,12 @@ def _specialists(d: Desk, st: RunState) -> list[dict]:
 
 
 def _view(d: Desk, v: dict) -> dict:
-    """A stored final view as the pages show it: levels, the trade weighed, horizons in words, drivers, wake-ups."""
+    """A stored final view as the pages show it: the call (its test in words), the plan, levels, the trade weighed,
+    horizons in words, drivers, wake-ups."""
     s = v["extensions"][SIGNALS]
     return {"stage": v["opinion_stage"], "as_of": v["as_of"], "no_level": s.get("no_level"),
+            "thesis": (t := s.get("thesis")) and t | {"test_words": events.watch_words(d.registries, t["test"])},
+            "plan_summary": s.get("plan_summary"),
             "levels": [lv | {"premium_line": (pc := lv.get("premium_check")) and premium_words(pc)}
                        for lv in s["levels"]],
             "changed": s.get("changed"), "proposed": s["proposed"], "long_view": s["long_view"]["text"],
@@ -153,7 +156,7 @@ def now(d: Desk) -> dict:
     rec = decisions[-1]
     mine = [r.body for r in d.store.records("report", root_run_id=rec.run.root_run_id)]
     views, critiques = ([b for b in mine if b["producer"]["name"] == who] for who in ("predictor", "critic"))
-    head, do = compose.headline(rec.body, ledger.book_of(decisions, d.settings.rules).tolas)
+    head, do = compose.headline(rec.body, views[-1]["extensions"][SIGNALS].get("plan_summary") if views else None)
     out["decision"] = {"head": head, "do": do, "trade": trade(rec.body), "reason": rec.body["reason"],
                        "as_of": rec.as_of, "run_id": rec.run.run_id, "contested": bool(rec.body.get("contested"))}
     if views:
@@ -164,7 +167,8 @@ def now(d: Desk) -> dict:
 
 
 def account(d: Desk) -> dict:
-    """Cash, tolas, average cost, net worth and P&L against buy-and-hold, the trades and a daily net-worth series."""
+    """Cash, tolas, average cost, net worth, P&L, buy-and-hold, the timing score, the trades and a daily net-worth
+    series."""
     st, rules = d.state(), d.settings.rules
     s, decisions = ledger.summary(st, d.store, rules), ledger.decisions(d.store, st.cutoff)
     book, worth, hold = s["book"], s.get("net_worth"), s.get("hold")
@@ -179,7 +183,8 @@ def account(d: Desk) -> dict:
             "realised": book.realised, "tt_buy": s["tt_buy"], "net_worth": worth, "pnl": s.get("pnl"),
             "pnl_pct": (s["pnl"] / rules.start_cash_pkr * 100).quantize(Decimal("0.01")) if worth is not None else None,
             "hold": hold and {"tolas": hold[0], "value": hold[1], "first": s["first"]},
-            "vs_hold": hold and worth - hold[1], "since": decisions[0].as_of if decisions else None, "series": series,
+            "since": decisions[0].as_of if decisions else None, "series": series,
+            "timing": ledger.timing(d.store, st.cutoff, rules),
             "trades": [{"as_of": r.as_of, "trade": trade(r.body), "price": r.body["fill"]["price"],
                         "amount": r.body["fill"]["amount"]} for r in decisions if r.body["action"] != "HOLD"]}
 
@@ -215,10 +220,9 @@ def _minutes(start: str | None, end: str | None) -> Decimal | None:
 
 
 def _said(d: Desk) -> dict[str, str]:
-    """Each decision in the email's words (Stay in cash, Keep your 1 tola, Buy 2 tolas...), by its root run."""
-    decisions = ledger.decisions(d.store, d.state().cutoff)
-    return {r.run.root_run_id: compose.headline(r.body, ledger.book_of(decisions[:i + 1], d.settings.rules).tolas)[0]
-            .capitalize() for i, r in enumerate(decisions)}
+    """Each decision in the email's words (Wait, Buy 2 tolas now...), by its root run."""
+    return {r.run.root_run_id: compose.headline(r.body)[0].capitalize()
+            for r in ledger.decisions(d.store, d.state().cutoff)}
 
 
 def runs(d: Desk) -> list[dict]:

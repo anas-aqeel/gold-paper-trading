@@ -1,6 +1,6 @@
 ---
 name: view
-description: Write the run's reasoning, then the view - chances up, flat and down for days, weeks and months, the drivers behind them, what changed since the last run, levels to re-decide at (only where the forecast supports acting), wake-ups for code to watch, the proposed trade and the long view - as a draft in session 1 and, after the critique, as the final with an answer to each objection.
+description: Write the run's reasoning, then the view - one argued call and the buying plan from it, chances up, flat and down for days, weeks and months, the drivers behind them, what changed since the last run, BUY levels (only where the forecast supports buying there), wake-ups for code to watch, the proposed buy and the long view - as a draft in session 1 and, after the critique, as the final with an answer to each objection.
 ---
 
 # Reasoning and the view
@@ -15,12 +15,26 @@ Try to prove your own case wrong, then write what survives.
 3. Pre-mortem: assume_it_lost_because (the most likely reason the trade loses); would_reverse_if (what a later run
    would have to see to change your mind, in plain words: the owner reads it).
 
-## 2. The draft view (`write_view`, stage draft)
+## 2. The call and the plan
+One central call a run, argued in depth (the view's thesis):
+- call: what will happen to gold and the TT-bar, as one claim.
+- why: the cause of the current move and what usually ends moves like it (the last Fed hike, forced selling running
+  out, fund flows turning, positioning cleared, the local premium narrowing), from evidence you opened; the dated
+  catalysts ahead; history from the world-gold tools.
+- expect, by (a date), confidence (a chance) and wrong_if: what would prove it wrong.
+- test: one condition code checks at the end of by, a watch test on a stored series (for example world spot above
+  3,500); it is scored on your confidence.
+The brief shows the last call and its test: say in changed whether you keep, revise or drop it.
+Then the plan from the call: the BUY now (tolas, 0 to wait), the levels (BUY steps a price can reach) and wake-ups
+(calendar or news for event steps); each step's reason says how it follows from the call. plan_summary: the plan in
+one line for the owner.
+
+## 3. The draft view (`write_view`, stage draft)
 - views: for days (7), weeks (28) and months (91), the chances of up, flat and down at the end, summing to 1. Flat
   means the TT-bar buy ends within the flat band (the brief's cost line) of today's. Start from the base rate:
   `move_odds` for 7, 28 and 91 days with move_pct left out (the flat band), so its flat is your flat; move
   away from it only as far as your evidence carries you. Add up to 3 counterpoints and what
-  would change the view, for the owner as "would buy more if ..." or "would sell if ..." where a side applies.
+  would change the view, for the owner as "would buy now if ..." or "would wait if ...".
 - drivers: each one thing that moves the TT-bar: its channel (world_gold, usd_pkr or local_premium), its basis
   (fundamental: news, policy, macro or demand; positioning; price), its own effect in rupees a tola (signed, worked
   from its evidence; never a distance to a level or target) with its size_basis (the figure from its evidence that
@@ -31,16 +45,16 @@ Try to prove your own case wrong, then write what survives.
 - No hard rules: judge each situation. A level or a chance moves when the evidence moves, and you say what changed.
 - changed: what changed in the evidence since the last run's final view (the brief's "Last run": its chances,
   levels and wake-ups) as it moved yours; "Nothing material" when nothing did.
-- levels (0 to 4): points where the owner re-decides, never orders and never stop-losses: touching a price is never
-  by itself a reason to act. Give one only where your forecast supports acting there. Without a SELL level while you
-  hold after this trade (a BUY level in cash), say why in no_level (for example "the evidence favours a recovery;
-  hold through dips"). A level comes from the prediction (news,
+- levels (0 to 4): BUY steps where the owner re-decides, never orders: touching a price is never by itself a reason
+  to act. Give one only where your forecast supports buying there; without one, say why in no_level (for example
+  "the call favours buying now"). A level comes from the prediction (news,
   geopolitics, the Fed and the dollar, voices, local demand), never from arithmetic. Its reason says what would take
   the price there, what you expect beyond it (the chance of a further move against a reversal, in rupees after
   costs) and why; the email reads it after "we'd sell (buy) only if", so write it in plain words for the owner: no
-  tool names, base rates, odds or decimals (those stay in your reasoning). Its evidence: the ids that case rests on. In
-  cash a BUY level, on the TT-bar sell (what you pay, plus packing); holding, a SELL level, on the TT-bar buy (what
-  you get). `daily_range`, the swings (`ask` technicals) and `bracket_odds` check a level, never set one:
+  tool names, base rates, odds or decimals (those stay in your reasoning). Its evidence: the ids that case rests on. A
+  BUY level is on the TT-bar sell (what you pay, plus packing); code stamps history's odds of reaching it within 7
+  and 28 days, which its reason weighs. `daily_range`, the swings (`ask` technicals) and `bracket_odds` check a level,
+  never set one:
   `bracket_odds` gives which came first in the past, a level above or a level below, and the rupees a tola after costs
   (a BUY level: entry that level plus Rs 2,000 packing; holding: entry the TT-bar buy now, never the average cost).
 - A level must be reachable. This month, when world gold fell, the bar moved at once but only about 60–75% of the
@@ -59,11 +73,10 @@ Try to prove your own case wrong, then write what survives.
   Only the latest final view's wake-ups are watched: a new final view replaces them, so set again any you still
   want. Once the day has had an extra run, each also needs why_another: what is still unstable, what that run found,
   and why the next 12:00 or 18:00 run is too late; without it, it wakes no second extra run that day.
-- proposed: the trade (`decide-trade`) and its asymmetry in one line, from `remaining_move_after_costs` run in this
-  run for the exact tolas you propose.
+- proposed: the buy or the wait (`decide-trade`) and its asymmetry in one line, weighing the waiting cost.
 - long_view: one cited line: how far below the high, the room to recover.
 
-## 3. The final view (session 2: `write_view`, stage final)
+## 4. The final view (session 2: `write_view`, stage final)
 Read your reasoning, the draft and the critique with `get_report`. Answer each blocking or major objection and any C9
 (the trade not taken): accept it and change the view, or reject it with a reason and evidence. Do not defend the
 draft for its own sake, and do not give in on a point the evidence does not support. Leave a struck target out of

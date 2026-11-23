@@ -6,12 +6,14 @@ exactly. Buy-and-hold buys as many tolas as the cash allows at the first decisio
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Sequence
 
 from goldpaper.config import Rules
-from goldpaper.knowledge import reports as rp
+from goldpaper.knowledge import analysis, reports as rp
 from goldpaper.knowledge.gate import readable, record_gate
+from goldpaper.timeutil import fmt_day, karachi_date
 from goldpaper.types import Cutoff, RunState, StoredRecord
 
 PAISA = Decimal("0.01")
@@ -80,6 +82,21 @@ def anchor(records: Sequence[StoredRecord]) -> Decimal | None:
     """The TT-bar sell the first decision saw (its market conditions: a HOLD has no fill)."""
     return next((Decimal(m["value"]) for r in records[:1] for m in r.body["market_conditions"]
                  if (m["name"], m["side"]) == (rp.TT_SERIES, "sell")), None)
+
+
+def timing(store: Any, cutoff: Cutoff, rules: Rules) -> str:
+    """The buying-timing score since the goal began: our buys' average cost a tola (packing in) against the average
+    TT-bar sell plus packing over the same days (daily closes, from rules.goal_since to the cutoff)."""
+    since = date.fromisoformat(rules.goal_since)
+    buys = [d.body for d in decisions(store, cutoff) if d.body["action"] == "BUY" and karachi_date(d.as_of) >= since]
+    days = [p.value for p in analysis.points(store, cutoff, "tt_bar_sell") if p.day >= since]
+    if not buys or not days:
+        return "Buying since " + fmt_day(since) + ": no purchase yet."
+    n = sum(b["tolas"] for b in buys)
+    paid = sum(Decimal(b["fill"]["amount"]) for b in buys) / n
+    return (f"Bought {n} tola{'s' * (n != 1)} at average {rp.fmt_rs(paid.quantize(Decimal(1)))}; the average TT-bar "
+            f"sell (+packing) over the same days was "
+            f"{rp.fmt_rs((sum(days) / len(days) + rules.packing_per_tola_pkr).quantize(Decimal(1)))}.")
 
 
 def summary(state: RunState, store: Any, rules: Rules) -> dict:

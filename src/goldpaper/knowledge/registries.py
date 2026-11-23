@@ -151,7 +151,7 @@ def view_input_schema(voices: bool = False) -> dict:
     wake = obj("kind", "condition", "reason", "evidence", "expires_at", **w | {"condition": cond, "expires_at": when | {
         "description": "At most 7 days ahead; a date means the end of that day."}})
     return _inline(obj(
-        "stage", "drivers", "views", "levels", "changed", "proposed", "long_view",
+        "stage", "drivers", "views", "levels", "changed", "proposed", "thesis", "plan_summary", "long_view",
         stage={"enum": ["draft", "final"], "description": "draft after your reasoning; final after the critique."},
         drivers={"type": "array", "minItems": 1, "maxItems": 8, "items": driver},
         views={"type": "array", "minItems": 3, "maxItems": 3, "items": horizon,
@@ -161,7 +161,8 @@ def view_input_schema(voices: bool = False) -> dict:
                                "level on the TT-bar sell, a SELL level on the TT-bar buy). None is fine: say why in "
                                "no_level."},
         no_level=s["no_level"], changed=s["changed"], wake_ups=s["wake_ups"] | {"items": wake},
-        proposed=d["proposed"], long_view=d["long_view"],
+        proposed=obj("action", "tolas", "asymmetry", **_part("proposed", "action", "tolas", "asymmetry")),
+        thesis=d["thesis"], plan_summary=s["plan_summary"], long_view=d["long_view"],
         answers={"type": "array", "maxItems": 24, "items": d["answer"],
                  "description": "Final only: one for each blocking, major or C9 objection, and any other you answer."},
         **({"voices": d["signals"]["properties"]["voices"]} if voices else {})), d)

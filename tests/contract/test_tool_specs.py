@@ -11,7 +11,7 @@ from jsonschema import Draft7Validator
 from goldpaper.contracts import Registries, covers
 from goldpaper.knowledge import analysis, registries as kr
 
-from kfixtures import critique, objection, registries_with, view
+from kfixtures import THESIS, critique, objection, registries_with, view
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 ID = "01M5Z80K90E4M2JBPP4EF0ZKYE"
@@ -74,14 +74,22 @@ def test_the_view_input_is_the_judgement_the_model_writes():
                 {"levels": [{"action": "BUY", "tolas": 1, "price": "1", "reason": "x", "evidence": []}]},
                 {"changed": ""}, {"wake_ups": [wake] * 6}, {"wake_ups": [wake | {"kind": "moon"}]},
                 {"wake_ups": [wake | {"condition": {"words": ["two words"]}}]},
-                {"answers": [dict(answer, verdict="maybe")]}, {"report_id": f"rpt_{ID}"}):
+                {"answers": [dict(answer, verdict="maybe")]}, {"report_id": f"rpt_{ID}"},
+                # Stage 14: the call and the plan's line are written, waiting_cost is code's
+                {"plan_summary": "x" * 161}, {"thesis": THESIS | {"call": "x" * 301}},
+                {"thesis": THESIS | {"confidence": "1.2"}}, {"thesis": THESIS | {"by": "soon"}},
+                {"thesis": THESIS | {"test": {"series": "world", "op": "gt"}}},
+                {"thesis": {k: x for k, x in THESIS.items() if k != "wrong_if"}},
+                {"proposed": view()["proposed"] | {"waiting_cost": {"horizon": "days", "rs_per_tola": "1"}}}):
         assert list(v.iter_errors(view() | bad)), bad
+    for name in ("thesis", "plan_summary"):
+        assert list(v.iter_errors({k: x for k, x in view().items() if k != name})), f"{name} is required"
 
 
 def test_the_critique_input_is_objections_and_the_checklist():
     c = Draft7Validator(kr.critique_input_schema())
     assert not list(c.iter_errors(critique(objection("C1", "blocking", "https://example.org/a"), objection("C9"))))
-    for bad in ({"checks": critique()["checks"][:11]}, {"objections": [objection("C14")]},
+    for bad in ({"checks": critique()["checks"][:11]}, {"objections": [objection("C15")]},
                 {"objections": [objection(severity="fatal")]}, {"objections": [objection(target="the dollar")]},
                 {"checks": [dict(x, result="ok") for x in critique()["checks"]]}, {"reviews": f"rpt_{ID}"},
                 {"prechecks": {}}):

@@ -38,7 +38,7 @@ PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", 
 HORIZON_DAYS = {"days": 7, "weeks": 28, "months": 91}
 LEVEL_RANGE_DAYS = 30                     # technicals' level candidates: at least the average daily range away
 LONG_SWING_DAYS = 1095                    # at its lows: a support from parity's swings of up to 3 years
-CHECKS = tuple(f"C{i}" for i in range(1, 14))
+CHECKS = tuple(f"C{i}" for i in range(1, 15))
 BLOCKING_CHECKS = ("C1", "C2", "C8", "C10", "C12")
 CATEGORY = {"world_gold": "gold.world", "usd_pkr": "local.pk.fx", "local_premium": "local.pk.gold_market"}
 DRIVER, SIGNALS, OBJECTION, CHECKLIST = ("predictor/driver@1", "predictor/signals@1", "critic/objection@1",
@@ -194,6 +194,7 @@ def cited(view: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys([h for f in view["findings"] for h in f["extensions"][DRIVER]["evidence"]]
                               + s["long_view"]["evidence"] + [h for a in s["answers"] for h in a["evidence"]]
                               + [h for x in s["levels"] + s.get("wake_ups", []) for h in x.get("evidence", ())]
+                              + list(s.get("thesis", {}).get("evidence", ()))
                               + [h for r in s.get("voices", ()) for h in r["evidence"]]))
 
 
@@ -235,17 +236,19 @@ def view_texts(view: Mapping[str, Any]) -> list[str]:
             + [t for v in view["views"] for t in v["counterpoints"] + v["what_would_change"]]
             + [lv["reason"] for lv in s["levels"]] + [s["proposed"]["asymmetry"], s["long_view"]["text"]]
             + [a["reason"] for a in s["answers"]] + [r["why"] for r in s.get("voices", ())]
-            + [s[k] for k in ("changed", "no_level") if s.get(k)]
+            + [s[k] for k in ("changed", "no_level", "plan_summary") if s.get(k)]
+            + [s["thesis"][k] for k in ("call", "why", "expect", "wrong_if") if "thesis" in s]
             + [w[k] for w in s.get("wake_ups", ()) for k in ("reason", "why_another") if w.get(k)])
 
 
 def _own_numbers(view: Mapping[str, Any]) -> set[Decimal]:
-    """The view's own judgement: its chances, rupee effects, level prices and tolas."""
+    """The view's own judgement: its chances, rupee effects, level prices and tolas, its call's confidence and test."""
     s = view["extensions"][SIGNALS]
     return ({dec(x) for v in view["views"] for x in v["chances"].values()}
             | {abs(dec(f["extensions"][DRIVER]["rupees_per_tola"])) for f in view["findings"]}
             | {dec(lv["price"]) for lv in s["levels"]} | {Decimal(s["proposed"]["tolas"])}
-            | {dec(w["condition"]["test"]["threshold"]) for w in s.get("wake_ups", ()) if w["kind"] == "price"})
+            | {dec(w["condition"]["test"]["threshold"]) for w in s.get("wake_ups", ()) if w["kind"] == "price"}
+            | {dec(x) for t in [s.get("thesis")] if t for x in (t["confidence"], t["test"]["threshold"])})
 
 
 def decisions_on(store: SqliteStoreReader, as_of: str, slots: Sequence[str], event: bool = False) -> list[StoredRecord]:
@@ -529,6 +532,19 @@ class WriteTools:
                                "stop here; a fresh session writes the decision.", level="warning")] * round2
         return self._accept(tool, self._pending(body), "report", warn, stage=stage, round2=round2)
 
+    def _stored(self, test: Mapping[str, Any]) -> bool:
+        """A watch test's series is an active metric and its side one of the metric's."""
+        m = self.registries.metric(test["series"])
+        return m is not None and m.get("status") == "active" and test["side"] in m["sides"]
+
+    def _costed(self, views: Sequence[Mapping[str, Any]], tolas: int) -> list[tuple[str, Decimal]]:
+        """The predictor's remaining_move_after_costs answers this run whose chances are a horizon's (within 0.01),
+        newest first, as (horizon, waiting cost a tola); for a BUY or SELL only those for its tolas."""
+        held = self.state.after_costs
+        return [(v["horizon"], x["waiting_cost"]) for x in reversed(held.get(tolas, []) if tolas else [
+            x for xs in held.values() for x in xs]) for v in views
+                if all(abs(x[k] - dec(v["chances"][k])) <= Decimal("0.01") for k in ("up", "flat", "down"))]
+
     def _horizons(self, d: Mapping[str, Any], tt: Mapping[str, Observation], drivers: Any) -> list[dict]:
         """The views as stored: scored on the TT-bar buy at the cutoff; drivers(view) gives each one's finding ids."""
         c, now, buy = self.state.cutoff, {s: dec(o.value) for s, o in tt.items()}, tt["buy"]
@@ -551,9 +567,12 @@ class WriteTools:
         pts = {s: analysis.points(self.store, self.state.cutoff, s) for s in ("tt_bar_sell", "tt_bar_buy", "parity",
                                                                               "world") if d.get("levels")}
         week = d.get("levels") and analysis.premium_week(self.store, self.state.cutoff)
+        costed = self._costed(views, d["proposed"]["tolas"] if d["proposed"]["action"] != "HOLD" else 0)
         signals = {"levels": [self._level(lv, now, pts, week) for lv in d.get("levels", [])], "changed": d["changed"],
                    **{k: d[k] for k in ("no_level",) if d.get(k)}, "wake_ups": wakes,
-                   "proposed": dict(d["proposed"]),
+                   "proposed": dict(d["proposed"]) | {"waiting_cost": {"horizon": h, "rs_per_tola": dec_str(w, 2)}
+                                                      for h, w in costed[:1]},
+                   "thesis": dict(d["thesis"]), "plan_summary": d["plan_summary"],
                    "long_view": dict(d["long_view"]), "answers": [dict(a) for a in d.get("answers", [])],
                    "draft_ref": draft and draft["report_id"], "critique_ref": critique and critique["report_id"],
                    "round2": False, "struck": [], "prechecks": {}} | (
@@ -607,8 +626,7 @@ class WriteTools:
                 not c.as_of < until <= to_utc_str(parse_utc(c.as_of) + timedelta(days=WAKE_DAYS)))
             if kind == "time" and not (at and c.as_of < at <= until):
                 why.append("its time comes after the cutoff and by its expiry")
-            elif kind == "price" and (not test or (m := self.registries.metric(test["series"])) is None
-                                   or m.get("status") != "active" or test["side"] not in m["sides"]):
+            elif kind == "price" and not (test and self._stored(test)):
                 why.append("its test needs a stored series and side")
             elif kind == "price" and rp.tripped(self.store, self.state, test):
                 why.append("its test is already true at the cutoff")
@@ -679,20 +697,23 @@ class WriteTools:
                 errors.append(_fe(f"Level {i + 1} ({lv['label']}) is the TT-bar {lv['board']['side']} now: a level "
                                   "is a price to re-decide at, away from it.", f"levels/{i}/price"))
         p, book = s["proposed"], ledger.book_of(ledger.decisions(self.store, self.state.cutoff), self.rules)
-        side = "SELL" if book.tolas + {"BUY": p["tolas"], "SELL": -p["tolas"]}.get(p["action"], 0) else "BUY"
-        errors += [_fe(f"No {side} level for the position after this trade: say why in no_level, what the evidence "
-                       "favours instead (for example: the evidence favours a recovery; hold through dips).",
-                       "no_level")] * (not s.get("no_level") and all(lv["action"] != side for lv in s["levels"]))
+        errors += [_fe("No BUY level: say why in no_level, what the evidence favours instead (we only buy: buy now, "
+                       "or a level or event to buy at).", "no_level")] * (
+            not s.get("no_level") and all(lv["action"] != "BUY" for lv in s["levels"]))
         if (p["action"] == "HOLD") != (p["tolas"] == 0):
             errors.append(_fe("HOLD proposes 0 tolas; BUY and SELL at least 1.", "proposed/tolas"))
         elif why := ledger.refusal(book, p["action"], p["tolas"], tt_sell, self.rules):
             errors.append(_fe(why, "proposed/tolas"))
-        elif p["action"] != "HOLD" and not any(all(abs(x[k] - dec(v["chances"][k])) <= Decimal("0.01") for k in x)
-                                               for x in self.state.after_costs.get(p["tolas"], ()) for v in d["views"]):
-            errors.append(_fe(f"Call remaining_move_after_costs for {p['tolas']} tolas with scenarios whose chances of "
-                              "up, flat and down (its chances_by_flat_band) are one horizon's chances in this view, "
-                              "within 0.01: a BUY or SELL rests on its rupee risk and reward after costs for that size "
-                              "and that view.", "proposed/tolas"))
+        elif "waiting_cost" not in p:
+            errors.append(_fe(f"Call remaining_move_after_costs for {p['tolas'] or 'any number of'} tolas with "
+                              "scenarios whose chances of up, flat and down (its chances_by_flat_band) are one "
+                              "horizon's chances in this view, within 0.01: the trade and the cost of waiting rest on "
+                              "its rupees after costs for that view.", "proposed/tolas"))
+        t = d["thesis"]
+        errors += [_fe("The call's test needs a stored series and one of its sides.", "thesis/test")] * (
+            not self._stored(t["test"]))
+        errors += [_fe("The call's by is a Karachi date after today.", "thesis/by")] * (
+            t["by"] <= karachi_date(self.state.cutoff.as_of).isoformat())
         if d["stage"] == "draft" and s["answers"]:
             errors.append(_fe("A draft has no answers: they come in the final view, after the critique.", "answers"))
         # with specialists on, the voices table answers each one at 0.6 or above against a call, citing its Report
@@ -818,9 +839,8 @@ class WriteTools:
         errors += [_fe(f"Finding {i + 1} cites {h[:200]}, which you have not read: {UNREAD}", f"findings/{i}/evidence")
                    for i, f in enumerate(d["findings"]) for h in self._unread(f["evidence"]) if h in seen]
         errors += [_fe(f"Watch item {i + 1}: {w['test']['series']} {w['test']['side']} is not a stored series and "
-                       "side.", f"watch/{i}/test") for i, w in enumerate(d["watch"]) if not w.get("carry") and (
-                           (m := self.registries.metric(w["test"]["series"])) is None or m.get("status") != "active"
-                           or w["test"]["side"] not in m["sides"])]
+                       "side.", f"watch/{i}/test") for i, w in enumerate(d["watch"])
+                   if not w.get("carry") and not self._stored(w["test"])]
         errors += [_fe(f"Watch item {i + 1} is already true at the cutoff: watch for what would prove your view "
                        "wrong, not what is.", f"watch/{i}/test") for i, w in enumerate(d["watch"])
                    if not w.get("carry") and rp.tripped(self.store, st, w["test"])]

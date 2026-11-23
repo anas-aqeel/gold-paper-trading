@@ -10,8 +10,9 @@ from goldpaper.records import write_tools as wt
 from goldpaper.timeutil import parse_utc
 from goldpaper.types import Run
 
-from kfixtures import (RUN_AT, SIZE_BASIS, WEB_URL, answer, as_critic, brief, costed, critique, decide, fetched, level,
-                       make_rig, make_state, objection, ok, reasoned, reasoning, seeded_rig, shift, stage_events, view)
+from kfixtures import (RUN_AT, SIZE_BASIS, THESIS, WEB_URL, answer, as_critic, brief, costed, critique, decide, fetched,
+                       level, make_rig, make_state, objection, ok, reasoned, reasoning, seeded_rig, shift, stage_events,
+                       view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 FED = "https://example.org/illustrative/fed-holds"
@@ -147,6 +148,10 @@ def _driver(**kw):
     return [dict(view()["drivers"][0], **kw)]
 
 
+def _call(**kw):
+    return view()["thesis"] | kw
+
+
 @pytest.mark.parametrize("make, field, words", [
     (lambda st: view(views=with_chances(up="0.5", flat="0.3", down="0.1")), "views/0/chances",
      "The days chances sum to 0.9, not 1."),
@@ -166,6 +171,14 @@ def _driver(**kw):
     (lambda st: view(action="SELL"), "proposed/tolas", "You hold 0 tolas, so you can't sell 1."),
     (lambda st: view() | {"answers": [answer("fnd_01M5Z80K90E4M2JBPP4EF0ZKYE")]}, "answers",
      "A draft has no answers"),
+    # Stage 14: the call's test is a watch test on a stored series, checked after today; its texts' numbers are sourced
+    (lambda st: view(thesis=_call(test=THESIS["test"] | {"series": "gold.world.spot.eur_oz"})), "thesis/test",
+     "The call's test needs a stored series and one of its sides."),
+    (lambda st: view(thesis=_call(test=THESIS["test"] | {"side": "bid"})), "thesis/test", "one of its sides"),
+    (lambda st: view(thesis=_call(by="2026-10-27")), "thesis/by", "The call's by is a Karachi date after today."),
+    (lambda st: view(thesis=_call(why="(Illustrative) Funds bought 7,701.5 tonnes.")), None,
+     "7,701.5: no answer, page, record or brief of this run shows it"),
+    (lambda st: view(plan_summary="(Illustrative) Buy more at Rs 401,234."), None, "Rs 401,234: no answer"),
 ])
 def test_a_wrong_view_is_refused_with_the_field_to_fix(rig, make, field, words):
     reasoned(rig)
@@ -175,36 +188,42 @@ def test_a_wrong_view_is_refused_with_the_field_to_fix(rig, make, field, words):
     assert [x for x in rig.store.reader.records("report") if x.body["producer"]["name"] == "predictor"] == []
 
 
-NO_LEVEL = "(Illustrative) No sell level: the evidence favours a recovery; hold through dips."
+NO_LEVEL = "(Illustrative) No buy level: the evidence favours buying now, before the dollar slides further."
 
 
-@pytest.mark.parametrize("action, levels, side", [("BUY", [], "SELL"), ("HOLD", [], "BUY"), ("BUY", [level()], "SELL")])
-def test_without_a_level_on_the_side_that_matters_the_view_says_why(rig, action, levels, side):
-    """A level is a point to re-decide, given only where the forecast supports acting. Holding after the trade, no
-    SELL level (in cash, no BUY level) is fine when the view says why."""
+@pytest.mark.parametrize("action", ["BUY", "HOLD"])
+def test_without_a_buy_level_the_view_says_why(rig, action):
+    """We only buy (Stage 14): a level is a point to buy at, given only where the forecast supports acting; none is
+    fine when the view says why, and a SELL level never stands in for it."""
     reasoned(rig, int(action == "BUY"))
-    assert first(rig.tools.write_view(view(action=action, levels=levels, no_level=None))).startswith(
-        f"No {side} level for the position after this trade: say why in no_level")
-    ok(rig.tools.write_view(view(action=action, levels=levels, no_level=NO_LEVEL)))
+    for levels in ([], [level("SELL", 1, "440000")]):
+        assert first(rig.tools.write_view(view(action=action, levels=levels, no_level=None))).startswith(
+            "No BUY level: say why in no_level")
+    ok(rig.tools.write_view(view(action=action, levels=[], no_level=NO_LEVEL)))
     s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
-    assert (len(s["levels"]), s["no_level"], s["changed"]) == (len(levels), NO_LEVEL,
-                                                               "(Illustrative) Nothing material.")
+    assert (s["levels"], s["no_level"], s["changed"]) == ([], NO_LEVEL, "(Illustrative) Nothing material.")
 
 
-def test_a_buy_or_sell_of_n_tolas_needs_its_cost_for_n_tolas_and_a_hold_none(rig):
-    costs_first = ("Call remaining_move_after_costs for 1 tolas with scenarios whose chances of up, flat and down (its "
-                   "chances_by_flat_band) are one horizon's chances in this view, within 0.01: a BUY or SELL rests on "
-                   "its rupee risk and reward after costs for that size and that view.")
-    reasoned(rig, 0)
-    assert [(e.field, e.message) for e in rig.tools.write_view(view()).errors] == [("proposed/tolas", costs_first)]
+def test_a_view_rests_on_its_cost_answer_which_gives_the_waiting_cost(rig):
+    """A BUY of n tolas rests on remaining_move_after_costs for n tolas with one horizon's chances, a wait on one for
+    any size (Stage 14): code stamps its waiting cost, the chance-weighted TT-bar buy at the end less the one now."""
+    costs_first = ("Call remaining_move_after_costs for {} tolas with scenarios whose chances of up, flat and down (its "
+                   "chances_by_flat_band) are one horizon's chances in this view, within 0.01: the trade and the cost "
+                   "of waiting rest on its rupees after costs for that view.")
+    fetched(rig.state)
+    ok(rig.tools.write_reasoning(reasoning(rig.state)))
+    assert [(e.field, e.message) for e in rig.tools.write_view(view(action="HOLD")).errors] == [
+        ("proposed/tolas", costs_first.format("any number of"))]
+    assert costed(rig, 2)["waiting_cost"] == "3000", "Rs 430,956 at 0.5, 420,956 at 0.3, 410,956 at 0.2: 420,956 now"
     ok(rig.tools.write_view(view(action="HOLD")))
+    assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["proposed"]["waiting_cost"] == {
+        "horizon": "days", "rs_per_tola": "3000.00"}
     ok(as_critic(rig, critique()))
-    costed(rig, 2)
-    assert first(rig.tools.write_view(view("final"))) == costs_first, "an answer for 2 tolas does not cover 1"
+    assert first(rig.tools.write_view(view("final"))) == costs_first.format(1), "an answer for 2 tolas: not a BUY of 1"
     # Stage 8 (7920, AG28): scenarios unlike the view's chances. At a TT-bar buy of 420,956 and a band of 3,200,
     # 430,956 is up, 420,956 flat and 410,956 down: up 0.6, flat 0.2, down 0.2 against the view's 0.5, 0.3, 0.2
     assert costed(rig, 1, ("0.6", "0.2", "0.2"))["chances_by_flat_band"] == {"up": "0.6", "flat": "0.2", "down": "0.2"}
-    assert first(rig.tools.write_view(view("final"))) == costs_first, "the asymmetry must be of this view's chances"
+    assert first(rig.tools.write_view(view("final"))) == costs_first.format(1), "the asymmetry is of this view's chances"
     assert costed(rig, 1, ("0.505", "0.295", "0.2"))["chances_by_flat_band"]["up"] == "0.505"   # within 0.01
     ok(rig.tools.write_view(view("final")))
 
@@ -212,18 +231,16 @@ def test_a_buy_or_sell_of_n_tolas_needs_its_cost_for_n_tolas_and_a_hold_none(rig
 def test_session_2_s_new_chances_need_a_new_answer_and_only_the_predictor_s_own_counts(rig):
     """Review (Stage 8): the shared run state keeps the critic's remaining_move_after_costs out of the predictor's
     trade; chances changed after an accepted objection need an answer of their own."""
-    reasoned(rig, 0)
+    reasoned(rig, 0)                                          # the cost of waiting at the draft's 0.5, 0.3, 0.2
     ok(rig.tools.write_view(view(action="HOLD")))
     c = rig.store.reader.record(ok(as_critic(rig, critique(objection("C5", "major")))).record_id).body
-    answers = [answer(c["findings"][0]["finding_id"])]
+    changed = view("final", action="HOLD", answers=[answer(c["findings"][0]["finding_id"])],
+                   views=with_chances(up="0.45", flat="0.35", down="0.2"))
     rig.state.role = "critic"
-    costed(rig, 1)                                            # the critic's check of a BUY 1 at the view's chances
+    costed(rig, 1, ("0.45", "0.35", "0.2"))                   # the critic's check at the new chances
     rig.state.role = "predictor"
-    costs = "Call remaining_move_after_costs for 1 tolas with scenarios"
-    assert first(rig.tools.write_view(view("final", answers=answers))).startswith(costs), "not the predictor's"
-    costed(rig, 1)                                            # 0.5, 0.3, 0.2: the draft's chances
-    changed = view("final", answers=answers, views=with_chances(up="0.45", flat="0.35", down="0.2"))
-    assert first(rig.tools.write_view(changed)).startswith(costs), "new chances need a new answer"
+    assert first(rig.tools.write_view(changed)).startswith(
+        "Call remaining_move_after_costs for any number of tolas with scenarios"), "not the predictor's; new chances"
     costed(rig, 1, ("0.45", "0.35", "0.2"))
     ok(rig.tools.write_view(changed))
 
@@ -267,6 +284,7 @@ def test_a_prices_report_or_our_own_record_is_no_reason_but_a_flat_call_needs_no
     news = next(i for i in rig.state.read_ids if i.startswith("nws_"))
     for own in (rpt, rig.state.reasoning_id):
         assert "no fundamental driver acts on it" in first(rig.tools.write_view(view(evidence=[own])))
+    costed(rig, 1, ("0.2", "0.6", "0.2"))
     ok(rig.tools.write_view(view(evidence=[rpt], action="HOLD", views=with_chances(up="0.2", flat="0.6", down="0.2"))))
     ok(as_critic(rig, critique()))
     assert first(rig.tools.write_view(view("final", evidence=[news]))) == (   # listed, not read (Stage 8)
@@ -408,7 +426,8 @@ def test_a_critique_is_a_critic_report_with_its_objections_and_checklist(rig):
          "evidence": [WEB_URL]}]
     cl = c["extensions"][wt.CHECKLIST]
     assert (cl["reviews"], cl["reasoning"], cl["round"]) == (d["report_id"], rig.state.reasoning_id, 1)
-    assert [x["result"] for x in cl["checks"]] == ["fail", "pass", "fail", "fail"] + ["pass"] * 7 + ["fail", "pass"]
+    assert [x["result"] for x in cl["checks"]] == ["fail", "pass", "fail", "fail"] + ["pass"] * 7 + ["fail"] + [
+        "pass"] * 2
     assert c["summary"] == f"Critique of view {d['report_id']}: 2 blocking, 1 major, 1 minor objections."
     assert rig.state.writes[-1] == {"tool": "write_critique", "record_id": c["report_id"]}
 
@@ -443,9 +462,9 @@ def test_prechecks_count_the_cited_urls_opened_when_the_view_is_written(rig):
                                       for x in critique()["checks"]]}, "checks",
      "C9 is marked fail but has no objection: add one, or mark it pass or n_a."),
     (lambda: critique() | {"checks": critique()["checks"][:11] + critique()["checks"][:1]}, "checks",
-     "checks must hold each of C1 to C13 once."),
-    (lambda: critique() | {"checks": critique()["checks"][:12]}, "checks",
-     "checks must hold each of C1 to C13 once."),   # the stored contract still takes 12: critiques before Stage 7
+     "checks must hold each of C1 to C14 once."),
+    (lambda: critique() | {"checks": critique()["checks"][:13]}, "checks",
+     "checks must hold each of C1 to C14 once."),   # the stored contract still takes 12 and 13: older critiques
     (lambda: critique(objection("C5", evidence=["https://example.org/unread"])), "objections/0/evidence",
      "Objection 1 (C5) cites https://example.org/unread, which this run did not show you."),
 ])

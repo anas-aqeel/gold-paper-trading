@@ -285,7 +285,7 @@ class Readers:
             split[scoreboard.dir3(dec(buy.value), dec(s["price"]), band)] += dec(s["chance"])
         st.read_ids.extend([buy.observation_id, sell.observation_id])
         if st.role == "predictor":   # only the predictor's own answers back its trade, never the critic's
-            st.after_costs.setdefault(tolas, []).append(split)
+            st.after_costs.setdefault(tolas, []).append(split | {"waiting_cost": dec(out["waiting_cost"])})
         return out | {"chances_by_flat_band": {k: str(v) for k, v in split.items()},
                       "ids": [buy.observation_id, sell.observation_id]}
 

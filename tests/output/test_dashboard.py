@@ -13,6 +13,7 @@ import subprocess
 import threading
 from dataclasses import replace
 from decimal import Decimal
+from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,7 +28,7 @@ from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import Run
 
-from kfixtures import RUN_AT, decide, full_run, shift
+from kfixtures import RUN_AT, THESIS, decide, full_run, shift, view
 
 LATER = shift(RUN_AT, hours=2)                       # Tue 27 Oct, 8 PM PKT
 TIMERS = {"goldpaper-run-daily.timer": "2026-10-28T07:00:00Z", "other.timer": "2026-10-28T07:00:00Z"}
@@ -88,7 +89,8 @@ def decided(kstore, settings):
 def test_every_view_builds_from_the_store(decided):
     d, run_id = decided
     now = plain(dashboard.now(d))
-    assert (now["decision"]["head"], now["decision"]["trade"], now["view"]["stage"]) == ("BUY 1 TOLA", "BUY 1", "final")
+    assert (now["decision"]["head"], now["decision"]["trade"], now["view"]["stage"]) == ("BUY 1 TOLA NOW", "BUY 1",
+                                                                                        "final")
     assert [h["horizon"] for h in now["view"]["horizons"]] == ["days", "weeks", "months"]
     assert [h["likely"] for h in now["view"]["horizons"]] == [compose.likely(h) for h in now["view"]["horizons"]]
     assert now["critic"]["objections"] == 0
@@ -100,7 +102,7 @@ def test_every_view_builds_from_the_store(decided):
     tt = next(q for q in p["now"] if q["name"].endswith("tt_bar.tola_24k") and q["side"] == "buy")
     assert tt["premium_pct"] is not None and "<" not in json.dumps(p)
     skipped, r = plain(dashboard.runs(d))
-    assert (r["decision"], r["minutes"], r["cost_usd"], r["status"]) == ("Buy 1 tola", "14.0", "1.25", "done")
+    assert (r["decision"], r["minutes"], r["cost_usd"], r["status"]) == ("Buy 1 tola now", "14.0", "1.25", "done")
     assert skipped["status"] == "skipped by you", "the email's words"
     inside = plain(dashboard.run(d, run_id))
     assert [(c["check"], c["reasons"]) for c in inside["checks"]] == [
@@ -111,7 +113,7 @@ def test_every_view_builds_from_the_store(decided):
         "the time it took, not its allowance; a Decimal string"
     assert (critic["minutes"], critic["articles"], critic["web"], critic["problems"]) == ("0.0", 1, 1, 0)
     assert inside["problems"] == {"number without a source": 1, "citation not read": 1, "made-up tool": 1, "other": 1}
-    assert inside["decision"]["said"] == "Buy 1 tola" and inside["objections"] == []
+    assert inside["decision"]["said"] == "Buy 1 tola now" and inside["objections"] == []
     assert dashboard.run(d, "run_01M5Z80K90E4M2JBPP4EF0ZKYF") is None
     assert plain(dashboard.scores(d))["keep_after"] == 40
     h = plain(dashboard.health_view(d))
@@ -182,7 +184,7 @@ def test_get_routes_and_404s(served):
         code, _, body = call("GET", f"/api/{name}")
         assert code == 200, (name, body)
     assert json.loads(call("GET", f"/api/runs/{run_id}")[2])["run_id"] == run_id
-    assert json.loads(call("GET", f"/api/runs/{run_id}/report")[2])["decision"]["said"] == "Buy 1 tola"
+    assert json.loads(call("GET", f"/api/runs/{run_id}/report")[2])["decision"]["said"] == "Buy 1 tola now"
     for path in ("/api/nope", "/nope", "/api/now/x", "/api/runs/run_01M5Z80K90E4M2JBPP4EF0ZKYF", "/api/now/report",
                  "/api/runs/run_01M5Z80K90E4M2JBPP4EF0ZKYF/report", "/api/runs//report"):
         assert call("GET", path)[0] == 404, path
@@ -350,6 +352,16 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
                   "The reasoning: 3 scenarios weighed, 1 kept", "highest target (Illustrative) $4,500 by March, ING",
                   "GEO-1 · escalating", "Sources: 1 article and 1 web page read", "example.org/b"):
         assert words in full, words
+    # Stage 14: the call on Now and at the top of the report, the plan's line, the waiting cost, the timing score
+    now, full = (unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", views[k]))) for k in ("now", "report"))
+    for words in (f"Plan: {view()['plan_summary']}", f"Our call · 60% by 29 Jan {THESIS['call']}",
+                  f"Wrong if {THESIS['wrong_if']}", "Buying since 24 Nov 2026: no purchase yet."):
+        assert words in now, words
+    assert full.index("Our call") < full.index("Decision"), "the call at the top"
+    for words in (f"Our call 60% by 29 Jan {THESIS['call']} Why {THESIS['why']} We expect {THESIS['expect']} "
+                  f"Wrong if {THESIS['wrong_if']} Code checks it at the end of 29 Jan World spot above $3,900.00/oz",
+                  "Cost of waiting (few days): +Rs 3,000 a tola"):
+        assert words in full, words
     assert '<a href="https://example.org/a" target="_blank" rel="noopener noreferrer">' in views["report"]
     assert 'href="ftp' not in views["report"], "a link only to http(s)"
     assert "<details class=\"card\" open>" in views["report"], "the reasoning open, the rest folded"
@@ -361,14 +373,14 @@ def test_the_page_escapes_every_string_the_api_gives(decided, tmp_path):
     reaches the page as markup. Times, numbers and the fixed words the page looks up stay as they are."""
     d, run_id = decided
     x = "<img src=x onerror=alert(1)>\"'<script>alert(2)</script>"
-    keep = {"horizon", "action", "side", "stage", "unit", "answer", "call"}   # schema enums the page compares
+    keep = {"horizon", "action", "side", "stage", "unit", "answer", "call"}   # schema enums the page compares (a word)
 
     def taint(v, key=""):
         if isinstance(v, dict):
             return {(x + k if key in ("week_use_usd", "timers", "problems") else k): taint(w, k) for k, w in v.items()}
         if isinstance(v, list):
             return [taint(w, key) for w in v]
-        return v if not isinstance(v, str) or key in keep or re.fullmatch(r"[-\d.:TZ]*", v) else x
+        return v if not isinstance(v, str) or (key in keep and " " not in v) or re.fullmatch(r"[-\d.:TZ]*", v) else x
     data = taint(_api(d, run_id)) | {"/api/schedule": taint(_api(d, run_id)["/api/schedule"] | {
         "paused": {"reason": "r"}, "from_tomorrow": ["a", "b"], "controls": [{"action": "pause", "result": "r",
                                                                               "done_at": LATER, "ok": False}],

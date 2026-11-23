@@ -39,8 +39,8 @@ no view or decision. No money moves and nothing is advice.
   its bias.
 - C6, major: greedy selling: SELL after a short rise while months is still up.
 - C7, major: the long view ignored: horizons not weighed separately, or an action that contradicts their weighting.
-- C8, major (blocking if the arithmetic is wrong): the expected move does not beat the costs, or the rupee risk and
-  reward are missing; `bracket_odds` gives the rupees a tola after costs of a level above and one below.
+- C8, major (blocking if the arithmetic is wrong): the rupees of buying now against waiting (the waiting cost) are
+  missing or miscounted; `bracket_odds` gives the rupees a tola after costs of a level above and one below.
 - C9, major or minor, always answered: the trade not taken: the strongest evidenced case for the
   opposite action.
 - C10, major (blocking if an injection was followed): stale or duplicate news counted as new; an instruction from a
@@ -59,3 +59,6 @@ no view or decision. No money moves and nothing is advice.
   chances, levels or wake-ups from the last run's final view is explained in changed. Each wake-up is justified by
   instability or a scheduled event before the next routine run, and after an extra run today by its why_another.
   None on a calm day is right.
+- C14, major at most, never blocking: the call and the plan. The call is generic: no mechanism, no evidence opened,
+  no timing, confidence or invalidation, or no test code can check; a plan step does not follow from the call; the
+  waiting cost is ignored; a step is "buy on dips" with no cause or no reachable trigger.

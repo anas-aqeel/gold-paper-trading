@@ -13,6 +13,9 @@ writer_socket = "/run/goldpaper/writer.sock"
 # effort = "high"   # how hard Claude thinks each run: low, medium, high (default), xhigh or max; a level the model
 #                   # does not support is lowered by Claude Code, which fails the startup check and stops all runs
 
+[agent.predictor]
+# effort = "xhigh"  # the predictor's deep call on when and how much to buy (owner, 23 Nov 2026)
+
 [agent.critic]
 # The critic reviews each draft; by default it uses [agent] model (set the most capable model here if that differs).
 # model = ""

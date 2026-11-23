@@ -11,6 +11,7 @@ log_score, level_outcome and score_call are the twins of reference.py."""
 from __future__ import annotations
 
 from bisect import bisect_left
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Callable, Mapping, Sequence
@@ -136,6 +137,17 @@ def _benchmark(store: Any, cutoff: Cutoff, decisions: Sequence[Any], tt_buy: Dec
     return out + [f"buy-and-hold: {rp.fmt_rs(value)} ({n} tola{'s' * (n != 1)})"]
 
 
+def calls(store: Any, cutoff: Cutoff, decisions: Sequence[Any]) -> str | None:
+    """Each decision's call (its final view's thesis, Stage 14) scored at the end of its `by`: did its test come true
+    there, and the Brier score of its confidence; None before the first call."""
+    theses = [t for d in decisions if d.body.get("view_ref") for v in [store.record(d.body["view_ref"])]
+              if v and (t := v.body["extensions"][SIGNALS].get("thesis"))]
+    done = [(dec(t["confidence"]), int(rp.tripped(store, RunState(cutoff=replace(cutoff, as_of=end)), t["test"])))
+            for t in theses if (end := rp.model_time(t["by"], end=True)) <= cutoff.as_of]
+    return f"Calls: {len(done)} scored, {sum(o for _, o in done)} came true" + (
+        f", mean Brier {_mean([(p - o) ** 2 for p, o in done])}" * bool(done)) + "." if theses else None
+
+
 def level_outcome(closes: Sequence[Decimal], support: Decimal | None, resistance: Decimal | None) -> str:
     """reference.level_outcome: up when a close reaches the resistance before any reaches the support, down the other
     way, else flat (a missing level is never reached)."""
@@ -244,7 +256,8 @@ def compute(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar) 
     n = sum(bool(v["extensions"][SIGNALS]["levels"]) for v in finals)
     lines.append(f"Levels: {sum(map(bool, hits))} of {n} final views with levels had one hit before the next one"
                  + "".join(f"; last: {h}" for h in [h for h in hits if h][-1:]) + ".")
-    lines += [x for x in [cases.scores(store, cutoff)] if x]
+    lines += [x for x in [cases.scores(store, cutoff), calls(store, cutoff, decisions)] if x]
+    lines += [ledger.timing(store, cutoff, rules)] * bool(decisions)
     buy = rp.readable_latest(store, RunState(cutoff=cutoff), rp.TT_SERIES, "buy")
     if decisions and buy is not None:
         lines.append("Rule benchmarks from the first decision (parity rules, our TT-bar fills and costs): "

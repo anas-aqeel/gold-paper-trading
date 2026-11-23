@@ -659,7 +659,28 @@
       "properties": {
         "action": { "$ref": "#/definitions/trade" },
         "tolas": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Whole tolas; 0 for HOLD." },
-        "asymmetry": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Rupee risk and reward for this size after costs, from remaining_move_after_costs." }
+        "asymmetry": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Rupee risk and reward for this size after costs, from remaining_move_after_costs." },
+        "waiting_cost": {
+          "type": "object", "additionalProperties": false, "required": ["horizon", "rs_per_tola"],
+          "description": "Code (Stage 14): from the remaining_move_after_costs answer whose chances are this horizon's: the chance-weighted TT-bar buy at its end less the TT-bar buy now, a tola (positive: likely dearer later).",
+          "properties": { "horizon": { "$ref": "#/definitions/horizon" }, "rs_per_tola": { "$ref": "#/definitions/money" } }
+        }
+      }
+    },
+
+    "thesis": {
+      "type": "object", "additionalProperties": false,
+      "required": ["call", "why", "expect", "by", "confidence", "wrong_if", "test", "evidence"],
+      "description": "The run's one argued call (Stage 14): what will happen and why, by when, how sure, what proves it wrong, and a test code checks at the end of `by` (did it come true?).",
+      "properties": {
+        "call": { "type": "string", "minLength": 1, "maxLength": 300, "description": "The claim." },
+        "why": { "type": "string", "minLength": 1, "maxLength": 700, "description": "The mechanism and its evidence." },
+        "expect": { "type": "string", "minLength": 1, "maxLength": 300, "description": "What should happen." },
+        "by": { "$ref": "#/definitions/date", "description": "By when (Karachi date)." },
+        "confidence": { "$ref": "#/definitions/chance", "description": "The chance the test comes true." },
+        "wrong_if": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "test": { "$ref": "#/definitions/watch_test", "description": "Checked by code at the end of `by` on the stored series." },
+        "evidence": { "$ref": "#/definitions/evidence_handles" }
       }
     },
 
@@ -690,6 +711,8 @@
         "changed": { "type": "string", "minLength": 1, "maxLength": 300, "description": "What changed in the evidence since the last run's final view, as it moved the chances, levels or wake-ups; 'Nothing material' when nothing did." },
         "wake_ups": { "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/wake_up" }, "description": "Conditions code watches between runs, set only when the analyst senses instability or a scheduled event (most days none); a fired one starts an event run once. Not an allowance to use up." },
         "proposed": { "$ref": "#/definitions/proposed" },
+        "thesis": { "$ref": "#/definitions/thesis", "description": "Required by code on every view since Stage 14." },
+        "plan_summary": { "type": "string", "minLength": 1, "maxLength": 160, "description": "The plan in one line: buy now, the levels, the event steps (required since Stage 14)." },
         "long_view": { "$ref": "#/definitions/long_view" },
         "answers": { "type": "array", "maxItems": 24, "items": { "$ref": "#/definitions/answer" }, "description": "Final only: one per objection answered." },
         "draft_ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/id_report" }], "description": "Code: the run's draft (null on the draft)." },
@@ -811,7 +834,7 @@
       }
     },
 
-    "check": { "enum": ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11", "C12", "C13"] },
+    "check": { "enum": ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11", "C12", "C13", "C14"] },
 
     "objection": {
       "type": "object", "additionalProperties": false, "required": ["check", "severity", "target", "fix", "evidence"],
@@ -832,7 +855,7 @@
         "reasoning": { "type": "string", "pattern": "^rsn_[0-9A-HJKMNP-TV-Z]{26}$" },
         "round": { "enum": [1, 2] },
         "checks": {
-          "type": "array", "minItems": 12, "maxItems": 13, "description": "Every check once: C1-C13; code refuses a new critique without C13 (critiques stored before Stage 7 hold C1-C12 and stay valid).",
+          "type": "array", "minItems": 12, "maxItems": 14, "description": "Every check once: C1-C14; code refuses a new critique without C14 (critiques stored before Stage 7 hold C1-C12, before Stage 14 C1-C13, and stay valid).",
           "items": {
             "type": "object", "additionalProperties": false, "required": ["check", "result", "checked"],
             "properties": {

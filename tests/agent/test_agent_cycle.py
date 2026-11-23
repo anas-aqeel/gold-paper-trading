@@ -92,14 +92,15 @@ def test_a_decided_run_drafts_is_critiqued_then_decides_in_a_fresh_session(make_
     two = cycle.specs[2].prompt
     assert draft["report_id"] in two and crit["report_id"] in two and st.reasoning_id in two, "ids only"
     assert "(Illustrative)" not in two and "(Illustrative)" not in cycle.specs[1].prompt, "no model-written text"
+    assert "Goal: build a gold holding at the best prices the evidence allows." in cycle.specs[0].prompt, "GOAL.md"
     text = ns.notifier.sent[0].text
-    assert text.startswith("BUY 2 TOLAS · Tue 27 Oct, 6 PM · paper\n\nDo: buy 2 tolas: 2 × (Rs 422,156 + Rs 2,000 "
-                           "packing) = Rs 848,312.\nAt Rs 410,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd "
+    assert text.startswith("BUY 2 TOLAS NOW · Tue 27 Oct, 6 PM · paper\n\nDo: buy 2 tolas: 2 × (Rs 422,156 + Rs 2,000 "
+                           "packing) = Rs 848,312.\nPlan: (Illustrative) Buy now while the dollar slides; buy more on "
+                           "a dip if the case holds.\nAt Rs 410,000 (TT-bar sell, now Rs 422,156): we re-decide; we'd "
                            "buy 1 tola more only if (Illustrative) A move this far changes the case. Reached if world "
                            "gold falls to about $3,944 (−2.9%) with today's −0.8% premium; at today's world price the "
-                           "premium would have to drop to −3.7% (this week −0.8% to −0.8%).\nNo sell level: "
-                           "(Illustrative) The evidence favours holding through dips.\nWhy: (Illustrative) World "
-                           "strength ")
+                           "premium would have to drop to −3.7% (this week −0.8% to −0.8%).\nWhy: (Illustrative) "
+                           "World strength ")
     assert "\nACCOUNT\n  Cash          Rs 151,688\n  Gold          2 tolas (cost Rs 848,312)\n" in text, "after it"
     assert not (Path(ns.settings.data_dir) / "agent" / run.run_id).exists(), "the fresh config folders are wiped"
     assert (Path(ns.settings.packs_dir) / st.brief_hash.split(":")[1]).is_file() and not old.exists()
