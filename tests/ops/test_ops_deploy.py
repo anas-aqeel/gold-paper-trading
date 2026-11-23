@@ -224,7 +224,7 @@ def test_schedules_match_phase1():
         ["2026-10-31 13:00:00", "2026-10-31 14:00:00", "2026-11-02 07:00:00", "2026-11-02 13:00:00"]   # 12, 18, 19 PKT
     assert _next(cal["goldpaper-check.timer"][0], "2026-10-31 13:30:00 UTC", 5) == [   # hourly 11:00-21:00 PKT
         "2026-10-31 14:00:00", "2026-10-31 15:00:00", "2026-10-31 16:00:00", "2026-11-02 06:00:00",
-        "2026-11-02 08:00:00"]                                                          # (12 and 18 are the runs)
+        "2026-11-02 07:00:00"]                                       # every hour: its gate keeps clear of the runs
     assert len(cal["goldpaper-run-daily.timer"]) == 1
     # Business Recorder's print batch (about 04:30 PKT) before daytime items push it out of the 30-item feed
     assert _next(cal["goldpaper-collect-early.timer"][0], "2026-11-12 00:00:00 UTC", 2) == ["2026-11-12 23:50:00",

@@ -265,9 +265,9 @@ def test_the_hourly_check_wording_follows_the_check_timer():
     cal = next(x for x in (REPO_ROOT / "deploy" / "systemd" / "goldpaper-check.timer").read_text().splitlines()
                if x.startswith("OnCalendar="))
     hour = lambda h: f"{h - 12 if h > 12 else h} {'PM' if h >= 12 else 'AM'}"   # noqa: E731
-    spans = [[int(h) for h in part.split("..")] for part in re.search(r" ([\d,.]+):00:00 ", cal).group(1).split(",")]
-    words = [hour(a[0]) if len(a) == 1 else f"{hour(a[0]).split()[0]} to {hour(a[1])}" for a in spans]
-    assert f'const CHECKS = "{", ".join(words[:-1])} and {words[-1]}";' in dashboard.PAGE.read_text(encoding="utf-8")
+    first, last = map(int, re.search(r" (\d+)\.\.(\d+):00:00 ", cal).groups())
+    assert f'const CHECKS = "every hour from {hour(first)} to {hour(last)}";' in dashboard.PAGE.read_text(
+        encoding="utf-8"), "hourly, whatever the run times: the check's gate keeps clear of them (23 Nov)"
 
 
 @pytest.mark.parametrize("text, group", [
