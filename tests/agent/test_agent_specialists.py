@@ -494,9 +494,10 @@ def test_a_call_the_cli_refused_for_its_input_counts_toward_its_pass_resends(fra
     ask(frame, "news_deep", use_id="n1")
     for _ in range(3):
         g.input_refused("mcp__predictor__write_report", "n1")
-    g.input_refused("mcp__predictor__write_report", None)   # the orchestrator's: Phase 2's, not counted here
+    g.input_refused("mcp__predictor__write_report", None)   # the orchestrator's: logged, not counted (23 Nov)
     assert frame.parts("news_deep")[0].state.rejected_writes == {"write_report": 3} and rig.state.rejected_writes == {}
-    assert [(e.actor, e.data["pass"]) for e in rig.runlog.events if e.type == "refusal"] == [("news", "news_deep")] * 3
+    assert [(e.actor, e.data.get("pass")) for e in rig.runlog.events if e.type == "refusal"] == [
+        ("news", "news_deep")] * 3 + [("write_tools", None)]
     assert call(frame, "mcp__predictor__write_report", use_id="w1", agent="news_deep") == {}
     capped = json.dumps(g.dispatch("write_report", report(), "w1"))
     assert "No resends left for write_report" in capped and "Your pass is over" in capped and "no decision" not in \

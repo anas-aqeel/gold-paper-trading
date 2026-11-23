@@ -244,12 +244,14 @@ class Gateway:
         self._log("web", actor=actor, data=entry)
 
     def input_refused(self, tool: str, parent: str | None) -> None:
-        """A specialist pass's call refused for its input before our handler ran (the CLI's InputValidationError or
-        the SDK MCP server's 'Input validation error:', seen on the message stream): logged under the pass, and a
-        write counts toward its resends."""
+        """A call refused for its input before our handler ran (the CLI's InputValidationError or the SDK MCP server's
+        'Input validation error:', seen on the message stream): a specialist pass's is logged under the pass and a
+        write counts toward its resends; a session's own is logged under the write tools, as its other refusals are,
+        and not counted."""
         p = next((p for p in self.frame.state.passes if parent and p["use_id"] == parent), None) if self.frame else None
         if p is None:
-            return
+            return self._log("refusal", actor="write_tools", data={"tool": tool[:120],
+                                                                   "reason": "its input failed the tool's schema"})
         bare, st = tool.removeprefix(f"mcp__{self.role}__"), self.frame.parts(p["agent_type"])[0].state
         if bare in self.specs and self.specs[bare].kind == "write":
             st.rejected_writes[bare] = st.rejected_writes.get(bare, 0) + 1
