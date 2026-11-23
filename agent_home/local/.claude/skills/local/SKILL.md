@@ -18,9 +18,9 @@ Your categories, exactly as named: `local` and all under it (`local.pk`, `local.
    wedding demand.
 4. Check with WebSearch what the stored news leaves open, and WebFetch a page you will rely on.
 5. The premium or discount over parity today (`ask` prices) and what cited news says is moving it. Its lag is yours:
-   this month, when world gold fell, the bar moved at once but only about 60–75% of the move and did not catch up
-   within 3 days, so the premium grew (how it follows a rise is not known yet); say which way it is heading and how
-   fast, from what you read.
+   since 2023 the local rate followed world gold almost fully within 10 to 30 days both ways, and a widened premium
+   usually settled within a week, but in this fall its baseline crept up (about +1.6% on the association rate, +3–4%
+   on the TT-bar); say which way it is heading and how fast, from what you read.
 6. Findings, each in one of your categories, with its impact (direction, strength, horizon, channel) and evidence; in
    `rationale`, how long it lasts and the rupees a tola it could move the TT-bar only as a cited source or a past move
    in `price_history` shows it; otherwise "unknown".

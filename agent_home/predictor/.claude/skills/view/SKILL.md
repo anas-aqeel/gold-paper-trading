@@ -57,10 +57,12 @@ one line for the owner.
   never set one:
   `bracket_odds` gives which came first in the past, a level above or a level below, and the rupees a tola after costs
   (a BUY level: entry that level plus Rs 2,000 packing; holding: entry the TT-bar buy now, never the average cost).
-- A level must be reachable. This month, when world gold fell, the bar moved at once but only about 60–75% of the
-  move, and did not catch up within 3 days. So the premium over parity grew with each leg down (from about 0% on 9 Nov
-  to about 4%) and has not narrowed. How the bar follows a rise is not known yet: too few up-moves. A short-term BUY
-  level must be reachable at today's premium (world gold to $X), unless you show why the premium will narrow. Code
+- A level must be reachable. Karachi's association rate since 2023 followed world gold almost fully over 10 to 30
+  days in both directions (falls a little less), but only about 75–80% within a day; a widened premium usually settled
+  within about a week (median 5 days, longest 84). This fall is the exception: the premium's own baseline crept up
+  (about 0% early 2026 to about +1.6% now; the TT-bar about +3–4% since 18 Nov), so don't expect it back near 0–2%
+  soon. A short-term BUY level must be reachable at today's premium (world gold to $X), unless you show why the
+  premium will narrow. Code
   stamps each level's premium_check (write_view's answer says it in words): the premium it needs at today's world
   price against this week's, and the world price that reaches it at today's premium. Its reason names the path.
 - wake_ups (0 to 5): only when you sense instability or a scheduled event before the next routine run; on most days
