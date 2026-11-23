@@ -264,12 +264,14 @@ def test_the_newest_answer_for_the_priced_horizon_is_stamped(rig, proposed, answ
 
 
 def test_from_the_goal_s_start_a_sell_is_refused(rig):
-    """Review (Stage 14): this goal only buys; a SELL before its start (Rules.goal_since) still reads as before."""
+    """Review (Stage 14): this goal only buys, so neither a SELL nor a SELL level from its start (Rules.goal_since); a
+    SELL before it still reads as before."""
     reasoned(rig)
     assert first(rig.tools.write_view(view(action="SELL"))) == "You hold 0 tolas, so you can't sell 1."
     rig.tools.rules = replace(rig.tools.rules, goal_since="2026-10-27")
     r = rig.tools.write_view(view(action="SELL"))
     assert [(e.field, e.message) for e in r.errors] == [
+        ("levels/0/action", "This goal only buys: a level is a price to buy at."),
         ("proposed/action", "This goal only buys: propose BUY n tolas now, or HOLD (wait) with a plan.")]
 
 

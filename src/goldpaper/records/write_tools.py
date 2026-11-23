@@ -702,7 +702,10 @@ class WriteTools:
                        "or a level or event to buy at).", "no_level")] * (
             not s.get("no_level") and all(lv["action"] != "BUY" for lv in s["levels"]))
         today = karachi_date(self.state.cutoff.as_of)
-        if p["action"] == "SELL" and today.isoformat() >= self.rules.goal_since:   # the buying goal never sells
+        buying = today.isoformat() >= self.rules.goal_since   # the buying goal never sells, nor sets a level to
+        errors += [_fe("This goal only buys: a level is a price to buy at.", f"levels/{i}/action")
+                   for i, lv in enumerate(s["levels"]) if buying and lv["action"] == "SELL"]
+        if p["action"] == "SELL" and buying:
             errors.append(_fe("This goal only buys: propose BUY n tolas now, or HOLD (wait) with a plan.",
                               "proposed/action"))
         elif (p["action"] == "HOLD") != (p["tolas"] == 0):
