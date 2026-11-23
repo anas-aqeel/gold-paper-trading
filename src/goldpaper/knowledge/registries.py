@@ -112,6 +112,18 @@ def _part(name: str, *keys: str) -> dict:
     return {k: p[k] for k in keys}
 
 
+def _sized(node: Any) -> Any:
+    """Each long text field also says its limit in words: models overrun a bare maxLength (refusal census, 23 Nov)."""
+    if isinstance(node, list):
+        return [_sized(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: _sized(v) for k, v in node.items()}
+    if out.get("type") == "string" and out.get("maxLength", 0) >= 100:
+        out["description"] = f"{out.get('description', '')} At most {out['maxLength']} characters.".strip()
+    return out
+
+
 def reasoning_input_schema() -> dict:
     """write_reasoning's input: the reasoning record's scenarios and pre-mortem; code adds the ids, times and run."""
     props = load_schema("reasoning")["properties"]
@@ -245,6 +257,15 @@ def _ask_spec(reg: Registries, role: str) -> ToolSpec:
                     {"type": "object", "additionalProperties": False, "required": ["producer"], "properties": props})
 
 
+NUMBERS = ("Every number in your text is in the brief, a tool's answer or a page you read, or is one step (sum, "
+           "difference, midpoint, product, ratio or %) from two numbers written beside it; your own tool inputs "
+           "don't count. ")
+CITES = ("Evidence: an id the brief or a tool answer showed you in this {0}, but a news item only after read_news, "
+         "a finding only after reading its Report, and a URL only after WebFetch (a list or search result is not "
+         "enough); never invented. ")
+ONLY = "Only the fields listed: no *_note or other extra fields."
+
+
 def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSpec]:
     d = {n: _tool(reg, n)["description"] for n in TOOL_NAMES if n != "ask"}
     unit, ccy = {"type": "string", "enum": list(GRAMS)}, {"type": "string", "enum": ["USD", "PKR"]}
@@ -297,22 +318,20 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
         ToolSpec("convert_currency", "read", d["convert_currency"] + " Returns {result, currency, mid_rate, buy, "
                  "sell, source}.", obj("amount", "from", "to", amount=decimal("The amount to convert."),
                                        **{"from": ccy, "to": ccy})),
-        ToolSpec("write_reasoning", "write", d["write_reasoning"] + " Once per run, before your draft view. "
-                 "Evidence: ids from the brief or a tool answer, or URLs you searched or fetched in this run; never "
-                 "invented.", reasoning_input_schema()),
-        ToolSpec("write_view", "write", d["write_view"] + " Every number in your text comes from the brief or a tool "
-                 "answer; evidence only ids or URLs this run showed. Code fills every id, time, board price and the "
-                 "flat band.", view_input_schema(voices)),
+        ToolSpec("write_reasoning", "write", d["write_reasoning"] + " Once per run, before your draft view. " + NUMBERS
+                 + CITES.format("run") + ONLY, _sized(reasoning_input_schema())),
+        ToolSpec("write_view", "write", d["write_view"] + " " + NUMBERS + CITES.format("run") + ONLY + " Code fills "
+                 "every id, time, board price and the flat band.", _sized(view_input_schema(voices))),
         ToolSpec("write_critique", "write", d["write_critique"] + " A target is a driver id of the view or an id or "
                  "URL it or the reasoning cites; blocking only for C1, C2, C8, C10 and C12, always with a target. "
                  "A failed check has an objection, and an objection fails its check.",
-                 critique_input_schema()),
+                 _sized(critique_input_schema())),
         ToolSpec("write_decision", "write", d["write_decision"] + " Exactly one per run, after your final view. "
                  "You write only judgement: code fills in every id, time and price.", decision_input_schema()),
         ToolSpec("disagreement_map", "read", d["disagreement_map"], obj()),
         ToolSpec("forecasters", "read", d["forecasters"] + " Returns {forecasters, note}.", obj()),
-        ToolSpec("write_report", "write", d["write_report"] + " Once per pass. Evidence: ids a tool answer showed you "
-                 "in this pass, or URLs you read in it; never invented.", report_input_schema()),
+        ToolSpec("write_report", "write", d["write_report"] + " Once per pass. " + NUMBERS + CITES.format("pass")
+                 + ONLY, _sized(report_input_schema())),
     ]
     return {s.name: s for s in specs}
 

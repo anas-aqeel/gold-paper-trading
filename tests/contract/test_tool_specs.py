@@ -245,3 +245,14 @@ def test_one_owner_per_category_and_each_specialist_card_on_its_rules(tmp_path, 
 def test_covers_equals_reference(reference):
     for scope, code in [("geopolitics", "geopolitics.conflict"), ("geo", "geopolitics"), ("macro.us", "macro.global")]:
         assert covers(scope, code) == reference.covers(scope, code)
+
+
+def test_the_write_tools_state_the_checks_they_get_refused_by(registries):
+    """Refusal census (23 Nov): the descriptions said a shown id may be cited and gave no length in words, while the
+    checker wants news read, pages fetched and Reports read; long text fields now say their limit."""
+    specs = {s.name: s for s in kr.session_tools(registries, "predictor_1")}
+    for name in ("write_reasoning", "write_view"):
+        assert "a news item only after read_news" in specs[name].description and "one step" in specs[name].description
+    view = specs["write_view"].input_schema["properties"]
+    assert view["changed"]["description"].endswith("At most 300 characters.")
+    assert view["levels"]["items"]["properties"]["reason"]["description"].endswith("At most 300 characters.")
