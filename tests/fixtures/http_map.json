@@ -44,19 +44,12 @@
       }
     },
     {
-      "url": "https://www.app.com.pk/wp-json/wp/v2/posts?tags=29503",
-      "match": "prefix",
-      "file": "news/app-wp-tola.json",
-      "headers": {
-        "Content-Type": "application/json; charset=UTF-8"
-      }
-    },
-    {
       "url": "https://www.app.com.pk/wp-json/wp/v2/posts?search=tola",
       "match": "prefix",
-      "file": "news/app-wp-tola.json",
+      "file": "backfill/app-gold.json",
       "headers": {
-        "Content-Type": "application/json; charset=UTF-8"
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-WP-TotalPages": "1"
       }
     },
     {

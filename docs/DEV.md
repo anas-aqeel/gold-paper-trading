@@ -37,7 +37,8 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
   books are checked. Then a run with pakgold down, and news feeds down then partial.
 - The page readers' samples were read on 27 Oct 2026; `retime` shifts every timestamp in a copy of a sample by the same
   amount. The macro, Dawn, Tribune and ING fixtures were recorded on 5 Nov 2026, the voices fixtures on 7 Nov 2026,
-  Kitco's news and price pages, its article JSON and ING's article page on 8 Nov 2026, trimmed.
+  Kitco's news and price pages, its article JSON and ING's article page on 8 Nov 2026, trimmed; APP's gold-rate posts
+  of 2019-2026 (`backfill/app-gold.json`) on 23 Nov 2026, cut to their first paragraphs.
 - Never run a file in `src/goldpaper/` as a script: `types.py` would shadow the standard library. Use `python -m goldpaper.<module>`.
 
 ## 3. Module map
@@ -56,7 +57,7 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/data/checks.py` | Data checks and statuses | data | Data checks |
 | `src/goldpaper/data/dedupe.py` | Fixed ids, fingerprints, keyword tags, story groups | data | News collector |
 | `src/goldpaper/data/collectors/*` | Page readers (pakgold/livepriceofgold, sarafa.pk), gold-api, news feeds (RSS, Atom, Zeal's essay list, Kitco's news page; ING's and Kitco's new items read once on their own page; the voices' text feeds by category), macro feeds (Treasury yields, the dollar index from ECB rates, APP interbank, CFTC positioning), voices (Kalshi odds, the LBMA survey; Kitco's gold quote, a check on world spot), source pausing | data | Price collectors, News collector |
-| `src/goldpaper/data/backfill.py` | `cli backfill`, once: world gold (gold-api daily with its key, NBP daily from 2013) and the interbank dollar (APP's archive, then the Bundesbank's twice-monthly rate) | data | — |
+| `src/goldpaper/data/backfill.py` | `cli backfill`, once: world gold (gold-api daily with its key, NBP daily from 2013) and the interbank dollar (APP's archive, then the Bundesbank's twice-monthly rate); `backfill app-gold`: the sarafa association's 24-karat tola rate from APP's gold-rate posts | data | — |
 | `contracts/feeds.json`, `sources.json`, `categories.json` | Feed endpoints, sources, categories and their keyword lists | data | Registries |
 | `src/goldpaper/knowledge/registries.py` | Each session's tool specs (predictor 1 and 2, critic) from `producers.json`; the readers each role may ask; the specialists' cards (owned categories and parent tags, one owner per category) | knowledge | Registries, Readers |
 | `src/goldpaper/knowledge/gate.py`, `digest.py` | Time gate, digest (twins of `reference.py`) | knowledge | Readers |

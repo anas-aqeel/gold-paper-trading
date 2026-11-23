@@ -25,7 +25,7 @@ from goldpaper.data.db import connect_rw
 from goldpaper.data.http import HostThrottle
 from goldpaper.data.writer import LocalWriter
 from goldpaper.decision import ledger
-from goldpaper.knowledge.reports import fmt_rs, news_feed
+from goldpaper.knowledge.reports import fmt_rs, news_feed, news_item, publisher
 from goldpaper.output.notifier import OutboxNotifier
 from goldpaper.records import write_tools as wt
 from goldpaper.records.chain import verify_chain
@@ -544,6 +544,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
     assert INJECTED_TITLE not in archived and FAKE_TOKEN not in archived    # quoted news cut to its id marker
     assert "[quoted news cut: " in archived and (folder / "1-predictor_1" / "brief.txt").read_text() == one
     tuesday = cycle.gateways[0]
+    eve_read = publisher(news_item(d.store, news_id(tuesday.state)), d.registries)   # the brief's first story
 
     # ---- Wed 12:00 PKT: session 1 crashes; the unit starts the run again 30 min later (collect, then decide). The
     # retry sees Tuesday evening's story; a draft of BUY 1 is refused for cash (Rs 427,200 > Rs 151,688), then HOLD;
@@ -643,8 +644,9 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
         "---", "Prices: pakgold.net, 12:00 PM PKT (sell 422,156 / buy 420,956).",
         f"Sources: Associated Press of Pakistan ((Illustrative) Remittances rise in September); {FED_PAGE}.",
         "Critic: 1 objection, 1 accepted. Paper test, not advice."], "the one objection was accepted"
-    assert msgs[1].splitlines()[-2].startswith(("Sources: example.net (", "Sources: example.org (")), \
-        "GDELT's story by its publisher (one of two stored in the same second)"
+    assert msgs[1].splitlines()[-2].startswith(f"Sources: {eve_read} (") and eve_read in (
+        "example.net", "example.org", "Associated Press of Pakistan"), \
+        "the story read by its publisher, GDELT's by its site (three stored in the same second)"
     assert [m.splitlines()[-2] for m in msgs[2:]] == [   # cited news first, then the pages fetched
         f"Sources: Business Recorder (Gold price per tola falls Rs1,300 in Pakistan); {FED_PAGE}.", "",
         *[f"Sources: Federal Reserve Board press releases ((Illustrative) Federal Reserve issues FOMC…); "

@@ -62,11 +62,11 @@ def test_bad_feeds_and_items_are_refused(registries, body, field):
 
 
 def test_parse_wp_rest_and_gdelt(fixtures_dir, registries):
-    feed = registries.feed("feed_app_wp_tola")
-    items, _ = news.parse_wp_rest((fixtures_dir / "news/app-wp-tola.json").read_bytes(), feed)
-    assert (items[0].fixed_id, items[0].title) == ("1234567", "Gold price decreases by Rs1,300 per tola")
-    assert (items[0].published_at, items[0].modified_at) == ("2026-10-27T11:09:00Z", "2026-10-27T11:12:00Z")
-    post = json.loads((fixtures_dir / "news/app-wp-tola.json").read_text())[0]
+    feed = registries.feed("feed_app_business")
+    items, _ = news.parse_wp_rest((fixtures_dir / "news/app-wp-business.json").read_bytes(), feed)
+    assert (items[1].fixed_id, items[1].title) == ("1234567", "Gold price decreases by Rs1,300 per tola")
+    assert (items[1].published_at, items[1].modified_at) == ("2026-10-27T11:09:00Z", "2026-10-27T11:12:00Z")
+    post = json.loads((fixtures_dir / "news/app-wp-business.json").read_text())[1]
     del post["date_gmt"], post["modified_gmt"]                       # local times without a zone: null, never guessed
     items, _ = news.parse_wp_rest(json.dumps([post]).encode(), feed)
     assert items[0].published_at is None and {p.code for p in items[0].problems} == {"NO_TIMEZONE"}
@@ -117,44 +117,48 @@ def test_first_fetch_then_not_changed(ctx, writer, reader, fake_transport, froze
     assert [(f.items_new, f.items_skipped) for f in r.fetch_logs] == [(1, 1)]     # same article number and text
 
 
-@pytest.mark.parametrize("feed_id, ask, text", [
-    ("feed_app_business", ("categories", "3,84"), "(Illustrative) Workers' remittances rose, the State Bank"),
-    ("feed_app_gold_prices", ("tags", "29503"), "ISLAMABAD, Oct 27 (APP): The price of 24 karat per tola gold "
-                                                "decreased by Rs1,300 and was sold at Rs422,136 on Tuesday against")])
-def test_app_posts_come_with_their_full_text(ctx, writer, reader, fake_transport, settings, feed_id, ask, text):
-    """APP's business category and gold-prices tag by its WordPress REST API: each post's content, not a teaser."""
-    r = collect(feed_id, ctx, writer)
+def test_app_posts_come_with_their_full_text_gold_rates_too(ctx, writer, reader, fake_transport, settings, registries):
+    """APP's business category by its WordPress REST API: each post's content, not a teaser. APP files its daily
+    gold-rate posts there too, so they come in here, once: its gold-tag and 'tola' feeds asked for the same posts and
+    the writer keeps a post once a source, so they stored none (retired, 23 Nov)."""
+    r = collect("feed_app_business", ctx, writer)
     q = query(requests_to(fake_transport, WP)[-1][0])
-    assert q[ask[0]] == [ask[1]] and "content" in q["_fields"][0].split(",") and len(fake_transport.requests) == 1
-    stored = reader.news_versions("src_app", r.news[0].fixed_id)[0]
-    assert read_article(settings.articles_dir, stored.text_ref).startswith(text)
+    assert q["categories"] == ["3,84"] and "content" in q["_fields"][0].split(",") and len(fake_transport.requests) == 1
+    remittances, gold = (read_article(settings.articles_dir, reader.news_versions("src_app", i.fixed_id)[0].text_ref)
+                         for i in r.news)
+    assert remittances.startswith("(Illustrative) Workers' remittances rose, the State Bank") and gold.startswith(
+        "ISLAMABAD, Oct 27 (APP): The price of 24 karat per tola gold decreased by Rs1,300 and was sold at Rs422,136")
+    assert "local.pk.gold_market" in r.news[1].categories
+    assert [f["feed_id"] for f in registries.active_feeds("wp_rest") if f["source_id"] == "src_app"] == [
+        "feed_app_business"], "no second feed asks APP for the same posts"
 
 
 def test_changed_text_is_stored_as_an_update(ctx, writer, reader, frozen_clock, fake_transport, fixtures_dir):
-    collect("feed_app_gold_prices", ctx, writer)
+    collect("feed_app_business", ctx, writer)
     frozen_clock.advance(minutes=15)
-    r = collect("feed_app_wp_tola", ctx, writer)                     # the same post by the REST API: no update
-    assert [(f.items_new, f.items_updated, f.items_skipped) for f in r.fetch_logs] == [(0, 0, 1)]
-    posts = json.loads((fixtures_dir / "news/app-wp-tola.json").read_bytes())
-    posts[0]["content"]["rendered"] = posts[0]["content"]["rendered"].replace("Rs1,115", "Rs1,116")   # an edit
+    r = collect("feed_app_business", ctx, writer)                    # the same posts again: no update
+    assert [(f.items_new, f.items_updated, f.items_skipped) for f in r.fetch_logs] == [(0, 0, 2)]
+    posts = json.loads((fixtures_dir / "news/app-wp-business.json").read_bytes())
+    posts[1]["content"]["rendered"] = posts[1]["content"]["rendered"].replace("Rs1,115", "Rs1,116")   # an edit
     fake_transport.add(WP, match="prefix", headers={"Content-Type": "application/json"},
                        body=json.dumps(posts).encode())
     frozen_clock.advance(minutes=15)
-    assert [(f.items_new, f.items_updated) for f in collect("feed_app_wp_tola", ctx, writer).fetch_logs] == [(0, 1)]
+    assert [(f.items_new, f.items_updated) for f in collect("feed_app_business", ctx, writer).fetch_logs] == [(0, 1)]
     v1, v2 = reader.news_versions("src_app", "1234567")
     assert v2.version == 2 and v2.first_stored_at == v1.first_stored_at
 
 
 def test_cursors_overlap_30_minutes_and_gdelt_is_spaced(ctx, writer, fake_transport, frozen_clock, sleeps):
-    collect("feed_app_wp_tola", ctx, writer)
+    collect("feed_app_business", ctx, writer)
     assert query(requests_to(fake_transport, WP)[-1][0])["modified_after"] == ["2026-10-26T13:00:00Z"]   # last 24 h
     r1, r2 = collect("feed_gdelt", ctx, writer), collect("feed_gdelt", ctx, writer)
     assert sleeps == [5.0]                                            # at most one GDELT request per 5 s
     assert r1.fetch_logs[0].items_new == 3 and r2.fetch_logs[0].items_skipped == 3     # same links, same titles
     frozen_clock.advance(minutes=15)
-    collect("feed_app_wp_tola", ctx, writer)
+    collect("feed_app_business", ctx, writer)
     q = query(requests_to(fake_transport, WP)[-1][0])
-    assert q["modified_after"] == ["2026-10-27T12:30:00Z"] and q["search"] == ["tola"] and "overlap_minutes" not in q
+    assert q["modified_after"] == ["2026-10-27T12:30:00Z"] and q["categories"] == ["3,84"] and \
+        "overlap_minutes" not in q
     frozen_clock.advance(minutes=45)
     collect("feed_gdelt", ctx, writer)
     q = query(requests_to(fake_transport, GDELT)[-1][0])
@@ -226,11 +230,11 @@ def test_a_429_backs_the_feed_off(ctx, writer, reader, fake_transport, frozen_cl
     assert [f.outcome for f in collect("feed_gdelt", ctx, writer).fetch_logs] == ["ok"]
     assert reader.state("backoff", "feed_gdelt")["open"] is False
     fake_transport.add(WP, status=429, body=b"", match="prefix")       # without Retry-After the wait doubles
-    collect("feed_app_wp_tola", ctx, writer)
-    first = reader.state("backoff", "feed_app_wp_tola")
+    collect("feed_app_business", ctx, writer)
+    first = reader.state("backoff", "feed_app_business")
     frozen_clock.set(first["until"])
-    collect("feed_app_wp_tola", ctx, writer)
-    assert (first["until"], reader.state("backoff", "feed_app_wp_tola")["until"]) == \
+    collect("feed_app_business", ctx, writer)
+    assert (first["until"], reader.state("backoff", "feed_app_business")["until"]) == \
         ("2026-10-27T15:30:00Z", "2026-10-27T16:30:00Z")                 # 2 × 15 min, then 4 × 15 min
 
 
@@ -265,7 +269,7 @@ def test_a_full_gdelt_answer_is_one_request_with_the_newest_kept(ctx, writer, re
 
 
 def test_wordpress_pages_are_all_read(ctx, writer, fake_transport):
-    page1 = json.loads((fake_transport.root / "news/app-wp-tola.json").read_bytes())
+    page1 = json.loads((fake_transport.root / "news/app-wp-business.json").read_bytes())
     page2 = [dict(p, id=int(p["id"]) + 100000, link=p["link"] + "?p2", title={"rendered": f"(Illustrative) Two {n}"})
              for n, p in enumerate(page1)]
     seen = []
@@ -277,6 +281,6 @@ def test_wordpress_pages_are_all_read(ctx, writer, fake_transport):
         return 200, {"Content-Type": "application/json", "X-WP-TotalPages": "2"}, \
             json.dumps(page2 if query(url).get("page") == ["2"] else page1).encode()
 
-    r = collect("feed_app_wp_tola", dataclasses.replace(ctx, transport=transport), writer)
+    r = collect("feed_app_business", dataclasses.replace(ctx, transport=transport), writer)
     assert ["page" in query(u) for u in seen] == [False, True] and query(seen[1])["page"] == ["2"]
     assert len(r.fetch_logs) == 2 and len(r.news) == len(page1) * 2

@@ -96,7 +96,9 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   open cases, the news, macro and local specialists' files on big stories to a fixed deadline, measured and scored by
   code (PLAN-P2P3 §3.12). Stage 12: each run's full report on the dashboard, from what the run stored. Stage 13:
   each level carries code's premium facts, since the bar has followed falls only partly and the premium has widened
-  (owner, 23 Nov). Next: the odds and the first cases watched in live runs.
+  (owner, 23 Nov). Local history (owner, 23 Nov): `goldpaper backfill app-gold` stores APP's daily association
+  rate (daily from 2023, a few posts a year before); APP's two gold news feeds retired (its business feed has their
+  posts). Next: the odds and the first cases watched in live runs.
 - **Phase 3 switched on live (owner, 13 Nov), before Gate G, to measure its usage:** all five specialists from the
   Sat 14 Nov 12:00 review. The VPS reports each run's cost; the owner compares it with his plan's weekly %. Then set
   `[budget.weekly]`. Off again = an empty `specialists` list. Open cases stay on the plan (owner, 13 Nov).

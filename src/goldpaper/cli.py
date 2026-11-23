@@ -235,10 +235,12 @@ def cmd_init_db(args: argparse.Namespace, settings: Settings) -> int:
 
 @locked("backfill")
 def cmd_backfill(args: argparse.Namespace, settings: Settings) -> int:
-    """Once: world gold and interbank dollar history for the long view and base rates; a re-run adds only new rows."""
+    """Once: world gold and interbank dollar history for the long view and base rates; `app-gold`: the sarafa
+    association's daily gold rate from APP's archive. A re-run adds only new rows."""
     clock, store, writer = _clock(), _store(settings), _writer(settings)
     ctx, failed = _collect_context(settings, clock, store), False
-    for collector in backfill.collectors(read_secret("gold_api_key")):
+    for collector in [backfill.Backfill(backfill.APP_GOLD)] if args.what == "app-gold" else backfill.collectors(
+            read_secret("gold_api_key")):
         r = base.run_collector(collector, ctx, writer)
         failed |= any(f.outcome != "ok" for f in r.fetch_logs)
         say(f"{collector.feed_id}: {sum(f.items_new for f in r.fetch_logs)} rows stored from {len(r.fetch_logs)} "
@@ -641,7 +643,8 @@ def build_parser() -> argparse.ArgumentParser:
     rt.add_argument("--work-dir", help="keep the restored files here (default: a temp folder, removed)")
     sub.add_parser("verify-chain", help="re-check the record chain")
     sub.add_parser("prune-articles", help="delete article text older than 90 days")
-    sub.add_parser("backfill", help="once: world gold and interbank dollar history")
+    sub.add_parser("backfill", help="once: world gold and interbank dollar history").add_argument(
+        "what", nargs="?", choices=["app-gold"], help="app-gold: the sarafa association's gold rate from APP's archive")
     t = sub.add_parser("token", help="record the Claude login token's expiry date")
     t.add_argument("action", choices=["expires-on"])
     t.add_argument("date", help="YYYY-MM-DD")

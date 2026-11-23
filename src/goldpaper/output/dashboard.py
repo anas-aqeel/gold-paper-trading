@@ -50,8 +50,8 @@ USE = {"quick_check": "Hourly quick checks"}   # by session; every other session
 HEALTH = {"disk_free": "Disk space", "clock_offset": "Clock", "backup_age": "Last backup",
           "chain_verified": "Records verified", "token_expiry_days": "Claude login", "writer_alive": "Record keeper",
           "notify_delivery": "Email delivery", "stuck_runs": "Runs finishing"}
-FEEDS = {"app_business": "APP business", "app_gold_prices": "APP gold prices", "app_interbank": "APP interbank USD/PKR",
-         "app_wp_tola": "APP tola rate", "bbc_world": "BBC World", "brecorder_latest": "Business Recorder",
+FEEDS = {"app_business": "APP business", "app_gold_history": "APP gold rate history",
+         "app_interbank": "APP interbank USD/PKR", "bbc_world": "BBC World", "brecorder_latest": "Business Recorder",
          "brecorder_markets": "Business Recorder markets", "brecorder_print": "Business Recorder print",
          "bundesbank_usdpkr": "Bundesbank USD/PKR history", "cftc_gold": "CFTC positioning",
          "cpm_substack": "CPM Group", "dawn_business": "Dawn business", "ecb_rates": "ECB dollar rates",

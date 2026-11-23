@@ -67,7 +67,7 @@ def collected(env, monkeypatch):
     return ran
 
 
-APP = ["feed_app_business", "feed_app_gold_prices", "feed_app_wp_tola"]
+APP = ["feed_app_business"]
 BR = ["feed_brecorder_latest", "feed_brecorder_markets", "feed_brecorder_print"]
 STAGE_2 = ["feed_dawn_business", "feed_tribune_business", "feed_bbc_world", "feed_ing_think", "feed_treasury_nominal",
            "feed_treasury_real", "feed_ecb_rates", "feed_cftc_gold"]
@@ -100,7 +100,7 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert cli.main(["collect", "src_ary"]) == 3 and "not active" in capsys.readouterr().err   # a retired source
     assert collected == []
     monkeypatch.setattr(cli, "_collect_context", lambda *a: "boom")
-    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 31
+    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 29
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
 

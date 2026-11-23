@@ -5,6 +5,7 @@ set -Eeuo pipefail
 user=goldpaper-sender
 case "${1:-}" in
     token|source|budget|verify-chain) user=goldpaper-writer ;;
+    backfill) user=goldpaper-collector ;;   # fetches and stores prices, as the backfill unit does
 esac
 exec runuser -u "$user" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
     GOLDPAPER_CONFIG=/etc/goldpaper/config.toml GOLDPAPER_NOTIFIER=outbox \
