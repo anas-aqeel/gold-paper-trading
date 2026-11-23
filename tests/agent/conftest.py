@@ -26,7 +26,7 @@ accepted, read = must(lambda a: a.get("status") == "accepted"), must(lambda a: "
 def after_costs(action: str, tolas: int) -> list[FakeStep]:
     """remaining_move_after_costs for the size a BUY or SELL proposes, 1 tola for a HOLD (the cost of waiting)."""
     n = tolas if action != "HOLD" else 1
-    return [FakeStep("remaining_move_after_costs", {"tolas": n, "scenarios": SCENARIOS},
+    return [FakeStep("remaining_move_after_costs", {"tolas": n, "scenarios": SCENARIOS, "horizon": "days"},
                      expect=must(lambda a: a.get("tolas") == n))]
 
 

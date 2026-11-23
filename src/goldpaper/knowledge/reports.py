@@ -3,6 +3,7 @@ Tools give no opinion; 'failed' is never 'nothing found'; every row passes the g
 
 from __future__ import annotations
 
+import logging
 import operator
 import re
 from collections import Counter
@@ -27,6 +28,8 @@ from goldpaper.knowledge.gate import news_gate, observation_gate, readable, reco
 from goldpaper.timeutil import PKT, Clock, fmt_day, fmt_pkt, karachi_date, parse_utc, pkt_at, to_pkt, to_utc_str
 from goldpaper.types import (Cutoff, FetchLog, NewsItem, Observation, PendingRecord, PriceQuote, RunRef, RunState,
                              StoredRecord)
+
+log = logging.getLogger("goldpaper.reports")
 
 WORLD_SERIES = _W[0]
 KITCO_SPOT = "gold.world.spot.usd_oz.kitco"
@@ -388,6 +391,16 @@ def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | Non
     return [i for i in items if i.categories and (VOICES in i.categories) == voices
             and readable(news_gate(i), c.gate_run())
             and (not categories or any(covers(s, cat) for s in categories for cat in i.categories))]
+
+
+def call_day(thesis: Mapping[str, Any]) -> date | None:
+    """A stored call's `by` as a date; None, with a log line, for one that is no date, so one bad record never stops
+    the scoreboard or an email."""
+    try:
+        return date.fromisoformat(thesis["by"])
+    except ValueError:
+        log.warning("the call's by %r is no date: skipped", thesis["by"])
+        return None
 
 
 def model_time(value: str | None, *, end: bool = False) -> str | None:

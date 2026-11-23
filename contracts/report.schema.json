@@ -632,7 +632,7 @@
 
     "wake_up": {
       "type": "object", "additionalProperties": false, "required": ["kind", "condition", "reason", "evidence", "expires_at"],
-      "description": "A condition code checks at each hourly check (11:00, 13:00-17:00 and 19:00-21:00 PKT; overnight ones at the next check): time, a PKT time passed; price, a watch test on a stored series; news, a new stored story in these categories and/or with these words that the quick story check confirms; voice, a new item from a forecaster's own feed; calendar, a calendar.json event after its time.",
+      "description": "A condition code checks at each hourly check (every hour 11:00-21:00 PKT; overnight ones at the next check): time, a PKT time passed; price, a watch test on a stored series; news, a new stored story in these categories and/or with these words that the quick story check confirms; voice, a new item from a forecaster's own feed; calendar, a calendar.json event after its time.",
       "properties": {
         "kind": { "enum": ["time", "price", "news", "voice", "calendar"] },
         "condition": {
@@ -647,7 +647,7 @@
           }
         },
         "reason": { "type": "string", "minLength": 1, "maxLength": 300, "description": "The instability or event that makes it worth waking for." },
-        "why_another": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Once the day has had an extra run, required: what is still unstable, what the last extra run found, and why the next routine run (12:00 or 18:00) is too late." },
+        "why_another": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Once the day has had an extra run, required: what is still unstable, what the last extra run found, and why the next routine run is too late." },
         "evidence": { "$ref": "#/definitions/evidence_handles" },
         "expires_at": { "$ref": "#/definitions/utc", "description": "At most 7 days after the view's cutoff; an expired one never fires." }
       }
@@ -712,7 +712,7 @@
         "wake_ups": { "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/wake_up" }, "description": "Conditions code watches between runs, set only when the analyst senses instability or a scheduled event (most days none); a fired one starts an event run once. Not an allowance to use up." },
         "proposed": { "$ref": "#/definitions/proposed" },
         "thesis": { "$ref": "#/definitions/thesis", "description": "Required by code on every view since Stage 14." },
-        "plan_summary": { "type": "string", "minLength": 1, "maxLength": 160, "description": "The plan in one line: buy now, the levels, the event steps (required since Stage 14)." },
+        "plan_summary": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S", "description": "The plan in one line: buy now, the levels, the event steps (required since Stage 14)." },
         "long_view": { "$ref": "#/definitions/long_view" },
         "answers": { "type": "array", "maxItems": 24, "items": { "$ref": "#/definitions/answer" }, "description": "Final only: one per objection answered." },
         "draft_ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/id_report" }], "description": "Code: the run's draft (null on the draft)." },

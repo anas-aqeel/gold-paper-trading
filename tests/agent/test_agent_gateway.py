@@ -61,7 +61,7 @@ def test_invalid_input_is_refused_before_anything_runs(rig):
         ("write_view", view(stage="blind"), "stage"), ("write_view", view(tolas="2 at Rs 1"), "proposed/tolas"),
         ("write_critique", {"objections": [], "checks": "all pass"}, "checks"),
         ("move_odds", {"series": "tt_bar_buy", "days": 7, "move_pct": 3.0}, "move_pct"),
-        ("remaining_move_after_costs", {"tolas": 1, "scenarios": [{"price": "1", "chance": 0.5}]},
+        ("remaining_move_after_costs", {"tolas": 1, "scenarios": [{"price": "1", "chance": 0.5}], "horizon": "days"},
          "scenarios/0/chance")]:
         a = rig.gateway_for(session.get(name, "predictor_1")).dispatch(name, tool_input)
         assert a["problems"][0]["code"] == "LLM_OUTPUT_INVALID" and a["problems"][0]["field"] == field, (name, a)
@@ -148,7 +148,7 @@ def test_the_analysts_own_scenario_and_level_prices_may_be_quoted(rig, monkeypat
     fetched(rig.state)
     prices = [{"price": "431000", "chance": "0.5"}, {"price": "420956", "chance": "0.3"},
               {"price": "410000", "chance": "0.2"}]
-    out = g.dispatch("remaining_move_after_costs", {"tolas": 1, "scenarios": prices})
+    out = g.dispatch("remaining_move_after_costs", {"tolas": 1, "scenarios": prices, "horizon": "days"})
     line = f"(Illustrative) Up to Rs 431,000 (50%) nets Rs {int(out['scenarios'][0]['bought_pkr']):,} after costs."
     monkeypatch.setattr(rig.readers, "bracket_odds", lambda target, stop, entry=None: {"target": target, "stop": stop})
     g.dispatch("bracket_odds", {"target": "441000", "stop": "405000"})

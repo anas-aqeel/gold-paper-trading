@@ -332,7 +332,7 @@ def session_1(action: str, tolas: int, costs: dict, *, levels: Sequence[dict] = 
             lambda a: "a base rate needs at least 20" in text_of(a))),
         FakeStep("daily_range", {"series": "tt_bar_buy", "days": 30}, expect=must(
             lambda a: "day-to-day changes" in text_of(a))),
-        FakeStep("remaining_move_after_costs", {"tolas": max(tolas, 1), "scenarios": scenarios(buy)},
+        FakeStep("remaining_move_after_costs", {"tolas": max(tolas, 1), "scenarios": scenarios(buy), "horizon": "days"},
                  expect=costs.update),
         FakeStep("WebSearch", {"query": SEARCH["query"]}, response=SEARCH),
         FakeStep("WebFetch", {"url": FED_URL, "prompt": "What did the Fed decide?"}, response=PAGE),
@@ -387,7 +387,8 @@ def session_2(d: Day, decision: dict, costs: dict, *, evidence: Any = lambda st:
     return FakeModel([
         FakeStep("get_report", lambda st: {"report_id": d.last(st, "write_critique")["report_id"]},
                  expect=must(lambda a: a["report"]["producer"]["name"] == "critic")),
-        *[FakeStep("remaining_move_after_costs", {"tolas": n, "scenarios": scenarios(buy)}, expect=costs.update)
+        *[FakeStep("remaining_move_after_costs", {"tolas": n, "scenarios": scenarios(buy), "horizon": "days"},
+                   expect=costs.update)
           ] * (n > 0),
         *[final(cite, must(lambda a: "is struck" in text_of(a))) for cite in refused_views],
         final(evidence, accepted),
@@ -422,7 +423,8 @@ def account(cash: str, gold: str, worth: str, vs: str = "Rs 0 ahead of simply ho
 TWO = "2 tolas (cost Rs 848,312)"
 PLAN = view()["plan_summary"]
 EMAILS = [   # every run's email over the three days, in order
-    ("BUY 2 TOLAS NOW · Tue 27 Oct, 12 PM · paper", "Do: buy 2 tolas: 2 × (Rs 422,156 + Rs 2,000 packing) = Rs 848,312.",
+    ("BUY 2 TOLAS NOW · Tue 27 Oct, 12 PM · paper",
+     "Do: buy 2 tolas: 2 × (Rs 422,156 + Rs 2,000 packing) = Rs 848,312.",
      account("151,688", TWO, "Rs 993,600   (P&L -Rs 6,400)")),
     ("WAIT · Tue 27 Oct, 6 PM · paper", f"Do: {PLAN}",
      account("151,688", TWO, "Rs 993,600   (P&L -Rs 6,400)")),
@@ -634,8 +636,9 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
         "deep breaks the case for holding. Reached if world gold falls to about $3,976 (−2.1%) with today's −0.9% "
         "premium; at today's world price the premium would have to drop to −3.0% (this week −0.8% to −0.8%).",
         "Why: (Illustrative) World strength usually reaches the local rate late.",
-        "Our call: (Illustrative) The dollar's slide lifts world gold over the coming weeks (60% by 29 Jan 2027; wrong "
-        "if (Illustrative) The dollar firms again).", "Changed since the last run: (Illustrative) Nothing material.", "",
+        "Our call: (Illustrative) The dollar's slide lifts world gold over the coming weeks (60% by 22 Jan 2027; "
+        "wrong if (Illustrative) The dollar firms again).",
+        "Changed since the last run: (Illustrative) Nothing material.", "",
         "Next few days: more likely up (50%) — (Illustrative) The dollar weakens.",
         "Next few weeks: more likely up (50%) — (Illustrative) The dollar weakens.",
         "Next few months: more likely up (60%) — (Illustrative) The dollar weakens.", "",

@@ -43,7 +43,7 @@ SESSION_RULES = {
     "predictor_2": CONVERT + """
 - This is a fresh session: read the records below with get_report. Answer every blocking or major objection and any
   C9 (accept it, or reject it with a reason and evidence), write your final view (write_view, stage final), then
-  exactly one write_decision as it proposes: BUY n, SELL n or HOLD, n whole tolas. If write_view answers ROUND_TWO,
+  exactly one write_decision as it proposes: BUY n or HOLD, n whole tolas. If write_view answers ROUND_TWO,
   stop there.""",
     "critic": "- Check the view against C1 to C14 and write one critique (write_critique); you write no view or "
               "decision.",

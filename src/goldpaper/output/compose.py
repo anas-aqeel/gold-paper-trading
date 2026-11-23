@@ -6,20 +6,20 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from datetime import date
 from decimal import Decimal
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlsplit
 
+from goldpaper.config import RULES
 from goldpaper.contracts import dec, registries
 from goldpaper.decision import events
 from goldpaper.decision.ledger import Book
 from goldpaper.decision.scoreboard import CAVEAT
 from goldpaper.ids import new_id
-from goldpaper.knowledge.reports import TT_SERIES, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
+from goldpaper.knowledge.reports import TT_SERIES, call_day, cut, fmt_pct, fmt_rs as _rs, publisher, source_name
 from goldpaper.records.write_tools import (CHECKS, DIGEST, DRIVER, LEVELS, OBJECTION, SIGNALS, TOOL_REQUEST,
                                            horizons_line, level_act, premium_words, sentences)
-from goldpaper.timeutil import Clock, fmt_day, fmt_pkt, to_pkt, to_utc_str
+from goldpaper.timeutil import Clock, fmt_day, fmt_pkt, karachi_date, to_pkt, to_utc_str
 from goldpaper.types import NewsItem, Notification, NotificationKind, PriceQuote
 
 DISCLAIMER = "Paper test, not advice."
@@ -29,10 +29,12 @@ LIST_MAX_ITEMS = 15
 SOURCES_MAX = 4
 CHECK_NAMES = dict(zip(CHECKS, (
     "a source that does not say this", "a number from no tool or record", "a missed driver",
-    "more sure than past moves allow", "dissent not answered", "selling after a quick rise", "the long view ignored",
-    "buying against waiting not weighed in rupees", "the trade not taken", "old news or a page's instruction followed",
+    "more sure than past moves allow", "dissent not answered", "a sell under a buying goal", "the long view ignored",
+    "the waiting cost miscounted", "the trade not taken", "old news or a page's instruction followed",
     "arguing from what we hold", "direction resting only on price",
     "a level or wake-up without its case", "the call or the plan")))
+# C6 and C8 as named in critiques stored before the buying goal (Rules.goal_since)
+BEFORE_GOAL = {"C6": "selling after a quick rise", "C8": "the gain does not beat the costs"}
 
 
 _URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.-]{1,20}://|www\.)\S+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}/\S*")
@@ -245,13 +247,20 @@ def _points_of_view(specialists: Sequence[tuple[str, Mapping | None]], cited: Se
     return rows
 
 
+def _check_name(check: str, as_of: str) -> str:
+    """A check in plain words, as named when its critique was stored (before the buying goal: BEFORE_GOAL's)."""
+    old = karachi_date(as_of).isoformat() < RULES.goal_since
+    return (BEFORE_GOAL.get(check) if old else None) or CHECK_NAMES[check]
+
+
 def critic_line(views: Sequence[Mapping[str, Any]], critiques: Sequence[Mapping[str, Any]]) -> str:
     """'Critic: 3 objections, 1 accepted; rejected: a missed driver (major).' By each objection's latest answer: a
     rejected major leaves the decision contested; a rejected blocking one counts in the last final only."""
     finals = [v["extensions"][SIGNALS]["answers"] for v in views if v.get("opinion_stage") == "final"]
-    objections = {f["finding_id"]: f["extensions"][OBJECTION] for c in critiques for f in c["findings"]}
+    objections = {f["finding_id"]: f["extensions"][OBJECTION] | {"as_of": c["as_of"]}
+                   for c in critiques for f in c["findings"]}
     verdict, last = {a["objection"]: a["verdict"] for f in finals for a in f}, {a["objection"] for a in finals[-1]}
-    rejected = dict.fromkeys(f"{CHECK_NAMES[o['check']]} ({o['severity']})" for k, o in objections.items()
+    rejected = dict.fromkeys(f"{_check_name(o['check'], o['as_of'])} ({o['severity']})" for k, o in objections.items()
                              if verdict.get(k) == "reject" and (o["severity"] == "major" or
                                                                 o["severity"] == "blocking" and k in last))
     return (f"Critic: {len(objections)} objection{'s' * (len(objections) != 1)}, "
@@ -270,7 +279,7 @@ def headline(d: Mapping[str, Any], plan: str | None = None) -> tuple[str, str]:
     if f:
         return f"SELL {_tolas(n).upper()}", f"sell {_tolas(n)} at {_rs(f['price'])}" + " each" * (n > 1) + \
             f" = {_rs(f['amount'])}."
-    return "WAIT", _one_line(plan, 160) if plan else "wait for a better entry."
+    return "WAIT", _one_line(plan or "", 160) or "wait for a better entry."
 
 
 def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any]],
@@ -291,19 +300,20 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
     d, book = decision, account["book"]
     final, tt = views[-1], {q.side: q for q in prices if q.name == TT_SERIES}
     s, items = final["extensions"][SIGNALS], (trigger or {}).get("items", ())
-    head, do = headline(d, s.get("plan_summary"))
+    plan = _one_line(s.get("plan_summary") or "", 160)
+    head, do = headline(d, plan)
     checks = [i["text"] for i in items if i["kind"] not in ("wake_up", "owner")]
     lines = [f"{'EVENT · ' * bool(trigger)}{head} · {_at(d['as_of'] if trigger else slot)} · paper", ""]
     lines += ["Started by you."] * (events.OWNER in items) + [
         f"Woken by: {i['text'].rstrip('.')} because {_one_line(i['reason'], 300).rstrip('.')}."
         + f" Why another run today: {_one_line(i['why_another'], 300)}" * bool(i.get("why_another"))
         for i in items if i["kind"] == "wake_up"] + ["Started by the hourly check: " + "; ".join(checks)] * bool(checks)
-    lines += [f"Do: {do}"] + [f"Plan: {_one_line(s['plan_summary'], 160)}"] * bool(
-        d["action"] != "HOLD" and s.get("plan_summary")) + _levels(s["levels"], book.tolas, s.get("no_level")) + [
+    lines += [f"Do: {do}"] + [f"Plan: {plan}"] * bool(d["action"] != "HOLD" and plan) + _levels(
+        s["levels"], book.tolas, s.get("no_level")) + [
         "Why: " + " ".join(_one_line(x, 300) for x in sentences(d["reason"])[:2]),
-        *[f"Our call: {_one_line(t['call'], 300).rstrip('.')} ({fmt_pct(t['confidence'])} by "
-          f"{fmt_day(date.fromisoformat(t['by']))}; wrong if {_one_line(t['wrong_if'], 300).rstrip('.')})."
-          for t in [s.get("thesis")] if t],
+        *[f"Our call: {_one_line(t['call'], 300).rstrip('.')} ({fmt_pct(t['confidence'])} by {fmt_day(by)}; wrong "
+          f"if {_one_line(t['wrong_if'], 300).rstrip('.')})." for t in [s.get("thesis")] if t
+          for by in [call_day(t)] if by],
         f"Changed since the last run: {_one_line(s.get('changed') or 'Nothing material.', 300)}", ""]
     lines += _outlook(final) + (_points_of_view(specialists, cited) if specialists else [])
     lines += (["", "Open cases (the specialists' files on big stories; code's numbers):"] + [f"- {x}" for x in cases]

@@ -162,6 +162,13 @@ class Registries:
     def metric(self, name: str) -> dict | None:
         return next((m for m in self.metrics if m["name"] == name), None)
 
+    def watchable(self) -> dict[str, list[str]]:
+        """The series a watch test can name, each with its sides: the active metrics."""
+        return {m["name"]: m["sides"] for m in self.metrics if m["status"] == "active"}
+
+    def watchable_words(self) -> str:
+        return "; ".join(f"{n} ({' or '.join(s)})" for n, s in self.watchable().items())
+
     def problem_level(self, code: str) -> str | None:
         p = next((i for i in self.problems["items"] if i["code"] == code), None)
         return p["level"] if p else None

@@ -39,7 +39,7 @@ class Rules:
     # Paper ledger (Q14): 1-tola bars, bought at the TT-bar sell plus packing, sold at the TT-bar buy
     start_cash_pkr: Decimal = Decimal("1000000")
     packing_per_tola_pkr: Decimal = Decimal("2000")
-    goal_since: str = "2026-11-24"   # the buying-timing goal's start (Stage 14, the install date): its timing score
+    goal_since: str = "2026-11-24"   # the buying goal from the install date (Stage 14): no sells; the timing score
     # Data checks
     parity_wide_pct: Decimal = Decimal("10")                # > 10% from parity (world × dollar mid) → suspect
     world_verify_pct: Decimal = Decimal("0.5")              # two world sources within 0.5%...

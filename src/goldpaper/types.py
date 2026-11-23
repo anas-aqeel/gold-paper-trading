@@ -307,7 +307,7 @@ class RunState:
     seen: list[dict] = field(default_factory=list)
     web: list[dict] = field(default_factory=list)      # every web search and fetch, as the hook logged it
     numbers: set[str] = field(default_factory=set)     # every number in the briefs, tool answers and web results
-    after_costs: dict[int, list[dict]] = field(default_factory=dict)   # tolas → each answer's up, flat and down
+    after_costs: list[dict] = field(default_factory=list)   # each answer: tolas, horizon, up, flat, down, waiting_cost
     rejected_writes: dict[str, int] = field(default_factory=dict)
     blocked_tools: int = 0
     trigger: dict | None = None                        # an event run's trigger, code-built (brief and snapshot)

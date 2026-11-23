@@ -354,12 +354,12 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
         assert words in full, words
     # Stage 14: the call on Now and at the top of the report, the plan's line, the waiting cost, the timing score
     now, full = (unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", views[k]))) for k in ("now", "report"))
-    for words in (f"Plan: {view()['plan_summary']}", f"Our call · 60% by 29 Jan {THESIS['call']}",
+    for words in (f"Plan: {view()['plan_summary']}", f"Our call · 60% by 22 Jan {THESIS['call']}",
                   f"Wrong if {THESIS['wrong_if']}", "Buying since 24 Nov 2026: no purchase yet."):
         assert words in now, words
     assert full.index("Our call") < full.index("Decision"), "the call at the top"
-    for words in (f"Our call 60% by 29 Jan {THESIS['call']} Why {THESIS['why']} We expect {THESIS['expect']} "
-                  f"Wrong if {THESIS['wrong_if']} Code checks it at the end of 29 Jan World spot above $3,900.00/oz",
+    for words in (f"Our call 60% by 22 Jan {THESIS['call']} Why {THESIS['why']} We expect {THESIS['expect']} "
+                  f"Wrong if {THESIS['wrong_if']} Code checks it at the end of 22 Jan World spot above $3,900.00/oz",
                   "Cost of waiting (few days): +Rs 3,000 a tola"):
         assert words in full, words
     assert '<a href="https://example.org/a" target="_blank" rel="noopener noreferrer">' in views["report"]

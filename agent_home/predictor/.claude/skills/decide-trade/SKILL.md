@@ -6,9 +6,9 @@ description: Decide when and how much gold to buy - BUY n whole tolas now, or wa
 # Decide the buy
 
 1. BUY n pays n x (TT-bar sell + Rs 2,000 packing). Those costs are paid whenever we buy: never a reason to wait.
-2. Run `remaining_move_after_costs` for the tolas you buy (1 to wait), with scenarios from your view for the horizon
-   of your next realistic entry: the TT-bar buy at its end and its chance; its chances_by_flat_band must equal that
-   horizon's chances. Its waiting_cost (code stamps it on the view) is how much dearer gold is likely then, a tola.
+2. Run `remaining_move_after_costs` for the tolas you buy (1 to wait) and the horizon of your next realistic entry,
+   with scenarios from your view for it: the TT-bar buy at its end and its chance; its chances_by_flat_band must
+   equal that horizon's chances. Its waiting_cost (code stamps it on the view) is how much dearer gold is likely then, a tola.
 3. Choose:
    - BUY n now when the call makes a higher price at the next realistic entry more likely (a waiting cost above 0),
      sized by the call's confidence and the cash left; keep cash only for an entry the call gives a real chance.

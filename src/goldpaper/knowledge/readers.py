@@ -267,9 +267,10 @@ class Readers:
         st.read_ids.extend([buy.observation_id, sell.observation_id])
         return {"tt_bar_buy_now": str(now)} | out | {"ids": [buy.observation_id, sell.observation_id]}
 
-    def remaining_move_after_costs(self, tolas: int, scenarios: list) -> dict:
+    def remaining_move_after_costs(self, tolas: int, scenarios: list, horizon: str) -> dict:
         """At the TT-bar buy and sell stored by the cutoff; with the scenarios' chances of up, flat and down, each
-        price classed on the flat band as views are scored (scoreboard.dir3), kept for write_view (the predictor's)."""
+        price classed on the flat band as views are scored (scoreboard.dir3), kept with the horizon they price for
+        write_view (the predictor's), in call order."""
         st = self.state
         buy, sell = (rp.readable_latest(self.store, st, rp.TT_SERIES, s) for s in ("buy", "sell"))
         if buy is None or sell is None:
@@ -285,7 +286,8 @@ class Readers:
             split[scoreboard.dir3(dec(buy.value), dec(s["price"]), band)] += dec(s["chance"])
         st.read_ids.extend([buy.observation_id, sell.observation_id])
         if st.role == "predictor":   # only the predictor's own answers back its trade, never the critic's
-            st.after_costs.setdefault(tolas, []).append(split | {"waiting_cost": dec(out["waiting_cost"])})
+            st.after_costs.append({"tolas": tolas, "horizon": horizon} | split
+                                  | {"waiting_cost": dec(out["waiting_cost"])})
         return out | {"chances_by_flat_band": {k: str(v) for k, v in split.items()},
                       "ids": [buy.observation_id, sell.observation_id]}
 

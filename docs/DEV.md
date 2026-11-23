@@ -74,8 +74,8 @@ They run only when typed: `/ponytail` (full or lite, never ultra), `/ponytail-re
 | `src/goldpaper/agent/runner.py`, `fake_model.py` | One session: `SessionSpec` per role, SDK options (sub-agents when specialists are picked), guardrail hook, web log hook, archive; the quick check (one turn, no tools); fake model with scripted sessions per role, Agent steps that play a sub-agent and batches of Agent calls sent together | agent | Session runner and budget governor, Guardrails |
 | `src/goldpaper/agent/budget.py` | Budget governor: runs a day (counted, never capped), our own usage count per role and model over the week | agent | Session runner and budget governor |
 | `agent_home/<role>/` | Predictor: system prompt, goal and trading style, skills `research`, `view`, `decide-trade`. `ORCHESTRATOR.md`: added to its system prompt when specialists are on. Critic: system prompt with checks C1 to C14. `news/`, `voices/`, `macro/`, `local/`, `technicals/`: CLAUDE.md and one skill named after it | agent | Predictor v1 |
-| `src/goldpaper/decision/ledger.py` | Paper ledger from the decision records: cash, tolas, average cost, P&L, net worth, buy-and-hold | decision | Paper ledger |
-| `src/goldpaper/decision/scoreboard.py` | Every view scored at its horizon (Brier, log score, skill over the base rate; twins of `reference.py`), contested apart, levels hit, the critic's keep-or-drop line, the rules' benchmark; each specialist's first passes (technicals on which of its levels was reached first, against `level_base`), their plain average (trimmed mean), a keep-or-drop line each and one for Phase 3 (code reports, you decide); Gate G's conditions; the voices' track records (calls scored at `resolve_by`) | decision | — |
+| `src/goldpaper/decision/ledger.py` | Paper ledger from the decision records: cash, tolas, average cost, P&L, net worth, buy-and-hold; `timing`: our buys' average against the average TT-bar sell since `Rules.goal_since` | decision | Paper ledger |
+| `src/goldpaper/decision/scoreboard.py` | Every view scored at its horizon (Brier, log score, skill over the base rate; twins of `reference.py`), contested apart, levels hit, the critic's keep-or-drop line, the rules' benchmark; each specialist's first passes (technicals on which of its levels was reached first, against `level_base`), their plain average (trimmed mean), a keep-or-drop line each and one for Phase 3 (code reports, you decide); Gate G's conditions; the voices' track records (calls scored at `resolve_by`); `calls`: each distinct call (test and `by`) once, at its latest confidence, at the end of `by` | decision | — |
 | `src/goldpaper/decision/events.py` | The hourly check: the last final view's wake-ups (time, price, news with the quick check, voice, calendar; each once while live), and as the safety net a 2% move, a level crossed, a breaking story (word check, then the quick check); the event gate (the day's first event run as briefed; after it, only a wake-up with why_another; the safety net one a day), the alert (none when a wake-up starts a run), the hand-over to `run event` | decision | — |
 | `src/goldpaper/output/notifier.py`, `compose.py` | Outbox, Gmail sender, recipient rule; messages (a run's, as plain instructions: what to do, who woke it, the levels to re-decide at or why none, why, what changed, the outlook in words, each specialist's chances when specialists are on, what would act differently, the wake-ups watched, what selling would gain or lose, account, the score (the specialists' keep-or-drop lines in the week's first review), new tool requests, a footer a cut keeps; an event run marked EVENT; a run's and a no-decision's first line is its subject), the event alert, the Gate G report, a control's one-line confirmation; `[notifier] style` short (`compose.short`): the subject, one line, the dashboard link and the disclaimer | ops | Notifier |
 | `src/goldpaper/output/dashboard.py`, `dashboard.html` | The owner's dashboard: GET JSON views built from the store (now, account, prices, runs and one run's inside, scores, health, schedule), one static page (hash routes, no external script), POST `/api/control` that only spools; the host, origin and per-process token checks | ops | — |
@@ -124,7 +124,7 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 1. Each run first starts `cli collect all` → `Collector.collect(CollectContext)` → `CollectResult` → `run_collector`
    hands rows to a `StoreWriter` (`WriterClient` over the Unix socket in production, `LocalWriter` in tests).
 2. The writer runs `data.checks.check_observation`, dedupes news (`data.dedupe`), sets `stored_at`, appends.
-3. 12:00 and 18:00 PKT: `cli run daily` → `cycle.Cycle.run()`: `preflight` → `RunState(cutoff)` →
+3. At the owner's run times (`control.scheduled()`): `cli run daily` → `cycle.Cycle.run()`: `preflight` → `RunState(cutoff)` →
    `context.data_gate` → `BudgetGovernor.allow` → the sessions in order, each fresh with its own brief, minutes,
    `agent_home/<role>/`, gateway and archive (`runner.run_session(SessionSpec, ...)`):
    - predictor session 1 (`context.build_brief`): research, `write_reasoning`, `write_view` (draft);
@@ -143,8 +143,11 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    Numbers are ones a brief, read (records read with `get_report` or `get_finding` too, never a critique) or web
    result showed (`RunState.numbers`; never a write's receipt, nor `gateway.typed` input echoed back, but
    `remaining_move_after_costs`' and `bracket_odds`' prices), or the difference, midpoint, % change or share of found
-   numbers written with it (`write_tools.derived`). A driver's rupee size is sourced through its `size_basis`; a BUY
-   or SELL needs the predictor's own `RunState.after_costs` for its size with one horizon's chances; a draft with
+   numbers written with it (`write_tools.derived`). A driver's rupee size is sourced through its `size_basis`; every
+   view needs one of the predictor's own `RunState.after_costs` answers (in call order: a BUY's for its size, a
+   HOLD's any) whose chances are those of the horizon it was priced for; code stamps its waiting cost on `proposed`.
+   From `Rules.goal_since` a SELL is refused. The call (`thesis`) needs a stored series and side and a real `by` within
+   91 days; a draft with
    specialists on needs every Report of the run read in full (`RunState.opened`). A horizon called up or
    down needs a fundamental driver citing news or a web page. `write_decision`
    (one per run slot, `write_tools.decisions_on`) must match the final view's proposed trade; it is filled at the
@@ -158,7 +161,7 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    (`systemctl start goldpaper-run@owner`, the stop-all, state `schedule` skip or times), records state `control`
    and emails one line. Every job's run slots come from `control.scheduled()` (`control/schedule.json`, new times from
    the next day, `Rules.slots_on`); the run timer's drop-in is written and reloaded first, then the file.
-8. Hourly 11:00–21:00 PKT Mon–Sat but 12:00 and 18:00 (`goldpaper-check.service`, the agent's user): `collect hourly`
+8. Every hour 11:00–21:00 PKT Mon–Sat, its gate clear of the runs (`goldpaper-check.service`, the agent's user): `collect hourly`
    (its own unit), then `cli check` → `events.run_check`: the triggers, an alert (none when only wake-ups fired and their run starts), the quick check on a story
    candidate (counted in the weekly use); when the gate allows, the trigger goes to state `('event', 'check')` and
    `cli run event` runs it (cap 52 min, never retried). The light run's timer fires at 18:00 and 19:00; `cli due`, the

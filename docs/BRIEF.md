@@ -19,15 +19,11 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 ## 2. How he trades (the agent must follow this)
 - **Goal (owner, 23 Nov):** he will buy gold; the system decides **when and how much** (buy n tolas now, or wait with
   a plan), from one argued call a run. Buying costs are paid whenever he buys, so they are never a reason to wait; the
-  cost of waiting counts. No sells under this goal; the lines below on selling apply to earlier runs.
-- No fixed holding period: about one trade a day, 3-4 a week when signals are strong; hold for weeks or months when
-  the long view supports it. Weigh **days, weeks and months** separately.
-- Decide on **rupee asymmetry after costs** (small chance of -Rs 5-10k against a big chance of +Rs 20-30k = buy).
-- **Never sell just because of a quick rise**; remember the long view (e.g. fell from Rs 560k, now Rs 440k: room to
-  recover). Cash is not neutral (the benchmark is buy-and-hold).
-- He wants **price levels he can act on himself**, but a level is **a point to re-decide, never a stop-loss**: sell
-  only when a further fall is likely and bigger than buying back would cost, and the recovery case is weaker. Levels
-  come from the prediction, never from arithmetic (13 Nov).
+  cost of waiting counts. No sells.
+- Weigh **days, weeks and months** separately, and remember the long view (e.g. fell from Rs 560k, now Rs 440k: room
+  to recover).
+- He wants **price levels he can act on himself**: a BUY level is **a point to re-decide, never an order**. Levels
+  come from the prediction, never from arithmetic.
 - For gold, technical tools must look at **daily candles**, not minutes or hours.
 
 ## 3. How he wants us to work

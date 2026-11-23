@@ -272,16 +272,39 @@ def test_a_contested_final_never_counts_toward_the_phase_2_baseline(kstore, sett
 
 
 def test_each_call_is_scored_at_the_end_of_its_by(kstore, settings, calendar):
-    """Stage 14: the decided run's call (its final view's thesis: world spot above $3,900 by 29 Jan 2027, 60%) is
+    """Stage 14: the decided run's call (its final view's thesis: world spot above $3,900 by 22 Jan 2027, 60%) is
     checked by code at the end of `by` on the stored series; Brier on its confidence."""
     full_run(kstore, settings)
     line = lambda at: next(x for x in scores(kstore, settings, calendar, at)["lines"]  # noqa: E731
                            if x.startswith("Calls:"))
     assert line(shift(ENDS, minutes=30)) == "Calls: 0 scored, 0 came true."
-    assert line("2027-01-29T18:00:00Z") == "Calls: 0 scored, 0 came true.", "29 Jan ends at 18:59:59 UTC"
-    assert line("2027-01-29T19:00:00Z") == "Calls: 1 scored, 1 came true, mean Brier 0.160.", "$4,061.16: (0.6 - 1)²"
-    kstore.obs("gold.world.spot.usd_oz", "spot", "3850.00", "2027-01-29T12:00:00Z")
+    assert line("2027-01-22T18:00:00Z") == "Calls: 0 scored, 0 came true.", "22 Jan ends at 18:59:59 UTC"
+    assert line("2027-01-22T19:00:00Z") == "Calls: 1 scored, 1 came true, mean Brier 0.160.", "$4,061.16: (0.6 - 1)²"
+    kstore.obs("gold.world.spot.usd_oz", "spot", "3850.00", "2027-01-22T12:00:00Z")
     assert line("2027-02-01T07:00:00Z") == "Calls: 1 scored, 0 came true, mean Brier 0.360."
+
+
+def test_a_call_kept_across_runs_is_scored_once_at_its_latest_confidence(kstore, settings, calendar, monkeypatch):
+    """Review (Stage 14): two runs keep one call (the same test and by), the second at 90%: one call, scored on 90%."""
+    import kfixtures
+    full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=shift(RUN_AT, days=-1))
+    monkeypatch.setitem(kfixtures.THESIS, "confidence", "0.9")
+    full_run(kstore, settings)
+    assert [x for x in scores(kstore, settings, calendar, "2027-01-22T19:00:00Z")["lines"] if x.startswith(
+        "Calls:")] == ["Calls: 1 scored, 1 came true, mean Brier 0.010."], "(0.9 - 1)², not 2 scored"
+
+
+def test_a_stored_call_whose_by_is_no_date_is_skipped_not_fatal(kstore, settings, calendar, monkeypatch, caplog):
+    """Review (Stage 14): a `by` like 31 Nov stored before code refused it: every later scoreboard still builds."""
+    import kfixtures
+    from goldpaper.records import write_tools as wt
+    errors = wt.WriteTools._view_errors
+    monkeypatch.setattr(wt.WriteTools, "_view_errors", lambda self, *a: [e for e in errors(self, *a)
+                                                                       if e.field != "thesis/by"])
+    monkeypatch.setitem(kfixtures.THESIS, "by", "2026-11-31")
+    full_run(kstore, settings)
+    out = scores(kstore, settings, calendar, "2027-01-22T19:00:00Z")
+    assert "Calls: 0 scored, 0 came true." in out["lines"] and "the call's by '2026-11-31' is no date" in caplog.text
 
 
 def test_the_timing_score_weighs_our_buys_against_the_days_since_the_goal(kstore, settings, calendar):

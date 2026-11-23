@@ -161,7 +161,7 @@ def test_session_1_sees_the_last_final_views_chances_levels_and_wake_ups_by_code
             "- chances: days up 50%, flat 30%, down 20%; weeks up 50%, flat 30%, down 20%; months up 50%, flat 30%, "
             "down 20%.\n- levels: buy 1 tola if the case holds at Rs 410,000 (TT-bar sell).\n"
             "- wake-ups: price, TT-bar (Rawalpindi/Islamabad) buy below Rs 415,000, until 30 Oct 2026, 23:59 PKT.\n"
-            "- its call, 60% by 2027-01-29: its test (World spot above $3,900.00/oz) is true at this cutoff; say in "
+            "- its call, 60% by 2027-01-22: its test (World spot above $3,900.00/oz) is true at this cutoff; say in "
             "changed whether you keep, revise or drop the call.\n\n") in t, "so a change can be explained"
     assert final in later.state.read_ids and "Illustrative" not in t, "its reasons stay in the view"
 
@@ -290,6 +290,7 @@ def test_session_two_gets_the_ids_in_order_the_goal_and_the_portfolio(rig):
             f"{d['report_id']}\n- the critique {c1}\n\nYour paper portfolio at the cutoff") in t
     assert GOAL in t and "- At most 60 turns and 12 minutes in all" in t
     assert "If write_view answers ROUND_TWO, stop there." in flat(t)
+    assert "exactly one write_decision as it proposes: BUY n or HOLD, n whole tolas." in flat(t), "no sells (Stage 14)"
     assert tools_of(t) == [*SESSION_TOOLS["predictor_2"], "WebSearch", "WebFetch"]
     assert "Illustrative" not in t and "Prices at the cutoff" not in t, "ids only; the records are a tool away"
     block = rig.store.reader.record(c1).body["findings"][0]["finding_id"]

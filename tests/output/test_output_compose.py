@@ -73,17 +73,17 @@ EXIT = _level("SELL", "all", 408000, 425384, "(Illustrative) the rupee keeps fir
 C3, C1 = ("fnd_c3", "C3", "major"), ("fnd_c1", "C1", "blocking")
 
 
-def _critique(*objections: tuple[str, str, str]) -> dict:
-    return {"findings": [{"finding_id": i, "extensions": {OBJECTION: {"check": c, "severity": s}}}
-                         for i, c, s in objections]}
+def _critique(*objections: tuple[str, str, str], as_of: str = SLOT) -> dict:
+    return {"as_of": as_of, "findings": [{"finding_id": i, "extensions": {OBJECTION: {"check": c, "severity": s}}}
+                                         for i, c, s in objections]}
 
 
 CHANGED = "(Illustrative) The rupee firmed after the noon run."
 PLAN = "(Illustrative) Wait for Rs 418,200 on a weaker dollar, then buy 1 tola."
 THESIS = {"call": "(Illustrative) The rupee firms this week, then the dollar's slide lifts the bar.",
           "confidence": "0.6", "by": "2026-12-15", "wrong_if": "(Illustrative) The IMF review slips."}
-CALL = ("Our call: (Illustrative) The rupee firms this week, then the dollar's slide lifts the bar (60% by 15 Dec 2026; "
-        "wrong if (Illustrative) The IMF review slips).")
+CALL = ("Our call: (Illustrative) The rupee firms this week, then the dollar's slide lifts the bar (60% by 15 Dec "
+        "2026; wrong if (Illustrative) The IMF review slips).")
 
 
 def _final(levels=(BUY_DIP, EXIT), answers=({"objection": "fnd_c3", "verdict": "accept"},), **signals) -> dict:
@@ -268,6 +268,28 @@ def test_a_contested_decision_names_what_the_final_rejected(msg_clock):
         decision={"contested": True}).text
     assert t.splitlines()[-1] == ("Critic: 3 objections, 0 accepted; rejected: a source that does not say this "
                                   f"(blocking), a missed driver (major). {DISCLAIMER}")
+
+
+def test_a_check_keeps_the_name_it_had_when_its_critique_was_stored(msg_clock):
+    """Review (Stage 14): C8 (the waiting cost miscounted) and C6 (a sell) were other checks before the buying goal:
+    an older critique's objections keep their old names."""
+    c8 = [("fnd_c8", "C8", "major"), ("fnd_c6", "C6", "major")]
+    rejected = [{"objection": "fnd_c8", "verdict": "reject"}, {"objection": "fnd_c6", "verdict": "reject"}]
+    lines = [_message(msg_clock, critiques=[_critique(*c8, as_of=at)], answers=rejected).text.splitlines()[-1]
+             for at in ("2026-11-23T18:59:59Z", "2026-11-23T19:00:00Z")]   # 24 Nov starts at 19:00 UTC
+    assert lines == [f"Critic: 2 objections, 0 accepted; rejected: {words}. {DISCLAIMER}" for words in (
+        "the gain does not beat the costs (major), selling after a quick rise (major)",
+        "the waiting cost miscounted (major), a sell under a buying goal (major)")]
+
+
+def test_a_blank_plan_or_a_bad_call_date_never_breaks_the_email(msg_clock, caplog):
+    """Review (Stage 14): a plan of spaces leaves the wait's own Do: line and no empty Plan: line; a call whose `by`
+    is no date (stored before code checked it) is left out, with a log line, and the email still goes."""
+    wait = _message(msg_clock, "HOLD", 0, account=_account("1000000", 0, "0"), signals={"plan_summary": "  \n "})
+    buy = _message(msg_clock, signals={"plan_summary": " ", "thesis": THESIS | {"by": "2026-11-31"}}).text
+    assert wait.text.splitlines()[2] == "Do: wait for a better entry."
+    assert "Plan:" not in buy and "Our call" not in buy and "the call's by '2026-11-31' is no date" in caplog.text
+    assert compose.headline({"action": "HOLD", "fill": None, "tolas": 0}, "\t") == ("WAIT", "wait for a better entry.")
 
 
 def test_a_missing_tt_bar_buy_leaves_net_worth_not_available(msg_clock):
@@ -457,7 +479,7 @@ def _final_view(rig, answers=(), evidence=(WEB_URL,), stage="final"):
     level."""
     chances = {"days": ("0.2", "0.25", "0.55"), "weeks": ("0.6", "0.2", "0.2"), "months": ("0.7", "0.2", "0.1")}
     rig.state.numbers.add("3000")   # convert_currency's answer sizing the rupee driver
-    costed(rig, 1, chances["weeks"])
+    costed(rig, 1, chances["weeks"], "weeks")
     return ok(rig.tools.write_view(view(stage, answers=list(answers), evidence=evidence, drivers=[
         _driver("(Illustrative) The dollar weakens", "world_gold", "2500", ["weeks", "months"], evidence),
         _driver("(Illustrative) The rupee firms", "usd_pkr", "-3000", ["days", "weeks"], evidence)], views=[
@@ -492,7 +514,7 @@ def _reject(oid, evidence=WEB_URL):
 
 
 REAL_PLAN = "(Illustrative) Buy now while the dollar slides; buy more on a dip if the case holds."   # kfixtures'
-REAL_CALL = ("Our call: (Illustrative) The dollar's slide lifts world gold over the coming weeks (60% by 29 Jan 2027; "
+REAL_CALL = ("Our call: (Illustrative) The dollar's slide lifts world gold over the coming weeks (60% by 22 Jan 2027; "
              "wrong if (Illustrative) The dollar firms again).")
 
 

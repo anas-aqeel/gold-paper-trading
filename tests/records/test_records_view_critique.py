@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -165,17 +166,22 @@ def _call(**kw):
     (lambda st: view(drivers=_driver(statement="(Illustrative) The TT-bar rose Rs 1,234 today.")), None,
      "Rs 1,234: no answer, page, record or brief of this run shows it"),
     (lambda st: view(proposed={"action": "HOLD", "tolas": 1, "asymmetry": "(Illustrative) Little either way."}),
-     "proposed/tolas", "HOLD proposes 0 tolas; BUY and SELL at least 1."),
+     "proposed/tolas", "HOLD proposes 0 tolas; BUY at least 1."),
     (lambda st: view(tolas=3), "proposed/tolas", "BUY 3 costs Rs 1,272,468: 3 × (TT-bar sell Rs 422,156 + Rs 2,000 "
      "packing), more than the cash of Rs 1,000,000. The most you can buy is 2."),
-    (lambda st: view(action="SELL"), "proposed/tolas", "You hold 0 tolas, so you can't sell 1."),
+    (lambda st: view(action="SELL"), "proposed/tolas", "You hold 0 tolas, so you can't sell 1."),   # before the goal
     (lambda st: view() | {"answers": [answer("fnd_01M5Z80K90E4M2JBPP4EF0ZKYE")]}, "answers",
      "A draft has no answers"),
     # Stage 14: the call's test is a watch test on a stored series, checked after today; its texts' numbers are sourced
+    # (review: the refusal lists the stored series and their sides; a by that is no date, or beyond 91 days, refused)
     (lambda st: view(thesis=_call(test=THESIS["test"] | {"series": "gold.world.spot.eur_oz"})), "thesis/test",
-     "The call's test needs a stored series and one of its sides."),
-    (lambda st: view(thesis=_call(test=THESIS["test"] | {"side": "bid"})), "thesis/test", "one of its sides"),
-    (lambda st: view(thesis=_call(by="2026-10-27")), "thesis/by", "The call's by is a Karachi date after today."),
+     "The call's test needs a stored series and one of its sides: gold.pk.khi.sarafa_card.tola_24k (level); "),
+    (lambda st: view(thesis=_call(test=THESIS["test"] | {"side": None})), "thesis/test",
+     "; gold.pk.rwp.tt_bar.tola_24k (buy or sell); gold.pk.rwp.rawa.tola_24k (buy or sell); gold.world.spot.usd_oz "
+     "(spot); "),
+    *[(lambda st, by=by: view(thesis=_call(by=by)), "thesis/by",
+       "The call's by is a real Karachi date after today, by 2027-01-26 at the latest.")
+      for by in ("2026-10-27", "2026-11-31", "2027-01-27")],
     (lambda st: view(thesis=_call(why="(Illustrative) Funds bought 7,701.5 tonnes.")), None,
      "7,701.5: no answer, page, record or brief of this run shows it"),
     (lambda st: view(plan_summary="(Illustrative) Buy more at Rs 401,234."), None, "Rs 401,234: no answer"),
@@ -205,11 +211,12 @@ def test_without_a_buy_level_the_view_says_why(rig, action):
 
 
 def test_a_view_rests_on_its_cost_answer_which_gives_the_waiting_cost(rig):
-    """A BUY of n tolas rests on remaining_move_after_costs for n tolas with one horizon's chances, a wait on one for
-    any size (Stage 14): code stamps its waiting cost, the chance-weighted TT-bar buy at the end less the one now."""
-    costs_first = ("Call remaining_move_after_costs for {} tolas with scenarios whose chances of up, flat and down (its "
-                   "chances_by_flat_band) are one horizon's chances in this view, within 0.01: the trade and the cost "
-                   "of waiting rest on its rupees after costs for that view.")
+    """A BUY of n tolas rests on remaining_move_after_costs for n tolas and a horizon whose chances its scenarios
+    carry, a wait on one for any size (Stage 14): code stamps the newest such answer's waiting cost (the
+    chance-weighted TT-bar buy at the end less the one now) and its horizon."""
+    costs_first = ("Call remaining_move_after_costs for {} tolas and a horizon, with scenarios whose chances of up, "
+                   "flat and down (its chances_by_flat_band) are that horizon's chances in this view, within 0.01: the "
+                   "trade and the cost of waiting rest on its rupees after costs for that view.")
     fetched(rig.state)
     ok(rig.tools.write_reasoning(reasoning(rig.state)))
     assert [(e.field, e.message) for e in rig.tools.write_view(view(action="HOLD")).errors] == [
@@ -223,9 +230,47 @@ def test_a_view_rests_on_its_cost_answer_which_gives_the_waiting_cost(rig):
     # Stage 8 (7920, AG28): scenarios unlike the view's chances. At a TT-bar buy of 420,956 and a band of 3,200,
     # 430,956 is up, 420,956 flat and 410,956 down: up 0.6, flat 0.2, down 0.2 against the view's 0.5, 0.3, 0.2
     assert costed(rig, 1, ("0.6", "0.2", "0.2"))["chances_by_flat_band"] == {"up": "0.6", "flat": "0.2", "down": "0.2"}
-    assert first(rig.tools.write_view(view("final"))) == costs_first.format(1), "the asymmetry is of this view's chances"
+    assert first(rig.tools.write_view(view("final"))) == costs_first.format(1), "the trade is of this view's chances"
     assert costed(rig, 1, ("0.505", "0.295", "0.2"))["chances_by_flat_band"]["up"] == "0.505"   # within 0.01
     ok(rig.tools.write_view(view("final")))
+
+
+def _priced(rig, tolas, up, horizon="days"):
+    """An answer at the view's 0.5, 0.3, 0.2 whose up scenario is the TT-bar buy `up`: its waiting cost differs."""
+    return rig.readers.remaining_move_after_costs(tolas, [{"price": up, "chance": "0.5"}, {
+        "price": "420956", "chance": "0.3"}, {"price": "410956", "chance": "0.2"}], horizon)["waiting_cost"]
+
+
+MOVED = [x | {"chances": {"up": "0.45", "flat": "0.35", "down": "0.2"}} if x["horizon"] == "months" else x
+         for x in view()["views"]]   # every horizon of view() has 0.5, 0.3, 0.2; here the months has not
+SIZES = ((1, "430956", "days"), (2, "440956", "days"), (1, "450956", "days"))   # waiting costs 3,000, 8,000, 13,000
+
+
+@pytest.mark.parametrize("proposed, answers, stamped", [
+    (view(action="HOLD"), SIZES, ("days", "13000.00")),            # the newest of any size, not the newest 2-tola one
+    (view(tolas=2), SIZES, ("days", "8000.00")),                    # a BUY: its own size's
+    (view(tolas=2), SIZES[1:2] + ((2, "435956", "months"),), ("months", "5500.00")),   # the horizon it was priced for
+    (view(tolas=2, views=MOVED), SIZES[1:2] + ((2, "435956", "months"),), ("days", "8000.00")),   # not the months now
+])
+def test_the_newest_answer_for_the_priced_horizon_is_stamped(rig, proposed, answers, stamped):
+    """Review (Stage 14): a wait stamps the newest answer of any size, a BUY the newest for its tolas, in call order;
+    the horizon stamped is the one the scenarios were priced for, checked against that horizon's chances only."""
+    reasoned(rig, 0)
+    for tolas, up, horizon in answers:
+        _priced(rig, tolas, up, horizon)
+    ok(rig.tools.write_view(proposed))
+    assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["proposed"]["waiting_cost"] == dict(
+        zip(("horizon", "rs_per_tola"), stamped))
+
+
+def test_from_the_goal_s_start_a_sell_is_refused(rig):
+    """Review (Stage 14): this goal only buys; a SELL before its start (Rules.goal_since) still reads as before."""
+    reasoned(rig)
+    assert first(rig.tools.write_view(view(action="SELL"))) == "You hold 0 tolas, so you can't sell 1."
+    rig.tools.rules = replace(rig.tools.rules, goal_since="2026-10-27")
+    r = rig.tools.write_view(view(action="SELL"))
+    assert [(e.field, e.message) for e in r.errors] == [
+        ("proposed/action", "This goal only buys: propose BUY n tolas now, or HOLD (wait) with a plan.")]
 
 
 def test_session_2_s_new_chances_need_a_new_answer_and_only_the_predictor_s_own_counts(rig):
@@ -240,7 +285,7 @@ def test_session_2_s_new_chances_need_a_new_answer_and_only_the_predictor_s_own_
     costed(rig, 1, ("0.45", "0.35", "0.2"))                   # the critic's check at the new chances
     rig.state.role = "predictor"
     assert first(rig.tools.write_view(changed)).startswith(
-        "Call remaining_move_after_costs for any number of tolas with scenarios"), "not the predictor's; new chances"
+        "Call remaining_move_after_costs for any number of tolas and a horizon"), "not the predictor's; new chances"
     costed(rig, 1, ("0.45", "0.35", "0.2"))
     ok(rig.tools.write_view(changed))
 

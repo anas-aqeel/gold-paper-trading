@@ -1,16 +1,16 @@
 """The write tools, in the order a run writes them (next_stage, the twin of reference.next_stage): write_reasoning
 (scenarios argued for and against, a pre-mortem), write_view (the predictor's draft, then its final view answering
-the critique), write_critique (the critic's objections and checklist) and write_decision (BUY n, SELL n or HOLD as the
-final view proposes, with its decision snapshot); their Receipts. Outside that order, write_report: a specialist's one
-Report a pass (a failed one when the pass ends without it). The model writes only judgement and the ids or URLs it
-cites; code fills every other id, time and price."""
+the critique), write_critique (the critic's objections and checklist) and write_decision (BUY n or HOLD as the final
+view proposes, SELL n too before the buying goal, with its decision snapshot); their Receipts. Outside that order,
+write_report: a specialist's one Report a pass (a failed one when the pass ends without it). The model writes only
+judgement and the ids or URLs it cites; code fills every other id, time and price."""
 
 from __future__ import annotations
 
 import json
 import re
 from bisect import bisect_left, bisect_right
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping, Sequence
@@ -36,6 +36,7 @@ MARKET_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"), (rp.WORLD_SERIES
 PLACEHOLDER_HASH = "sha256:" + "0" * 64   # a hash the writer fills (a link or the chain)
 PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", "release_tag")
 HORIZON_DAYS = {"days": 7, "weeks": 28, "months": 91}
+CALL_DAYS = HORIZON_DAYS["months"]          # a call's by: at most this many days ahead
 LEVEL_RANGE_DAYS = 30                     # technicals' level candidates: at least the average daily range away
 LONG_SWING_DAYS = 1095                    # at its lows: a support from parity's swings of up to 3 years
 CHECKS = tuple(f"C{i}" for i in range(1, 15))
@@ -534,16 +535,15 @@ class WriteTools:
 
     def _stored(self, test: Mapping[str, Any]) -> bool:
         """A watch test's series is an active metric and its side one of the metric's."""
-        m = self.registries.metric(test["series"])
-        return m is not None and m.get("status") == "active" and test["side"] in m["sides"]
+        return test["side"] in self.registries.watchable().get(test["series"], ())
 
-    def _costed(self, views: Sequence[Mapping[str, Any]], tolas: int) -> list[tuple[str, Decimal]]:
-        """The predictor's remaining_move_after_costs answers this run whose chances are a horizon's (within 0.01),
-        newest first, as (horizon, waiting cost a tola); for a BUY or SELL only those for its tolas."""
-        held = self.state.after_costs
-        return [(v["horizon"], x["waiting_cost"]) for x in reversed(held.get(tolas, []) if tolas else [
-            x for xs in held.values() for x in xs]) for v in views
-                if all(abs(x[k] - dec(v["chances"][k])) <= Decimal("0.01") for k in ("up", "flat", "down"))]
+    def _costed(self, d: Mapping[str, Any]) -> dict | None:
+        """The newest of the predictor's remaining_move_after_costs answers this run whose chances are its horizon's
+        in this view (within 0.01); for a BUY, one for its tolas."""
+        p, chances = d["proposed"], {v["horizon"]: v["chances"] for v in d["views"]}
+        return next((x for x in reversed(self.state.after_costs) if (p["action"] != "BUY" or x["tolas"] == p["tolas"])
+                     and (c := chances.get(x["horizon"]))
+                     and all(abs(x[k] - dec(c[k])) <= Decimal("0.01") for k in ("up", "flat", "down"))), None)
 
     def _horizons(self, d: Mapping[str, Any], tt: Mapping[str, Observation], drivers: Any) -> list[dict]:
         """The views as stored: scored on the TT-bar buy at the cutoff; drivers(view) gives each one's finding ids."""
@@ -567,11 +567,12 @@ class WriteTools:
         pts = {s: analysis.points(self.store, self.state.cutoff, s) for s in ("tt_bar_sell", "tt_bar_buy", "parity",
                                                                               "world") if d.get("levels")}
         week = d.get("levels") and analysis.premium_week(self.store, self.state.cutoff)
-        costed = self._costed(views, d["proposed"]["tolas"] if d["proposed"]["action"] != "HOLD" else 0)
+        costed = self._costed(d)
         signals = {"levels": [self._level(lv, now, pts, week) for lv in d.get("levels", [])], "changed": d["changed"],
                    **{k: d[k] for k in ("no_level",) if d.get(k)}, "wake_ups": wakes,
-                   "proposed": dict(d["proposed"]) | {"waiting_cost": {"horizon": h, "rs_per_tola": dec_str(w, 2)}
-                                                      for h, w in costed[:1]},
+                   "proposed": dict(d["proposed"]) | ({"waiting_cost": {"horizon": costed["horizon"], "rs_per_tola":
+                                                                        dec_str(costed["waiting_cost"], 2)}}
+                                                       if costed else {}),
                    "thesis": dict(d["thesis"]), "plan_summary": d["plan_summary"],
                    "long_view": dict(d["long_view"]), "answers": [dict(a) for a in d.get("answers", [])],
                    "draft_ref": draft and draft["report_id"], "critique_ref": critique and critique["report_id"],
@@ -700,20 +701,28 @@ class WriteTools:
         errors += [_fe("No BUY level: say why in no_level, what the evidence favours instead (we only buy: buy now, "
                        "or a level or event to buy at).", "no_level")] * (
             not s.get("no_level") and all(lv["action"] != "BUY" for lv in s["levels"]))
-        if (p["action"] == "HOLD") != (p["tolas"] == 0):
-            errors.append(_fe("HOLD proposes 0 tolas; BUY and SELL at least 1.", "proposed/tolas"))
+        today = karachi_date(self.state.cutoff.as_of)
+        if p["action"] == "SELL" and today.isoformat() >= self.rules.goal_since:   # the buying goal never sells
+            errors.append(_fe("This goal only buys: propose BUY n tolas now, or HOLD (wait) with a plan.",
+                              "proposed/action"))
+        elif (p["action"] == "HOLD") != (p["tolas"] == 0):
+            errors.append(_fe("HOLD proposes 0 tolas; BUY at least 1.", "proposed/tolas"))
         elif why := ledger.refusal(book, p["action"], p["tolas"], tt_sell, self.rules):
             errors.append(_fe(why, "proposed/tolas"))
         elif "waiting_cost" not in p:
-            errors.append(_fe(f"Call remaining_move_after_costs for {p['tolas'] or 'any number of'} tolas with "
-                              "scenarios whose chances of up, flat and down (its chances_by_flat_band) are one "
-                              "horizon's chances in this view, within 0.01: the trade and the cost of waiting rest on "
-                              "its rupees after costs for that view.", "proposed/tolas"))
+            errors.append(_fe(f"Call remaining_move_after_costs for {p['tolas'] or 'any number of'} tolas and a "
+                              "horizon, with scenarios whose chances of up, flat and down (its chances_by_flat_band) "
+                              "are that horizon's chances in this view, within 0.01: the trade and the cost of waiting "
+                              "rest on its rupees after costs for that view.", "proposed/tolas"))
         t = d["thesis"]
-        errors += [_fe("The call's test needs a stored series and one of its sides.", "thesis/test")] * (
-            not self._stored(t["test"]))
-        errors += [_fe("The call's by is a Karachi date after today.", "thesis/by")] * (
-            t["by"] <= karachi_date(self.state.cutoff.as_of).isoformat())
+        errors += [_fe("The call's test needs a stored series and one of its sides: "
+                       f"{self.registries.watchable_words()}.", "thesis/test")] * (not self._stored(t["test"]))
+        try:
+            by = date.fromisoformat(t["by"])
+        except ValueError:
+            by = None
+        errors += [_fe(f"The call's by is a real Karachi date after today, by {today + timedelta(days=CALL_DAYS)} "
+                       "at the latest.", "thesis/by")] * (not (by and today < by <= today + timedelta(days=CALL_DAYS)))
         if d["stage"] == "draft" and s["answers"]:
             errors.append(_fe("A draft has no answers: they come in the final view, after the critique.", "answers"))
         # with specialists on, the voices table answers each one at 0.6 or above against a call, citing its Report

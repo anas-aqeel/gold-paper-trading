@@ -129,6 +129,10 @@ def test_each_role_always_sees_its_skills_without_frontmatter(spec, settings, tm
     assert "(1 to wait; its chances_by_flat_band must equal that horizon's chances)" in flat
     assert "## 2. The call and the plan" in text and "Never SELL under this goal." in flat, "Stage 14's"
     assert "- C14, major at most, never blocking: the call and the plan." in critic.system_text()
+    assert "This goal only buys: never SELL." in flat, "review: the hard rules offer no sell"
+    assert ("- C6, major: a sell under a buying goal" in critic.system_text() and "C9, major or minor, always "
+            "answered: the choice not taken: the strongest evidenced case for buying now against waiting" in " ".join(
+                critic.system_text().split())), "review: no check offers selling"
     assert "a new size or new chances need `remaining_move_after_costs` again" in flat
     assert "its chances_by_flat_band must equal that horizon's chances. Its waiting_cost (code stamps it" in flat
     assert "0 when no source sizes it, and say so" in flat and "a driver there cites its finding id" in " ".join(

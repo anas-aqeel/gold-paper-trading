@@ -76,14 +76,21 @@ def test_the_view_input_is_the_judgement_the_model_writes():
                 {"wake_ups": [wake | {"condition": {"words": ["two words"]}}]},
                 {"answers": [dict(answer, verdict="maybe")]}, {"report_id": f"rpt_{ID}"},
                 # Stage 14: the call and the plan's line are written, waiting_cost is code's
-                {"plan_summary": "x" * 161}, {"thesis": THESIS | {"call": "x" * 301}},
+                {"plan_summary": "x" * 161}, {"plan_summary": " \n "}, {"thesis": THESIS | {"call": "x" * 301}},
                 {"thesis": THESIS | {"confidence": "1.2"}}, {"thesis": THESIS | {"by": "soon"}},
                 {"thesis": THESIS | {"test": {"series": "world", "op": "gt"}}},
                 {"thesis": {k: x for k, x in THESIS.items() if k != "wrong_if"}},
+                # review: a test names a stored series and one of its sides (series and sides as enums)
+                {"thesis": THESIS | {"test": THESIS["test"] | {"series": "gold.world.spot.eur_oz"}}},
+                {"thesis": THESIS | {"test": THESIS["test"] | {"side": None}}},
+                {"wake_ups": [wake | {"kind": "price", "condition": {"test": THESIS["test"] | {"side": None}}}]},
                 {"proposed": view()["proposed"] | {"waiting_cost": {"horizon": "days", "rs_per_tola": "1"}}}):
         assert list(v.iter_errors(view() | bad)), bad
     for name in ("thesis", "plan_summary"):
         assert list(v.iter_errors({k: x for k, x in view().items() if k != name})), f"{name} is required"
+    test = kr.view_input_schema()["properties"]["thesis"]["properties"]["test"]["properties"]
+    assert "gold.world.spot.usd_oz (spot); gold.world.spot.usd_oz.kitco (spot)" in test["series"]["description"]
+    assert not list(v.iter_errors(view(wake_ups=[wake | {"kind": "price", "condition": {"test": THESIS["test"]}}])))
 
 
 def test_the_critique_input_is_objections_and_the_checklist():
@@ -130,12 +137,15 @@ def test_the_read_tools_take_known_series_ids_and_bounded_days(registries):
     for bad in ({"target": 441000}, {"stop": "Rs 399,000"}, {"entry": None}, {"tolas": 1}):
         assert list(s["bracket_odds"].iter_errors(bracket | bad)), bad
     assert list(s["bracket_odds"].iter_errors({"target": "441000"}))
-    trip = {"tolas": 2, "scenarios": [{"price": "430000", "chance": "0.6"}, {"price": "415000", "chance": "0.4"}]}
+    trip = {"tolas": 2, "scenarios": [{"price": "430000", "chance": "0.6"}, {"price": "415000", "chance": "0.4"}],
+            "horizon": "weeks"}
     assert not list(s["remaining_move_after_costs"].iter_errors(trip))
     for bad in ({"tolas": 0}, {"scenarios": []}, {"scenarios": [{"price": 430000, "chance": "1"}]},
                 {"scenarios": [{"price": "430000", "chance": 0.6}]},
-                {"scenarios": [{"price": "430000", "chance": "1.5"}]}):
+                {"scenarios": [{"price": "430000", "chance": "1.5"}]}, {"horizon": "years"}):
         assert list(s["remaining_move_after_costs"].iter_errors(trip | bad)), bad
+    assert list(s["remaining_move_after_costs"].iter_errors({k: x for k, x in trip.items() if k != "horizon"})), \
+        "the horizon its chances are checked against (Stage 14 review)"
     assert not list(s["read_news"].iter_errors({"item_id": f"nws_{ID}"}))
     assert list(s["read_news"].iter_errors({"item_id": f"rpt_{ID}"}))
     for ok in (f"rpt_{ID}", f"rsn_{ID}"):   # a Report, a view, a critique or the run's reasoning

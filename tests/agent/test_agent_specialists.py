@@ -1904,7 +1904,7 @@ def test_the_full_report_shows_what_the_run_stored(framed, rig, kstore, registri
     from goldpaper import units
     from goldpaper.output import dashboard
     from goldpaper.timeutil import FrozenClock
-    from kfixtures import WEB_URL, answer as reply, as_critic, critique, objection, ok, reasoned, view
+    from kfixtures import WEB_URL, answer as reply, as_critic, costed, critique, objection, ok, reasoned, view
     frame, c = framed(), rig.state.cutoff
     g = Gateway(session="predictor_1", state=rig.state, readers=rig.readers, write_tools=rig.tools, runlog=rig.runlog,
                 tool_specs=session_tools(registries, "predictor_1", frame.served, voices=True), clock=rig.clock,
@@ -1929,6 +1929,7 @@ def test_the_full_report_shows_what_the_run_stored(framed, rig, kstore, registri
     oid = rig.store.reader.record(ok(as_critic(rig, critique(objection("C3")))).record_id).body["findings"][0]
     final = view("final", answers=[reply(oid["finding_id"])])
     days = final["views"][0] | {"chances": {"up": "0.45", "flat": "0.3", "down": "0.25"}}
+    costed(rig, 1, horizon="weeks")   # the days chances changed: the trade now rests on the weeks
     ok(rig.tools.write_view(final | {"views": [days] + final["views"][1:]}))
     ok(rig.tools.write_decision(decide()))
     kstore.writer.append_run(Run(run_id=c.run_id, root_run_id=c.root_run_id, mode="live", kind="daily",

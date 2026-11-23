@@ -322,7 +322,7 @@ def view(stage: str = "draft", *, action: str = "BUY", tolas: int = 1, answers: 
 
 THESIS = {"call": "(Illustrative) The dollar's slide lifts world gold over the coming weeks.",
           "why": "(Illustrative) A softer dollar lifts world gold, and the TT-bar follows within days.",
-          "expect": "(Illustrative) World gold stays above its recent floor.", "by": "2027-01-29",
+          "expect": "(Illustrative) World gold stays above its recent floor.", "by": "2027-01-22",
           "confidence": "0.6", "wrong_if": "(Illustrative) The dollar firms again.",
           "test": {"series": "gold.world.spot.usd_oz", "side": "spot", "measure": "level", "window": None, "op": "gt",
                    "threshold": "3900"}}
@@ -378,10 +378,11 @@ def scenarios(buy: Any = "420956", chances: Sequence[str] = ("0.5", "0.3", "0.2"
 SCENARIOS = scenarios()
 
 
-def costed(rig: Rig, tolas: int, chances: Sequence[str] = ("0.5", "0.3", "0.2")) -> dict:
-    """remaining_move_after_costs for `tolas`, as the predictor calls it before proposing a BUY or SELL of that size."""
+def costed(rig: Rig, tolas: int, chances: Sequence[str] = ("0.5", "0.3", "0.2"), horizon: str = "days") -> dict:
+    """remaining_move_after_costs for `tolas` and `horizon`, as the predictor calls it before proposing a BUY of that
+    size (1 tola for a wait)."""
     buy = rig.store.reader.latest_observation("gold.pk.rwp.tt_bar.tola_24k", "buy", stored_by=rig.state.cutoff.as_of)
-    return rig.readers.remaining_move_after_costs(tolas, scenarios(buy.value, chances))
+    return rig.readers.remaining_move_after_costs(tolas, scenarios(buy.value, chances), horizon)
 
 
 def reasoned(rig: Rig, tolas: int = 1) -> None:

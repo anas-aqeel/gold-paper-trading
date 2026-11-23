@@ -10,6 +10,7 @@ from typing import Any, Literal, Mapping, Sequence
 from goldpaper.config import ROLES
 from goldpaper.contracts import Registries, covers, load_schema, registries
 from goldpaper.knowledge import analysis as an
+from goldpaper.knowledge.reports import HORIZONS
 from goldpaper.units import GRAMS, KINDS
 
 READS = ("price_history", "news_history", "read_news", "get_report", "get_finding", "move_odds", "daily_range",
@@ -142,9 +143,14 @@ def view_input_schema(voices: bool = False) -> dict:
     w, s = d["wake_up"]["properties"], d["signals"]["properties"]
     when = {"type": "string", "maxLength": 30, "description": "A date-time with its zone (2026-11-14T14:00+05:00), or "
                                                              "YYYY-MM-DD (Karachi): the end of that day."}
-    voices_fed = [f"{f['forecaster_id']} ({f['name']})" for f in registries().raw["forecasters"]["items"]
+    r = registries()
+    voices_fed = [f"{f['forecaster_id']} ({f['name']})" for f in r.raw["forecasters"]["items"]
                   if f["status"] == "active" and f.get("feeds")]
-    cond = w["condition"] | {"properties": w["condition"]["properties"] | {
+    pairs, wt = r.watchable(), d["watch_test"]
+    test = wt | {"properties": wt["properties"] | {   # only stored series and sides (a guess burns resends)
+        "series": {"enum": list(pairs), "description": f"A stored series, with its sides: {r.watchable_words()}."},
+        "side": {"enum": sorted({x for xs in pairs.values() for x in xs}), "description": "One of the series' sides."}}}
+    cond = w["condition"] | {"properties": w["condition"]["properties"] | {"test": test,
         "at": when | {"description": "time: when, a date-time with its zone."},
         "forecaster_id": w["condition"]["properties"]["forecaster_id"] | {
             "description": "voice, one with its own feed: " + ", ".join(voices_fed) + "."}}}
@@ -162,7 +168,9 @@ def view_input_schema(voices: bool = False) -> dict:
                                "no_level."},
         no_level=s["no_level"], changed=s["changed"], wake_ups=s["wake_ups"] | {"items": wake},
         proposed=obj("action", "tolas", "asymmetry", **_part("proposed", "action", "tolas", "asymmetry")),
-        thesis=d["thesis"], plan_summary=s["plan_summary"], long_view=d["long_view"],
+        thesis=d["thesis"] | {"properties": d["thesis"]["properties"] | {"test": test | {
+            "description": d["thesis"]["properties"]["test"]["description"]}}},
+        plan_summary=s["plan_summary"], long_view=d["long_view"],
         answers={"type": "array", "maxItems": 24, "items": d["answer"],
                  "description": "Final only: one for each blocking, major or C9 objection, and any other you answer."},
         **({"voices": d["signals"]["properties"]["voices"]} if voices else {})), d)
@@ -304,7 +312,9 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
                           "packing: the windows then start at it less today's round trip. For a holding: the TT-bar "
                           "buy now (if we hold instead of selling now), never the average cost."))),
         ToolSpec("remaining_move_after_costs", "read", d["remaining_move_after_costs"], obj(
-            "tolas", "scenarios", tolas={"type": "integer", "minimum": 1, "maximum": 1000},
+            "tolas", "scenarios", "horizon", tolas={"type": "integer", "minimum": 1, "maximum": 1000},
+            horizon={"enum": [h for h, _ in HORIZONS], "description": "The view's horizon whose chances the "
+                     "scenarios carry: write_view checks them against it and stamps its waiting cost."},
             scenarios={"type": "array", "minItems": 1, "maxItems": 6, "items": obj(
                 "price", "chance", price=decimal("The TT-bar buy in this scenario, rupees a tola."),
                 chance=_defs()["chance"])})),

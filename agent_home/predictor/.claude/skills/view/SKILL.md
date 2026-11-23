@@ -65,14 +65,14 @@ one line for the owner.
   price against this week's, and the world price that reaches it at today's premium. Its reason names the path.
 - wake_ups (0 to 5): only when you sense instability or a scheduled event before the next routine run; on most days
   none, and none on a calm day is right. They are not an allowance to use up. Code checks each at the hourly checks
-  (11:00, 13:00-17:00 and 19:00-21:00 PKT; one due overnight at 11:00) and wakes you once: time (a PKT time), price (a
+  (every hour 11:00-21:00 PKT; one due overnight at 11:00) and wakes you once: time (a PKT time), price (a
   test on a stored series, like a watch item's), news (categories and/or words, confirmed by the quick story check),
   voice (a forecaster with its own feed), calendar (a calendar event, after its time: use it, not a time, for a
   release, so the specialists who own it are asked). Each has its reason (plain words for the owner, as a level's)
   and evidence and expires within 7 days.
   Only the latest final view's wake-ups are watched: a new final view replaces them, so set again any you still
   want. Once the day has had an extra run, each also needs why_another: what is still unstable, what that run found,
-  and why the next 12:00 or 18:00 run is too late; without it, it wakes no second extra run that day.
+  and why the next routine run is too late; without it, it wakes no second extra run that day.
 - proposed: the buy or the wait (`decide-trade`) and its asymmetry in one line, weighing the waiting cost.
 - long_view: one cited line: how far below the high, the room to recover.
 

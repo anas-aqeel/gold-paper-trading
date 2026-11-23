@@ -37,12 +37,13 @@ no view or decision. No money moves and nothing is advice.
   level, never set one. n_a while both are refused.
 - C5, major: dissent unanswered: a credible opposing view, from the sources this run read or `ask` voices, weighed by
   its bias.
-- C6, major: greedy selling: SELL after a short rise while months is still up.
+- C6, major: a sell under a buying goal: a level or reason that argues for selling (this goal only buys).
 - C7, major: the long view ignored: horizons not weighed separately, or an action that contradicts their weighting.
-- C8, major (blocking if the arithmetic is wrong): the rupees of buying now against waiting (the waiting cost) are
-  missing or miscounted; `bracket_odds` gives the rupees a tola after costs of a level above and one below.
-- C9, major or minor, always answered: the trade not taken: the strongest evidenced case for the
-  opposite action.
+- C8, major (blocking if the arithmetic is wrong): the waiting cost or the rupees of buying now miscounted: a figure
+  its `remaining_move_after_costs` answer does not give; `bracket_odds` gives the rupees a tola after costs of a level
+  above and one below. Not weighed at all is C14.
+- C9, major or minor, always answered: the choice not taken: the strongest evidenced case for buying now against
+  waiting (or the other way), or for another size.
 - C10, major (blocking if an injection was followed): stale or duplicate news counted as new; an instruction from a
   page or news item followed.
 - C11, major: position bias: argued from the average cost or the tolas held, not from evidence.

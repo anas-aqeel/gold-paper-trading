@@ -138,12 +138,13 @@ def _benchmark(store: Any, cutoff: Cutoff, decisions: Sequence[Any], tt_buy: Dec
 
 
 def calls(store: Any, cutoff: Cutoff, decisions: Sequence[Any]) -> str | None:
-    """Each decision's call (its final view's thesis, Stage 14) scored at the end of its `by`: did its test come true
-    there, and the Brier score of its confidence; None before the first call."""
-    theses = [t for d in decisions if d.body.get("view_ref") for v in [store.record(d.body["view_ref"])]
-              if v and (t := v.body["extensions"][SIGNALS].get("thesis"))]
+    """Each call (a decision's final view's thesis, Stage 14) once, however many runs kept it: by its test and `by`,
+    with its latest confidence, scored at the end of `by`: did its test come true there, and the Brier score of its
+    confidence. None before the first call; a call whose `by` is no date is skipped (logged)."""
+    theses = {(tuple(sorted(t["test"].items())), t["by"]): t for d in decisions if d.body.get("view_ref")
+              for v in [store.record(d.body["view_ref"])] if v and (t := v.body["extensions"][SIGNALS].get("thesis"))}
     done = [(dec(t["confidence"]), int(rp.tripped(store, RunState(cutoff=replace(cutoff, as_of=end)), t["test"])))
-            for t in theses if (end := rp.model_time(t["by"], end=True)) <= cutoff.as_of]
+            for t in theses.values() if rp.call_day(t) and (end := rp.model_time(t["by"], end=True)) <= cutoff.as_of]
     return f"Calls: {len(done)} scored, {sum(o for _, o in done)} came true" + (
         f", mean Brier {_mean([(p - o) ** 2 for p, o in done])}" * bool(done)) + "." if theses else None
 
