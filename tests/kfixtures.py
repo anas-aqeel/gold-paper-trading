@@ -25,10 +25,11 @@ from goldpaper.data.http import HostThrottle
 from goldpaper.data.writer import LocalWriter, stage_article_text
 from goldpaper.ids import new_id
 from goldpaper.knowledge.context import build_brief
+from goldpaper.knowledge.reports import last_final
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import session_tools
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.write_tools import CHECKS, WriteTools, numbers_in
+from goldpaper.records.write_tools import CHECKS, SIGNALS, WriteTools, numbers_in
 from goldpaper.timeutil import FrozenClock, MarketCalendar, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, FetchLog, NewsItem, Observation, Receipt, Run, RunEvent, RunState
 
@@ -402,7 +403,10 @@ def ready(rig: Rig, action: str = "BUY", tolas: int = 1) -> None:
     """Every write before the decision, all proposing `action` `tolas`: reasoned(), the draft, a critique with no
     objection and the final."""
     reasoned(rig, 0 if action == "HOLD" else tolas)
-    end = (karachi_date(rig.state.cutoff.as_of) + timedelta(days=14)).isoformat()
+    today, prev = karachi_date(rig.state.cutoff.as_of).isoformat(), last_final(rig.store.reader, rig.state.cutoff)
+    end = min((lv["deadline"] for lv in (prev["extensions"][SIGNALS]["levels"] if prev else ())
+               if lv.get("deadline", "") > today), default=(karachi_date(rig.state.cutoff.as_of) + timedelta(days=14))
+              .isoformat())   # a carried level keeps its deadline (Stage 15)
     on = lambda v: v | {"levels": [lv | {"deadline": end} for lv in v["levels"]]}  # noqa: E731
     ok(rig.tools.write_view(on(view(action=action, tolas=tolas))))
     ok(as_critic(rig, critique()))
@@ -415,17 +419,18 @@ def board(sell: str) -> dict:
     return {(tt, "sell"): sell, (tt, "buy"): str(int(sell) - 1200)}
 
 
-def waited(kstore: KStore, settings: Settings, levels: Sequence[dict], sell: str = "422156") -> Rig:
-    """Yesterday's run (26 Oct, 18:00 PKT), the TT-bar sell at `sell`: a wait whose final view holds `levels`."""
-    as_of = shift(RUN_AT, days=-1)
+def waited(kstore: KStore, settings: Settings, levels: Sequence[dict], sell: str = "422156", buy: int = 0) -> Rig:
+    """Yesterday's run (26 Oct, 18:00 PKT), the TT-bar sell at `sell`: a wait (or a BUY of `buy`) whose final view
+    holds `levels`."""
+    as_of, act = shift(RUN_AT, days=-1), {"action": "BUY", "tolas": buy} if buy else {"action": "HOLD"}
     kstore.prices(shift(as_of, minutes=-10), overrides=board(sell))
     rig = make_rig(kstore, settings, state=make_state(run_id=PREV_RUN_ID, as_of=as_of))
     brief(rig)
-    reasoned(rig, 0)
-    ok(rig.tools.write_view(view(action="HOLD", levels=list(levels))))
+    reasoned(rig, buy)
+    ok(rig.tools.write_view(view(levels=list(levels), **act)))
     ok(as_critic(rig, critique()))
-    ok(rig.tools.write_view(view("final", action="HOLD", levels=list(levels))))
-    ok(rig.tools.write_decision(decide("HOLD", None)))
+    ok(rig.tools.write_view(view("final", levels=list(levels), **act)))
+    ok(rig.tools.write_decision(decide(act["action"], buy or None)))
     return rig
 
 

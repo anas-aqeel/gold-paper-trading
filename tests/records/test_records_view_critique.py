@@ -12,11 +12,14 @@ from goldpaper.timeutil import parse_utc
 from goldpaper.types import Run
 
 from kfixtures import (RUN_AT, SIZE_BASIS, THESIS, WEB_URL, answer, as_critic, board, brief, costed, critique, decide,
-                       fetched, goal_rig, level, make_rig, make_state, objection, ok, reasoned, reasoning, seeded_rig,
-                       shift, stage_events, view, waited)
+                       fetched, goal_rig, level, make_rig, make_state, objection, ok, reasoned, reasoning, scenarios,
+                       seeded_rig, shift, stage_events, view, waited)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 FED = "https://example.org/illustrative/fed-holds"
+WAITING = {"horizon": "days", "rs_per_tola": "3000.00"}   # reasoned()'s cost answer (Stage 15)
+NOT_NEW = (" Not new: {} (cite only news opened with read_news or pages fetched with WebFetch in this run that the "
+           "last view did not cite).")
 
 
 def drafted(rig, **kw):
@@ -433,11 +436,12 @@ def test_levels_are_points_to_re_decide_on_the_board_prices_each_with_its_eviden
     assert buy == level("BUY", 1, "424000.00") | {
         "label": "buy 1 tola if the case holds", "board": {"series": TT, "side": "sell"}, "crosses": "above",
         "board_now": "422156.00", "distance": "1844.00", "other_board_now": "420956.00", "set_on": "2026-10-27",
-        "first_price": "424000.00", "edge": {"expected_entry": "424809", "edge_rs": "-2653", "edge_pct": "-0.63"}}
+        "first_price": "424000.00", "first_deadline": "2026-11-10", "edge": {
+            "expected_entry": "424809", "edge_rs": "-2653", "edge_pct": "-0.63", "waiting_cost": WAITING}}
     assert sell == level("SELL", "all", "419000.00") | {
         "label": "sell all if the case holds", "board": {"series": TT, "side": "buy"}, "crosses": "below",
         "board_now": "420956.00", "distance": "-1956.00", "other_board_now": "422156.00", "set_on": "2026-10-27",
-        "first_price": "419000.00"}   # 0.3 × 424,000 + 0.7 × (422,156 + 3,000 waiting): Rs 2,653 dearer
+        "first_price": "419000.00", "first_deadline": "2026-11-10"}   # 0.3 × 424,000 + 0.7 × (422,156 + 3,000)
 
 
 def test_each_level_carries_historys_odds_of_reaching_it_and_the_answer_lists_them(rig, monkeypatch):
@@ -774,10 +778,10 @@ def test_the_edge_of_waiting_is_worked_from_the_levels_own_odds(rig):
     r = ok(rig.tools.write_view(view()))
     (lv,) = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"]
     assert (lv["deadline"], lv["reach_chance"], lv["fallback"]) == ("2026-11-10", "0.3", {"action": "buy", "tolas": 1})
-    assert lv["edge"] == {"expected_entry": "420609", "edge_rs": "1547", "edge_pct": "0.37"}
+    assert lv["edge"] == {"expected_entry": "420609", "edge_rs": "1547", "edge_pct": "0.37", "waiting_cost": WAITING}
     assert [w.message for w in r.warnings if w.code == "LEVEL_EDGE"] == [
-        "Level 1 (buy 1 tola at Rs 410,000 by 10 Nov): your 30% chance gives an expected entry of Rs 420,609 against "
-        "Rs 422,156 now: Rs 1,547 (0.37%) cheaper."]
+        "Level 1 (buy 1 tola at Rs 410,000 by 10 Nov): your 30% chance gives an expected entry of Rs 420,609 (waiting "
+        "cost Rs 3,000 over a few days) against Rs 422,156 now: Rs 1,547 (0.37%) cheaper."]
     assert wt.plan_words(lv) == ("Our chance by 10 Nov: 30% · if not reached: buy 1 tola at market · this plan's "
                                  "expected cost vs buying now: Rs 1,547 cheaper.")
     assert wt.plan_words(lv | {"history_chance": {"days": 7, "share": "0.22"}, "fallback": {"action": "none"}}) == (
@@ -790,10 +794,15 @@ def test_without_an_edge_a_wait_is_refused_from_the_goals_start(rig):
     (-Rs 2,110.78 here); before the goal's start it reads as before."""
     reasoned(rig, 0)
     refused = ("By your own odds, waiting isn't cheaper than buying now (waiting cost Rs 3,000; best level edge {}): "
-               "buy a step now (1 tola is fine), or show a level whose odds give an edge of at least 0.5%.")
+               "buy a step now (1 tola is fine), or show a level whose odds give an edge of at least 0.5%{}.")
     rig.tools.rules = replace(rig.tools.rules, goal_since="2026-10-01")
-    assert _refusals(_wait(rig, level())) == [("proposed/action", refused.format("0.37%"))]
-    assert _refusals(_wait(rig, no_level="(Illustrative) None.")) == [("proposed/action", refused.format("none"))]
+    two = (level(), level(price="380000", reach_chance="0.05"))
+    assert _refusals(_wait(rig, *two)) == [("proposed/action", refused.format(
+        "0.37%", " (level 1 at Rs 410,000 needs a reach_chance of 0.34 or more; level 2 at Rs 380,000 needs a "
+                 "reach_chance of 0.12 or more)"))], "(3,000 + 0.5% of 422,156) / (422,156 + 3,000 − 410,000) = 0.3372"
+    assert _refusals(_wait(rig, level(price="425000"))) == [("proposed/action", refused.format(
+        "-0.70%", " (level 1 at Rs 425,000 needs a reach_chance of more than 1: none gives it)"))]
+    assert _refusals(_wait(rig, no_level="(Illustrative) None.")) == [("proposed/action", refused.format("none", ""))]
     ok(_wait(rig, level(reach_chance="0.5")))   # 0.5 × 410,000 + 0.5 × 425,156: Rs 4,578 (1.08%) cheaper
     assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"][0]["edge"]["edge_pct"] == "1.08"
 
@@ -807,29 +816,30 @@ def test_a_wait_whose_waiting_cost_is_below_the_bar_needs_no_level_edge(kstore, 
     ok(_wait(rig, level()))
     s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
     assert (s["proposed"]["waiting_cost"]["rs_per_tola"], s["levels"][0]["edge"]) == ("-2228.00", {
-        "expected_entry": "418509", "edge_rs": "3647", "edge_pct": "0.86"})
+        "expected_entry": "418509", "edge_rs": "3647", "edge_pct": "0.86", "waiting_cost": {
+            "horizon": "days", "rs_per_tola": "-2228.00"}})
 
 
 def test_a_level_reached_since_the_last_run_is_not_lowered_without_new_evidence(kstore, settings):
     """The live trail (19-20 Nov): a level of Rs 397,200, the TT-bar sell through it at Rs 388,302, then a wait with
     the level moved down to Rs 381,000: refused; buying, keeping the level, or new evidence opened this run is fine."""
     waited(kstore, settings, [level(price="397200")], sell="402912")
-    kstore.prices("2026-10-27T03:21:00Z", overrides=board("388302"))   # 08:21 PKT
+    kstore.prices("2026-10-27T06:21:00Z", overrides=board("388302"))   # 11:21 PKT, the counter open
     rig = goal_rig(kstore, settings, sell="393226")
     lower = level(price="381000", reach_chance="0.6")   # its own edge clears 0.5%
     refused = ("lowered_because", "Level Rs 397,200 was reached since the last run (sell Rs 388,302 at 27 Oct 2026, "
-                                  "08:21 PKT): buy now, or say what new evidence (opened this run) changed the call in "
-                                  "lowered_because.")
+                                  "11:21 PKT): buy now, keep it, or say what new evidence (opened this run) changed "
+                                  "the call in lowered_because.")
     assert _refusals(_wait(rig, lower)) == [refused]
-    assert _refusals(_wait(rig, lower, lowered_because={"text": "(Illustrative) The case broke.",
-                                                        "evidence": [WEB_URL]})) == [refused], "cited before"
+    assert _refusals(_wait(rig, lower, lowered_because={"text": "(Illustrative) The case broke.", "evidence": [
+        WEB_URL]})) == [(refused[0], refused[1] + NOT_NEW.format(WEB_URL))], "cited before"
     fetched(rig.state, "https://example.org/illustrative/new")
     ok(_wait(rig, lower, lowered_because={"text": "(Illustrative) The case broke.",
                                           "evidence": ["https://example.org/illustrative/new"]}))
     s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
     assert s["reached_since_last"] == [{"price": "397200.00", "tolas": 1, "set_on": "2026-10-26",
-                                        "first_price": "397200.00", "sell": "388302.00", "at": "2026-10-27T03:21:00Z"}]
-    assert (s["levels"][0]["set_on"], s["levels"][0]["first_price"]) == ("2026-10-26", "397200.00"), "its trail"
+                                        "first_price": "397200.00", "sell": "388302.00", "at": "2026-10-27T06:21:00Z"}]
+    assert (s["levels"][0]["set_on"], s["levels"][0]["first_price"]) == ("2026-10-27", "381000.00"), "4% away: new"
 
 
 @pytest.mark.parametrize("draft", [view(levels=[level(price="381000", reach_chance="0.6")]),   # buying now
@@ -837,7 +847,7 @@ def test_a_level_reached_since_the_last_run_is_not_lowered_without_new_evidence(
                                                                level(price="381000", reach_chance="0.6")])])
 def test_a_reached_level_bought_or_kept_needs_no_reason(kstore, settings, draft):
     waited(kstore, settings, [level(price="397200")], sell="402912")
-    kstore.prices("2026-10-27T03:21:00Z", overrides=board("388302"))
+    kstore.prices("2026-10-27T06:21:00Z", overrides=board("388302"))
     rig = goal_rig(kstore, settings, sell="393226")
     ok(rig.tools.write_view(draft))
 
@@ -847,13 +857,13 @@ def test_reached_reads_only_what_the_cutoff_could_see(kstore, settings):
     a later cutoff sees it."""
     from goldpaper.knowledge import reports as rp
     waited(kstore, settings, [level(price="415000")])
-    kstore.obs(TT, "sell", "414500", "2026-10-27T05:00:00Z", stored_at=shift(RUN_AT, minutes=5))
+    kstore.obs(TT, "sell", "414500", "2026-10-27T06:00:00Z", stored_at=shift(RUN_AT, minutes=5))
     kstore.obs(TT, "sell", "414000", shift(RUN_AT, minutes=10))
     cutoff = make_state().cutoff
     assert wt.levels_since(kstore.reader, cutoff, rp.last_final(kstore.reader, cutoff)) == ([], [])
     later = make_state(as_of=shift(RUN_AT, hours=1)).cutoff
     (reached,), expired = wt.levels_since(kstore.reader, later, rp.last_final(kstore.reader, later))
-    assert (reached["sell"], reached["at"], expired) == ("414500.00", "2026-10-27T05:00:00Z", [])
+    assert (reached["sell"], reached["at"], expired) == ("414500.00", "2026-10-27T06:00:00Z", [])
 
 
 def test_an_expired_levels_fallback_is_listed_and_taken_or_skipped_on_new_evidence(kstore, settings):
@@ -868,11 +878,125 @@ def test_an_expired_levels_fallback_is_listed_and_taken_or_skipped_on_new_eviden
     line = "- Expired: buy 1 tola at Rs 415,000 by 27 Oct, not reached; its fallback: buy 1 tola at market."
     assert line in brief(rig).text
     wait = level(reach_chance="0.5")
-    refused = ("fallback_skipped", "Level Rs 415,000's deadline (27 Oct) passed unreached: its fallback is buy 1 tola "
-                                   "at market. Propose BUY 1 tola or more, or say what new evidence (opened this run) "
-                                   "changed the call in fallback_skipped.")
+    refused = ("fallback_skipped", "Level Rs 415,000's deadline (27 Oct) has come unreached: its fallback is buy 1 "
+                                   "tola at market. Propose BUY 1 tola or more, or say what new evidence (opened this "
+                                   "run) changed the call in fallback_skipped.")
     assert _refusals(_wait(rig, wait)) == [refused]
     fetched(rig.state, "https://example.org/illustrative/new")
     ok(_wait(rig, wait, fallback_skipped={"text": "(Illustrative) The dollar turned.",
                                           "evidence": ["https://example.org/illustrative/new"]}))
     assert line in context.critic_brief(rig.state, kstore.reader, registries=kstore.registries, rules=RULES).text
+
+
+# --- Stage 15 review
+
+NEW = "https://example.org/illustrative/new"
+
+
+def _new(rig, text="(Illustrative) The case broke."):
+    """A page fetched this run, cited as the reason."""
+    fetched(rig.state, NEW)
+    return {"text": text, "evidence": [NEW]}
+
+
+def test_with_no_cash_for_a_tola_a_wait_needs_no_edge_and_owes_no_level(kstore, settings):
+    """Review (1): after BUY 2 the cash (Rs 151,688) buys no tola: a wait without an edge stands, yesterday's level
+    may go without a reason, and the answer says why."""
+    waited(kstore, settings, [level(reach_chance="0.5")], buy=2)
+    rig = goal_rig(kstore, settings)
+    r = ok(_wait(rig, no_level="(Illustrative) The budget is spent."))
+    assert [w.message for w in r.warnings if w.code == "BUDGET"] == [
+        "The cash (Rs 151,688) buys no tola at Rs 424,156 (TT-bar sell + packing): a wait needs no edge, no level is "
+        "owed, and no_level may say the budget is spent."]
+
+
+def test_a_fallback_owed_is_capped_at_what_the_cash_buys_and_owed_on_its_deadline_day(kstore, settings):
+    """Review (1, 2): a level due today (its deadline day) with a fallback of 2 tolas while the cash buys 1."""
+    waited(kstore, settings, [level(price="415000", deadline="2026-10-27", fallback={"action": "buy", "tolas": 2})],
+           buy=1)
+    rig = goal_rig(kstore, settings)
+    assert _refusals(_wait(rig, level(reach_chance="0.5"))) == [(
+        "fallback_skipped", "Level Rs 415,000's deadline (27 Oct) has come unreached: its fallback is buy 2 tolas at "
+        "market. Propose BUY 1 tola or more (the cash buys 1), or say what new evidence (opened this run) changed the "
+        "call in fallback_skipped.")]
+
+
+def test_a_carried_level_never_moves_its_deadline_later(kstore, settings):
+    """Review (2): yesterday's Rs 415,000 by 5 Nov, carried today, can't stand past 5 Nov; a new level can."""
+    waited(kstore, settings, [level(price="415000", deadline="2026-11-05", reach_chance="0.5")])
+    rig = goal_rig(kstore, settings)
+    assert _refusals(_wait(rig, level(price="415000", reach_chance="0.6", deadline="2026-11-10"))) == [(
+        "levels/0/deadline", "Level 1: its deadline is a real Karachi date after today, by 2026-11-05 at the latest "
+        "(it carries the level first set at Rs 415,000 on 26 Oct).")]
+    ok(_wait(rig, level(price="415000", reach_chance="0.6", deadline="2026-11-05"),
+             level(price="380000", reach_chance="0.2", deadline="2026-11-17")))
+
+
+@pytest.mark.parametrize("today, words", [
+    ([level(price="380000", reach_chance="0.2")], "dropped"),                 # more than 3% away: a new trail
+    ([level(price="410000", reach_chance="0.5")], "lowered"),                 # 1.2% lower: carried, lowered
+])
+def test_lowering_or_dropping_a_level_needs_new_evidence(kstore, settings, today, words):
+    """Review (2): not only a reached level; raising it toward the price, buying, or new evidence is fine."""
+    waited(kstore, settings, [level(price="415000", reach_chance="0.5")])
+    rig = goal_rig(kstore, settings)
+    assert _refusals(_wait(rig, *today)) == [("lowered_because", f"Level Rs 415,000 (set 26 Oct) is {words}: buy now, "
+                                              "keep it, or say what new evidence (opened this run) changed the call in "
+                                              "lowered_because.")]
+    ok(_wait(rig, *today, lowered_because=_new(rig)))
+
+
+def test_raising_a_level_toward_the_price_needs_nothing(kstore, settings):
+    waited(kstore, settings, [level(price="415000", reach_chance="0.5")])
+    ok(_wait(goal_rig(kstore, settings), level(price="418000", reach_chance="0.6"),
+             level(price="380000", reach_chance="0.2")))   # the edge
+
+
+def test_new_evidence_is_news_opened_or_a_page_fetched_this_run_and_the_refusal_names_the_rest(kstore, settings):
+    """Review (3, 4): the brief's own TT-bar reading or the last view's id is not new evidence."""
+    from goldpaper.knowledge import reports as rp
+    prev = waited(kstore, settings, [level(price="415000", reach_chance="0.5")])
+    rig = goal_rig(kstore, settings)
+    obs, last = rp.readable_latest(kstore.reader, rig.state, TT, "sell").observation_id, prev.tools.latest_view()
+    r = _wait(rig, level(price="380000", reach_chance="0.2"), lowered_because={
+        "text": "(Illustrative) The case broke.", "evidence": [obs, last["report_id"]]})
+    assert [m for _, m in _refusals(r)] == [
+        "Level Rs 415,000 (set 26 Oct) is dropped: buy now, keep it, or say what new evidence (opened this run) "
+        "changed the call in lowered_because." + NOT_NEW.format(f"{obs}, {last['report_id']}")]
+
+
+def test_each_old_level_is_carried_once_and_only_within_3_percent(kstore, settings):
+    """Review (5): two new levels near yesterday's Rs 415,000 (raised toward the price): the nearer carries it, the
+    other starts its own trail; one 4% away does too."""
+    waited(kstore, settings, [level(price="415000", reach_chance="0.5")])
+    rig = goal_rig(kstore, settings)
+    ok(_wait(rig, *(level(price=x, reach_chance="0.5") for x in ("417000", "416000", "398000"))))
+    assert [(lv["price"], lv["set_on"], lv["first_price"]) for lv in rig.tools.latest_view()["extensions"][
+        wt.SIGNALS]["levels"]] == [("417000.00", "2026-10-27", "417000.00"), ("416000.00", "2026-10-26", "415000.00"),
+                                   ("398000.00", "2026-10-27", "398000.00")]
+
+
+def test_a_levels_edge_uses_the_waiting_cost_of_the_horizon_nearest_its_deadline(rig):
+    """Review (6): 14 days to 10 Nov is the weeks: the run's weeks answer (Rs 8,000) prices the edge, not the days'
+    (Rs 3,000) the view stamps; 0.3 × 410,000 + 0.7 × (422,156 + 8,000) = Rs 424,109.20."""
+    reasoned(rig)
+    rig.readers.remaining_move_after_costs(1, [{"price": "440956", "chance": "0.5"}, {
+        "price": "420956", "chance": "0.3"}, {"price": "410956", "chance": "0.2"}], "weeks")
+    rig.readers.remaining_move_after_costs(1, scenarios(), "days")   # the newest: the view's
+    r = ok(rig.tools.write_view(view()))
+    s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
+    assert (s["proposed"]["waiting_cost"], s["levels"][0]["edge"]) == (WAITING, {
+        "expected_entry": "424109", "edge_rs": "-1953", "edge_pct": "-0.46", "waiting_cost": {
+            "horizon": "weeks", "rs_per_tola": "8000.00"}})
+    assert "expected entry of Rs 424,109 (waiting cost Rs 8,000 over a few weeks)" in next(
+        w.message for w in r.warnings if w.code == "LEVEL_EDGE")
+
+
+def test_a_reading_with_the_counter_shut_never_reaches_a_level(kstore, settings):
+    """Review (7): Rs 414,500 read at 10:00 PKT, before the counter opens at 11:00, is no reach."""
+    from goldpaper.knowledge import reports as rp
+    waited(kstore, settings, [level(price="415000")])
+    kstore.obs(TT, "sell", "414500", "2026-10-27T05:00:00Z")
+    kstore.obs(TT, "sell", "416000", "2026-10-27T06:00:00Z")
+    cutoff = make_state().cutoff
+    assert wt.levels_since(kstore.reader, cutoff, rp.last_final(kstore.reader, cutoff)) == ([], [])

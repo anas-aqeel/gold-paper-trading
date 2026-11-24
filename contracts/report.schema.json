@@ -566,10 +566,11 @@
         "edge": {
           "type": "object", "additionalProperties": false, "required": ["expected_entry", "edge_rs", "edge_pct"],
           "description": "Code (Stage 15): the edge of waiting by the analyst's own odds. expected_entry = reach_chance × price + (1 − reach_chance) × (TT-bar sell now + the waiting cost if above 0); edge_rs = the sell now − expected_entry (positive: the plan likely buys cheaper than buying now); edge_pct of the sell now.",
-          "properties": { "expected_entry": { "$ref": "#/definitions/money" }, "edge_rs": { "$ref": "#/definitions/money" }, "edge_pct": { "$ref": "#/definitions/decimal" } }
+          "properties": { "expected_entry": { "$ref": "#/definitions/money" }, "edge_rs": { "$ref": "#/definitions/money" }, "edge_pct": { "$ref": "#/definitions/decimal" }, "waiting_cost": { "$ref": "#/definitions/waiting_cost", "description": "The waiting cost used: the answer for the horizon nearest the deadline (7 days or less: days; 28: weeks; else months) when this run has one, else the view's." } }
         },
-        "set_on": { "$ref": "#/definitions/date", "description": "Code (Stage 15): when this level was first set, from the last final view's level of the same action nearest in price (else today)." },
+        "set_on": { "$ref": "#/definitions/date", "description": "Code (Stage 15): when this level was first set: the last final view's level it carries (same action, within 3% of that level's price, nearest first, each carried once, never one whose deadline has come), else today." },
         "first_price": { "$ref": "#/definitions/money", "description": "Code (Stage 15): its price when first set." },
+        "first_deadline": { "$ref": "#/definitions/date", "description": "Code (Stage 15): its deadline when first set; a carried level's deadline never goes past it, nor past set_on + Rules.level_deadline_max_days." },
         "premium_check": {
           "type": "object", "additionalProperties": false, "required": ["now_pct", "week", "needs_pct", "world_needed"],
           "description": "Code (Stage 13): the TT-bar buy's premium over parity now (the long view's, %), this week's at each read with the board open an hour apart (null: none), the premium the level needs at today's parity (a BUY level less today's TT-bar sell - buy), and the world price that reaches it at today's premium with its % from today's; facts, never a rule. Absent without parity or the board.",
@@ -680,11 +681,7 @@
         "action": { "$ref": "#/definitions/trade" },
         "tolas": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Whole tolas; 0 for HOLD." },
         "asymmetry": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Rupee risk and reward for this size after costs, from remaining_move_after_costs." },
-        "waiting_cost": {
-          "type": "object", "additionalProperties": false, "required": ["horizon", "rs_per_tola"],
-          "description": "Code (Stage 14): from the remaining_move_after_costs answer whose chances are this horizon's: the chance-weighted TT-bar buy at its end less the TT-bar buy now, a tola (positive: likely dearer later).",
-          "properties": { "horizon": { "$ref": "#/definitions/horizon" }, "rs_per_tola": { "$ref": "#/definitions/money" } }
-        }
+        "waiting_cost": { "$ref": "#/definitions/waiting_cost" }
       }
     },
 
@@ -761,6 +758,11 @@
           "description": "With specialists on: one row per specialist or tracked voice weighed; every specialist opposing a horizon's call at 0.6 or above has one. Absent in the Phase 2 shape."
         }
       }
+    },
+    "waiting_cost": {
+      "type": "object", "additionalProperties": false, "required": ["horizon", "rs_per_tola"],
+      "description": "Code (Stage 14): from the remaining_move_after_costs answer whose chances are this horizon's: the chance-weighted TT-bar buy at its end less the TT-bar buy now, a tola (positive: likely dearer later).",
+      "properties": { "horizon": { "$ref": "#/definitions/horizon" }, "rs_per_tola": { "$ref": "#/definitions/money" } }
     },
     "because": {
       "type": "object", "additionalProperties": false, "required": ["text", "evidence"],

@@ -28,8 +28,10 @@ from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import Run
 
-from kfixtures import (RUN_AT, THESIS, as_critic, board, critique, decide, full_run, goal_rig, level, ok,
-                       shift, view, waited)
+from kfixtures import (RUN_AT, THESIS, as_critic, board, critique, decide, fetched, full_run, goal_rig, level,
+                       ok, shift, view, waited)
+
+NEW = "https://example.org/illustrative/new"
 
 LATER = shift(RUN_AT, hours=2)                       # Tue 27 Oct, 8 PM PKT
 TIMERS = {"goldpaper-run-daily.timer": "2026-10-28T07:00:00Z", "other.timer": "2026-10-28T07:00:00Z"}
@@ -130,21 +132,25 @@ def test_every_view_builds_from_the_store(decided):
     assert len(sch["next"]) == 4 and sch["paused"] is None and sch["controls"] == []
 
 
-def test_a_levels_trail_shows_its_first_price_moves_and_reaches(kstore, settings):
+def test_a_levels_trail_shows_its_first_price_moves_reaches_and_reasons(kstore, settings):
     """Stage 15: yesterday's Rs 415,000 level, reached this morning; today's run buys a tola and moves it down to
-    Rs 405,000, which keeps its first price and date; tomorrow's keeps it there (no move)."""
+    Rs 405,000 (it keeps its first price and date); tomorrow's waits and lowers it to Rs 400,000 on new evidence, which
+    the owner reads."""
     waited(kstore, settings, [level(price="415000")])
-    kstore.prices("2026-10-27T05:00:00Z", overrides=board("414500"))
-    for at, run_id in ((RUN_AT, "run_01M5Z80K90E4M2JBPP4EF0ZKYE"), (shift(RUN_AT, days=1),
-                                                                    "run_01M62ZMR00E4M2JBPP4EF0ZKYE")):
+    kstore.prices("2026-10-27T06:00:00Z", overrides=board("414500"))
+    for at, run_id, act, price, kw in ((RUN_AT, "run_01M5Z80K90E4M2JBPP4EF0ZKYE", "BUY", "405000", {}), (
+            shift(RUN_AT, days=1), "run_01M62ZMR00E4M2JBPP4EF0ZKYE", "HOLD", "400000", {"lowered_because": {
+                "text": "<b>(Illustrative)</b> The dollar turned.", "evidence": [NEW]}})):
         rig = goal_rig(kstore, settings, as_of=at, run_id=run_id)
-        moved = view(levels=[level(price="405000")])
+        fetched(rig.state, NEW)
+        moved = view(action=act, levels=[level(price=price, reach_chance="0.5")], **kw)
         ok(rig.tools.write_view(moved))
         ok(as_critic(rig, critique()))
-        ok(rig.tools.write_view(view("final", levels=moved["levels"])))
-        ok(rig.tools.write_decision(decide()))
+        ok(rig.tools.write_view(moved | {"stage": "final", "answers": []}))
+        ok(rig.tools.write_decision(decide(act, None if act == "HOLD" else 1)))
     assert dashboard._trail(desk(kstore, settings), rig.tools.latest_view()) == [
-        "Rs 415,000 set 26 Oct; moved to Rs 405,000 on 27 Oct; reached on 27 Oct."]
+        "Rs 415,000 set 26 Oct; moved to Rs 405,000 on 27 Oct, Rs 400,000 on 28 Oct; reached on 27 Oct.",
+        "Lowered on 28 Oct because: <b>(Illustrative)</b> The dollar turned."]   # the page escapes it
 
 
 def test_every_view_builds_from_an_empty_store(kstore, settings):

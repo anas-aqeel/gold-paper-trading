@@ -312,7 +312,8 @@ def _prices_at(d: Desk, st: RunState) -> dict:
 
 def _trail(d: Desk, view: dict) -> list[str]:
     """Each level's trail (Stage 15) over the final views up to this one, by its set_on and first_price: 'Rs 397,200
-    set 19 Nov; moved to Rs 381,000 on 20 Nov, Rs 374,000 on 21 Nov; reached on 20 Nov.'"""
+    set 19 Nov; moved to Rs 381,000 on 20 Nov, Rs 374,000 on 21 Nov; reached on 20 Nov.'; then each reason given since
+    the oldest was set for lowering a level or skipping a fallback: 'Lowered on 20 Nov because: ...'."""
     finals = [r.body for r in d.store.records("report") if r.body["producer"]["name"] == "predictor"
               and r.body.get("opinion_stage") == "final" and r.body["as_of"] <= view["as_of"]]
     day = lambda at: short_day(karachi_date(at).isoformat())  # noqa: E731
@@ -327,7 +328,11 @@ def _trail(d: Desk, view: dict) -> list[str]:
         out.append(f"{rp.fmt_rs(key['first_price'])} set {short_day(key['set_on'])}"
                    + "; moved to " * bool(moves) + ", ".join(moves) + "; reached on " * bool(hits) + ", ".join(hits)
                    + ".")
-    return out
+    start = min((trail(lv, view)["set_on"] for lv in view["extensions"][SIGNALS]["levels"]),
+                default=karachi_date(view["as_of"]).isoformat())
+    return out + [f"{word} on {day(f['as_of'])} because: {s[k]['text']}" for f in finals
+                  if karachi_date(f["as_of"]).isoformat() >= start for s in [f["extensions"][SIGNALS]]
+                  for k, word in (("lowered_because", "Lowered"), ("fallback_skipped", "Fallback skipped")) if k in s]
 
 
 def report(d: Desk, run_id: str) -> dict | None:

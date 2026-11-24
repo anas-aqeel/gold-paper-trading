@@ -146,13 +146,16 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    numbers written with it (`write_tools.derived`). A driver's rupee size is sourced through its `size_basis`; every
    view needs one of the predictor's own `RunState.after_costs` answers (in call order: a BUY's for its size, a
    HOLD's any) whose chances are those of the horizon it was priced for; code stamps its waiting cost on `proposed`.
-   From `Rules.goal_since` a SELL is refused, and (Stage 15) a HOLD without a level edge of `Rules.wait_edge_pct`,
-   a level reached since the last final view (`write_tools.levels_since`, readings through the gate) dropped or
-   lowered without `lowered_because`, or an expired level's fallback buy skipped without `fallback_skipped` (both on
-   evidence opened this run and not cited before). Each level's deadline is within `Rules.level_deadline_max_days`;
-   code stamps its `history_chance`, `edge` and trail (`set_on`, `first_price`). The call (`thesis`) needs a stored series and side and a real `by` within
-   91 days; a draft with
-   specialists on needs every Report of the run read in full (`RunState.opened`). A horizon called up or
+   From `Rules.goal_since` a SELL is refused, and (Stage 15), while the cash buys a tola: a HOLD without a level edge
+   of `Rules.wait_edge_pct` (the refusal gives each level's needed reach_chance); a level of the last final view,
+   reached since (`write_tools.levels_since`, counter-hours readings through the gate) or not yet due, dropped or
+   lowered without `lowered_because`; a due level's fallback buy (owed from its deadline day, capped at what the cash
+   buys) skipped without `fallback_skipped` (both on news opened or pages fetched this run that the last view did not
+   cite). A new level carries an old one (`write_tools.carried`: within 3%, each once); a carried level keeps its
+   first deadline. Code stamps `history_chance`, `edge` (its waiting cost from the horizon nearest the deadline) and
+   the trail (`set_on`, `first_price`, `first_deadline`). The call (`thesis`) needs a stored series and side and a
+   real `by` within 91 days; a draft with specialists on needs every Report of the run read in full
+   (`RunState.opened`). A horizon called up or
    down needs a fundamental driver citing news or a web page. `write_decision`
    (one per run slot, `write_tools.decisions_on`) must match the final view's proposed trade; it is filled at the
    TT-bar prices stored by the cutoff and stored with its snapshot in one writer batch (`PendingRecord.links`).

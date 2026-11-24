@@ -63,5 +63,5 @@ no view or decision. No money moves and nothing is advice.
 - C14, major at most, never blocking: the call and the plan. The call is generic: no mechanism, no evidence opened,
   no timing, confidence or invalidation, or no test code can check; a plan step does not follow from the call; the
   waiting cost is ignored; a step is "buy on dips" with no cause or no reachable trigger; a level's reach_chance far
-  (over 0.25) from its history_chance without a reason; a level reached since the last run lowered or dropped
+  (over 0.25) from its history_chance without a reason; a last-run level (reached or not) lowered or dropped
   without new evidence; an expired level's fallback buy skipped.
