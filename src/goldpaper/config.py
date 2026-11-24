@@ -45,6 +45,7 @@ class Rules:
     world_verify_pct: Decimal = Decimal("0.5")              # two world sources within 0.5%...
     world_fresh_seconds: int = 300                          # ...read within 5 min of each other → verified
     clock_skew_alert_seconds: int = 2
+    tt_grace_minutes: int = 60      # a run whose own TT-bar read failed takes one this recent (24 Nov: one 503)
     source_future_tolerance_seconds: int = 60
     # News
     news_overlap_minutes: int = 30

@@ -46,11 +46,12 @@ def test_data_gate_missing_or_failed_tt_bar_is_no_decision(kstore):
     kstore.prices(skip=[(TT, "sell")])
     assert gate(kstore).reasons == ("No TT-bar (Rawalpindi/Islamabad) sell price was stored by the cutoff.",)
     later = make_state(as_of="2026-10-28T13:00:00Z")          # its collection began at 17:45 PKT
-    kstore.prices(shift(later.cutoff.as_of, minutes=-16))       # read a minute before: not this run's
+    kstore.prices(shift(later.cutoff.as_of, minutes=-16))       # read a minute before: not this run's, but recent
     g = gate(kstore, later)
+    assert g.ok and {q.status for q in g.quotes} == {"failed"}, "one failed read is bridged by the last (24 Nov: a 503)"
+    g = gate(kstore, make_state(as_of="2026-10-28T14:01:00Z"))       # an hour on: past the grace
     assert g.reasons == tuple(f"TT-bar (Rawalpindi/Islamabad) {s} was not read by this run's collection: last read "
                               "28 Oct 2026, 17:44 PKT." for s in ("sell", "buy"))
-    assert {q.status for q in g.quotes} == {"failed"}
 
 
 def test_data_gate_needs_no_world_spot(kstore):

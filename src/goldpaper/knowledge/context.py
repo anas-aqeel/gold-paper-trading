@@ -6,6 +6,7 @@ hash."""
 from __future__ import annotations
 
 import math
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
@@ -19,7 +20,7 @@ from goldpaper.knowledge import analysis, cases, reports as rp
 from goldpaper.knowledge.reports import Scope, scoped
 from goldpaper.knowledge.registries import ASKABLE, ORCHESTRATOR_TOOLS, SESSION_TOOLS
 from goldpaper.records.write_tools import OBJECTION, SIGNALS, numbers_in, trade, write_stage
-from goldpaper.timeutil import fmt_pkt, parse_utc
+from goldpaper.timeutil import fmt_pkt, parse_utc, to_utc_str
 from goldpaper.types import Brief, DataGate, NewsItem, RunState, StoredRecord
 
 GATE_SERIES = ((rp.TT_SERIES, "sell"), (rp.TT_SERIES, "buy"))
@@ -135,8 +136,10 @@ def estimate_tokens(text: str) -> int:
 
 
 def data_gate(state: RunState, store: SqliteStoreReader, *, rules: Rules, registries: Registries) -> DataGate:
-    """No session when the TT-bar buy or sell is missing, failed or suspect, or the clock is 2 s off."""
+    """No session when the TT-bar buy or sell is missing, suspect, or not read since tt_grace_minutes before the run's
+    collection (one failed read is bridged by the last one, shown with its time), or the clock is 2 s off."""
     reasons, quotes = [], []
+    grace = to_utc_str(parse_utc(state.cutoff.slot) - timedelta(minutes=rules.tt_grace_minutes))
     for name, side in GATE_SERIES:
         label, obs = rp.series_label(name, side), rp.readable_latest(store, state, name, side)
         if obs is None:
@@ -144,9 +147,9 @@ def data_gate(state: RunState, store: SqliteStoreReader, *, rules: Rules, regist
             continue
         q = rp.price_quote(obs, state.cutoff.slot)
         quotes.append(q)
-        if q.status == "failed":
+        if q.status == "failed" and obs.fetched_at < grace:
             reasons.append(f"{label} was not read by this run's collection: last read {fmt_pkt(q.observed_at)}.")
-        elif q.status == "suspect":
+        elif obs.status == "suspect":
             why = (obs.reason or ", ".join(obs.flags) or "it failed a data check").rstrip(".")
             reasons.append(f"{label} is suspect: {why}.")
     offset = clock_offset(store.state_as_of("clock", "offset", state.cutoff.as_of), parse_utc(state.cutoff.as_of))
