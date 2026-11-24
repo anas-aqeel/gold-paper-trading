@@ -12,7 +12,9 @@ description: Decide when and how much gold to buy - BUY n whole tolas now, or wa
 3. Choose:
    - BUY n now when the call makes a higher price at the next realistic entry more likely (a waiting cost above 0),
      sized by the call's confidence and the cash left; keep cash only for an entry the call gives a real chance.
-   - WAIT (HOLD, 0 tolas) only with a step the call gives a real chance: a reachable BUY level or a dated event.
+   - WAIT (HOLD, 0 tolas) only when waiting is cheaper by your own odds: a level whose edge (write_view's answer)
+     is at least 0.5% of the sell, or a waiting cost below -0.5% of it. With no edge, buy a step now (1 tola is
+     fine) and plan the next: code refuses a wait without one.
    - Never SELL under this goal.
 4. proposed.asymmetry: one line weighing buying now against the waiting cost, in rupees a tola.
 5. In session 2, after the final view: `write_decision` with its proposed action and tolas. reason: one or two plain

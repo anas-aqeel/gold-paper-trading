@@ -288,10 +288,11 @@ def news_id(st: RunState) -> str:
     return next(i for i in st.read_ids if i.startswith("nws_"))
 
 
+COMMIT = {"deadline": "2026-11-10", "reach_chance": "0.3", "fallback": {"action": "buy", "tolas": 1}}   # Stage 15
 LEVELS = [{"action": "BUY", "tolas": 1, "price": "430000", "reason": "(Illustrative) A rise through the recent high "
-           "confirms the dollar's slide."},
+           "confirms the dollar's slide."} | COMMIT,
           {"action": "SELL", "tolas": "all", "price": "412000", "reason": "(Illustrative) A fall this deep breaks the "
-           "case for holding."}]
+           "case for holding."} | COMMIT]
 
 
 def opinion(st: RunState, costs: dict, stage: str, action: str, tolas: int, *, evidence: Sequence[str],

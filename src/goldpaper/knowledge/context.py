@@ -19,7 +19,8 @@ from goldpaper.decision import events, ledger
 from goldpaper.knowledge import analysis, cases, reports as rp
 from goldpaper.knowledge.reports import Scope, scoped
 from goldpaper.knowledge.registries import ASKABLE, ORCHESTRATOR_TOOLS, SESSION_TOOLS
-from goldpaper.records.write_tools import OBJECTION, SIGNALS, numbers_in, trade, write_stage
+from goldpaper.records.write_tools import (OBJECTION, SIGNALS, fallback_words, level_act, levels_since, numbers_in,
+                                           short_day, trade, write_stage)
 from goldpaper.timeutil import fmt_pkt, parse_utc, to_utc_str
 from goldpaper.types import Brief, DataGate, NewsItem, RunState, StoredRecord
 
@@ -206,13 +207,14 @@ def _past(d: StoredRecord) -> str:
 
 def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries) -> str:
     """The last run's final view in code-built fields, so a change can be explained: its chances, levels,
-    wake-ups and its call's test, true or not at this cutoff (the call and the reasons: in the view). Only the latest
-    final view's wake-ups are watched."""
-    v = events.last_final(store, state.cutoff)
+    wake-ups and its call's test, true or not at this cutoff (the call and the reasons: in the view); its levels
+    reached since, and those expired unreached with their fallbacks (Stage 15). Only the latest final view's wake-ups
+    are watched."""
+    v = rp.last_final(store, state.cutoff)
     if v is None:
         return "Last run: no final view yet."
     state.read_ids.append(v["report_id"])
-    s = v["extensions"][SIGNALS]
+    s, (reached, expired) = v["extensions"][SIGNALS], levels_since(store, state.cutoff, v)
     return "\n".join([
         f"Last run ({fmt_pkt(v['as_of'])}): final view {v['report_id']} (its reasons: get_report).",
         "- chances: " + "; ".join(f"{x['horizon']} up {rp.fmt_pct(x['chances']['up'])}, flat "
@@ -225,7 +227,12 @@ def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries
         + ".", *[f"- its call, {rp.fmt_pct(t['confidence'])} by {t['by']}: its test ({test}) is "
                  f"{'true' if rp.tripped(store, state, t['test']) else 'not true'} at this cutoff; say in changed "
                  "whether you keep, revise or drop the call." for t in [s.get("thesis")] if t
-                 for test in [events.watch_words(registries, t["test"])]]])
+                 for test in [events.watch_words(registries, t["test"])]],
+        *[f"- Reached: {level_act(r)} at {rp.fmt_rs(r['price'])} (TT-bar sell {rp.fmt_rs(r['sell'])} at "
+          f"{fmt_pkt(r['at'])}): a reached level is a buy; lower it only on new evidence (lowered_because)."
+          for r in reached],
+        *[f"- Expired: {level_act(lv)} at {rp.fmt_rs(lv['price'])} by {short_day(lv['deadline'])}, not reached; its "
+          f"fallback: {fallback_words(lv)}." for lv in expired]])
 
 
 def _story(item: NewsItem, registries: Registries) -> str:

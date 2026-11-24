@@ -85,6 +85,9 @@ def test_a_decided_run_drafts_is_critiqued_then_decides_in_a_fresh_session(make_
     d = ns.store.record(st.decision_id).body
     (draft, final), (crit,) = reports(ns, run, "predictor"), reports(ns, run, "critic")
     assert d["view_ref"] == final["report_id"] and d["contested"] is False
+    (lv,) = final["extensions"]["predictor/signals@1"]["levels"]   # Stage 15: a deadline, its odds, its edge
+    assert (lv["deadline"], lv["reach_chance"], lv["edge"]["edge_pct"], lv["set_on"]) == ("2026-11-10", "0.3",
+                                                                                         "0.37", "2026-10-27")
     assert (draft["run"]["session_id"], crit["run"]["session_id"], d["provenance"]["session_id"]) == tuple(
         f"fake-{n}-{x}-{run.run_id}" for n, x in enumerate(SESSIONS, 1)), "each session's own provenance"
     assert crit["producer"]["model"] == "top-placeholder" and run.session_id == d["provenance"]["session_id"]

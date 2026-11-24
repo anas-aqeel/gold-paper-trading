@@ -29,8 +29,8 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis as an, cases, reports as rp
 from goldpaper.ops import control, health
 from goldpaper.output import compose
-from goldpaper.records.write_tools import (DIGEST, DRIVER, FINDING, LEVELS, OBJECTION, SIGNALS, cited,
-                                           premium_words, trade)
+from goldpaper.records.write_tools import (DIGEST, DRIVER, FINDING, LEVELS, OBJECTION, SIGNALS, cited, plan_words,
+                                           premium_words, short_day, trade, trail)
 from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, RunState
 
@@ -132,7 +132,8 @@ def _view(d: Desk, v: dict) -> dict:
     return {"stage": v["opinion_stage"], "as_of": v["as_of"], "no_level": s.get("no_level"),
             "thesis": (t := s.get("thesis")) and t | {"test_words": events.watch_words(d.registries, t["test"])},
             "plan_summary": s.get("plan_summary"),
-            "levels": [lv | {"premium_line": (pc := lv.get("premium_check")) and premium_words(pc)}
+            "levels": [lv | {"premium_line": (pc := lv.get("premium_check")) and premium_words(pc),
+                             "plan_line": plan_words(lv)}
                        for lv in s["levels"]],
             "changed": s.get("changed"), "proposed": s["proposed"], "long_view": s["long_view"]["text"],
             "horizons": [{k: h.get(k, []) for k in ("horizon", "chances", "call", "what_would_change", "counterpoints")}
@@ -309,6 +310,26 @@ def _prices_at(d: Desk, st: RunState) -> dict:
             "premium": gap, "premium_pct": None if gap is None else (gap / par * 100).quantize(Decimal("0.01"))}
 
 
+def _trail(d: Desk, view: dict) -> list[str]:
+    """Each level's trail (Stage 15) over the final views up to this one, by its set_on and first_price: 'Rs 397,200
+    set 19 Nov; moved to Rs 381,000 on 20 Nov, Rs 374,000 on 21 Nov; reached on 20 Nov.'"""
+    finals = [r.body for r in d.store.records("report") if r.body["producer"]["name"] == "predictor"
+              and r.body.get("opinion_stage") == "final" and r.body["as_of"] <= view["as_of"]]
+    day = lambda at: short_day(karachi_date(at).isoformat())  # noqa: E731
+    out = []
+    for lv in view["extensions"][SIGNALS]["levels"]:
+        key = trail(lv, view)
+        seen = [(f["as_of"], x["price"]) for f in finals for x in f["extensions"][SIGNALS]["levels"]
+                if trail(x, f) == key]
+        moves = [f"{rp.fmt_rs(p)} on {day(at)}" for i, (at, p) in enumerate(seen) if i and p != seen[i - 1][1]]
+        hits = [day(r["at"]) for f in finals for r in f["extensions"][SIGNALS].get("reached_since_last", ())
+                if {k: r[k] for k in key} == key]
+        out.append(f"{rp.fmt_rs(key['first_price'])} set {short_day(key['set_on'])}"
+                   + "; moved to " * bool(moves) + ", ".join(moves) + "; reached on " * bool(hits) + ", ".join(hits)
+                   + ".")
+    return out
+
+
 def report(d: Desk, run_id: str) -> dict | None:
     """The run's full report from what it stored (no model call): run()'s parts, then whether you started it, the
     prices at its cutoff, its final view and the draft's changed chances, the critic's line, each specialist Report it
@@ -342,7 +363,8 @@ def report(d: Desk, run_id: str) -> dict | None:
         "as_of": st.cutoff.as_of, "minutes": _minutes(r.started_at, r.finished_at),
         "by_owner": bool(snap) and events.OWNER in (snap.get("trigger") or {}).get("items", ()),
         "why": None if final else r.reason or "The run stored no final view.", "prices": _prices_at(d, st),
-        "view": final and _view(d, final), "critic": final and compose.critic_line(views, critiques),
+        "view": final and _view(d, final), "trail": final and _trail(d, final),
+        "critic": final and compose.critic_line(views, critiques),
         "draft_changes": final and draft and [
             {"horizon": f["horizon"], "draft": v["chances"], "final": f["chances"]}
             for f, v in zip(final["views"], draft["views"]) if any(dec(x) != dec(v["chances"][k])
@@ -402,7 +424,7 @@ def schedule(d: Desk) -> dict:
     for _ in range(4):
         t = events.next_run(t, d.calendar, d.registries, rules)
         upcoming.append({"at": t, "skipped": t == skip})
-    view, woken = events.last_final(d.store, st.cutoff), (d.store.state("event", "check") or {})
+    view, woken = rp.last_final(d.store, st.cutoff), (d.store.state("event", "check") or {})
     pending = rules.slots_on(karachi_date(now) + timedelta(days=1))
     return {"slots": list(rules.run_slots_pkt), "from_tomorrow": list(pending) if pending != rules.run_slots_pkt
             else None, "next": upcoming, "paused": BudgetGovernor(

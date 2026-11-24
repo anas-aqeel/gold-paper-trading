@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from decimal import Decimal
 from functools import cached_property
 from pathlib import Path
@@ -28,7 +29,7 @@ from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import session_tools
 from goldpaper.records.runlog import RunLog
 from goldpaper.records.write_tools import CHECKS, WriteTools, numbers_in
-from goldpaper.timeutil import FrozenClock, MarketCalendar, parse_utc, to_utc_str
+from goldpaper.timeutil import FrozenClock, MarketCalendar, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, FetchLog, NewsItem, Observation, Receipt, Run, RunEvent, RunState
 
 RUN_AT = "2026-10-27T13:00:00Z"          # 18:00 PKT, Tuesday 27 Oct 2026
@@ -288,12 +289,16 @@ def fetched(state: RunState, url: str = WEB_URL) -> None:
     state.numbers |= numbers_in(PAGE_TEXT)
 
 
-def level(action: str = "BUY", tolas: int | str = 1, price: str = "410000", evidence: Sequence[str] = (WEB_URL,)
-          ) -> dict:
+DEADLINE = "2026-11-10"   # two weeks after 27 Oct
+
+
+def level(action: str = "BUY", tolas: int | str = 1, price: str = "410000", evidence: Sequence[str] = (WEB_URL,),
+          **kw: Any) -> dict:
     """One write_view level; by default BUY 1 on a dip, Rs 12,156 below the 27 Oct TT-bar sell, citing the fetched
-    page."""
+    page, standing two weeks at our 30% chance, then a fallback buy of 1 tola (Stage 15)."""
     return {"action": action, "tolas": tolas, "price": price, "reason": "(Illustrative) A move this far changes the "
-                                                                       "case.", "evidence": list(evidence)}
+                                                                       "case.", "evidence": list(evidence),
+            "deadline": DEADLINE, "reach_chance": "0.3", "fallback": {"action": "buy", "tolas": 1}} | kw
 
 
 def view(stage: str = "draft", *, action: str = "BUY", tolas: int = 1, answers: Sequence[dict] = (),
@@ -397,9 +402,43 @@ def ready(rig: Rig, action: str = "BUY", tolas: int = 1) -> None:
     """Every write before the decision, all proposing `action` `tolas`: reasoned(), the draft, a critique with no
     objection and the final."""
     reasoned(rig, 0 if action == "HOLD" else tolas)
-    ok(rig.tools.write_view(view(action=action, tolas=tolas)))
+    end = (karachi_date(rig.state.cutoff.as_of) + timedelta(days=14)).isoformat()
+    on = lambda v: v | {"levels": [lv | {"deadline": end} for lv in v["levels"]]}  # noqa: E731
+    ok(rig.tools.write_view(on(view(action=action, tolas=tolas))))
     ok(as_critic(rig, critique()))
-    ok(rig.tools.write_view(view("final", action=action, tolas=tolas)))
+    ok(rig.tools.write_view(on(view("final", action=action, tolas=tolas))))
+
+
+def board(sell: str) -> dict:
+    """The TT-bar at `sell`, its buy Rs 1,200 under (the 27 Oct spread), as kstore.prices overrides."""
+    tt = "gold.pk.rwp.tt_bar.tola_24k"
+    return {(tt, "sell"): sell, (tt, "buy"): str(int(sell) - 1200)}
+
+
+def waited(kstore: KStore, settings: Settings, levels: Sequence[dict], sell: str = "422156") -> Rig:
+    """Yesterday's run (26 Oct, 18:00 PKT), the TT-bar sell at `sell`: a wait whose final view holds `levels`."""
+    as_of = shift(RUN_AT, days=-1)
+    kstore.prices(shift(as_of, minutes=-10), overrides=board(sell))
+    rig = make_rig(kstore, settings, state=make_state(run_id=PREV_RUN_ID, as_of=as_of))
+    brief(rig)
+    reasoned(rig, 0)
+    ok(rig.tools.write_view(view(action="HOLD", levels=list(levels))))
+    ok(as_critic(rig, critique()))
+    ok(rig.tools.write_view(view("final", action="HOLD", levels=list(levels))))
+    ok(rig.tools.write_decision(decide("HOLD", None)))
+    return rig
+
+
+def goal_rig(kstore: KStore, settings: Settings, *, as_of: str = RUN_AT, run_id: str = RUN_ID,
+             sell: str = "422156") -> Rig:
+    """A run under the buying goal (its rules from 1 Oct, Stage 15), the TT-bar sell at `sell`: the brief, the
+    reasoning and the cost of waiting (Rs 3,000 a tola) done."""
+    kstore.prices(shift(as_of, minutes=-10), overrides=board(sell))
+    rig = make_rig(kstore, settings, state=make_state(run_id=run_id, as_of=as_of))
+    brief(rig)
+    rig.tools.rules = replace(rig.tools.rules, goal_since="2026-10-01")
+    reasoned(rig, 0)
+    return rig
 
 
 GOAL = "Goal: grow the paper portfolio with one well-reasoned decision a run (test goal)."

@@ -14,8 +14,8 @@ from goldpaper.records.write_tools import DRIVER, OBJECTION, SIGNALS, call
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import NewsItem, PriceQuote
 
-from kfixtures import (RUN_AT, WEB_URL, answer, as_critic, costed, critique, decide, fetched, objection, ok, reasoned,
-                       view)
+from kfixtures import (RUN_AT, WEB_URL, answer, as_critic, costed, critique, decide, fetched, level, objection, ok,
+                       reasoned, view)
 
 LINK = re.compile(r"https?://|www\.", re.I)
 SLOT = "2026-11-11T13:00:00Z"              # Wed 11 Nov 2026, 18:00 PKT: the BUY run of the owner's example
@@ -485,10 +485,9 @@ def _final_view(rig, answers=(), evidence=(WEB_URL,), stage="final"):
         _driver("(Illustrative) The rupee firms", "usd_pkr", "-3000", ["days", "weeks"], evidence)], views=[
         {"horizon": h, "chances": dict(zip(("up", "flat", "down"), c)), "what_would_change": [f"(Illustrative) {h}."]}
         for h, c in chances.items()], levels=[
-        {"action": "BUY", "tolas": 1, "price": "430000", "reason": "(Illustrative) a rise past it confirms the trend",
-         "evidence": list(evidence)},
-        {"action": "SELL", "tolas": "all", "price": "415000", "evidence": list(evidence),
-         "reason": "(Illustrative) the fall comes with a firmer rupee and looks bigger than a recovery"}])))
+        level("BUY", 1, "430000", evidence, reason="(Illustrative) a rise past it confirms the trend"),
+        level("SELL", "all", "415000", evidence,
+              reason="(Illustrative) the fall comes with a firmer rupee and looks bigger than a recovery")])))
 
 
 def _bodies(rig, kind):

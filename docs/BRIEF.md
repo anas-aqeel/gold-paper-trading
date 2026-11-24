@@ -19,7 +19,8 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
 ## 2. How he trades (the agent must follow this)
 - **Goal (owner, 23 Nov):** he will buy gold; the system decides **when and how much** (buy n tolas now, or wait with
   a plan), from one argued call a run. Buying costs are paid whenever he buys, so they are never a reason to wait; the
-  cost of waiting counts. No sells.
+  cost of waiting counts. No sells. A wait commits (owner, 24 Nov): each level has a deadline, its own odds and a
+  fallback; with no edge by those odds he buys a step now, and a reached level is a buy, not a reason to wait lower.
 - Weigh **days, weeks and months** separately, and remember the long view (e.g. fell from Rs 560k, now Rs 440k: room
   to recover).
 - He wants **price levels he can act on himself**: a BUY level is **a point to re-decide, never an order**. Levels

@@ -550,6 +550,26 @@
             }
           }
         },
+        "deadline": { "$ref": "#/definitions/date", "description": "Model (Stage 15, required by code on new views): the Karachi date the level stands until, after today and at most Rules.level_deadline_max_days on." },
+        "reach_chance": { "$ref": "#/definitions/chance", "description": "Model (Stage 15): the analyst's own chance that the board price reaches the level by its deadline, defended against history's." },
+        "fallback": {
+          "type": "object", "additionalProperties": false, "required": ["action"],
+          "description": "Model (Stage 15): what to do if the deadline passes unreached: buy tolas at market, or none (with fallback_why).",
+          "properties": { "action": { "enum": ["buy", "none"] }, "tolas": { "type": "integer", "minimum": 1 } }
+        },
+        "fallback_why": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Model: why no fallback buy." },
+        "history_chance": {
+          "type": "object", "additionalProperties": false, "required": ["days", "share"],
+          "description": "Code (Stage 15): history's chance of reaching the level for the history_odds window nearest the deadline.",
+          "properties": { "days": { "enum": [7, 28] }, "share": { "$ref": "#/definitions/chance" } }
+        },
+        "edge": {
+          "type": "object", "additionalProperties": false, "required": ["expected_entry", "edge_rs", "edge_pct"],
+          "description": "Code (Stage 15): the edge of waiting by the analyst's own odds. expected_entry = reach_chance × price + (1 − reach_chance) × (TT-bar sell now + the waiting cost if above 0); edge_rs = the sell now − expected_entry (positive: the plan likely buys cheaper than buying now); edge_pct of the sell now.",
+          "properties": { "expected_entry": { "$ref": "#/definitions/money" }, "edge_rs": { "$ref": "#/definitions/money" }, "edge_pct": { "$ref": "#/definitions/decimal" } }
+        },
+        "set_on": { "$ref": "#/definitions/date", "description": "Code (Stage 15): when this level was first set, from the last final view's level of the same action nearest in price (else today)." },
+        "first_price": { "$ref": "#/definitions/money", "description": "Code (Stage 15): its price when first set." },
         "premium_check": {
           "type": "object", "additionalProperties": false, "required": ["now_pct", "week", "needs_pct", "world_needed"],
           "description": "Code (Stage 13): the TT-bar buy's premium over parity now (the long view's, %), this week's at each read with the board open an hour apart (null: none), the premium the level needs at today's parity (a BUY level less today's TT-bar sell - buy), and the world price that reaches it at today's premium with its % from today's; facts, never a rule. Absent without parity or the board.",
@@ -713,6 +733,15 @@
         "proposed": { "$ref": "#/definitions/proposed" },
         "thesis": { "$ref": "#/definitions/thesis", "description": "Required by code on every view since Stage 14." },
         "plan_summary": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S", "description": "The plan in one line: buy now, the levels, the event steps (required since Stage 14)." },
+        "reached_since_last": {
+          "type": "array", "maxItems": 4, "description": "Code (Stage 15): the last final view's BUY levels the TT-bar sell readable at this cutoff reached after that view's cutoff, with the first reading that did.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["price", "tolas", "set_on", "first_price", "sell", "at"],
+            "properties": { "price": { "$ref": "#/definitions/money" }, "tolas": { "type": "integer", "minimum": 1 }, "set_on": { "$ref": "#/definitions/date" }, "first_price": { "$ref": "#/definitions/money" }, "sell": { "$ref": "#/definitions/money" }, "at": { "$ref": "#/definitions/utc" } }
+          }
+        },
+        "lowered_because": { "$ref": "#/definitions/because", "description": "Model (Stage 15): why a level reached since the last run is dropped or lowered without buying: new evidence opened this run." },
+        "fallback_skipped": { "$ref": "#/definitions/because", "description": "Model (Stage 15): why an expired level's fallback buy is not taken: new evidence opened this run." },
         "long_view": { "$ref": "#/definitions/long_view" },
         "answers": { "type": "array", "maxItems": 24, "items": { "$ref": "#/definitions/answer" }, "description": "Final only: one per objection answered." },
         "draft_ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/id_report" }], "description": "Code: the run's draft (null on the draft)." },
@@ -732,6 +761,10 @@
           "description": "With specialists on: one row per specialist or tracked voice weighed; every specialist opposing a horizon's call at 0.6 or above has one. Absent in the Phase 2 shape."
         }
       }
+    },
+    "because": {
+      "type": "object", "additionalProperties": false, "required": ["text", "evidence"],
+      "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 300 }, "evidence": { "$ref": "#/definitions/evidence_handles" } }
     },
     "voice_row": {
       "type": "object", "additionalProperties": false, "required": ["voice", "horizon", "stance", "agree", "why", "evidence"],

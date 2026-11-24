@@ -57,6 +57,12 @@ one line for the owner.
   never set one:
   `bracket_odds` gives which came first in the past, a level above or a level below, and the rupees a tola after costs
   (a BUY level: entry that level plus Rs 2,000 packing; holding: entry the TT-bar buy now, never the average cost).
+- Each level is a commitment: a deadline (at most 21 days on), your reach_chance (your own chance, from your
+  analysis, that the TT-bar sell gets there by then; where it is far from history's odds, the reason says why) and a
+  fallback if it is not reached (buy n tolas at market, or none with fallback_why). Code stamps its edge: the expected
+  entry by your odds against buying now. A level reached since the last run is a buy, not a reason to wait lower:
+  lower or drop it only on new evidence opened this run (lowered_because). An expired level's fallback buy is taken
+  unless new evidence says otherwise (fallback_skipped). The brief lists both.
 - A level must be reachable. Karachi's association rate since 2023 followed world gold almost fully over 10 to 30
   days in both directions (falls a little less), but only about 75–80% within a day; a widened premium usually settled
   within about a week (median 5 days, longest 84). This fall is the exception: the premium's own baseline crept up

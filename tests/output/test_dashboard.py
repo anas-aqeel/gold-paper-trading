@@ -28,7 +28,8 @@ from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import Run
 
-from kfixtures import RUN_AT, THESIS, decide, full_run, shift, view
+from kfixtures import (RUN_AT, THESIS, as_critic, board, critique, decide, full_run, goal_rig, level, ok,
+                       shift, view, waited)
 
 LATER = shift(RUN_AT, hours=2)                       # Tue 27 Oct, 8 PM PKT
 TIMERS = {"goldpaper-run-daily.timer": "2026-10-28T07:00:00Z", "other.timer": "2026-10-28T07:00:00Z"}
@@ -127,6 +128,23 @@ def test_every_view_builds_from_the_store(decided):
     sch = plain(dashboard.schedule(d))
     assert sch["slots"] == ["12:00", "18:00"] and sch["next"][0] == {"at": "2026-10-28T07:00:00Z", "skipped": False}
     assert len(sch["next"]) == 4 and sch["paused"] is None and sch["controls"] == []
+
+
+def test_a_levels_trail_shows_its_first_price_moves_and_reaches(kstore, settings):
+    """Stage 15: yesterday's Rs 415,000 level, reached this morning; today's run buys a tola and moves it down to
+    Rs 405,000, which keeps its first price and date; tomorrow's keeps it there (no move)."""
+    waited(kstore, settings, [level(price="415000")])
+    kstore.prices("2026-10-27T05:00:00Z", overrides=board("414500"))
+    for at, run_id in ((RUN_AT, "run_01M5Z80K90E4M2JBPP4EF0ZKYE"), (shift(RUN_AT, days=1),
+                                                                    "run_01M62ZMR00E4M2JBPP4EF0ZKYE")):
+        rig = goal_rig(kstore, settings, as_of=at, run_id=run_id)
+        moved = view(levels=[level(price="405000")])
+        ok(rig.tools.write_view(moved))
+        ok(as_critic(rig, critique()))
+        ok(rig.tools.write_view(view("final", levels=moved["levels"])))
+        ok(rig.tools.write_decision(decide()))
+    assert dashboard._trail(desk(kstore, settings), rig.tools.latest_view()) == [
+        "Rs 415,000 set 26 Oct; moved to Rs 405,000 on 27 Oct; reached on 27 Oct."]
 
 
 def test_every_view_builds_from_an_empty_store(kstore, settings):
@@ -358,6 +376,9 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
                   f"Wrong if {THESIS['wrong_if']}", "Buying since 24 Nov 2026: no purchase yet."):
         assert words in now, words
     assert full.index("Our call") < full.index("Decision"), "the call at the top"
+    plan = ("Our chance by 10 Nov: 30% · if not reached: buy 1 tola at market · this plan's expected cost vs buying "
+            "now: Rs 1,547 cheaper.")   # Stage 15: each level's own odds, fallback and edge
+    assert plan in now and plan in full and "Level trail first price, moves, reached Rs 410,000 set 27 Oct." in full
     for words in (f"Our call 60% by 22 Jan {THESIS['call']} Why {THESIS['why']} We expect {THESIS['expect']} "
                   f"Wrong if {THESIS['wrong_if']} Code checks it at the end of 22 Jan World spot above $3,900.00/oz",
                   "Cost of waiting (few days): +Rs 3,000 a tola"):

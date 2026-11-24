@@ -196,6 +196,8 @@ def cited(view: Mapping[str, Any]) -> list[str]:
                               + s["long_view"]["evidence"] + [h for a in s["answers"] for h in a["evidence"]]
                               + [h for x in s["levels"] + s.get("wake_ups", []) for h in x.get("evidence", ())]
                               + list(s.get("thesis", {}).get("evidence", ()))
+                              + [h for k in ("lowered_because", "fallback_skipped") for h in s.get(k, {}).get(
+                                  "evidence", ())]
                               + [h for r in s.get("voices", ()) for h in r["evidence"]]))
 
 
@@ -229,13 +231,84 @@ def premium_words(pc: Mapping[str, Any]) -> str:
             + (f" (this week {pct(pc['week']['min'])} to {pct(pc['week']['max'])})" if pc["week"] else "") + ".")
 
 
+def _date(value: str) -> date | None:
+    """A model's YYYY-MM-DD as a date; None if it is no date."""
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def short_day(day: str) -> str:
+    """'2 Dec'."""
+    d = date.fromisoformat(day)
+    return f"{d.day} {d:%b}"
+
+
+def trail(lv: Mapping[str, Any], view: Mapping[str, Any]) -> dict:
+    """A stored level's set_on and first_price (Stage 15): its own, else its view's date and its price."""
+    return {"set_on": lv.get("set_on") or karachi_date(view["as_of"]).isoformat(),
+            "first_price": lv.get("first_price") or lv["price"]}
+
+
+def levels_since(store: SqliteStoreReader, cutoff: Cutoff, view: Mapping[str, Any] | None
+                 ) -> tuple[list[dict], list[dict]]:
+    """A final view's BUY levels the TT-bar sell readable at the cutoff reached after the view's cutoff (each with its
+    trail and the first reading that did: sell, at), and those whose deadline passed unreached (Stage 15)."""
+    if view is None:
+        return [], []
+    sells = [o for o in analysis.readings(store, cutoff, rp.TT_SERIES, "sell", view["as_of"], usable=True)
+             if o.observed_at > view["as_of"]]
+    reached, expired = [], []
+    for lv in (x for x in view["extensions"][SIGNALS]["levels"] if x["action"] == "BUY"):
+        p = dec(lv["price"])
+        if hit := next((o for o in sells if (dec(o.value) <= p if lv["crosses"] == "below" else dec(o.value) >= p)),
+                       None):
+            reached.append(lv | trail(lv, view) | {"sell": dec_str(dec(hit.value), 2), "at": hit.observed_at})
+        elif lv.get("deadline") and rp.model_time(lv["deadline"], end=True) < cutoff.as_of:
+            expired.append(lv)
+    return reached, expired
+
+
+def fallback_words(lv: Mapping[str, Any]) -> str:
+    """'buy 1 tola at market', 'no buy'."""
+    f = lv["fallback"]
+    return f"buy {f['tolas']} tola{'s' * (f['tolas'] != 1)} at market" if f["action"] == "buy" else "no buy"
+
+
+def edge_words(n: int, lv: Mapping[str, Any]) -> str:
+    """write_view's answer: 'Level 1 (buy 1 tola at Rs 386,000 by 2 Dec): your 30% chance gives an expected entry of
+    Rs 391,500 against Rs 393,226 now: Rs 1,726 (0.44%) cheaper. History gives 22% for the week.'"""
+    e, h = lv["edge"], lv.get("history_chance")
+    gain = dec(e["edge_rs"])
+    return (f"Level {n} ({level_act(lv)} at {rp.fmt_rs(lv['price'])} by {short_day(lv['deadline'])}): your "
+            f"{rp.fmt_pct(lv['reach_chance'])} chance gives an expected entry of {rp.fmt_rs(e['expected_entry'])} "
+            f"against {rp.fmt_rs(lv['board_now'])} now: {rp.fmt_rs(abs(gain))} ({abs(dec(e['edge_pct']))}%) "
+            f"{'cheaper' if gain >= 0 else 'dearer'}."
+            + (f" History gives {rp.fmt_pct(h['share'])} for {'the week' if h['days'] == 7 else '4 weeks'}." if h
+               else ""))
+
+
+def plan_words(lv: Mapping[str, Any]) -> str | None:
+    """A level's plan for the owner (Stage 15): 'Our chance by 2 Dec: 30% (history 22%) · if not reached: buy 1 tola
+    at market · this plan's expected cost vs buying now: Rs 1,726 cheaper.' None for a level stored before."""
+    if "edge" not in lv:
+        return None
+    h, gain = lv.get("history_chance"), dec(lv["edge"]["edge_rs"])
+    return (f"Our chance by {short_day(lv['deadline'])}: {rp.fmt_pct(lv['reach_chance'])}"
+            + (f" (history {rp.fmt_pct(h['share'])})" if h else "") + f" · if not reached: {fallback_words(lv)} · "
+            f"this plan's expected cost vs buying now: {rp.fmt_rs(abs(gain))} {'cheaper' if gain >= 0 else 'dearer'}.")
+
+
 def view_texts(view: Mapping[str, Any]) -> list[str]:
     """Every text the model wrote in a stored view."""
     s = view["extensions"][SIGNALS]
     return ([t for f in view["findings"] for t in (f["title"], f["statement"],
                                                    f["extensions"][DRIVER].get("size_basis", ""))]
             + [t for v in view["views"] for t in v["counterpoints"] + v["what_would_change"]]
-            + [lv["reason"] for lv in s["levels"]] + [s["proposed"]["asymmetry"], s["long_view"]["text"]]
+            + [lv[k] for lv in s["levels"] for k in ("reason", "fallback_why") if lv.get(k)]
+            + [s["proposed"]["asymmetry"], s["long_view"]["text"]]
+            + [s[k]["text"] for k in ("lowered_because", "fallback_skipped") if s.get(k)]
             + [a["reason"] for a in s["answers"]] + [r["why"] for r in s.get("voices", ())]
             + [s[k] for k in ("changed", "no_level", "plan_summary") if s.get(k)]
             + [s["thesis"][k] for k in ("call", "why", "expect", "wrong_if") if "thesis" in s]
@@ -248,6 +321,8 @@ def _own_numbers(view: Mapping[str, Any]) -> set[Decimal]:
     return ({dec(x) for v in view["views"] for x in v["chances"].values()}
             | {abs(dec(f["extensions"][DRIVER]["rupees_per_tola"])) for f in view["findings"]}
             | {dec(lv["price"]) for lv in s["levels"]} | {Decimal(s["proposed"]["tolas"])}
+            | {dec(x) for lv in s["levels"] for x in (lv.get("reach_chance"), lv.get("fallback", {}).get("tolas"))
+               if x is not None}
             | {dec(w["condition"]["test"]["threshold"]) for w in s.get("wake_ups", ()) if w["kind"] == "price"}
             | {dec(x) for t in [s.get("thesis")] if t for x in (t["confidence"], t["test"]["threshold"])})
 
@@ -513,8 +588,11 @@ class WriteTools:
             return self._refuse(tool, "report", [_fe("No TT-bar buy and sell were stored by the cutoff, so no view "
                                                      "can be priced in this run.", "stage")])
         wakes, errors = self._wake_ups(d)
-        body = self._view_body(d, tt, wakes)
-        errors += self._view_errors(body, d, dec(tt["sell"].value)) + (self._answers(body) if stage == "final" else [])
+        prev = rp.last_final(self.store, self.state.cutoff)
+        since = (prev, *levels_since(self.store, self.state.cutoff, prev))
+        body = self._view_body(d, tt, wakes, since)
+        errors += self._view_errors(body, d, dec(tt["sell"].value), since) + (
+            self._answers(body) if stage == "final" else [])
         unread = dict.fromkeys(p["report_id"] for p in self.state.passes if stage == "draft" and p["report_id"]
                                and p["status"] != "failed" and p["report_id"] not in self.state.opened)
         errors += [_fe("Read every specialist Report of this run with get_report before the draft; not read yet: "
@@ -527,7 +605,8 @@ class WriteTools:
                 for i, lv in enumerate(body["extensions"][SIGNALS]["levels"], 1) for code, words in (
                     ("LEVEL_HISTORY", lv.get("history_odds") and level_history(i, lv)),
                     ("LEVEL_PREMIUM", lv.get("premium_check") and f"Level {i} ({level_act(lv)} at "
-                     f"{rp.fmt_rs(dec(lv['price']))}): r{premium_words(lv['premium_check'])[1:]}")) if words]
+                     f"{rp.fmt_rs(dec(lv['price']))}): r{premium_words(lv['premium_check'])[1:]}"),
+                    ("LEVEL_EDGE", lv.get("edge") and edge_words(i, lv))) if words]
         self.state.numbers |= numbers_in([p.message for p in facts])   # shown by code: the text may quote them
         warn = facts + [Problem(code="ROUND_TWO", message="Stored. The critic checks this final view again (round 2): "
                                "stop here; a fresh session writes the decision.", level="warning")] * round2
@@ -557,7 +636,8 @@ class WriteTools:
                  "counterpoints": list(v.get("counterpoints", [])), "what_would_change": list(v["what_would_change"])}
                 for v in sorted(d["views"], key=lambda v: HORIZON_DAYS.get(v["horizon"], 0))]
 
-    def _view_body(self, d: Mapping[str, Any], tt: Mapping[str, Observation], wakes: list[dict]) -> dict:
+    def _view_body(self, d: Mapping[str, Any], tt: Mapping[str, Observation], wakes: list[dict],
+                   since: tuple[Mapping[str, Any] | None, list[dict], list[dict]]) -> dict:
         stage, now = d["stage"], {s: dec(o.value) for s, o in tt.items()}
         drivers = [self._finding("driver", CATEGORY[x["channel"]], x, DRIVER, {k: x[k] for k in (
             "channel", "basis", "rupees_per_tola", "horizons", "evidence", "size_basis")}) for x in d["drivers"]]
@@ -567,9 +647,13 @@ class WriteTools:
         pts = {s: analysis.points(self.store, self.state.cutoff, s) for s in ("tt_bar_sell", "tt_bar_buy", "parity",
                                                                               "world") if d.get("levels")}
         week = d.get("levels") and analysis.premium_week(self.store, self.state.cutoff)
-        costed = self._costed(d)
-        signals = {"levels": [self._level(lv, now, pts, week) for lv in d.get("levels", [])], "changed": d["changed"],
-                   **{k: d[k] for k in ("no_level",) if d.get(k)}, "wake_ups": wakes,
+        costed, (prev, reached, _) = self._costed(d), since
+        wait = costed["waiting_cost"] if costed else Decimal(0)
+        signals = {"levels": [self._commit(self._level(lv, now, pts, week), lv, wait, prev)
+                              for lv in d.get("levels", [])], "changed": d["changed"],
+                   **{k: d[k] for k in ("no_level", "lowered_because", "fallback_skipped") if d.get(k)},
+                   "wake_ups": wakes, "reached_since_last": [{k: x[k] for k in (
+                       "price", "tolas", "set_on", "first_price", "sell", "at")} for x in reached],
                    "proposed": dict(d["proposed"]) | ({"waiting_cost": {"horizon": costed["horizon"], "rs_per_tola":
                                                                         dec_str(costed["waiting_cost"], 2)}}
                                                        if costed else {}),
@@ -599,6 +683,56 @@ class WriteTools:
                 "other_board_now": dec_str(now[other], 2)} | ({"history_odds": odds} if odds else {}) | (
             {"premium_check": pc} if (pc := analysis.premium_check(lv["action"], price, now["sell"] - now["buy"], pts,
                                                                    week)) else {})
+
+    def _commit(self, x: dict, lv: Mapping[str, Any], wait: Decimal, prev: Mapping[str, Any] | None) -> dict:
+        """Stage 15: a level's deadline, own odds and fallback as written; history's chance for the window nearest
+        its deadline; a BUY's edge of waiting by its odds (expected_entry = reach_chance × price + (1 − reach_chance)
+        × (TT-bar sell now + the waiting cost if above 0)); its trail from the last final view's level of the same
+        action nearest in price, else today and its price."""
+        today, end = karachi_date(self.state.cutoff.as_of), _date(lv["deadline"])
+        out = {k: lv[k] for k in ("deadline", "reach_chance", "fallback", "fallback_why") if k in lv}
+        if end and x.get("history_odds"):
+            h = min(x["history_odds"], key=lambda r: abs(r["days"] - (end - today).days))
+            out["history_chance"] = {"days": h["days"], "share": h["reached"]["share"]}
+        if lv["action"] == "BUY":
+            rc, sell = dec(lv["reach_chance"]), dec(x["board_now"])
+            entry = rc * dec(x["price"]) + (1 - rc) * (sell + max(wait, Decimal(0)))
+            out["edge"] = {"expected_entry": dec_str(entry, 0), "edge_rs": dec_str(sell - entry, 0),
+                           "edge_pct": dec_str((sell - entry) / sell * 100, 2)}
+        olds = [y for y in (prev["extensions"][SIGNALS]["levels"] if prev else ()) if y["action"] == lv["action"]]
+        m = min(olds, key=lambda y: abs(dec(y["price"]) - dec(x["price"])), default=None)
+        return x | out | (trail(m, prev) if m else {"set_on": today.isoformat(), "first_price": x["price"]})
+
+    def _commitments(self, s: Mapping[str, Any], tt_sell: Decimal,
+                     since: tuple[Mapping[str, Any] | None, list[dict], list[dict]]) -> list[Problem]:
+        """Stage 15, from the goal's start: a wait needs an edge by its own odds, a level reached since the last run
+        is bought or its lowering rests on new evidence, and so does skipping an expired level's fallback buy."""
+        (prev, reached, expired), p, bar, errors = since, s["proposed"], self.rules.wait_edge_pct, []
+        best = max((dec(lv["edge"]["edge_pct"]) for lv in s["levels"] if "edge" in lv), default=None)
+        wait = dec(p["waiting_cost"]["rs_per_tola"]) if "waiting_cost" in p else None
+        if p["action"] == "HOLD" and wait is not None and wait > -bar * tt_sell / 100 and (best is None or best < bar):
+            errors.append(_fe(f"By your own odds, waiting isn't cheaper than buying now (waiting cost "
+                              f"{rp.fmt_rs(wait)}; best level edge {'none' if best is None else f'{best}%'}): buy a "
+                              f"step now (1 tola is fine), or show a level whose odds give an edge of at least {bar}%.",
+                              "proposed/action"))
+        errors += [_fe(f"Level {rp.fmt_rs(r['price'])} was reached since the last run (sell {rp.fmt_rs(r['sell'])} at "
+                       f"{fmt_pkt(r['at'])}): buy now, or say what new evidence (opened this run) changed the call in "
+                       "lowered_because.", "lowered_because") for r in reached
+                   if p["action"] != "BUY" and not self._new(s.get("lowered_because"), prev)
+                   and not any(dec(lv["price"]) >= dec(r["price"]) for lv in s["levels"] if lv["action"] == "BUY")]
+        owed = [lv for lv in expired if lv.get("fallback", {}).get("action") == "buy"]
+        need = sum(lv["fallback"]["tolas"] for lv in owed)
+        errors += [_fe(f"Level {rp.fmt_rs(lv['price'])}'s deadline ({short_day(lv['deadline'])}) passed unreached: its "
+                       f"fallback is {fallback_words(lv)}. Propose BUY {need} tola{'s' * (need != 1)} or more, or say "
+                       "what new evidence (opened this run) changed the call in fallback_skipped.", "fallback_skipped")
+                   for lv in owed if (p["tolas"] if p["action"] == "BUY" else 0) < need
+                   and not self._new(s.get("fallback_skipped"), prev)]
+        return errors
+
+    def _new(self, because: Mapping[str, Any] | None, prev: Mapping[str, Any] | None) -> bool:
+        """A lowered_because or fallback_skipped that rests on new evidence: opened this run, not cited before."""
+        ev = (because or {}).get("evidence", ())
+        return bool(ev) and not self._unread(ev) and not set(ev) & set(cited(prev) if prev else ())
 
     def _wake_ups(self, d: Mapping[str, Any]) -> tuple[list[dict], list[Problem]]:
         """The view's wake-ups as stored (times in UTC; a calendar event's time filled in) and what is wrong with each:
@@ -649,7 +783,8 @@ class WriteTools:
                        | {"condition": cond, "expires_at": until})
         return out, errors
 
-    def _view_errors(self, body: Mapping[str, Any], d: Mapping[str, Any], tt_sell: Decimal) -> list[Problem]:
+    def _view_errors(self, body: Mapping[str, Any], d: Mapping[str, Any], tt_sell: Decimal,
+                     since: tuple[Mapping[str, Any] | None, list[dict], list[dict]]) -> list[Problem]:
         shown, s = self._shown(), body["extensions"][SIGNALS]
         seen = self._seen(shown)
         errors = [] if sorted(v["horizon"] for v in d["views"]) == sorted(HORIZON_DAYS) else [
@@ -717,13 +852,20 @@ class WriteTools:
                               "horizon, with scenarios whose chances of up, flat and down (its chances_by_flat_band) "
                               "are that horizon's chances in this view, within 0.01: the trade and the cost of waiting "
                               "rest on its rupees after costs for that view.", "proposed/tolas"))
-        t = d["thesis"]
+        last = today + timedelta(days=self.rules.level_deadline_max_days)
+        for i, lv in enumerate(s["levels"]):
+            end, f = _date(lv["deadline"]), lv["fallback"]
+            errors += [_fe(f"Level {i + 1}: its deadline is a real Karachi date after today, by {last} at the latest.",
+                           f"levels/{i}/deadline")] * (not (end and today < end <= last))
+            errors += [_fe(f"Level {i + 1}: a fallback buy needs its tolas.", f"levels/{i}/fallback")] * (
+                f["action"] == "buy" and "tolas" not in f)
+            errors += [_fe(f"Level {i + 1}: a fallback of none needs fallback_why: why not buy at market if the level "
+                           "is not reached by its deadline.", f"levels/{i}/fallback_why")] * (
+                f["action"] == "none" and not lv.get("fallback_why"))
+        errors += self._commitments(s, tt_sell, since) if buying else []
+        t, by = d["thesis"], _date(d["thesis"]["by"])
         errors += [_fe("The call's test needs a stored series and one of its sides: "
                        f"{self.registries.watchable_words()}.", "thesis/test")] * (not self._stored(t["test"]))
-        try:
-            by = date.fromisoformat(t["by"])
-        except ValueError:
-            by = None
         errors += [_fe(f"The call's by is a real Karachi date after today, by {today + timedelta(days=CALL_DAYS)} "
                        "at the latest.", "thesis/by")] * (not (by and today < by <= today + timedelta(days=CALL_DAYS)))
         if d["stage"] == "draft" and s["answers"]:

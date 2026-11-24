@@ -11,7 +11,7 @@ from jsonschema import Draft7Validator
 from goldpaper.contracts import Registries, covers
 from goldpaper.knowledge import analysis, registries as kr
 
-from kfixtures import THESIS, critique, objection, registries_with, view
+from kfixtures import THESIS, critique, level, objection, registries_with, view
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 ID = "01M5Z80K90E4M2JBPP4EF0ZKYE"
@@ -53,9 +53,11 @@ def test_the_view_input_is_the_judgement_the_model_writes():
     web = ["https://example.org/a"]
     wake = {"kind": "time", "condition": {"at": "2026-10-28T14:00+05:00"}, "reason": "x", "evidence": web,
             "expires_at": "2026-10-29"}
+    because = {"text": "x", "evidence": web}
     for ok in (view(), view("final", answers=[answer]), view(action="HOLD"), view(levels=[], no_level="x"),
-               view(levels=[{"action": "SELL", "tolas": "all", "price": "419000", "reason": "x", "evidence": web},
-                            {"action": "BUY", "tolas": 2, "price": "425000.50", "reason": "x", "evidence": web}]),
+               view(lowered_because=because, fallback_skipped=because),
+               view(levels=[level("SELL", "all", "419000", web), level("BUY", 2, "425000.50", web, fallback={
+                   "action": "none"}, fallback_why="x")]),
                view(wake_ups=[wake, wake | {"kind": "news", "condition": {"categories": ["geopolitics"],
                                                                          "words": ["Iran", "Hormuz"]}},
                               wake | {"kind": "voice", "condition": {"forecaster_id": "fcr_ing"}, "why_another": "y"},
@@ -76,7 +78,14 @@ def test_the_view_input_is_the_judgement_the_model_writes():
                 {"wake_ups": [wake | {"condition": {"words": ["two words"]}}]},
                 {"answers": [dict(answer, verdict="maybe")]}, {"report_id": f"rpt_{ID}"},
                 # Stage 14: the call and the plan's line are written, waiting_cost is code's
-                {"plan_summary": "x" * 161}, {"plan_summary": " \n "}, {"thesis": THESIS | {"call": "x" * 301}},
+                {"plan_summary": "x" * 161}, {"plan_summary": " \n "},
+                # Stage 15: each level's deadline, own odds and fallback are written; its edge and trail are code's
+                *[{"levels": [{k: x for k, x in level().items() if k != name}]}
+                  for name in ("deadline", "reach_chance", "fallback")],
+                {"levels": [level(reach_chance="1.5")]}, {"levels": [level(fallback={"action": "sell", "tolas": 1})]},
+                {"levels": [level(edge={"expected_entry": "1", "edge_rs": "1", "edge_pct": "1"})]},
+                {"lowered_because": {"text": "x"}}, {"fallback_skipped": {"text": "x", "evidence": []}},
+                {"thesis": THESIS | {"call": "x" * 301}},
                 {"thesis": THESIS | {"confidence": "1.2"}}, {"thesis": THESIS | {"by": "soon"}},
                 {"thesis": THESIS | {"test": {"series": "world", "op": "gt"}}},
                 {"thesis": {k: x for k, x in THESIS.items() if k != "wrong_if"}},

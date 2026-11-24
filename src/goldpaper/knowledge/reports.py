@@ -393,6 +393,13 @@ def readable_news(store: SqliteStoreReader, state: RunState, *, since: str | Non
             and (not categories or any(covers(s, cat) for s in categories for cat in i.categories))]
 
 
+def last_final(store: SqliteStoreReader, cutoff: Cutoff) -> Mapping[str, Any] | None:
+    """The latest final view readable at the cutoff from an earlier run (never the cutoff's own)."""
+    return next((r.body for r in reversed(store.records("report")) if r.body["producer"]["name"] == "predictor"
+                 and r.body.get("opinion_stage") == "final" and r.body["run"]["root_run_id"] != cutoff.root_run_id
+                 and readable(record_gate(r), cutoff.gate_run())), None)
+
+
 def call_day(thesis: Mapping[str, Any]) -> date | None:
     """A stored call's `by` as a date; None, with a log line, for one that is no date, so one bad record never stops
     the scoreboard or an email."""

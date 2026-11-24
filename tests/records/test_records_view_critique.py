@@ -11,9 +11,9 @@ from goldpaper.records import write_tools as wt
 from goldpaper.timeutil import parse_utc
 from goldpaper.types import Run
 
-from kfixtures import (RUN_AT, SIZE_BASIS, THESIS, WEB_URL, answer, as_critic, brief, costed, critique, decide, fetched,
-                       level, make_rig, make_state, objection, ok, reasoned, reasoning, seeded_rig, shift, stage_events,
-                       view)
+from kfixtures import (RUN_AT, SIZE_BASIS, THESIS, WEB_URL, answer, as_critic, board, brief, costed, critique, decide,
+                       fetched, goal_rig, level, make_rig, make_state, objection, ok, reasoned, reasoning, seeded_rig,
+                       shift, stage_events, view, waited)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 FED = "https://example.org/illustrative/fed-holds"
@@ -432,10 +432,12 @@ def test_levels_are_points_to_re_decide_on_the_board_prices_each_with_its_eviden
                  for x in rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"])
     assert buy == level("BUY", 1, "424000.00") | {
         "label": "buy 1 tola if the case holds", "board": {"series": TT, "side": "sell"}, "crosses": "above",
-        "board_now": "422156.00", "distance": "1844.00", "other_board_now": "420956.00"}
+        "board_now": "422156.00", "distance": "1844.00", "other_board_now": "420956.00", "set_on": "2026-10-27",
+        "first_price": "424000.00", "edge": {"expected_entry": "424809", "edge_rs": "-2653", "edge_pct": "-0.63"}}
     assert sell == level("SELL", "all", "419000.00") | {
         "label": "sell all if the case holds", "board": {"series": TT, "side": "buy"}, "crosses": "below",
-        "board_now": "420956.00", "distance": "-1956.00", "other_board_now": "422156.00"}
+        "board_now": "420956.00", "distance": "-1956.00", "other_board_now": "422156.00", "set_on": "2026-10-27",
+        "first_price": "419000.00"}   # 0.3 × 424,000 + 0.7 × (422,156 + 3,000 waiting): Rs 2,653 dearer
 
 
 def test_each_level_carries_historys_odds_of_reaching_it_and_the_answer_lists_them(rig, monkeypatch):
@@ -452,10 +454,12 @@ def test_each_level_carries_historys_odds_of_reaching_it_and_the_answer_lists_th
     assert validate(rig.tools.latest_view()) == [] and buy["history_odds"][0]["reached"]["share"] == "0.10"
     assert [(x["days"], x["series"], x["reached"]["share"]) for x in sell["history_odds"]] == [
         (7, "parity", "0.70"), (28, "parity", "0.90")]   # 2% under the TT-bar buy: every dip but from one
-    assert [w.message for w in r.warnings] == [wt.level_history(1, buy), wt.level_history(2, sell)]
-    assert r.warnings[1].message.startswith(
+    history = [w.message for w in r.warnings if w.code == "LEVEL_HISTORY"]
+    assert history == [wt.level_history(1, buy), wt.level_history(2, sell)]
+    assert history[1].startswith(
         "Level 2 (sell all at Rs 412,537, 2.0% below the TT-bar buy): in history it was reached within 7 days 70% of "
-        "the time (") and r.warnings[1].message.endswith(f"; parity {closes[0].day} to {closes[-1].day}.")
+        "the time (") and history[1].endswith(f"; parity {closes[0].day} to {closes[-1].day}.")
+    assert buy["history_chance"] == {"days": 7, "share": "0.10"}, "the window nearest its deadline, 14 days on"
     assert {"70", "90"} <= rig.state.numbers, "shown by code: a reason may quote them"
 
 
@@ -552,7 +556,8 @@ def test_a_rejected_blocking_objection_goes_back_to_the_critic_then_strikes_its_
     (b1,) = ids(critiqued(rig, objection("C1", "blocking", WEB_URL)))
     r = ok(rig.tools.write_view(view("final", answers=[answer(b1, "reject", [FED])])))
     f1 = rig.tools.latest_view()
-    assert [w.code for w in r.warnings] == ["LEVEL_PREMIUM", "ROUND_TWO"] and f1["extensions"][wt.SIGNALS]["round2"]
+    assert [w.code for w in r.warnings] == ["LEVEL_PREMIUM", "LEVEL_EDGE", "ROUND_TWO"] and f1["extensions"][
+        wt.SIGNALS]["round2"]
     assert f1["extensions"][wt.SIGNALS]["struck"] == []
     assert "The critic reviews your latest view next" in first(rig.tools.write_decision(decide()))
     c2 = critiqued(rig, objection("C1", "blocking", WEB_URL))
@@ -563,7 +568,8 @@ def test_a_rejected_blocking_objection_goes_back_to_the_critic_then_strikes_its_
         "your evidence, or accept the objection.")
     r2 = ok(rig.tools.write_view(view("final", evidence=[FED], answers=[answer(b2, "reject", [FED])])))
     s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
-    assert [w.code for w in r2.warnings] == ["LEVEL_PREMIUM"] and (s["round2"], s["struck"]) == (False, [WEB_URL])
+    assert [w.code for w in r2.warnings] == ["LEVEL_PREMIUM", "LEVEL_EDGE"] and (s["round2"], s["struck"]) == (
+        False, [WEB_URL])
     assert (s["draft_ref"], s["critique_ref"]) == (d["report_id"], c2["report_id"])
     assert first(as_critic(rig, critique())) == "There is no view waiting for a critique.", "at most two critiques"
     ok(rig.tools.write_decision(decide()))
@@ -576,7 +582,7 @@ def test_a_changed_trade_goes_back_to_the_critic(rig):
     drafted(rig)
     critiqued(rig)
     assert [w.code for w in ok(rig.tools.write_view(view("final", action="HOLD"))).warnings] == [
-        "LEVEL_PREMIUM", "ROUND_TWO"]
+        "LEVEL_PREMIUM", "LEVEL_EDGE", "ROUND_TWO"]
 
 
 def test_with_one_critique_allowed_a_rejected_blocking_objection_strikes_at_once(rig):
@@ -590,8 +596,8 @@ def test_with_one_critique_allowed_a_rejected_blocking_objection_strikes_at_once
         "your evidence, or accept the objection.")
     r = ok(rig.tools.write_view(view("final", action="HOLD", evidence=[FED], answers=[answer(b, "reject", [FED])])))
     s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
-    assert [w.code for w in r.warnings] == ["LEVEL_PREMIUM"] and (s["round2"], s["struck"]) == (False, [driver,
-                                                                                                         WEB_URL])
+    assert [w.code for w in r.warnings] == ["LEVEL_PREMIUM", "LEVEL_EDGE"] and (s["round2"], s["struck"]) == (
+        False, [driver, WEB_URL])
     ok(rig.tools.write_decision(decide("HOLD")))
 
 
@@ -728,3 +734,145 @@ def test_no_premium_check_without_parity(rig, monkeypatch):
     r = ok(rig.tools.write_view(view()))
     (lv,) = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"]
     assert "premium_check" not in lv and not [w for w in r.warnings if w.code == "LEVEL_PREMIUM"]
+
+
+# --- Stage 15: commitment and the edge of waiting
+
+def _wait(rig, *levels, **kw):
+    """A draft that waits, with `levels` (or none, with no_level)."""
+    return rig.tools.write_view(view(action="HOLD", levels=list(levels), **kw))
+
+
+def _refusals(r):
+    return [(e.field, e.message) for e in r.errors]
+
+
+@pytest.mark.parametrize("make, field, words", [
+    *[(lambda d=d: level(deadline=d), "levels/0/deadline",
+       "Level 1: its deadline is a real Karachi date after today, by 2026-11-17 at the latest.")
+      for d in ("2026-10-27", "2026-11-18", "2026-11-31")],
+    (lambda: level(fallback={"action": "buy"}), "levels/0/fallback", "Level 1: a fallback buy needs its tolas."),
+    (lambda: level(fallback={"action": "none"}), "levels/0/fallback_why",
+     "Level 1: a fallback of none needs fallback_why: why not buy at market if the level is not reached by its "
+     "deadline."),
+    (lambda: level(fallback={"action": "none"}, fallback_why="(Illustrative) Rs 401,234 is too far."), None,
+     "Rs 401,234: no answer"),
+])
+def test_a_level_stands_at_most_21_days_with_a_fallback(rig, make, field, words):
+    """Stage 15: every level has a real deadline after today and at most Rules.level_deadline_max_days on, and a
+    fallback: a buy of whole tolas, or none with its reason (number-checked)."""
+    reasoned(rig)
+    r = rig.tools.write_view(view(levels=[make()]))
+    assert any(e.field == field and words in e.message for e in r.errors), r.errors
+    ok(rig.tools.write_view(view(levels=[level(deadline="2026-11-17")])))
+
+
+def test_the_edge_of_waiting_is_worked_from_the_levels_own_odds(rig):
+    """Stage 15: expected entry = 30% × Rs 410,000 + 70% × (Rs 422,156 + the Rs 3,000 waiting cost) = Rs 420,609.20,
+    Rs 1,546.80 (0.37%) under the sell now; in write_view's answer and the owner's plan line."""
+    reasoned(rig)
+    r = ok(rig.tools.write_view(view()))
+    (lv,) = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"]
+    assert (lv["deadline"], lv["reach_chance"], lv["fallback"]) == ("2026-11-10", "0.3", {"action": "buy", "tolas": 1})
+    assert lv["edge"] == {"expected_entry": "420609", "edge_rs": "1547", "edge_pct": "0.37"}
+    assert [w.message for w in r.warnings if w.code == "LEVEL_EDGE"] == [
+        "Level 1 (buy 1 tola at Rs 410,000 by 10 Nov): your 30% chance gives an expected entry of Rs 420,609 against "
+        "Rs 422,156 now: Rs 1,547 (0.37%) cheaper."]
+    assert wt.plan_words(lv) == ("Our chance by 10 Nov: 30% · if not reached: buy 1 tola at market · this plan's "
+                                 "expected cost vs buying now: Rs 1,547 cheaper.")
+    assert wt.plan_words(lv | {"history_chance": {"days": 7, "share": "0.22"}, "fallback": {"action": "none"}}) == (
+        "Our chance by 10 Nov: 30% (history 22%) · if not reached: no buy · this plan's expected cost vs buying now: "
+        "Rs 1,547 cheaper.")
+
+
+def test_without_an_edge_a_wait_is_refused_from_the_goals_start(rig):
+    """Stage 15: a wait needs a level at least 0.5% cheaper by its own odds, or a waiting cost below -0.5% of the sell
+    (-Rs 2,110.78 here); before the goal's start it reads as before."""
+    reasoned(rig, 0)
+    refused = ("By your own odds, waiting isn't cheaper than buying now (waiting cost Rs 3,000; best level edge {}): "
+               "buy a step now (1 tola is fine), or show a level whose odds give an edge of at least 0.5%.")
+    rig.tools.rules = replace(rig.tools.rules, goal_since="2026-10-01")
+    assert _refusals(_wait(rig, level())) == [("proposed/action", refused.format("0.37%"))]
+    assert _refusals(_wait(rig, no_level="(Illustrative) None.")) == [("proposed/action", refused.format("none"))]
+    ok(_wait(rig, level(reach_chance="0.5")))   # 0.5 × 410,000 + 0.5 × 425,156: Rs 4,578 (1.08%) cheaper
+    assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"][0]["edge"]["edge_pct"] == "1.08"
+
+
+def test_a_wait_whose_waiting_cost_is_below_the_bar_needs_no_level_edge(kstore, settings):
+    """Stage 15: likely cheaper later by -Rs 2,228 a tola (up Rs 3,544 at 50%, down Rs 20,000 at 20%): a wait
+    stands, and the edge counts no negative waiting cost (0.3 × 410,000 + 0.7 × 422,156 = Rs 418,509.20)."""
+    rig = goal_rig(kstore, settings)
+    assert rig.readers.remaining_move_after_costs(1, [{"price": "424500", "chance": "0.5"}, {
+        "price": "420956", "chance": "0.3"}, {"price": "400956", "chance": "0.2"}], "days")["waiting_cost"] == "-2228"
+    ok(_wait(rig, level()))
+    s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
+    assert (s["proposed"]["waiting_cost"]["rs_per_tola"], s["levels"][0]["edge"]) == ("-2228.00", {
+        "expected_entry": "418509", "edge_rs": "3647", "edge_pct": "0.86"})
+
+
+def test_a_level_reached_since_the_last_run_is_not_lowered_without_new_evidence(kstore, settings):
+    """The live trail (19-20 Nov): a level of Rs 397,200, the TT-bar sell through it at Rs 388,302, then a wait with
+    the level moved down to Rs 381,000: refused; buying, keeping the level, or new evidence opened this run is fine."""
+    waited(kstore, settings, [level(price="397200")], sell="402912")
+    kstore.prices("2026-10-27T03:21:00Z", overrides=board("388302"))   # 08:21 PKT
+    rig = goal_rig(kstore, settings, sell="393226")
+    lower = level(price="381000", reach_chance="0.6")   # its own edge clears 0.5%
+    refused = ("lowered_because", "Level Rs 397,200 was reached since the last run (sell Rs 388,302 at 27 Oct 2026, "
+                                  "08:21 PKT): buy now, or say what new evidence (opened this run) changed the call in "
+                                  "lowered_because.")
+    assert _refusals(_wait(rig, lower)) == [refused]
+    assert _refusals(_wait(rig, lower, lowered_because={"text": "(Illustrative) The case broke.",
+                                                        "evidence": [WEB_URL]})) == [refused], "cited before"
+    fetched(rig.state, "https://example.org/illustrative/new")
+    ok(_wait(rig, lower, lowered_because={"text": "(Illustrative) The case broke.",
+                                          "evidence": ["https://example.org/illustrative/new"]}))
+    s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
+    assert s["reached_since_last"] == [{"price": "397200.00", "tolas": 1, "set_on": "2026-10-26",
+                                        "first_price": "397200.00", "sell": "388302.00", "at": "2026-10-27T03:21:00Z"}]
+    assert (s["levels"][0]["set_on"], s["levels"][0]["first_price"]) == ("2026-10-26", "397200.00"), "its trail"
+
+
+@pytest.mark.parametrize("draft", [view(levels=[level(price="381000", reach_chance="0.6")]),   # buying now
+                                   view(action="HOLD", levels=[level(price="397200", reach_chance="0.6"),   # kept
+                                                               level(price="381000", reach_chance="0.6")])])
+def test_a_reached_level_bought_or_kept_needs_no_reason(kstore, settings, draft):
+    waited(kstore, settings, [level(price="397200")], sell="402912")
+    kstore.prices("2026-10-27T03:21:00Z", overrides=board("388302"))
+    rig = goal_rig(kstore, settings, sell="393226")
+    ok(rig.tools.write_view(draft))
+
+
+def test_reached_reads_only_what_the_cutoff_could_see(kstore, settings):
+    """A sell at the level read before the cutoff but stored after it, or read after it, is not seen: no look-ahead;
+    a later cutoff sees it."""
+    from goldpaper.knowledge import reports as rp
+    waited(kstore, settings, [level(price="415000")])
+    kstore.obs(TT, "sell", "414500", "2026-10-27T05:00:00Z", stored_at=shift(RUN_AT, minutes=5))
+    kstore.obs(TT, "sell", "414000", shift(RUN_AT, minutes=10))
+    cutoff = make_state().cutoff
+    assert wt.levels_since(kstore.reader, cutoff, rp.last_final(kstore.reader, cutoff)) == ([], [])
+    later = make_state(as_of=shift(RUN_AT, hours=1)).cutoff
+    (reached,), expired = wt.levels_since(kstore.reader, later, rp.last_final(kstore.reader, later))
+    assert (reached["sell"], reached["at"], expired) == ("414500.00", "2026-10-27T05:00:00Z", [])
+
+
+def test_an_expired_levels_fallback_is_listed_and_taken_or_skipped_on_new_evidence(kstore, settings):
+    """Stage 15: a level whose deadline passed unreached is listed for the predictor and the critic with its
+    fallback; a proposal that buys less than the fallbacks needs fallback_skipped on new evidence."""
+    from goldpaper.knowledge import context
+    from goldpaper.config import RULES
+    waited(kstore, settings, [level(price="415000", deadline="2026-10-27"), level(price="405000",
+                                                                                   fallback={"action": "none"},
+                                                                                   fallback_why="(Illustrative) x")])
+    rig = goal_rig(kstore, settings, as_of=shift(RUN_AT, days=1), run_id="run_01M62ZMR00E4M2JBPP4EF0ZKYE")
+    line = "- Expired: buy 1 tola at Rs 415,000 by 27 Oct, not reached; its fallback: buy 1 tola at market."
+    assert line in brief(rig).text
+    wait = level(reach_chance="0.5")
+    refused = ("fallback_skipped", "Level Rs 415,000's deadline (27 Oct) passed unreached: its fallback is buy 1 tola "
+                                   "at market. Propose BUY 1 tola or more, or say what new evidence (opened this run) "
+                                   "changed the call in fallback_skipped.")
+    assert _refusals(_wait(rig, wait)) == [refused]
+    fetched(rig.state, "https://example.org/illustrative/new")
+    ok(_wait(rig, wait, fallback_skipped={"text": "(Illustrative) The dollar turned.",
+                                          "evidence": ["https://example.org/illustrative/new"]}))
+    assert line in context.critic_brief(rig.state, kstore.reader, registries=kstore.registries, rules=RULES).text

@@ -40,6 +40,8 @@ class Rules:
     start_cash_pkr: Decimal = Decimal("1000000")
     packing_per_tola_pkr: Decimal = Decimal("2000")
     goal_since: str = "2026-11-24"   # the buying goal from the install date (Stage 14): no sells; the timing score
+    level_deadline_max_days: int = 21    # a BUY level stands at most this long (Stage 15)
+    wait_edge_pct: Decimal = Decimal("0.5")   # a wait needs a level this much cheaper by its odds, or dearer waiting
     # Data checks
     parity_wide_pct: Decimal = Decimal("10")                # > 10% from parity (world × dollar mid) → suspect
     world_verify_pct: Decimal = Decimal("0.5")              # two world sources within 0.5%...

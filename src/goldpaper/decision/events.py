@@ -24,7 +24,6 @@ from goldpaper.contracts import Registries, covers, dec
 from goldpaper.data.dedupe import group_stories, outlet
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
-from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.records.write_tools import SIGNALS
 from goldpaper.output import compose
 from goldpaper.timeutil import MarketCalendar, fmt_pkt, karachi_date, parse_utc, pkt_at, slot_at, to_utc_str
@@ -76,17 +75,10 @@ def move(store: Any, state: RunState, last: Run | None, rules: Rules, prev: Mapp
                  [then.observation_id, now.observation_id])]
 
 
-def last_final(store: Any, cutoff: Cutoff) -> Mapping[str, Any] | None:
-    """The latest final view readable at the cutoff from an earlier run (never the cutoff's own)."""
-    return next((r.body for r in reversed(store.records("report")) if r.body["producer"]["name"] == "predictor"
-                 and r.body.get("opinion_stage") == "final" and r.body["run"]["root_run_id"] != cutoff.root_run_id
-                 and readable(record_gate(r), cutoff.gate_run())), None)
-
-
 def levels(store: Any, state: RunState, prev: Mapping[str, Any]) -> tuple[list[dict], dict]:
     """New crossings of the last final view's levels on their board prices (a level back on its side may cross
     again), and the crossings now."""
-    view = last_final(store, state.cutoff)
+    view = rp.last_final(store, state.cutoff)
     if view is None:
         return [], {}
     crossed, out = [], []
@@ -132,7 +124,7 @@ def wakes(store: Any, state: RunState, registries: Registries, prev: Mapping[str
     event passed (due by its expiry, so one due overnight fires at the next check); while not expired, a price test
     true, a new story since the last check in its categories and/or with its words that the quick check confirms
     (confirm), a new item from a forecaster's own feeds since the view. And the fired ones, by view."""
-    view, now = last_final(store, state.cutoff), state.cutoff.as_of
+    view, now = rp.last_final(store, state.cutoff), state.cutoff.as_of
     if view is None:
         return [], {}
     done = set(prev.get("woken") or ()) if prev.get("wake_view") == view["report_id"] else set()
