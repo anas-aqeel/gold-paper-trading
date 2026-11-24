@@ -64,4 +64,5 @@ no view or decision. No money moves and nothing is advice.
   no timing, confidence or invalidation, or no test code can check; a plan step does not follow from the call; the
   waiting cost is ignored; a step is "buy on dips" with no cause or no reachable trigger; a level's reach_chance far
   (over 0.25) from its history_chance without a reason; a last-run level (reached or not) lowered or dropped
-  without new evidence; an expired level's fallback buy skipped.
+  without new evidence; an expired level's fallback buy skipped; a BUY resting only on "waiting has no edge",
+  without the call's evidence.

@@ -807,6 +807,11 @@ def test_without_an_edge_a_wait_is_refused_from_the_goals_start(rig):
     assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"][0]["edge"]["edge_pct"] == "1.08"
 
 
+def test_within_three_days_of_a_buy_a_wait_needs_no_edge(kstore, settings):
+    """Owner (24 Nov): never rush. Yesterday bought a step, so today's wait without an edge (0.37%) stands."""
+    waited(kstore, settings, [level()], buy=1)
+    ok(_wait(goal_rig(kstore, settings), level()))
+
 def test_a_wait_whose_waiting_cost_is_below_the_bar_needs_no_level_edge(kstore, settings):
     """Stage 15: likely cheaper later by -Rs 2,228 a tola (up Rs 3,544 at 50%, down Rs 20,000 at 20%): a wait
     stands, and the edge counts no negative waiting cost (0.3 × 410,000 + 0.7 × 422,156 = Rs 418,509.20)."""

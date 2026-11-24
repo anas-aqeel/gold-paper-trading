@@ -769,7 +769,10 @@ class WriteTools:
         buys = [lv for lv in s["levels"] if lv["action"] == "BUY"]
         best = max((dec(lv["edge"]["edge_pct"]) for lv in buys), default=None)
         wait = dec(p["waiting_cost"]["rs_per_tola"]) if "waiting_cost" in p else None
-        if p["action"] == "HOLD" and wait is not None and wait > -bar * tt_sell / 100 and (
+        paced = to_utc_str(parse_utc(self.state.cutoff.as_of) - timedelta(days=self.rules.step_gap_days))
+        stepped = any(x.body["action"] == "BUY" and x.as_of >= paced
+                      for x in ledger.decisions(self.store, self.state.cutoff))   # a step bought lately: no rush
+        if p["action"] == "HOLD" and not stepped and wait is not None and wait > -bar * tt_sell / 100 and (
                 best is None or best < bar):
             needs = "; ".join(f"level {i} at {rp.fmt_rs(lv['price'])} needs a reach_chance of "
                               + (f"{n} or more" if (n := needed_chance(lv, bar)) else "more than 1: none gives it")

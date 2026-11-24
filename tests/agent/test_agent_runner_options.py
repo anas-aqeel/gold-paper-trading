@@ -131,7 +131,8 @@ def test_each_role_always_sees_its_skills_without_frontmatter(spec, settings, tm
     assert "- C14, major at most, never blocking: the call and the plan." in critic.system_text()
     assert "This goal only buys: never SELL." in flat, "review: the hard rules offer no sell"
     assert ("Each level is a commitment: a deadline" in flat and "With no edge, buy a step now" in flat
-            and "an expired level's fallback buy skipped." in " ".join(critic.system_text().split())), "Stage 15"
+            and "a BUY resting only on \"waiting has no edge\", without the call's evidence." in " ".join(
+                critic.system_text().split())), "Stage 15; owner (24 Nov): never rush"
     assert ("- C6, major: a sell under a buying goal" in critic.system_text() and "C9, major or minor, always "
             "answered: the choice not taken: the strongest evidenced case for buying now against waiting" in " ".join(
                 critic.system_text().split())), "review: no check offers selling"
