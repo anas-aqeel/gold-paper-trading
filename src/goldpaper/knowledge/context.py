@@ -115,7 +115,9 @@ def _specialists(state: RunState, asks: int, parallel: int) -> str:
     return _shown(state, [k["last"] for k in state.picks.values() if k["last"] and not k["pass"]], lines,
                   "Specialists (code chose each pass; whatever prompt you give, code sends its own fixed question; "
                   f"ask them in this order, at most {parallel} at a time):") + \
-        f"\n- Follow-up questions allowed in this run: {asks}."
+        f"\n- Follow-up questions allowed in this run: {asks}" + (
+            "; each: the Agent tool with subagent_type <specialist>_deep, your question as the prompt in at most 300 "
+            "characters, about the market only (never our position)." if asks else ".")
 
 
 def cost_line(tt_sell: Decimal, tt_buy: Decimal, rules: Rules) -> str:

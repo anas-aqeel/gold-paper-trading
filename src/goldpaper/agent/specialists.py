@@ -202,7 +202,8 @@ def question(cutoff: Cutoff, card: Mapping[str, Any], p: Mapping[str, Any], last
 
 
 def _wait(why: str) -> dict:
-    """A plain deny, not a breach: a pass out of time, or one more than may run at once."""
+    """A plain deny, not a breach: a pass out of time, one more than may run at once, or an Agent call's slip (its
+    words say how to fix it)."""
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                    "permissionDecisionReason": why}}
 
@@ -289,23 +290,24 @@ class Frame:
         name = self.agents[t]["specialist"]
         pick = self.state.picks[name]
         if self._running(t):
-            return f"{t} is still answering: wait for its Report."
+            return _wait(f"{t} is still answering: wait for its Report.")
         if not any(p["specialist"] == name for p in self.state.passes):   # its first pass
             why = (_wait(f"{name} was not asked in time: its latest Report is reused.") if not pick["pass"] else
-                   f"Ask {name} first, with {name}_{pick['pass']}." if t != f"{name}_{pick['pass']}" else None)
-        else:
-            q = str(tin.get("prompt") or "").strip()
+                   _wait(f"Ask {name} first, with {name}_{pick['pass']}.") if t != f"{name}_{pick['pass']}" else None)
+        else:   # a usage slip is plainly denied with how to fix it (24 Nov: three of them ended a run); naming the
+            q = str(tin.get("prompt") or "").strip()   # position is the one breach here
             waiting = [n for n, k in self.state.picks.items() if k["pass"] and not any(
                 p["specialist"] == n and p["kind"] == "first" and p["status"] != "running" for p in self.state.passes)]
-            why = ("Follow-up questions come before your reasoning." if self.state.reasoning_id
-                   else "Follow-up questions come after every first pass: waiting for " + ", ".join(waiting) + "."
-                   if waiting else f"No follow-up questions are left in this run (at most {self.asks})."
-                   if sum(p["kind"] == "followup" for p in self.state.passes) >= self.asks
-                   else _wait("No time is left for a follow-up question.") if self.clock.now() > self.start_by
-                   else f"A follow-up question runs {name}_deep." if t != f"{name}_deep"
-                   else "A follow-up question is 1 to 300 characters." if not 0 < len(q) <= 300
-                   else "A follow-up question may not name the position: ask about the market only."
-                   if self._position(q) else None)
+            slip = ("Follow-up questions come before your reasoning." if self.state.reasoning_id
+                    else "Follow-up questions come after every first pass: waiting for " + ", ".join(waiting) + "."
+                    if waiting else f"No follow-up questions are left in this run (at most {self.asks})."
+                    if sum(p["kind"] == "followup" for p in self.state.passes) >= self.asks
+                    else "No time is left for a follow-up question." if self.clock.now() > self.start_by
+                    else f"A follow-up question runs {name}_deep: ask again with subagent_type {name}_deep."
+                    if t != f"{name}_deep" else f"A follow-up question is 1 to 300 characters (yours has {len(q)}): "
+                    "shorten it and ask again." if not 0 < len(q) <= 300 else None)
+            why = ("A follow-up question may not name the position: ask about the market only."
+                   if q and self._position(q) else slip and _wait(slip))
         if why:
             return why
         if sum(p["status"] == "running" for p in self.state.passes) >= self.rules.specialist_parallel:

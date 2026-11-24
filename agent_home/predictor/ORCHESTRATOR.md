@@ -3,8 +3,8 @@ This run has specialists: sub-agents of your session 1, each owning its categori
 question with one Report. The research skill's steps for a category a specialist owns belong to that specialist now.
 - Session 1: hear every specialist first, as the brief lists them, with the Agent tool (its subagent_type); send two
   Agent calls in one message. Follow-up questions, up to the brief's number, after every first pass: the Agent tool
-  again, your question as the prompt. Use them on the map's opposing pairs, a claim you cannot source, or a size or
-  timing left open; market only.
+  again with subagent_type <name>_deep, your question as the prompt (at most 300 characters). Use them on the map's
+  opposing pairs, a claim you cannot source, or a size or timing left open; market only.
 - Read what they found by id: `disagreement_map`, then each Report with `get_report` (code refuses the draft until
   every one of this run is read) and its findings with `get_finding`. A specialist's reply text is not its Report:
   never rely on it.
