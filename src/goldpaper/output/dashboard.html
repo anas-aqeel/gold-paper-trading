@@ -112,11 +112,11 @@ details.card { display: block; } details.card > summary { cursor: pointer; } .fb
 .n-date b { display: block; font: 800 24px/1 var(--display); } .n-date span { display: block; font: 600 11px var(--sans); color: var(--muted); margin-top: 4px; text-transform: uppercase; }
 .n-evb { flex: 1; min-width: 0; display: grid; gap: 8px; } .n-evt { font: 700 16px var(--sans); }
 .n-br { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; } .n-act { font-weight: 600; }
-.n-tag { flex: none; font: 700 12px var(--sans); padding: 4px 9px; border-radius: 999px; white-space: nowrap; }
+.n-tag { flex: none; max-width: 45%; font: 700 12px var(--sans); padding: 4px 9px; border-radius: 12px; }
 .n-tag.dn { background: var(--down-soft); color: var(--down); } .n-tag.up { background: var(--up-soft); color: var(--up); } .n-tag.gd { background: var(--gold-soft); color: var(--gold-2); }
 .n-call { font: 600 17px/1.4 var(--sans); }
 .n-kv { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
-.n-kv b { font: 700 16px var(--display); text-align: right; } .n-kv b.n-w { font: 600 15px var(--sans); } .n-kv b.u { color: var(--up); } .n-kv b.d { color: var(--down); }
+.n-kv > span { flex: none; } .n-kv b { min-width: 0; font: 700 16px var(--display); text-align: right; } .n-kv b.n-w { font: 600 15px var(--sans); } .n-kv b.u { color: var(--up); } .n-kv b.d { color: var(--down); }
 .n-watch { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 15px; } .n-watch li { display: flex; gap: 10px; }
 @media (max-width: 760px) { .n-ev { gap: 12px; } .n-date { width: 56px; } }
 .tabs { display: none; }

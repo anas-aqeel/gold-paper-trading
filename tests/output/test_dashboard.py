@@ -28,8 +28,8 @@ from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import Run
 
-from kfixtures import (RUN_AT, THESIS, as_critic, board, critique, decide, fetched, full_run, goal_rig, level,
-                       ok, shift, view, waited)
+from kfixtures import (RUN_AT, THESIS, WEB_URL, as_critic, board, critique, decide, fetched, full_run, goal_rig,
+                       level, ok, shift, view, waited)
 
 NEW = "https://example.org/illustrative/new"
 
@@ -168,7 +168,11 @@ def test_the_now_page_is_what_we_did_the_dates_to_watch_and_our_view_in_plain_wo
     wait = view(action="HOLD", levels=[level(price="412000", reach_chance="0.5")], playbook=[PCE],
                 why_lines=["(Illustrative) We bought our 1st tola yesterday.",
                            "(Illustrative) Tonight's print decides."],
-                biggest_risk="(Illustrative) A hot print pushes gold lower first.")
+                biggest_risk="(Illustrative) A hot print pushes gold lower first.",
+                wake_ups=[{"kind": "price", "reason": "(Illustrative) Our buy point.", "evidence": [WEB_URL],
+                           "expires_at": "2026-10-30", "condition": {"test": {
+                               "series": "gold.pk.rwp.tt_bar.tola_24k", "side": "sell", "measure": "level",
+                               "window": None, "op": "le", "threshold": "412000"}}}])
     ok(rig.tools.write_view(wait))
     ok(as_critic(rig, critique()))
     ok(rig.tools.write_view(wait | {"stage": "final", "answers": []}))
@@ -188,8 +192,12 @@ def test_the_now_page_is_what_we_did_the_dates_to_watch_and_our_view_in_plain_wo
     assert now["price"] == {"pay": "422156", "get": "420956", "world": "4061.16", "usual_pct": "-0.84",
                             "premium_pct": "-0.8391"}   # the price check's gap at the latest read
     assert now["money"] == {"tolas": 1, "cash": "575844.00", "worth": "996800.00", "line": (
-        "Rs 3,200 below the start: that's only the cost of buying (packing and the dealer's gap).")}
-    assert now["watch"] == [{"dir": "down", "words": "The price drops to Rs 412,000 (our buy point)"}]
+        "Rs 3,200 below the start: buying cost Rs 3,200 (packing and the dealer's gap), and the price has since not "
+        "moved.")}
+    assert now["watch"] == [{"dir": "down", "words": "The price drops to Rs 412,000 (our buy point)"}], \
+        "a wake-up at the buy point is listed once"
+    assert [dashboard._gap_words(Decimal(g), Decimal("3200")).split(", and the price ")[-1] for g in (
+        "2300", "4000", "-500")] == ["has since gained Rs 900.", "has since lost Rs 800.", "Rs 500 above the start."]
     assert plain(dashboard.now(desk(kstore, settings)))["progress"] == {"bought": 0, "to_go": 1}, "before the goal"
     later = plain(dashboard.now(desk(kstore, goal, at="2026-10-28T05:00:00Z")))
     assert [x["name"] for x in later["dates"]] == ["Our deadline"], "the print at its time is past: left out"
@@ -449,7 +457,7 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
                   "Prices now You pay for 1 tola Rs 422,156 You get back for 1 tola Rs 420,956 World gold $4,061 / oz "
                   "Local extra over world −0.8% Usually about −0.8% this week. Rawalpindi/Islamabad bar.",
                   "Your paper account Gold 1 tola Cash left Rs 575,844 Worth now Rs 996,800 Rs 3,200 below the start: "
-                  "that's only the cost of buying (packing and the dealer's gap).",
+                  "buying cost Rs 3,200 (packing and the dealer's gap), and the price has since not moved.",
                   "We'll look again earlier if ▼ The price drops to Rs 410,000 (our buy point) Checked by code every "
                   "hour from 11 AM to 9 PM. Read the full report →"):
         assert words in now, words

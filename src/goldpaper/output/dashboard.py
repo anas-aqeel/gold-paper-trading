@@ -168,13 +168,14 @@ def now(d: Desk) -> dict:
 
 
 def _gap_words(gap: Decimal, costs: Decimal) -> str:
-    """The account against the starting cash in plain words: below it by no more than the buying costs (packing and
-    the TT-bar's gap at today's prices) is only the cost of buying."""
+    """The account against the starting cash in plain words: the buying costs (packing and the TT-bar's gap at today's
+    prices) and what the price has since gained or lost."""
     if gap <= 0:
         return f"{rp.fmt_rs(-gap)} above the start." if gap else "Just as at the start."
-    return f"{rp.fmt_rs(gap)} below the start: " + (
-        "that's only the cost of buying (packing and the dealer's gap)." if gap <= costs else
-        f"{rp.fmt_rs(costs)} of it is the cost of buying (packing and the dealer's gap), the rest the price.")
+    move = costs - gap
+    return (f"{rp.fmt_rs(gap)} below the start: buying cost {rp.fmt_rs(costs)} (packing and the dealer's gap), and the "
+            "price has since " + (f"gained {rp.fmt_rs(move)}." if move > 0 else f"lost {rp.fmt_rs(-move)}." if move
+                                  else "not moved."))
 
 
 def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) -> dict:
@@ -217,7 +218,8 @@ def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) 
         "watch": [{"dir": "down" if lv["crosses"] == "below" else "up", "words": f"The price {'drops' if lv['crosses']
                    == 'below' else 'rises'} to {rp.fmt_rs(lv['price'])} (our buy point)"} for lv in buys] + [
             {"dir": {"lt": "down", "le": "down", "gt": "up", "ge": "up"}.get(w["condition"].get("test", {}).get("op")),
-             "words": events.wake_words(d.registries, w)} for w in s.get("wake_ups", ())]}
+             "words": events.wake_words(d.registries, w)} for w in s.get("wake_ups", ())   # a buy point once
+            if dec(w["condition"].get("test", {}).get("threshold", "-1")) not in {dec(lv["price"]) for lv in buys}]}
 
 
 def account(d: Desk) -> dict:

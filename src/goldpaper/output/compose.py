@@ -387,13 +387,13 @@ def short(message: Notification, link: str) -> Notification:
 
 def next_line(signals: Mapping[str, Any]) -> list[str]:
     """The playbook's first event (Stage 16): ['Next: 25 Nov 6:30 PM US inflation: Hotter than expected → we buy at
-    Rs 374,000; Cooler → we hold.'], or none."""
+    Rs 374,000 | Cooler → we hold.'], or none."""
     plays = sorted((x for x in signals.get("playbook", ()) if x.get("at")), key=lambda x: x["at"])
     if not plays:
         return []
     x, k = plays[0], to_pkt(plays[0]["at"])
     name = x["event"] if isinstance(x["event"], str) else x["event"]["name"]
-    return [f"Next: {k.day} {k:%b} {_at(x['at']).rsplit(', ', 1)[1]} {_one_line(name, 80)}: " + "; ".join(
+    return [f"Next: {k.day} {k:%b} {_at(x['at']).rsplit(', ', 1)[1]} {_one_line(name, 80)}: " + " | ".join(
         f"{_one_line(b['when'], 60)} → {_one_line(b['we_do'], 160).rstrip('.')}" for b in x["branches"]) + "."]
 
 

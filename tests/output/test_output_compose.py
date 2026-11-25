@@ -299,8 +299,8 @@ def test_the_next_dated_event_follows_the_do_line_in_both_styles(msg_clock):
         {"when": "Cooler", "gold": "up", "we_do": "we hold."}]}
     later = cpi | {"event": {"name": "US jobs", "at": "x"}, "at": "2026-12-04T13:30:00Z"}
     m = _message(msg_clock, signals={"playbook": [later, cpi]})
-    nxt = ("Next: 25 Nov 6:30 PM US CPI for November: CPI hotter than expected → we buy at Rs 374,000; Cooler → we "
-           "hold.")   # the branch as written: an acronym keeps its case
+    nxt = ("Next: 25 Nov 6:30 PM US CPI for November: CPI hotter than expected → we buy at Rs 374,000 | Cooler → "
+           "we hold.")   # the branch as written: an acronym keeps its case; branches split by |
     assert m.text.splitlines()[2:5] == ["Do: buy 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584.", f"Plan: {PLAN}",
                                         nxt]
     assert compose.short(m, DESK).text.splitlines() == [
