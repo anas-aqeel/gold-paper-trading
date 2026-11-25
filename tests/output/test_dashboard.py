@@ -183,20 +183,18 @@ def test_the_now_page_is_what_we_did_the_dates_to_watch_and_our_view_in_plain_wo
                                 "when": "Not bought yet", "gold": None, "we_do": "If Rs 412,000 isn't reached: we buy "
                                 "1 tola at the market price. No more waiting."}]}]
     assert {k: now["outlook"][k] for k in ("days", "weeks", "months", "by")} == {
-        "days": "More likely up ▲", "weeks": "More likely up ▲", "months": "More likely up ▲", "by": THESIS["by"]}
+        "days": "more likely up", "weeks": "more likely up", "months": "more likely up", "by": THESIS["by"]}, \
+        "the email's words (compose.likely)"
     assert now["price"] == {"pay": "422156", "get": "420956", "world": "4061.16", "usual_pct": "-0.84",
                             "premium_pct": "-0.8391"}   # the price check's gap at the latest read
     assert now["money"] == {"tolas": 1, "cash": "575844.00", "worth": "996800.00", "line": (
         "Rs 3,200 below the start: that's only the cost of buying (packing and the dealer's gap).")}
     assert now["watch"] == [{"dir": "down", "words": "The price drops to Rs 412,000 (our buy point)"}]
     assert plain(dashboard.now(desk(kstore, settings)))["progress"] == {"bought": 0, "to_go": 1}, "before the goal"
-
-
-@pytest.mark.parametrize("up, down, words", [
-    ("0.45", "0.35", "More likely up ▲"), ("0.40", "0.35", "No clear direction"),
-    ("0.30", "0.40", "More likely down ▼"), ("0.2", "0.29", "No clear direction")])
-def test_each_horizon_reads_as_more_likely_up_or_down_only_10_points_apart(up, down, words):
-    assert dashboard.lean({"up": up, "flat": "0", "down": down}) == words
+    later = plain(dashboard.now(desk(kstore, goal, at="2026-10-28T05:00:00Z")))
+    assert [x["name"] for x in later["dates"]] == ["Our deadline"], "the print at its time is past: left out"
+    gone = plain(dashboard.now(desk(kstore, goal, at="2026-11-11T05:00:00Z")))
+    assert gone["dates"] == [], "the deadline of 10 Nov too, a day later"
 
 
 def test_the_now_page_stacks_its_two_columns_at_phone_width():
@@ -446,8 +444,8 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
                   "October Strong ▼ Gold likely falls → we buy 1 tola at Rs 410,000. Weak ▲ Gold likely rises → we "
                   "hold. 10 Nov Our deadline Not bought yet If Rs 410,000 isn't reached: we buy 1 tola at the market "
                   "price. No more waiting.",
-                  f"Our view {THESIS['call']} How sure 60% Next few days More likely up ▲ Next few weeks More likely "
-                  f"up ▲ We're wrong if {THESIS['wrong_if']} Code checks this on 22 Jan and keeps score.",
+                  f"Our view {THESIS['call']} How sure 60% Next few days More likely up Next few weeks More likely "
+                  f"up We're wrong if {THESIS['wrong_if']} Code checks this on 22 Jan and keeps score.",
                   "Prices now You pay for 1 tola Rs 422,156 You get back for 1 tola Rs 420,956 World gold $4,061 / oz "
                   "Local extra over world −0.8% Usually about −0.8% this week. Rawalpindi/Islamabad bar.",
                   "Your paper account Gold 1 tola Cash left Rs 575,844 Worth now Rs 996,800 Rs 3,200 below the start: "
@@ -456,6 +454,8 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
                   "hour from 11 AM to 9 PM. Read the full report →"):
         assert words in now, words
     assert "Which way next?" not in now, "the chances stay in the full report"
+    data["/api/now"]["progress"] = {"bought": 2, "to_go": 0}
+    assert "Plan:" not in _render(tmp_path, data)["now"], "no open level: no plan bar (review 9)"
     assert full.index("Our call") < full.index("Decision"), "the call at the top"
     plan = ("Our chance by 10 Nov: 30% · if not reached: buy 1 tola at market · this plan's expected cost vs buying "
             "now: Rs 1,547 cheaper.")   # Stage 15: each level's own odds, fallback and edge

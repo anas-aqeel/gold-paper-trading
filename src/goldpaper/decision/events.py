@@ -77,7 +77,7 @@ def move(store: Any, state: RunState, last: Run | None, rules: Rules, prev: Mapp
 
 def levels(store: Any, state: RunState, prev: Mapping[str, Any]) -> tuple[list[dict], dict]:
     """New crossings of the last final view's levels on their board prices (a level back on its side may cross
-    again), and the crossings now."""
+    again; one waiting for an event only by a reading after it, as write_tools.levels_since), and the crossings now."""
     view = rp.last_final(store, state.cutoff)
     if view is None:
         return [], {}
@@ -85,8 +85,9 @@ def levels(store: Any, state: RunState, prev: Mapping[str, Any]) -> tuple[list[d
     before = set(prev.get("crossed") or ()) if prev.get("view") == view["report_id"] else set()
     for i, lv in enumerate(view["extensions"][SIGNALS]["levels"]):
         board = rp.readable_latest(store, state, lv["board"]["series"], lv["board"]["side"])
-        if board is None or not (dec(board.value) >= dec(lv["price"]) if lv["crosses"] == "above"
-                                 else dec(board.value) <= dec(lv["price"])):
+        price = dec(lv["price"])
+        if board is None or board.observed_at <= lv.get("after_at", "") or not (
+                dec(board.value) >= price if lv["crosses"] == "above" else dec(board.value) <= price):
             continue
         crossed.append(i)
         if i not in before:

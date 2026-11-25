@@ -295,11 +295,12 @@ def test_a_blank_plan_or_a_bad_call_date_never_breaks_the_email(msg_clock, caplo
 def test_the_next_dated_event_follows_the_do_line_in_both_styles(msg_clock):
     """Stage 16: the playbook's first event, its two branches in plain words, after the Do: (and Plan:) line."""
     cpi = {"event": "US CPI for November", "at": "2026-11-25T13:30:00Z", "evidence": ["x"], "branches": [
-        {"when": "Hotter than expected", "gold": "down", "we_do": "we buy at Rs 374,000."},
+        {"when": "CPI hotter than expected", "gold": "down", "we_do": "we buy at Rs 374,000."},
         {"when": "Cooler", "gold": "up", "we_do": "we hold."}]}
     later = cpi | {"event": {"name": "US jobs", "at": "x"}, "at": "2026-12-04T13:30:00Z"}
     m = _message(msg_clock, signals={"playbook": [later, cpi]})
-    nxt = "Next: 25 Nov 6:30 PM US CPI for November: hotter than expected → we buy at Rs 374,000; cooler → we hold."
+    nxt = ("Next: 25 Nov 6:30 PM US CPI for November: CPI hotter than expected → we buy at Rs 374,000; Cooler → we "
+           "hold.")   # the branch as written: an acronym keeps its case
     assert m.text.splitlines()[2:5] == ["Do: buy 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584.", f"Plan: {PLAN}",
                                         nxt]
     assert compose.short(m, DESK).text.splitlines() == [

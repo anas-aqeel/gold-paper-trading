@@ -37,9 +37,6 @@ PLACEHOLDER_HASH = "sha256:" + "0" * 64   # a hash the writer fills (a link or t
 PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", "release_tag")
 HORIZON_DAYS = {"days": 7, "weeks": 28, "months": 91}
 CALL_DAYS = HORIZON_DAYS["months"]          # a call's by: at most this many days ahead
-REQUIRED_16 = {"playbook": "the dated events of the next 21 days and what each means (an empty list when none).",
-               "why_lines": "the decision's reasons in plain words, one to three lines.",
-               "biggest_risk": "the biggest risk to the decision, in plain words."}   # Stage 16, from the goal
 TRAIL_BAND = Decimal("0.03")              # a new level carries an old one within 3% of its price (Stage 15)
 LEVEL_RANGE_DAYS = 30                     # technicals' level candidates: at least the average daily range away
 LONG_SWING_DAYS = 1095                    # at its lows: a support from parity's swings of up to 3 years
@@ -271,21 +268,22 @@ def levels_since(store: SqliteStoreReader, cutoff: Cutoff, view: Mapping[str, An
         if hit := next((o for o in sells if o.observed_at > lv.get("after_at", "") and (
                 dec(o.value) <= p if lv["crosses"] == "below" else dec(o.value) >= p)), None):
             reached.append(lv | trail(lv, view) | {"sell": dec_str(dec(hit.value), 2), "at": hit.observed_at})
-        elif due(lv, karachi_date(cutoff.as_of)):
+        elif due(lv, cutoff.as_of):
             expired.append(lv)
     return reached, expired
 
 
-def due(lv: Mapping[str, Any], today: date) -> bool:
-    """A level whose deadline has come: today is its deadline day or later."""
-    return bool(lv.get("deadline")) and lv["deadline"] <= today.isoformat()
+def due(lv: Mapping[str, Any], as_of: str) -> bool:
+    """A level whose deadline has come: its deadline day or later, and after the event it waits for (after_at)."""
+    return bool(lv.get("deadline")) and lv["deadline"] <= karachi_date(as_of).isoformat() and lv.get(
+        "after_at", "") < as_of
 
 
-def carried(new: Sequence[Mapping[str, Any]], old: Sequence[Mapping[str, Any]], today: date) -> dict[int, dict]:
+def carried(new: Sequence[Mapping[str, Any]], old: Sequence[Mapping[str, Any]], as_of: str) -> dict[int, dict]:
     """Which last-view level each new level carries (Stage 15): the same action, within TRAIL_BAND of the old price,
     nearest first; each old level at most once, and never one whose deadline has come."""
     pairs = sorted((abs(dec(n["price"]) - dec(o["price"])), i, j) for i, n in enumerate(new) for j, o in enumerate(old)
-                   if n["action"] == o["action"] and not due(o, today)
+                   if n["action"] == o["action"] and not due(o, as_of)
                    and abs(dec(n["price"]) - dec(o["price"])) <= TRAIL_BAND * dec(o["price"]))
     out, used = {}, set()
     for _, i, j in pairs:
@@ -718,7 +716,7 @@ class WriteTools:
         week = d.get("levels") and analysis.premium_week(self.store, self.state.cutoff)
         costed, (prev, reached, _) = self._costed(d), since
         old = carried(d.get("levels", []), prev["extensions"][SIGNALS]["levels"] if prev else [],
-                      karachi_date(self.state.cutoff.as_of))
+                      self.state.cutoff.as_of)
         when = {x["event"] if isinstance(x["event"], str) else x["event"]["name"]: x.get("at") for x in plays}
         signals = {"levels": [self._commit(self._level(lv, now, pts, week), lv, d, costed,
                                            old.get(i) and (old[i], prev)) | _after(lv, when)
@@ -799,12 +797,13 @@ class WriteTools:
         stepped = any(x.body["action"] == "BUY" and x.as_of >= paced
                       for x in ledger.decisions(self.store, self.state.cutoff))   # a step bought lately: no rush
         quiet = to_utc_str(parse_utc(self.state.cutoff.as_of) + timedelta(hours=self.rules.event_quiet_hours))
-        soon = next((x for x in s.get("playbook", ()) if self.state.cutoff.as_of < x.get("at", "") <= quiet), None)
+        soon = next((x for x in s.get("playbook", ()) if isinstance(x["event"], str)   # calendar events only
+                     and self.state.cutoff.as_of < x.get("at", "") <= quiet), None)
         why = s.get("why_before")
         bad = self._unopened(why["evidence"]) if why else []
         if p["action"] == "BUY" and soon and (not why or bad):
-            name = soon["event"] if isinstance(soon["event"], str) else soon["event"]["name"]
-            errors.append(_fe(f"{name} comes at {fmt_pkt(soon['at'])}, within {self.rules.event_quiet_hours} hours: "
+            errors.append(_fe(f"{soon['event']} comes at {fmt_pkt(soon['at'])}, within "
+                              f"{self.rules.event_quiet_hours} hours: "
                               "a BUY before it needs why_before: why waiting those hours costs more, on news you "
                               "opened with read_news or pages you fetched this run"
                               + (f" (not opened: {', '.join(bad)})" if bad else "") + ".", "why_before"))
@@ -820,7 +819,7 @@ class WriteTools:
         today, hit = karachi_date(self.state.cutoff.as_of), {(r["set_on"], r["first_price"]): r for r in reached}
         kept = {(lv["set_on"], lv["first_price"]): lv for lv in buys}
         olds = [lv for lv in (prev["extensions"][SIGNALS]["levels"] if prev else ()) if lv["action"] == "BUY"
-                and (tuple(trail(lv, prev).values()) in hit or not due(lv, today))]
+                and (tuple(trail(lv, prev).values()) in hit or not due(lv, self.state.cutoff.as_of))]
         stale = self._stale(s.get("lowered_because"), prev)
         for lv in olds if p["action"] != "BUY" and stale is not None else ():
             key = tuple(trail(lv, prev).values())
@@ -833,7 +832,7 @@ class WriteTools:
                                f"{short_day(key[0])}) is {'lowered' if new else 'dropped'}")
                               + ": buy now, keep it, or say what new evidence (opened this run) changed the call in "
                               f"lowered_because.{stale_words(stale)}", "lowered_because"))
-        owed = [lv for lv in expired if lv.get("fallback", {}).get("action") == "buy"]
+        owed = [lv for lv in expired if lv.get("fallback", {}).get("action") == "buy"] * (not soon)
         total = sum(lv["fallback"]["tolas"] for lv in owed)
         need = min(total, can)
         stale = self._stale(s.get("fallback_skipped"), prev)
@@ -875,23 +874,25 @@ class WriteTools:
             ev, at, why = x["event"], None, None
             if isinstance(ev, str):
                 at = cal.get(ev)
-                why = None if at else (f"Event {i + 1}: {ev[:80]} is not a calendar event: name one ("
-                                       + "; ".join(n for n, t in cal.items() if c.as_of < t <= until)
-                                       + "), or give {name, at} from a news item or page opened this run.")
+                names = "; ".join(n for n, t in cal.items() if c.as_of < t <= until)
+                why = None if at else (f"Event {i + 1}: {ev[:80]} is not a calendar event: "
+                                       + f"name one ({names}), or " * bool(names)
+                                       + "give {name, at} from a news item or page opened this run.")
             else:
                 try:
                     at = rp.model_time(ev["at"]) if "T" in ev["at"] else None
                 except ValueError:
                     pass
+                shut = self._unopened(x["evidence"])
                 why = (f"Event {i + 1} ({ev['name']}): at is a date-time with its zone." if not at else
                        f"Event {i + 1} ({ev['name']}) is not on the calendar: cite the news item you opened or the "
-                       "page you fetched this run that dates it." if set(self._unopened(x["evidence"])) == set(
-                           x["evidence"]) else None)
+                       f"page you fetched this run that dates it (not opened: {', '.join(shut)}; open it with "
+                       "read_news this run)." if set(shut) == set(x["evidence"]) else None)
             if at and not why and not c.as_of < at <= until:
-                why = (f"Event {i + 1} falls after the cutoff and within {self.rules.playbook_days} days, or it is no "
-                       "event to plan for.")
+                why = (f"Event {i + 1} ({ev if isinstance(ev, str) else ev['name']}) is at {fmt_pkt(at)}: only events "
+                       f"after the cutoff and within {self.rules.playbook_days} days; drop it.")
             errors += [_fe(why, f"playbook/{i}/event")] * bool(why)
-            out.append(dict(x) | ({"at": at} if at else {}))
+            out.append(dict(x) | ({"at": at} if at and not why else {}))   # a refused one names no level's after
         return out, errors
 
     def _wake_ups(self, d: Mapping[str, Any]) -> tuple[list[dict], list[Problem]]:
@@ -1029,7 +1030,10 @@ class WriteTools:
         errors += [_fe(f"Level {i + 1}: after is a playbook event's name or a date-time with its zone.",
                        f"levels/{i}/after") for i, lv in enumerate(s["levels"])
                    if "after" in lv and "after_at" not in lv]
-        errors += [_fe(f"{k} is required: " + REQUIRED_16[k], k) for k in REQUIRED_16 if buying and k not in d]
+        errors += [_fe(f"Level {i + 1}: its after ({fmt_pkt(lv['after_at'])}) is past its deadline day: wait for an "
+                       "earlier event, or set a later deadline.", f"levels/{i}/after")
+                   for i, lv in enumerate(s["levels"]) if lv.get("after_at") and _date(lv["deadline"])
+                   and lv["after_at"] > rp.model_time(lv["deadline"], end=True)]
         can = int(book.cash // (tt_sell + self.rules.packing_per_tola_pkr))   # the tolas the cash buys
         errors += self._commitments(s, since, can, tt_sell) if buying else []
         t, by = d["thesis"], _date(d["thesis"]["by"])

@@ -20,8 +20,8 @@ from goldpaper.ids import new_id
 from goldpaper.timeutil import parse_utc
 from goldpaper.types import Run, SessionResult
 
-from kfixtures import (RUN_AT, RUN_ID, WEB_URL, as_critic, brief, critique, decide, full_run, make_rig, make_state, ok,
-                       reasoned, shift, view)
+from kfixtures import (RUN_AT, RUN_ID, WEB_URL, as_critic, brief, critique, decide, full_run, level, make_rig,
+                       make_state, ok, reasoned, shift, view, waited)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 WED_3PM = "2026-10-28T10:00:00Z"          # Wed 28 Oct, 15:00 PKT: the 18:00 run is 3 hours away
@@ -79,6 +79,14 @@ def test_a_level_alerts_once_per_crossing(kstore, settings, check):
         assert [t["kind"] for t in found] == ["level"] * n, (at, sell)
     assert ("TT-bar (Rawalpindi/Islamabad) sell is Rs 410,000, below the level Rs 410,000 (buy 1 tola if the case "
             "holds)") in found[0]["text"]
+
+
+def test_a_level_waiting_for_an_event_is_crossed_only_by_a_reading_after_it(kstore, settings, check):
+    """Stage 16 review (4): as write_tools.levels_since, a level's after holds off the hourly check's crossing."""
+    waited(kstore, settings, [level(after="2026-10-28T15:00+05:00")])   # 10:00 UTC
+    for at, n in (("2026-10-28T09:00:00Z", 0), ("2026-10-28T11:00:00Z", 1)):
+        kstore.obs(TT, "sell", "409000", shift(at, minutes=-5))
+        assert [t["kind"] for t in check.run(at)["triggers"]] == ["level"] * n, at
 
 
 def story(kstore, url, minutes, title=STORY):

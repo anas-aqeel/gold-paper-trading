@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from goldpaper import units
@@ -125,9 +125,6 @@ def _specialists(d: Desk, st: RunState) -> list[dict]:
     return out
 
 
-LEAN = Decimal("0.10")   # a horizon leans one way when up and down differ by this much (Stage 16)
-
-
 def _view(d: Desk, v: dict) -> dict:
     """A stored final view as the pages show it: the call (its test in words), the plan, levels, the trade weighed,
     horizons in words, drivers, wake-ups."""
@@ -170,12 +167,6 @@ def now(d: Desk) -> dict:
     return out | _plain(d, st, rec, decisions, views[-1] if views else None)
 
 
-def lean(chances: Mapping[str, Any]) -> str:
-    """A horizon's chances in words (Stage 16): up − down ≥ 0.10 more likely up, ≤ −0.10 more likely down."""
-    gap = dec(chances["up"]) - dec(chances["down"])
-    return "More likely up ▲" if gap >= LEAN else "More likely down ▼" if gap <= -LEAN else "No clear direction"
-
-
 def _gap_words(gap: Decimal, costs: Decimal) -> str:
     """The account against the starting cash in plain words: below it by no more than the buying costs (packing and
     the TT-bar's gap at today's prices) is only the cost of buying."""
@@ -189,8 +180,8 @@ def _gap_words(gap: Decimal, costs: Decimal) -> str:
 def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) -> dict:
     """The simple Now page (Stage 16, the owner's mockup): what we did and the plan's progress, the reasons and the
     biggest risk, the dates to watch (the playbook, then each BUY level's deadline), our view in words, the prices,
-    the account in plain words and what we watch, all from stored records."""
-    rules, s = d.settings.rules, view["extensions"][SIGNALS] if view else {}
+    the account in plain words and what we watch, all from stored records; a date already past is left out."""
+    rules, s, at = d.settings.rules, view["extensions"][SIGNALS] if view else {}, to_utc_str(d.clock.now())
     buys = [lv for lv in s.get("levels", ()) if lv["action"] == "BUY"]
     bought = sum(r.body["tolas"] for r in decisions if r.body["action"] == "BUY"
                  and karachi_date(r.as_of).isoformat() >= rules.goal_since)
@@ -207,15 +198,17 @@ def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) 
         "progress": {"bought": bought, "to_go": sum(lv["tolas"] for lv in buys)},
         "why_lines": s.get("why_lines", []), "biggest_risk": s.get("biggest_risk"),
         "dates": [{"at": x["at"], "name": x["event"] if isinstance(x["event"], str) else x["event"]["name"],
-                   "branches": x["branches"]} for x in sorted(s.get("playbook", ()), key=lambda x: x["at"])] + [
+                   "branches": x["branches"]} for x in sorted(s.get("playbook", ()), key=lambda x: x["at"])
+                  if x["at"] > at] + [
             {"day": lv["deadline"], "name": "Our deadline", "branches": [{"when": "Not bought yet", "gold": None,
              "we_do": f"If {rp.fmt_rs(lv['price'])} isn't reached: "
              + (f"we buy {lv['fallback']['tolas']} tola{'s' * (lv['fallback']['tolas'] != 1)} at the market price. "
                 "No more waiting." if lv["fallback"]["action"] == "buy" else
                 f"we don't buy then ({lv.get('fallback_why', '')}).")}]}
-            for lv in sorted(buys, key=lambda lv: lv["deadline"]) if lv.get("deadline")],
+            for lv in sorted(buys, key=lambda lv: lv["deadline"])
+            if lv.get("deadline", "") >= karachi_date(at).isoformat()],
         "outlook": t and {"call": t["call"], "confidence": t["confidence"], "wrong_if": t["wrong_if"], "by": t["by"],
-                          **{h["horizon"]: lean(h["chances"]) for h in view["views"]}},
+                          **{h["horizon"]: compose.likely(h) for h in view["views"]}},   # as the email says
         "price": {"pay": tt["sell"] and tt["sell"].value, "get": tt["buy"] and tt["buy"].value,
                   "world": world and world.value, "usual_pct": week and week["median"],
                   "premium_pct": tt["buy"] and tt["buy"].extra.get("checks", {}).get("parity_gap_pct")},

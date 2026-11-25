@@ -1029,9 +1029,11 @@ PCE = {"name": "US PCE inflation", "at": "2026-10-28T10:00+05:00"}   # 16 hours 
      "Event 1 (US PCE inflation): at is a date-time with its zone."),
     (lambda st: play(PCE, evidence=[next(i for i in st.read_ids if i.startswith("obs_"))]),
      "Event 1 (US PCE inflation) is not on the calendar: cite the news item you opened or the page you fetched this "
-     "run that dates it."),
-    (lambda st: play("US jobs report for November"), "Event 1 falls after the cutoff and within 21 days"),
-    (lambda st: play({"name": "US PCE inflation", "at": "2026-10-27T10:00+05:00"}), "Event 1 falls after the cutoff"),
+     "run that dates it (not opened: obs_"),
+    (lambda st: play("US jobs report for November"), "Event 1 (US jobs report for November) is at 4 Dec 2026, 18:30 "
+     "PKT: only events after the cutoff and within 21 days; drop it."),
+    (lambda st: play({"name": "US PCE inflation", "at": "2026-10-27T10:00+05:00"}),
+     "Event 1 (US PCE inflation) is at 27 Oct 2026, 10:00 PKT: only events after the cutoff"),
 ])
 def test_a_playbook_event_is_a_calendar_one_or_one_dated_from_news_opened_this_run(rig, make, words):
     """Stage 16: no remembered dates; within 21 days."""
@@ -1045,13 +1047,6 @@ def test_the_playbook_is_stored_with_each_events_time(rig):
     ok(rig.tools.write_view(view(playbook=[play(), play(PCE)])))
     assert [x["at"] for x in rig.tools.latest_view()["extensions"][wt.SIGNALS]["playbook"]] == [
         "2026-11-06T13:30:00Z", "2026-10-28T05:00:00Z"]
-
-
-def test_from_the_goals_start_a_view_carries_its_playbook_and_plain_words(kstore, settings):
-    rig = goal_rig(kstore, settings)
-    r = rig.tools.write_view({k: x for k, x in view(levels=[level(reach_chance="0.5")]).items()
-                              if k not in ("playbook", "why_lines", "biggest_risk")})
-    assert [e.field for e in r.errors] == ["playbook", "why_lines", "biggest_risk"]
 
 
 def test_a_level_waiting_for_an_event_is_reached_only_by_readings_after_it(kstore, settings):
@@ -1080,36 +1075,86 @@ def test_a_levels_after_names_a_playbook_event_or_a_zoned_time(rig):
 
 
 def test_the_live_25_nov_wait_for_the_print_stands(kstore, settings):
-    """Regression (25 Nov): yesterday's Rs 386,000 level waits for today's 18:30 PKT inflation print; the sell touches
-    it at 11:00 PKT; today's run keeps it and waits: accepted, nothing reached, no edge needed so near the print."""
+    """Regression (25 Nov): yesterday bought a tola and set Rs 386,000 to wait for today's 18:30 PKT inflation print;
+    the sell touches it at 11:00 PKT; today's run keeps it and waits: accepted, nothing reached (steps are paced)."""
     pce = play({"name": "US PCE inflation", "at": "2026-10-27T18:30+05:00"}, branches=[
         {"when": "Hotter", "gold": "down", "we_do": "We buy at Rs 386,000."}, {"when": "Cooler", "gold": "up",
                                                                               "we_do": "We hold."}])
     keep = level(price="386000", after="US PCE inflation")
-    waited(kstore, settings, [keep], sell="393226", playbook=[pce])
+    waited(kstore, settings, [keep], sell="393226", buy=1, playbook=[pce])
     kstore.prices("2026-10-27T06:00:00Z", overrides=board("385900"))   # 11:00 PKT
     rig = goal_rig(kstore, settings, sell="388000")
     ok(_wait(rig, keep, playbook=[pce]))
     assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["reached_since_last"] == []
 
 
-@pytest.mark.parametrize("at, ok_", [("2026-10-28T10:00+05:00", True), ("2026-10-29T10:00+05:00", False)])
-def test_within_24_hours_of_a_playbook_event_a_wait_needs_no_edge(kstore, settings, at, ok_):
-    rig = goal_rig(kstore, settings)
-    r = _wait(rig, level(), playbook=[play({"name": "US PCE inflation", "at": at})])
+JOBS_DAY = "2026-11-06T07:00:00Z"   # 12:00 PKT on the jobs report's day: the print at 18:30 PKT, 6.5 hours on
+
+
+@pytest.mark.parametrize("at, ok_", [(JOBS_DAY, True), (shift(JOBS_DAY, days=-2), False)])
+def test_within_24_hours_of_a_calendar_event_a_wait_needs_no_edge(kstore, settings, at, ok_):
+    rig = goal_rig(kstore, settings, as_of=at)
+    r = _wait(rig, level(), playbook=[play()])
     assert (r.status == "accepted") == ok_ and (ok_ or first(r).startswith("By your own odds")), r.errors
 
 
-def test_a_buy_within_24_hours_of_a_playbook_event_says_why_it_cant_wait(kstore, settings):
+def test_a_news_dated_event_never_lifts_the_edge_rule(kstore, settings):
+    """Review (10): a news-dated print 16 hours on (a daily speech could be one) leaves a wait needing its edge."""
+    r = _wait(goal_rig(kstore, settings), level(), playbook=[play(PCE)])
+    assert first(r).startswith("By your own odds")
+
+
+def test_a_buy_within_24_hours_of_a_calendar_event_says_why_it_cant_wait(kstore, settings):
     """Stage 16: plainly, on evidence opened this run."""
-    rig = goal_rig(kstore, settings)
+    rig = goal_rig(kstore, settings, as_of=JOBS_DAY)
     obs = next(i for i in rig.state.read_ids if i.startswith("obs_"))
-    words = ("US PCE inflation comes at 28 Oct 2026, 10:00 PKT, within 24 hours: a BUY before it needs why_before: why "
-             "waiting those hours costs more, on news you opened with read_news or pages you fetched this run")
-    buy = view(levels=[level(reach_chance="0.5")], playbook=[play(PCE)])
+    words = ("US jobs report for October comes at 6 Nov 2026, 18:30 PKT, within 24 hours: a BUY before it needs "
+             "why_before: why waiting those hours costs more, on news you opened with read_news or pages you fetched "
+             "this run")
+    buy = view(levels=[level(reach_chance="0.5")], playbook=[play()])
     assert _refusals(rig.tools.write_view(buy)) == [("why_before", words + ".")]
     assert _refusals(rig.tools.write_view(buy | {"why_before": {"text": "(Illustrative) The dollar is breaking out.",
                                                                 "evidence": [obs]}})) == [
         ("why_before", words + f" (not opened: {obs}).")]
     ok(rig.tools.write_view(buy | {"why_before": {"text": "(Illustrative) The dollar is breaking out.",
                                                   "evidence": [WEB_URL]}}))
+
+
+def test_a_fallback_is_owed_after_the_event_its_level_waits_for(kstore, settings):
+    """Review (1): due on its deadline day only once its after has passed."""
+    from goldpaper.knowledge import reports as rp
+    waited(kstore, settings, [level(price="400000", deadline="2026-10-27", after="2026-10-27T18:30+05:00")])
+    for at, n in ((RUN_AT, 0), (shift(RUN_AT, hours=1), 1)):   # 18:00, then 19:00 PKT
+        cutoff = make_state(as_of=at).cutoff
+        assert len(wt.levels_since(kstore.reader, cutoff, rp.last_final(kstore.reader, cutoff))[1]) == n, at
+
+
+def test_no_fallback_is_owed_within_24_hours_of_a_calendar_event(kstore, settings):
+    """Review (1): yesterday's level due today, the jobs report at 18:30 PKT: a wait for the print stands."""
+    waited(kstore, settings, [level(price="400000", deadline="2026-11-06")], as_of=shift(JOBS_DAY, days=-1))
+    ok(_wait(goal_rig(kstore, settings, as_of=JOBS_DAY), level(price="380000", deadline="2026-11-10"),
+             playbook=[play()]))
+
+
+def test_a_refused_event_names_no_levels_after_so_one_resend_fixes_both(rig):
+    """Review (2): the news-dated event its page doesn't back and the level waiting for it come back together."""
+    reasoned(rig)
+    obs = next(i for i in rig.state.read_ids if i.startswith("obs_"))
+    r = rig.tools.write_view(view(levels=[level(after="US PCE inflation")], playbook=[play(PCE, evidence=[obs])]))
+    assert [e.field for e in r.errors] == ["playbook/0/event", "levels/0/after"]
+
+
+def test_with_no_calendar_event_ahead_the_refusal_names_none(kstore, settings):
+    """Review (3): 12 Nov, the next print 22 days on: no empty list to choose from."""
+    rig = goal_rig(kstore, settings, as_of="2026-11-12T07:00:00Z")
+    r = rig.tools.write_view(view(levels=[level(deadline="2026-11-20")], playbook=[play("US PCE for October")]))
+    assert ("playbook/0/event", "Event 1: US PCE for October is not a calendar event: give {name, at} from a news "
+                                "item or page opened this run.") in _refusals(r)
+
+
+def test_a_levels_after_falls_by_its_deadline_day(rig):
+    """Review (5)."""
+    reasoned(rig)
+    r = rig.tools.write_view(view(levels=[level(deadline="2026-11-05", after="2026-11-06T10:00+05:00")]))
+    assert _refusals(r) == [("levels/0/after", "Level 1: its after (6 Nov 2026, 10:00 PKT) is past its deadline day: "
+                                               "wait for an earlier event, or set a later deadline.")]

@@ -739,7 +739,7 @@
             "properties": { "price": { "$ref": "#/definitions/money" }, "tolas": { "type": "integer", "minimum": 1 }, "set_on": { "$ref": "#/definitions/date" }, "first_price": { "$ref": "#/definitions/money" }, "sell": { "$ref": "#/definitions/money" }, "at": { "$ref": "#/definitions/utc" } }
           }
         },
-        "playbook": { "type": "array", "maxItems": 4, "items": { "$ref": "#/definitions/play" }, "description": "Model (Stage 16, required by code from the goal's start): the dated events of the next 21 days, each with what it means for gold and what we do." },
+        "playbook": { "type": "array", "maxItems": 4, "items": { "$ref": "#/definitions/play" }, "description": "Model (Stage 16, required by write_view's input): the dated events of the next 21 days, each with what it means for gold and what we do." },
         "why_lines": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S" }, "description": "Model (Stage 16): the decision's reasons in plain words, one a line." },
         "biggest_risk": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S", "description": "Model (Stage 16): the biggest risk to the decision, in plain words." },
         "why_before": { "$ref": "#/definitions/because", "description": "Model (Stage 16): why a BUY within Rules.event_quiet_hours before a playbook event can't wait for it: evidence opened this run." },

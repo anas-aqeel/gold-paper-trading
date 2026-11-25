@@ -265,7 +265,7 @@ function nowDid(nw) {   // what we did, the plan's progress, the reasons and the
   const sub = d.action === "BUY" && f ? `for <b>${rs(f.amount)}</b> <span class="muted">(${d.tolas > 1 ? d.tolas + " × (" : ""}${rs(f.price)} + ${rs(f.packing_per_tola)} packing${d.tolas > 1 ? ")" : ""})</span>`
     : f ? `for <b>${rs(f.amount)}</b>` : esc(d.plan || "");
   return `<section class="card hero"><span class="n-lab">What we did</span><span class="n-big">${big}</span><div class="n-sub">${sub}</div>
-    ${all ? `<div class="n-prog"><div class="n-bar"><i style="width:${Math.round(100 * g.bought / all)}%"></i></div><span class="cap">Plan: ${plural(all, "tola")} · <b>${g.bought} bought</b> · ${g.to_go} to go</span></div>` : ""}
+    ${g.to_go ? `<div class="n-prog"><div class="n-bar"><i style="width:${Math.round(100 * g.bought / all)}%"></i></div><span class="cap">Plan: ${plural(all, "tola")} · <b>${g.bought} bought</b> · ${g.to_go} to go</span></div>` : ""}
     ${nw.why_lines.length ? `<span class="n-lab">Why</span><ul class="n-why">${nw.why_lines.map((w, i) => `<li><span class="n-num">${i + 1}</span><span>${esc(w)}</span></li>`).join("")}</ul>` : ""}
     ${nw.biggest_risk ? `<div class="n-risk"><b>Biggest risk:</b> ${esc(nw.biggest_risk)}</div>` : ""}</section>`;
 }
@@ -274,10 +274,10 @@ function nowDates(nw) {   // the playbook's events, then each level's deadline
     <div class="n-evb"><span class="n-evt">${esc(x.name)}</span>${x.branches.map(b => `<div class="n-br">${b.gold ? `<span class="n-tag ${TAG[b.gold][0]}">${esc(b.when)} ${TAG[b.gold][1]}</span><span>Gold likely ${b.gold === "up" ? "rises" : "falls"} → <span class="n-act">${esc(b.we_do)}</span></span>` : `<span class="n-tag gd">${esc(b.when)}</span><span class="n-act">${esc(b.we_do)}</span>`}</div>`).join("")}</div></div>`);
   return card("", "Dates to watch", "what each one means for gold, and what we do", rows.join("") || `<p class="empty">No dated event in the next three weeks.</p>`);
 }
-function nowView(o) {   // our call and the next days and weeks in words
-  const tone = w => w.includes("up") ? "u" : w.includes("down") ? "d" : "";
+function nowView(o) {   // our call and the next days and weeks in words, as the email says them
+  const [dw, dc] = way(o.days), [ww, wc] = way(o.weeks);
   return `<section class="card"><span class="n-lab">Our view</span><div class="n-call">${esc(o.call)}</div>${kv("How sure", pct(o.confidence))}
-    ${kv("Next few days", esc(o.days), "n-w " + tone(o.days))}${kv("Next few weeks", esc(o.weeks), "n-w " + tone(o.weeks))}${kv("We're wrong if", esc(o.wrong_if), "n-w")}
+    ${kv("Next few days", dw, "n-w " + dc)}${kv("Next few weeks", ww, "n-w " + wc)}${kv("We're wrong if", esc(o.wrong_if), "n-w")}
     <span class="cap">Code checks this on ${esc(day(o.by))} and keeps score.</span></section>`;
 }
 function nowMoney(nw) {   // prices now and the paper account, in plain words

@@ -422,10 +422,10 @@ def board(sell: str) -> dict:
 
 
 def waited(kstore: KStore, settings: Settings, levels: Sequence[dict], sell: str = "422156", buy: int = 0,
-           **kw: Any) -> Rig:
+           as_of: str = shift(RUN_AT, days=-1), **kw: Any) -> Rig:
     """Yesterday's run (26 Oct, 18:00 PKT), the TT-bar sell at `sell`: a wait (or a BUY of `buy`) whose final view
     holds `levels` (and `kw`, e.g. a playbook)."""
-    as_of, act = shift(RUN_AT, days=-1), {"action": "BUY", "tolas": buy} if buy else {"action": "HOLD"}
+    act = {"action": "BUY", "tolas": buy} if buy else {"action": "HOLD"}
     kstore.prices(shift(as_of, minutes=-10), overrides=board(sell))
     rig = make_rig(kstore, settings, state=make_state(run_id=PREV_RUN_ID, as_of=as_of))
     brief(rig)
