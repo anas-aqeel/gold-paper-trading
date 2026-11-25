@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit
 
 from goldpaper import units
@@ -125,6 +125,9 @@ def _specialists(d: Desk, st: RunState) -> list[dict]:
     return out
 
 
+LEAN = Decimal("0.10")   # a horizon leans one way when up and down differ by this much (Stage 16)
+
+
 def _view(d: Desk, v: dict) -> dict:
     """A stored final view as the pages show it: the call (its test in words), the plan, levels, the trade weighed,
     horizons in words, drivers, wake-ups."""
@@ -164,7 +167,64 @@ def now(d: Desk) -> dict:
         out["view"] = _view(d, views[-1])
         out["critic"] = {"line": compose.critic_line(views, critiques), "objections": sum(
             OBJECTION in f["extensions"] for c in critiques for f in c["findings"])}
-    return out
+    return out | _plain(d, st, rec, decisions, views[-1] if views else None)
+
+
+def lean(chances: Mapping[str, Any]) -> str:
+    """A horizon's chances in words (Stage 16): up − down ≥ 0.10 more likely up, ≤ −0.10 more likely down."""
+    gap = dec(chances["up"]) - dec(chances["down"])
+    return "More likely up ▲" if gap >= LEAN else "More likely down ▼" if gap <= -LEAN else "No clear direction"
+
+
+def _gap_words(gap: Decimal, costs: Decimal) -> str:
+    """The account against the starting cash in plain words: below it by no more than the buying costs (packing and
+    the TT-bar's gap at today's prices) is only the cost of buying."""
+    if gap <= 0:
+        return f"{rp.fmt_rs(-gap)} above the start." if gap else "Just as at the start."
+    return f"{rp.fmt_rs(gap)} below the start: " + (
+        "that's only the cost of buying (packing and the dealer's gap)." if gap <= costs else
+        f"{rp.fmt_rs(costs)} of it is the cost of buying (packing and the dealer's gap), the rest the price.")
+
+
+def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) -> dict:
+    """The simple Now page (Stage 16, the owner's mockup): what we did and the plan's progress, the reasons and the
+    biggest risk, the dates to watch (the playbook, then each BUY level's deadline), our view in words, the prices,
+    the account in plain words and what we watch, all from stored records."""
+    rules, s = d.settings.rules, view["extensions"][SIGNALS] if view else {}
+    buys = [lv for lv in s.get("levels", ()) if lv["action"] == "BUY"]
+    bought = sum(r.body["tolas"] for r in decisions if r.body["action"] == "BUY"
+                 and karachi_date(r.as_of).isoformat() >= rules.goal_since)
+    tt = {x: rp.readable_latest(d.store, st, rp.TT_SERIES, x) for x in ("sell", "buy")}
+    world, week = rp.readable_latest(d.store, st, rp.WORLD_SERIES, "spot"), an.premium_week(d.store, st.cutoff)
+    book = ledger.book_of(decisions, rules)
+    worth = tt["buy"] and book.cash + book.tolas * dec(tt["buy"].value)
+    gap = worth is not None and rules.start_cash_pkr - worth
+    costs = tt["buy"] and book.tolas * (dec(tt["sell"].value) - dec(tt["buy"].value) + rules.packing_per_tola_pkr)
+    t = s.get("thesis")
+    return {
+        "next_run": next((n["at"] for n in schedule(d)["next"] if not n["skipped"]), None),
+        "did": {k: rec.body[k] for k in ("action", "tolas", "fill")} | {"plan": s.get("plan_summary")},
+        "progress": {"bought": bought, "to_go": sum(lv["tolas"] for lv in buys)},
+        "why_lines": s.get("why_lines", []), "biggest_risk": s.get("biggest_risk"),
+        "dates": [{"at": x["at"], "name": x["event"] if isinstance(x["event"], str) else x["event"]["name"],
+                   "branches": x["branches"]} for x in sorted(s.get("playbook", ()), key=lambda x: x["at"])] + [
+            {"day": lv["deadline"], "name": "Our deadline", "branches": [{"when": "Not bought yet", "gold": None,
+             "we_do": f"If {rp.fmt_rs(lv['price'])} isn't reached: "
+             + (f"we buy {lv['fallback']['tolas']} tola{'s' * (lv['fallback']['tolas'] != 1)} at the market price. "
+                "No more waiting." if lv["fallback"]["action"] == "buy" else
+                f"we don't buy then ({lv.get('fallback_why', '')}).")}]}
+            for lv in sorted(buys, key=lambda lv: lv["deadline"]) if lv.get("deadline")],
+        "outlook": t and {"call": t["call"], "confidence": t["confidence"], "wrong_if": t["wrong_if"], "by": t["by"],
+                          **{h["horizon"]: lean(h["chances"]) for h in view["views"]}},
+        "price": {"pay": tt["sell"] and tt["sell"].value, "get": tt["buy"] and tt["buy"].value,
+                  "world": world and world.value, "usual_pct": week and week["median"],
+                  "premium_pct": tt["buy"] and tt["buy"].extra.get("checks", {}).get("parity_gap_pct")},
+        "money": {"tolas": book.tolas, "cash": book.cash, "worth": worth,
+                  "line": None if worth is None else _gap_words(gap, costs)},
+        "watch": [{"dir": "down" if lv["crosses"] == "below" else "up", "words": f"The price {'drops' if lv['crosses']
+                   == 'below' else 'rises'} to {rp.fmt_rs(lv['price'])} (our buy point)"} for lv in buys] + [
+            {"dir": {"lt": "down", "le": "down", "gt": "up", "ge": "up"}.get(w["condition"].get("test", {}).get("op")),
+             "words": events.wake_words(d.registries, w)} for w in s.get("wake_ups", ())]}
 
 
 def account(d: Desk) -> dict:

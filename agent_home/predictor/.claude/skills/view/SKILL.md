@@ -83,6 +83,12 @@ one line for the owner.
   Only the latest final view's wake-ups are watched: a new final view replaces them, so set again any you still
   want. Once the day has had an extra run, each also needs why_another: what is still unstable, what that run found,
   and why the next routine run is too late; without it, it wakes no second extra run that day.
+- playbook (0 to 4): the dated events of the next 21 days that can move gold: a calendar event by its brief name,
+  or one from the news as {name, at} (a time with its zone) citing the item or page you opened that dates it (never
+  a remembered date). Each has two branches: when (plain words, like "Hotter than expected"), which way gold likely
+  goes, and what we do then (a step of the plan: a level, a fallback, hold). A level that should wait for an event
+  names it in after: only prices after it reach the level.
+- why_lines (1 to 3) and biggest_risk: the decision's reasons and its biggest risk, in plain words for the owner.
 - proposed: the buy or the wait (`decide-trade`) and its asymmetry in one line, weighing the waiting cost.
 - long_view: one cited line: how far below the high, the room to recover.
 

@@ -37,6 +37,9 @@ PLACEHOLDER_HASH = "sha256:" + "0" * 64   # a hash the writer fills (a link or t
 PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", "release_tag")
 HORIZON_DAYS = {"days": 7, "weeks": 28, "months": 91}
 CALL_DAYS = HORIZON_DAYS["months"]          # a call's by: at most this many days ahead
+REQUIRED_16 = {"playbook": "the dated events of the next 21 days and what each means (an empty list when none).",
+               "why_lines": "the decision's reasons in plain words, one to three lines.",
+               "biggest_risk": "the biggest risk to the decision, in plain words."}   # Stage 16, from the goal
 TRAIL_BAND = Decimal("0.03")              # a new level carries an old one within 3% of its price (Stage 15)
 LEVEL_RANGE_DAYS = 30                     # technicals' level candidates: at least the average daily range away
 LONG_SWING_DAYS = 1095                    # at its lows: a support from parity's swings of up to 3 years
@@ -197,8 +200,9 @@ def cited(view: Mapping[str, Any]) -> list[str]:
                               + s["long_view"]["evidence"] + [h for a in s["answers"] for h in a["evidence"]]
                               + [h for x in s["levels"] + s.get("wake_ups", []) for h in x.get("evidence", ())]
                               + list(s.get("thesis", {}).get("evidence", ()))
-                              + [h for k in ("lowered_because", "fallback_skipped") for h in s.get(k, {}).get(
-                                  "evidence", ())]
+                              + [h for k in ("lowered_because", "fallback_skipped", "why_before")
+                                 for h in s.get(k, {}).get("evidence", ())]
+                              + [h for x in s.get("playbook", ()) for h in x["evidence"]]
                               + [h for r in s.get("voices", ()) for h in r["evidence"]]))
 
 
@@ -263,9 +267,9 @@ def levels_since(store: SqliteStoreReader, cutoff: Cutoff, view: Mapping[str, An
              if o.observed_at > view["as_of"] and "market_closed" not in o.flags]
     reached, expired = [], []
     for lv in (x for x in view["extensions"][SIGNALS]["levels"] if x["action"] == "BUY"):
-        p = dec(lv["price"])
-        if hit := next((o for o in sells if (dec(o.value) <= p if lv["crosses"] == "below" else dec(o.value) >= p)),
-                       None):
+        p = dec(lv["price"])   # a level that waits for an event (after, Stage 16) counts only readings after it
+        if hit := next((o for o in sells if o.observed_at > lv.get("after_at", "") and (
+                dec(o.value) <= p if lv["crosses"] == "below" else dec(o.value) >= p)), None):
             reached.append(lv | trail(lv, view) | {"sell": dec_str(dec(hit.value), 2), "at": hit.observed_at})
         elif due(lv, karachi_date(cutoff.as_of)):
             expired.append(lv)
@@ -297,6 +301,20 @@ def needed_chance(lv: Mapping[str, Any], bar: Decimal) -> Decimal | None:
     w = max(dec(lv["edge"].get("waiting_cost", {}).get("rs_per_tola", "0")), Decimal(0))
     rc = (w + bar * sell / 100) / (sell + w - price) if sell + w > price else Decimal(2)
     return rc.quantize(Decimal("0.01"), ROUND_CEILING) if rc <= 1 else None
+
+
+def _after(lv: Mapping[str, Any], when: Mapping[str, str | None]) -> dict:
+    """A level's `after` (Stage 16) with its time in UTC: a playbook event's, else the zoned date-time given; without
+    a time it is stored as written and refused."""
+    if "after" not in lv:
+        return {}
+    at = when.get(lv["after"])
+    if not at and "T" in lv["after"]:
+        try:
+            at = rp.model_time(lv["after"])
+        except ValueError:
+            pass
+    return {"after": lv["after"]} | ({"after_at": at} if at else {})
 
 
 def stale_words(stale: Sequence[str]) -> str:
@@ -347,9 +365,12 @@ def view_texts(view: Mapping[str, Any]) -> list[str]:
             + [t for v in view["views"] for t in v["counterpoints"] + v["what_would_change"]]
             + [lv[k] for lv in s["levels"] for k in ("reason", "fallback_why") if lv.get(k)]
             + [s["proposed"]["asymmetry"], s["long_view"]["text"]]
-            + [s[k]["text"] for k in ("lowered_because", "fallback_skipped") if s.get(k)]
+            + [s[k]["text"] for k in ("lowered_because", "fallback_skipped", "why_before") if s.get(k)]
+            + list(s.get("why_lines", ()))
+            + [b[k] for x in s.get("playbook", ()) for b in x["branches"] for k in ("when", "we_do")]
+            + [x["event"]["name"] for x in s.get("playbook", ()) if isinstance(x["event"], dict)]
             + [a["reason"] for a in s["answers"]] + [r["why"] for r in s.get("voices", ())]
-            + [s[k] for k in ("changed", "no_level", "plan_summary") if s.get(k)]
+            + [s[k] for k in ("changed", "no_level", "plan_summary", "biggest_risk") if s.get(k)]
             + [s["thesis"][k] for k in ("call", "why", "expect", "wrong_if") if "thesis" in s]
             + [w[k] for w in s.get("wake_ups", ()) for k in ("reason", "why_another") if w.get(k)])
 
@@ -627,9 +648,11 @@ class WriteTools:
             return self._refuse(tool, "report", [_fe("No TT-bar buy and sell were stored by the cutoff, so no view "
                                                      "can be priced in this run.", "stage")])
         wakes, errors = self._wake_ups(d)
+        plays, bad = self._playbook(d)
+        errors += bad
         prev = rp.last_final(self.store, self.state.cutoff)
         since = (prev, *levels_since(self.store, self.state.cutoff, prev))
-        body = self._view_body(d, tt, wakes, since)
+        body = self._view_body(d, tt, wakes, since, plays)
         errors += self._view_errors(body, d, dec(tt["sell"].value), since) + (
             self._answers(body) if stage == "final" else [])
         unread = dict.fromkeys(p["report_id"] for p in self.state.passes if stage == "draft" and p["report_id"]
@@ -683,7 +706,7 @@ class WriteTools:
                 for v in sorted(d["views"], key=lambda v: HORIZON_DAYS.get(v["horizon"], 0))]
 
     def _view_body(self, d: Mapping[str, Any], tt: Mapping[str, Observation], wakes: list[dict],
-                   since: tuple[Mapping[str, Any] | None, list[dict], list[dict]]) -> dict:
+                   since: tuple[Mapping[str, Any] | None, list[dict], list[dict]], plays: list[dict]) -> dict:
         stage, now = d["stage"], {s: dec(o.value) for s, o in tt.items()}
         drivers = [self._finding("driver", CATEGORY[x["channel"]], x, DRIVER, {k: x[k] for k in (
             "channel", "basis", "rupees_per_tola", "horizons", "evidence", "size_basis")}) for x in d["drivers"]]
@@ -696,10 +719,13 @@ class WriteTools:
         costed, (prev, reached, _) = self._costed(d), since
         old = carried(d.get("levels", []), prev["extensions"][SIGNALS]["levels"] if prev else [],
                       karachi_date(self.state.cutoff.as_of))
+        when = {x["event"] if isinstance(x["event"], str) else x["event"]["name"]: x.get("at") for x in plays}
         signals = {"levels": [self._commit(self._level(lv, now, pts, week), lv, d, costed,
-                                           old.get(i) and (old[i], prev)) for i, lv in enumerate(d.get("levels", []))],
-                   "changed": d["changed"],
-                   **{k: d[k] for k in ("no_level", "lowered_because", "fallback_skipped") if d.get(k)},
+                                           old.get(i) and (old[i], prev)) | _after(lv, when)
+                              for i, lv in enumerate(d.get("levels", []))],
+                   "changed": d["changed"], **({"playbook": plays} if "playbook" in d else {}),
+                   **{k: d[k] for k in ("no_level", "lowered_because", "fallback_skipped", "why_before", "why_lines",
+                                        "biggest_risk") if d.get(k)},
                    "wake_ups": wakes, "reached_since_last": [{k: x[k] for k in (
                        "price", "tolas", "set_on", "first_price", "sell", "at")} for x in reached],
                    "proposed": dict(d["proposed"]) | ({"waiting_cost": {"horizon": costed["horizon"], "rs_per_tola":
@@ -772,8 +798,18 @@ class WriteTools:
         paced = to_utc_str(parse_utc(self.state.cutoff.as_of) - timedelta(days=self.rules.step_gap_days))
         stepped = any(x.body["action"] == "BUY" and x.as_of >= paced
                       for x in ledger.decisions(self.store, self.state.cutoff))   # a step bought lately: no rush
-        if p["action"] == "HOLD" and not stepped and wait is not None and wait > -bar * tt_sell / 100 and (
-                best is None or best < bar):
+        quiet = to_utc_str(parse_utc(self.state.cutoff.as_of) + timedelta(hours=self.rules.event_quiet_hours))
+        soon = next((x for x in s.get("playbook", ()) if self.state.cutoff.as_of < x.get("at", "") <= quiet), None)
+        why = s.get("why_before")
+        bad = self._unopened(why["evidence"]) if why else []
+        if p["action"] == "BUY" and soon and (not why or bad):
+            name = soon["event"] if isinstance(soon["event"], str) else soon["event"]["name"]
+            errors.append(_fe(f"{name} comes at {fmt_pkt(soon['at'])}, within {self.rules.event_quiet_hours} hours: "
+                              "a BUY before it needs why_before: why waiting those hours costs more, on news you "
+                              "opened with read_news or pages you fetched this run"
+                              + (f" (not opened: {', '.join(bad)})" if bad else "") + ".", "why_before"))
+        if p["action"] == "HOLD" and not stepped and not soon and wait is not None and wait > -bar * tt_sell / 100 and (
+                best is None or best < bar):   # waiting for a dated event's data is a wait (Stage 16)
             needs = "; ".join(f"level {i} at {rp.fmt_rs(lv['price'])} needs a reach_chance of "
                               + (f"{n} or more" if (n := needed_chance(lv, bar)) else "more than 1: none gives it")
                               for i, lv in enumerate(buys, 1))
@@ -815,11 +851,48 @@ class WriteTools:
         on new evidence only; [] when it is missing."""
         if not because:
             return []
-        fetched = {u for w in self.state.web if w["tool"] == "WebFetch" for u in w["urls"]}
-        old = set(cited(prev)) if prev else set()
-        bad = [h for h in because["evidence"] if h in old or not (
-            (h.startswith("nws_") and h in self.state.opened) or (h.startswith("http") and h in fetched))]
+        old, unopened = set(cited(prev)) if prev else set(), set(self._unopened(because["evidence"]))
+        bad = [h for h in because["evidence"] if h in old or h in unopened]
         return bad or (None if because["evidence"] else [])
+
+    def _unopened(self, evidence: Sequence[str]) -> list[str]:
+        """The handles that are not news opened with read_news or pages fetched with WebFetch in this run."""
+        fetched = {u for w in self.state.web if w["tool"] == "WebFetch" for u in w["urls"]}
+        return [h for h in evidence if not ((h.startswith("nws_") and h in self.state.opened)
+                                            or (h.startswith("http") and h in fetched))]
+
+    def _playbook(self, d: Mapping[str, Any]) -> tuple[list[dict], list[Problem]]:
+        """The playbook as stored (each event's time in UTC) and what is wrong with it: each event a calendar event by
+        its name, or one from the news ({name, at} with a zoned time) citing a news item or page opened this run; each
+        after the cutoff and within Rules.playbook_days."""
+        c, out, errors = self.state.cutoff, [], []
+        until = to_utc_str(parse_utc(c.as_of) + timedelta(days=self.rules.playbook_days))
+        cal: dict[str, str] = {}   # each name's next time (a name recurs each year)
+        for e in rp.calendar_events(self.registries):
+            if e["status"] == "active" and e["kind"] != "holiday" and e["at"] > c.as_of:
+                cal.setdefault(e["name"], e["at"])
+        for i, x in enumerate(d.get("playbook", ())):
+            ev, at, why = x["event"], None, None
+            if isinstance(ev, str):
+                at = cal.get(ev)
+                why = None if at else (f"Event {i + 1}: {ev[:80]} is not a calendar event: name one ("
+                                       + "; ".join(n for n, t in cal.items() if c.as_of < t <= until)
+                                       + "), or give {name, at} from a news item or page opened this run.")
+            else:
+                try:
+                    at = rp.model_time(ev["at"]) if "T" in ev["at"] else None
+                except ValueError:
+                    pass
+                why = (f"Event {i + 1} ({ev['name']}): at is a date-time with its zone." if not at else
+                       f"Event {i + 1} ({ev['name']}) is not on the calendar: cite the news item you opened or the "
+                       "page you fetched this run that dates it." if set(self._unopened(x["evidence"])) == set(
+                           x["evidence"]) else None)
+            if at and not why and not c.as_of < at <= until:
+                why = (f"Event {i + 1} falls after the cutoff and within {self.rules.playbook_days} days, or it is no "
+                       "event to plan for.")
+            errors += [_fe(why, f"playbook/{i}/event")] * bool(why)
+            out.append(dict(x) | ({"at": at} if at else {}))
+        return out, errors
 
     def _wake_ups(self, d: Mapping[str, Any]) -> tuple[list[dict], list[Problem]]:
         """The view's wake-ups as stored (times in UTC; a calendar event's time filled in) and what is wrong with each:
@@ -953,6 +1026,10 @@ class WriteTools:
             errors += [_fe(f"Level {i + 1}: a fallback of none needs fallback_why: why not buy at market if the level "
                            "is not reached by its deadline.", f"levels/{i}/fallback_why")] * (
                 f["action"] == "none" and not lv.get("fallback_why"))
+        errors += [_fe(f"Level {i + 1}: after is a playbook event's name or a date-time with its zone.",
+                       f"levels/{i}/after") for i, lv in enumerate(s["levels"])
+                   if "after" in lv and "after_at" not in lv]
+        errors += [_fe(f"{k} is required: " + REQUIRED_16[k], k) for k in REQUIRED_16 if buying and k not in d]
         can = int(book.cash // (tt_sell + self.rules.packing_per_tola_pkr))   # the tolas the cash buys
         errors += self._commitments(s, since, can, tt_sell) if buying else []
         t, by = d["thesis"], _date(d["thesis"]["by"])

@@ -17,6 +17,9 @@ description: Decide when and how much gold to buy - BUY n whole tolas now, or wa
      plan the next: code refuses a wait without one, except within 3 days of a buy (steps are paced, never rushed).
    - Every BUY rests on the call's evidence opened this run (why now, why this size); "waiting has no edge" alone
      is never the reason.
+   - Plan around the dated events: prefer buying after a major print. Within 24 hours before a playbook event a
+     wait needs no edge; a BUY then needs why_before: why waiting those hours costs more, on evidence opened this
+     run.
    - Never SELL under this goal.
 4. proposed.asymmetry: one line weighing buying now against the waiting cost, in rupees a tola.
 5. In session 2, after the final view: `write_decision` with its proposed action and tolas. reason: one or two plain

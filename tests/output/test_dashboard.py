@@ -153,6 +153,60 @@ def test_a_levels_trail_shows_its_first_price_moves_reaches_and_reasons(kstore, 
         "Lowered on 28 Oct because: <b>(Illustrative)</b> The dollar turned."]   # the page escapes it
 
 
+PCE = {"event": {"name": "US PCE inflation", "at": "2026-10-28T10:00+05:00"}, "evidence": [NEW], "branches": [
+    {"when": "Hotter", "gold": "down", "we_do": "We buy the 2nd tola at our buy point."},
+    {"when": "Cooler", "gold": "up", "we_do": "We hold our 1 tola and don't chase."}]}
+
+
+def test_the_now_page_is_what_we_did_the_dates_to_watch_and_our_view_in_plain_words(kstore, settings):
+    """Stage 16 (the owner's mockup): yesterday's buy of 1 tola under the goal, today a wait with one 2nd-tola level
+    and a news-dated print in the playbook; the plan's progress counts the buys since the goal began and the open
+    levels; each horizon in words; the account in plain words; the level's deadline as the last date."""
+    waited(kstore, settings, [level(reach_chance="0.5")], buy=1)
+    rig = goal_rig(kstore, settings)
+    fetched(rig.state, NEW)
+    wait = view(action="HOLD", levels=[level(price="412000", reach_chance="0.5")], playbook=[PCE],
+                why_lines=["(Illustrative) We bought our 1st tola yesterday.",
+                           "(Illustrative) Tonight's print decides."],
+                biggest_risk="(Illustrative) A hot print pushes gold lower first.")
+    ok(rig.tools.write_view(wait))
+    ok(as_critic(rig, critique()))
+    ok(rig.tools.write_view(wait | {"stage": "final", "answers": []}))
+    ok(rig.tools.write_decision(decide("HOLD", None)))
+    goal = replace(settings, rules=replace(settings.rules, goal_since="2026-10-01"))
+    now = plain(dashboard.now(desk(kstore, goal)))
+    assert (now["did"]["action"], now["did"]["plan"], now["progress"]) == ("HOLD", view()["plan_summary"], {
+        "bought": 1, "to_go": 1})
+    assert (now["why_lines"], now["biggest_risk"]) == (wait["why_lines"], wait["biggest_risk"])
+    assert now["dates"] == [{"at": "2026-10-28T05:00:00Z", "name": "US PCE inflation", "branches": PCE["branches"]},
+                            {"day": "2026-11-10", "name": "Our deadline", "branches": [{
+                                "when": "Not bought yet", "gold": None, "we_do": "If Rs 412,000 isn't reached: we buy "
+                                "1 tola at the market price. No more waiting."}]}]
+    assert {k: now["outlook"][k] for k in ("days", "weeks", "months", "by")} == {
+        "days": "More likely up ▲", "weeks": "More likely up ▲", "months": "More likely up ▲", "by": THESIS["by"]}
+    assert now["price"] == {"pay": "422156", "get": "420956", "world": "4061.16", "usual_pct": "-0.84",
+                            "premium_pct": "-0.8391"}   # the price check's gap at the latest read
+    assert now["money"] == {"tolas": 1, "cash": "575844.00", "worth": "996800.00", "line": (
+        "Rs 3,200 below the start: that's only the cost of buying (packing and the dealer's gap).")}
+    assert now["watch"] == [{"dir": "down", "words": "The price drops to Rs 412,000 (our buy point)"}]
+    assert plain(dashboard.now(desk(kstore, settings)))["progress"] == {"bought": 0, "to_go": 1}, "before the goal"
+
+
+@pytest.mark.parametrize("up, down, words", [
+    ("0.45", "0.35", "More likely up ▲"), ("0.40", "0.35", "No clear direction"),
+    ("0.30", "0.40", "More likely down ▼"), ("0.2", "0.29", "No clear direction")])
+def test_each_horizon_reads_as_more_likely_up_or_down_only_10_points_apart(up, down, words):
+    assert dashboard.lean({"up": up, "flat": "0", "down": down}) == words
+
+
+def test_the_now_page_stacks_its_two_columns_at_phone_width():
+    """The mockup's columns wrap (flex) below about 900 px; each column may shrink; the page keeps its viewport."""
+    page = (REPO_ROOT / "src/goldpaper/output/dashboard.html").read_text()
+    assert 'name="viewport" content="width=device-width' in page
+    assert ".n-cols { display: flex; flex-wrap: wrap;" in page and ".n-left { flex: 999 1 560px; min-width: 0;" in page
+    assert ".n-right { flex: 1 1 330px; min-width: 0;" in page
+
+
 def test_every_view_builds_from_an_empty_store(kstore, settings):
     d = desk(kstore, settings)
     assert plain(dashboard.now(d)) == {"as_of": LATER, "decision": None, "view": None, "critic": None,
@@ -326,7 +380,8 @@ def _render(tmp_path: Path, data: dict) -> dict:
 
 
 def _api(d, run_id) -> dict:
-    """Every view's body; the full report with a specialist's Report and two sources besides the fixture's."""
+    """Every view's body; the full report with a specialist's Report and two sources besides the fixture's; Now with a
+    playbook row besides its deadline row."""
     full = plain(dashboard.report(d, run_id)) | {"sources": [
         {"publisher": "Business Recorder", "title": "(Illustrative) Gold steadies", "at": RUN_AT,
          "url": "https://example.org/a"}, {"publisher": "example.org", "title": None, "path": "/b", "url": "ftp://b"}],
@@ -340,8 +395,13 @@ def _api(d, run_id) -> dict:
                          "digest": [{"name": "highest_target", "text": "(Illustrative) $4,500 by March, ING"}],
                          "levels": None, "cases": [{"label": "GEO-1", "title": "(Illustrative) Haven demand firms",
                                                     "status": "escalating", "facts": "opened 27 Oct 2026"}]}]}
-    return {f"/api/{n}": plain(f(d)) for n, f in dashboard.API.items()} | {
+    out = {f"/api/{n}": plain(f(d)) for n, f in dashboard.API.items()} | {
         f"/api/runs/{run_id}": plain(dashboard.run(d, run_id)), f"/api/runs/{run_id}/report": full}
+    out["/api/now"]["dates"].insert(0, {"at": "2026-11-06T13:30:00Z", "name": "US jobs report for October",
+                                        "branches": [{"when": "Strong", "gold": "down",
+                                                      "we_do": "we buy 1 tola at Rs 410,000."},
+                                                     {"when": "Weak", "gold": "up", "we_do": "we hold."}]})
+    return out
 
 
 @pytest.mark.skipif(not NODE, reason="node is not installed")
@@ -350,16 +410,16 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
     times as the emails write them; the minute's refresh leaves a run time being edited alone."""
     d, run_id = decided
     data = _api(d, run_id)
-    data["/api/now"]["view"]["levels"][0]["history_odds"] = [{"days": 7, "reached": {"share": "0.31"}},
-                                                             {"days": 28, "reached": {"share": "0.52"}}]
+    data[f"/api/runs/{run_id}/report"]["view"]["levels"][0]["history_odds"] = [
+        {"days": 7, "reached": {"share": "0.31"}}, {"days": 28, "reached": {"share": "0.52"}}]
     data["/api/now"]["cases"] = [{"label": "GEO-1", "owner": "news", "title": "(Illustrative) Haven demand firms",
                                   "status": "escalating",
                                   "facts": "opened 27 Oct 2026 · 0 of 10 run days used · expected +0.43%"}]
     views = _render(tmp_path, data)
-    assert "History: reached in 1 week 31% · in 4 weeks 52%" in views["now"]
+    assert "History: reached in 1 week 31% · in 4 weeks 52%" in views["report"]
     reach = ("Reached if world gold falls to about $3,944 (−2.9%) with today&#39;s −0.8% premium; at today&#39;s world "
              "price the premium would have to drop to −3.7% (this week −0.8% to −0.8%).")   # the level's premium_check
-    assert reach in views["now"] and reach in views["report"]
+    assert reach in views["report"]
     assert re.sub(r"<[^>]*>", "", views["specialists"]).count(
         "GEO-1 · News · (Illustrative) Haven demand firmsescalating · opened 27 Oct 2026 · 0 of 10 run days used") == 1
     assert views.pop("refresh") == {"edited": False, "idle": True}, "the minute's refresh never undoes an edit"
@@ -376,15 +436,30 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
                   "The reasoning: 3 scenarios weighed, 1 kept", "highest target (Illustrative) $4,500 by March, ING",
                   "GEO-1 · escalating", "Sources: 1 article and 1 web page read", "example.org/b"):
         assert words in full, words
-    # Stage 14: the call on Now and at the top of the report, the plan's line, the waiting cost, the timing score
+    # Stage 16: the simple Now page, top to bottom, as the owner's mockup
     now, full = (unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", views[k]))) for k in ("now", "report"))
-    for words in (f"Plan: {view()['plan_summary']}", f"Our call · 60% by 22 Jan {THESIS['call']}",
-                  f"Wrong if {THESIS['wrong_if']}", "Buying since 24 Nov 2026: no purchase yet."):
+    for words in ("Tue 27 Oct · from the 6 PM run · paper test, not advice Next run: ",
+                  "What we did Bought 1 tola for Rs 424,156 (Rs 422,156 + Rs 2,000 packing) "
+                  "Plan: 1 tola · 0 bought · 1 to go Why 1 (Illustrative) The dollar slides, and the bar follows "
+                  "within days. Biggest risk: (Illustrative) The dollar firms again.",
+                  "Dates to watch what each one means for gold, and what we do 6 Nov · 6:30 PM US jobs report for "
+                  "October Strong ▼ Gold likely falls → we buy 1 tola at Rs 410,000. Weak ▲ Gold likely rises → we "
+                  "hold. 10 Nov Our deadline Not bought yet If Rs 410,000 isn't reached: we buy 1 tola at the market "
+                  "price. No more waiting.",
+                  f"Our view {THESIS['call']} How sure 60% Next few days More likely up ▲ Next few weeks More likely "
+                  f"up ▲ We're wrong if {THESIS['wrong_if']} Code checks this on 22 Jan and keeps score.",
+                  "Prices now You pay for 1 tola Rs 422,156 You get back for 1 tola Rs 420,956 World gold $4,061 / oz "
+                  "Local extra over world −0.8% Usually about −0.8% this week. Rawalpindi/Islamabad bar.",
+                  "Your paper account Gold 1 tola Cash left Rs 575,844 Worth now Rs 996,800 Rs 3,200 below the start: "
+                  "that's only the cost of buying (packing and the dealer's gap).",
+                  "We'll look again earlier if ▼ The price drops to Rs 410,000 (our buy point) Checked by code every "
+                  "hour from 11 AM to 9 PM. Read the full report →"):
         assert words in now, words
+    assert "Which way next?" not in now, "the chances stay in the full report"
     assert full.index("Our call") < full.index("Decision"), "the call at the top"
     plan = ("Our chance by 10 Nov: 30% · if not reached: buy 1 tola at market · this plan's expected cost vs buying "
             "now: Rs 1,547 cheaper.")   # Stage 15: each level's own odds, fallback and edge
-    assert plan in now and plan in full and "Level trail first price, moves, reached Rs 410,000 set 27 Oct." in full
+    assert plan in full and "Level trail first price, moves, reached Rs 410,000 set 27 Oct." in full
     for words in (f"Our call 60% by 22 Jan {THESIS['call']} Why {THESIS['why']} We expect {THESIS['expect']} "
                   f"Wrong if {THESIS['wrong_if']} Code checks it at the end of 22 Jan World spot above $3,900.00/oz",
                   "Cost of waiting (few days): +Rs 3,000 a tola"):
@@ -400,7 +475,7 @@ def test_the_page_escapes_every_string_the_api_gives(decided, tmp_path):
     reaches the page as markup. Times, numbers and the fixed words the page looks up stay as they are."""
     d, run_id = decided
     x = "<img src=x onerror=alert(1)>\"'<script>alert(2)</script>"
-    keep = {"horizon", "action", "side", "stage", "unit", "answer", "call"}   # schema enums the page compares (a word)
+    keep = {"horizon", "action", "side", "stage", "unit", "answer", "call", "dir", "gold"}   # enums the page compares
 
     def taint(v, key=""):
         if isinstance(v, dict):

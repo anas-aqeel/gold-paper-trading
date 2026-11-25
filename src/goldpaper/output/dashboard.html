@@ -53,10 +53,7 @@ svg { display: block; width: 100%; height: auto; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; font: 600 12px var(--sans); padding: 6px 10px; border-radius: 999px; }
 .d { color: var(--down); } .u { color: var(--up); } .e { color: var(--even); }
-.chip.d, .h.d { background: var(--down-soft); } .chip.u, .h.u { background: var(--up-soft); } .chip.e, .h.e { background: var(--even-soft); }
-.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.h { border-radius: 14px; padding: 14px 8px; text-align: center; display: grid; gap: 4px; }
-.h span { font-size: 12px; color: var(--muted); } .h b { font: 800 26px var(--display); } .h em { font-style: normal; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.chip.d { background: var(--down-soft); } .chip.u { background: var(--up-soft); } .chip.e { background: var(--even-soft); }
 .big { font: 700 30px var(--display); letter-spacing: -.01em; }
 .row2 { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
 .row2 + .row2 { border-top: 1px solid var(--line); padding-top: 12px; }
@@ -99,6 +96,29 @@ a { color: var(--gold-2); } a.btn { text-decoration: none; justify-self: start; 
 details.card { display: block; } details.card > summary { cursor: pointer; } .fb { display: grid; gap: 12px; margin-top: 12px; }
 .pm { border: 1px dashed rgba(247,213,122,.4); background: rgba(247,213,122,.06); border-radius: 14px; padding: 14px; display: grid; gap: 8px; }
 .src { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; } .src .cap:first-child { width: 150px; } .src .cap:last-child { margin-left: auto; }
+/* The simple Now page (Stage 16, the owner's mockup): two columns that stack at phone width. */
+.n-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+.n-pill { font: 600 13px var(--sans); padding: 8px 12px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--line); }
+.n-cols { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.n-left { flex: 999 1 560px; min-width: 0; display: grid; gap: 16px; } .n-right { flex: 1 1 330px; min-width: 0; display: grid; gap: 16px; }
+.n-lab { font: 600 12px var(--sans); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.n-big { font: 800 clamp(32px, 7vw, 44px)/1.05 var(--display); letter-spacing: -.02em; color: var(--gold-2); } .n-sub { font-size: 17px; }
+.n-prog { display: grid; gap: 6px; } .n-bar { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; } .n-bar i { display: block; height: 100%; background: var(--gold); border-radius: 6px; }
+.n-why { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; } .n-why li { display: flex; gap: 12px; align-items: flex-start; font-size: 15.5px; }
+.n-num { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--gold-soft); color: var(--gold-2); font: 700 13px var(--sans); display: grid; place-items: center; }
+.n-risk { background: var(--down-soft); border: 1px solid rgba(255,122,102,.3); border-radius: 14px; padding: 12px 14px; font-size: 15px; }
+.n-ev { display: flex; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); } .n-ev:first-of-type { border-top: 0; padding-top: 4px; }
+.n-date { flex: none; width: 64px; text-align: center; border-radius: 14px; background: var(--card-2); border: 1px solid var(--line); padding: 8px 0; align-self: flex-start; }
+.n-date b { display: block; font: 800 24px/1 var(--display); } .n-date span { display: block; font: 600 11px var(--sans); color: var(--muted); margin-top: 4px; text-transform: uppercase; }
+.n-evb { flex: 1; min-width: 0; display: grid; gap: 8px; } .n-evt { font: 700 16px var(--sans); }
+.n-br { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; } .n-act { font-weight: 600; }
+.n-tag { flex: none; font: 700 12px var(--sans); padding: 4px 9px; border-radius: 999px; white-space: nowrap; }
+.n-tag.dn { background: var(--down-soft); color: var(--down); } .n-tag.up { background: var(--up-soft); color: var(--up); } .n-tag.gd { background: var(--gold-soft); color: var(--gold-2); }
+.n-call { font: 600 17px/1.4 var(--sans); }
+.n-kv { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.n-kv b { font: 700 16px var(--display); text-align: right; } .n-kv b.n-w { font: 600 15px var(--sans); } .n-kv b.u { color: var(--up); } .n-kv b.d { color: var(--down); }
+.n-watch { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 15px; } .n-watch li { display: flex; gap: 10px; }
+@media (max-width: 760px) { .n-ev { gap: 12px; } .n-date { width: 56px; } }
 .tabs { display: none; }
 .phone { display: none; } .wide { display: contents; }
 footer { color: var(--faint); font-size: 12px; }
@@ -196,40 +216,10 @@ const link = (u, t) => /^https?:\/\//i.test(u || "") ? `<a href="${esc(u)}" targ
 const PASS = p => p === "deep" ? "deep" : p === "surface" ? "quick update" : "earlier Report";
 
 /* ---------- cards ---------- */
-function decisionCard(nw) {
-  const d = nw.decision;
-  if (!d) return card("hero s5", "Today's decision", "", `<p class="empty">No decision is stored yet.</p>`);
-  const drivers = (nw.view?.drivers || []).slice().sort((a, b) => Math.abs(N(b.rupees_per_tola)) - Math.abs(N(a.rupees_per_tola))).slice(0, 3);
-  return `<section class="card hero s5"><span class="cap">Decision · ${esc(when(d.as_of))}</span><span class="verdict">${esc(d.head)}</span>
-    <span class="subl">${esc(d.do.charAt(0).toUpperCase() + d.do.slice(1))}</span>
-    ${d.trade !== "HOLD" && nw.view?.plan_summary?.trim() ? `<span class="cap">Plan: ${esc(nw.view.plan_summary)}</span>` : ""}${callBox(nw.view?.thesis)}
-    <div class="chips">${drivers.map(x => N(x.rupees_per_tola) < 0 ? `<span class="chip d">▼ ${esc(x.title)}</span>` : `<span class="chip u">▲ ${esc(x.title)}</span>`).join("")}</div>
-    <span class="cap">${esc(nw.critic?.line || "")}${d.contested ? " The decision is contested." : ""}</span><a href="#report/${esc(d.run_id)}">Read the full report</a></section>`;
-}
-const callBox = t => t ? `<div class="box"><span class="cap">Our call · ${pct(t.confidence)} by ${esc(day(t.by))}</span><b>${esc(t.call)}</b><span class="cap">Wrong if ${esc(t.wrong_if)}</span></div>` : "";
-function wayCard(nw) {
-  const hs = nw.view?.horizons || [];
-  return card("s4", "Which way next?", "chance", hs.length ? `<div class="three">${hs.map(h => { const [w, c] = way(h.likely), v = h.chances[c === "u" ? "up" : c === "d" ? "down" : h.call];
-    return `<div class="h ${c}"><span>${HZ[h.horizon]}</span><b class="${c}">${c === "u" ? "↑ " : c === "d" ? "↓ " : "≈ "}${pct(v)}</b><em>${w}</em></div>`; }).join("")}</div>` : `<p class="empty">No view yet.</p>`);
-}
 function accountCard(a) {
   const rows = [{ label: "This account", value: a.net_worth ?? a.cash, text: kk(a.net_worth ?? a.cash) }].concat(a.hold ? [{ label: `Holding ${a.hold.tolas} tola${a.hold.tolas === 1 ? "" : "s"}`, value: a.hold.value, color: C.even, text: kk(a.hold.value) }] : []);
   return card("s3", "Your paper account", a.since ? "since " + when(a.since).split(",")[0] : "", `<span class="big">${rs(a.net_worth ?? a.cash)}</span>
     <span class="cap">${N(a.tolas) ? `${a.tolas} tola${a.tolas === 1 ? "" : "s"} and ${rs(a.cash)} cash.` : "All cash, 0 tolas."} ${esc(a.timing)}</span>${bars(rows, { lw: 106 })}`);
-}
-function ttCard(p, nw, cls = "s8", days = 8) {
-  const pts = series(p.tt_buy).slice(-days), lv = (nw?.view?.levels || []).map(l => ({ value: l.price, color: l.action === "BUY" ? C.up : C.down, label: `Look at ${l.action === "BUY" ? "buying" : "selling"}` }));
-  const mark = nw?.decision ? pts.findIndex(q => q.label === day(new Date(nw.decision.as_of).toLocaleDateString("en-CA", { timeZone: "Asia/Karachi" }))) : -1;
-  return card(cls, `TT-bar price, last ${days} days`, "Rawalpindi/Islamabad · Rs a tola", line(pts, { lines: lv, mark, aria: "TT-bar buy by day, with the levels where we look again" }) +
-    `<div class="legend"><span><i style="background:${C.gold}"></i>TT-bar buy (what you get)</span><span><i style="background:${C.up}"></i>where we look at buying</span><span><i style="background:${C.down}"></i>where we look at selling</span></div>`);
-}
-function againCard(nw) {
-  const v = nw.view;
-  if (!v) return card("s4", "We'll look again if…", "", `<p class="empty">No view yet.</p>`);
-  const rows = v.levels.map(l => `<div class="row2"><span class="ic ${l.action === "BUY" ? "u" : "d"}">${l.action === "BUY" ? "↓" : "↑"}</span><div class="t"><b>${esc(l.label || (l.action + " at " + rs(l.price)))}</b><span>${esc(l.reason)}</span>${hist(l) ? `<span>${hist(l)}</span>` : ""}${l.premium_line ? `<span>${esc(l.premium_line)}</span>` : ""}${l.plan_line ? `<span>${esc(l.plan_line)}</span>` : ""}</div><span class="v">${rs(l.price)}</span></div>`)
-    .concat(v.wake_ups.map(w => `<div class="row2"><span class="ic">⏰</span><div class="t"><b>${esc(w.words)}</b><span>${esc(w.reason)}</span></div><span class="v">until ${esc(when(w.expires_at).split(",")[0])}</span></div>`));
-  return card("s4", "We'll look again if…", "levels and wake-ups", (rows.join("") || `<p class="empty">${esc(v.no_level || "No level or wake-up set.")}</p>`) +
-    `<span class="cap">Checked by code ${CHECKS}. If one happens, the analyst runs again.</span>`);
 }
 function specCard(nw, h = "days", cls = "s4") {
   const rows = nw.specialists.map(s => { const v = s.views.find(x => x.horizon === h);
@@ -264,10 +254,48 @@ function runsCard(runs, cls = "s6", n = 6) {
 }
 
 /* ---------- views ---------- */
+const kp = (ts, o) => new Date(ts).toLocaleString("en-GB", { timeZone: "Asia/Karachi", ...o });
+const hm = ts => kp(ts, { hour: "numeric", minute: "2-digit", hour12: true }).replace(":00", "").replace(/\b[ap]m\b/, m => m.toUpperCase());
+const sp = x => (N(x) < 0 ? "−" : "") + Math.abs(N(x)).toFixed(1) + "%";
+const kv = (k, v, cls = "") => `<div class="n-kv"><span>${esc(k)}</span><b class="${cls}">${v}</b></div>`;
+const TAG = { up: ["up", "▲"], down: ["dn", "▼"] };
+function nowDid(nw) {   // what we did, the plan's progress, the reasons and the biggest risk
+  const d = nw.did, g = nw.progress, all = g.bought + g.to_go, f = d.fill;
+  const big = d.action === "BUY" ? `Bought ${plural(d.tolas, "tola")}` : d.action === "SELL" ? `Sold ${plural(d.tolas, "tola")}` : "Waiting";
+  const sub = d.action === "BUY" && f ? `for <b>${rs(f.amount)}</b> <span class="muted">(${d.tolas > 1 ? d.tolas + " × (" : ""}${rs(f.price)} + ${rs(f.packing_per_tola)} packing${d.tolas > 1 ? ")" : ""})</span>`
+    : f ? `for <b>${rs(f.amount)}</b>` : esc(d.plan || "");
+  return `<section class="card hero"><span class="n-lab">What we did</span><span class="n-big">${big}</span><div class="n-sub">${sub}</div>
+    ${all ? `<div class="n-prog"><div class="n-bar"><i style="width:${Math.round(100 * g.bought / all)}%"></i></div><span class="cap">Plan: ${plural(all, "tola")} · <b>${g.bought} bought</b> · ${g.to_go} to go</span></div>` : ""}
+    ${nw.why_lines.length ? `<span class="n-lab">Why</span><ul class="n-why">${nw.why_lines.map((w, i) => `<li><span class="n-num">${i + 1}</span><span>${esc(w)}</span></li>`).join("")}</ul>` : ""}
+    ${nw.biggest_risk ? `<div class="n-risk"><b>Biggest risk:</b> ${esc(nw.biggest_risk)}</div>` : ""}</section>`;
+}
+function nowDates(nw) {   // the playbook's events, then each level's deadline
+  const rows = nw.dates.map(x => `<div class="n-ev"><div class="n-date"><b>${esc(x.at ? kp(x.at, { day: "numeric" }) : N(x.day.slice(8)))}</b><span>${esc(x.at ? kp(x.at, { month: "short" }) + " · " + hm(x.at) : day(x.day).split(" ")[1])}</span></div>
+    <div class="n-evb"><span class="n-evt">${esc(x.name)}</span>${x.branches.map(b => `<div class="n-br">${b.gold ? `<span class="n-tag ${TAG[b.gold][0]}">${esc(b.when)} ${TAG[b.gold][1]}</span><span>Gold likely ${b.gold === "up" ? "rises" : "falls"} → <span class="n-act">${esc(b.we_do)}</span></span>` : `<span class="n-tag gd">${esc(b.when)}</span><span class="n-act">${esc(b.we_do)}</span>`}</div>`).join("")}</div></div>`);
+  return card("", "Dates to watch", "what each one means for gold, and what we do", rows.join("") || `<p class="empty">No dated event in the next three weeks.</p>`);
+}
+function nowView(o) {   // our call and the next days and weeks in words
+  const tone = w => w.includes("up") ? "u" : w.includes("down") ? "d" : "";
+  return `<section class="card"><span class="n-lab">Our view</span><div class="n-call">${esc(o.call)}</div>${kv("How sure", pct(o.confidence))}
+    ${kv("Next few days", esc(o.days), "n-w " + tone(o.days))}${kv("Next few weeks", esc(o.weeks), "n-w " + tone(o.weeks))}${kv("We're wrong if", esc(o.wrong_if), "n-w")}
+    <span class="cap">Code checks this on ${esc(day(o.by))} and keeps score.</span></section>`;
+}
+function nowMoney(nw) {   // prices now and the paper account, in plain words
+  const p = nw.price, m = nw.money;
+  return `<section class="card"><span class="n-lab">Prices now</span>${kv("You pay for 1 tola", rs(p.pay))}${kv("You get back for 1 tola", rs(p.get))}
+    ${kv("World gold", p.world == null ? "—" : "$" + Math.round(N(p.world)).toLocaleString("en-US") + " / oz")}${kv("Local extra over world", p.premium_pct == null ? "—" : sp(p.premium_pct))}
+    <span class="cap">${p.usual_pct == null ? "" : `Usually about ${sp(p.usual_pct)} this week. `}Rawalpindi/Islamabad bar.</span></section>
+    <section class="card"><span class="n-lab">Your paper account</span>${kv("Gold", plural(m.tolas, "tola"))}${kv("Cash left", rs(m.cash))}${kv("Worth now", rs(m.worth))}
+    ${m.line ? `<span class="cap">${esc(m.line)}</span>` : ""}</section>`;
+}
 async function vNow() {
-  const [nw, a, p, r] = await Promise.all([get("now"), get("account"), get("prices"), get("runs")]);
-  return [decisionCard(nw), wayCard(nw), accountCard(a), ttCard(p, nw), againCard(nw),
-    `<div class="wide">${specCard(nw)}${driversCard(nw)}${nowPricesCard(p)}${worldCard(p)}${runsCard(r)}</div>`, `<div class="phone">${controls(false)}</div>`].join("");
+  const nw = await get("now"), d = nw.decision;
+  if (!d) return [card("hero", "Now", "", `<p class="empty">No decision is stored yet.</p>`), `<div class="phone">${controls(false)}</div>`].join("");
+  const watch = nw.watch.map(w => `<li><span class="n-tag ${w.dir ? TAG[w.dir][0] : "gd"}">${w.dir ? TAG[w.dir][1] : "•"}</span><span>${esc(w.words)}</span></li>`).join("");
+  return [`<div class="n-top"><span class="cap">${esc(kp(d.as_of, { weekday: "short", day: "numeric", month: "short" }))} · from the ${esc(hm(d.as_of))} run · paper test, not advice</span>${nw.next_run ? `<span class="n-pill">Next run: ${esc(when(nw.next_run))}</span>` : ""}</div>`,
+    `<div class="n-cols"><div class="n-left">${nowDid(nw)}${nowDates(nw)}</div><div class="n-right">${nw.outlook ? nowView(nw.outlook) : ""}${nowMoney(nw)}
+    <section class="card"><span class="n-lab">We'll look again earlier if</span>${watch ? `<ul class="n-watch">${watch}</ul>` : `<p class="empty">Nothing set: the next routine run.</p>`}<span class="cap">Checked by code ${CHECKS}.</span></section>
+    <a class="btn p" href="#report/${esc(d.run_id)}">Read the full report →</a></div></div>`, `<div class="phone">${controls(false)}</div>`].join("");
 }
 async function vAccount() {
   const [a, p] = await Promise.all([get("account"), get("prices")]);

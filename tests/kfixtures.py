@@ -322,6 +322,8 @@ def view(stage: str = "draft", *, action: str = "BUY", tolas: int = 1, answers: 
                      "asymmetry": "(Illustrative) More to gain than to lose after costs."},
         "thesis": THESIS | {"evidence": list(evidence)},
         "plan_summary": "(Illustrative) Buy now while the dollar slides; buy more on a dip if the case holds.",
+        "playbook": [], "why_lines": ["(Illustrative) The dollar slides, and the bar follows within days."],
+        "biggest_risk": "(Illustrative) The dollar firms again.",
         "long_view": {"text": "(Illustrative) Gold sits below its high, with room to recover.",
                       "evidence": list(evidence)}} | ({"answers": list(answers)} if stage == "final" else {}) | kw
 
@@ -419,17 +421,18 @@ def board(sell: str) -> dict:
     return {(tt, "sell"): sell, (tt, "buy"): str(int(sell) - 1200)}
 
 
-def waited(kstore: KStore, settings: Settings, levels: Sequence[dict], sell: str = "422156", buy: int = 0) -> Rig:
+def waited(kstore: KStore, settings: Settings, levels: Sequence[dict], sell: str = "422156", buy: int = 0,
+           **kw: Any) -> Rig:
     """Yesterday's run (26 Oct, 18:00 PKT), the TT-bar sell at `sell`: a wait (or a BUY of `buy`) whose final view
-    holds `levels`."""
+    holds `levels` (and `kw`, e.g. a playbook)."""
     as_of, act = shift(RUN_AT, days=-1), {"action": "BUY", "tolas": buy} if buy else {"action": "HOLD"}
     kstore.prices(shift(as_of, minutes=-10), overrides=board(sell))
     rig = make_rig(kstore, settings, state=make_state(run_id=PREV_RUN_ID, as_of=as_of))
     brief(rig)
     reasoned(rig, buy)
-    ok(rig.tools.write_view(view(levels=list(levels), **act)))
+    ok(rig.tools.write_view(view(levels=list(levels), **act, **kw)))
     ok(as_critic(rig, critique()))
-    ok(rig.tools.write_view(view("final", levels=list(levels), **act)))
+    ok(rig.tools.write_view(view("final", levels=list(levels), **act, **kw)))
     ok(rig.tools.write_decision(decide(act["action"], buy or None)))
     return rig
 

@@ -292,6 +292,22 @@ def test_a_blank_plan_or_a_bad_call_date_never_breaks_the_email(msg_clock, caplo
     assert compose.headline({"action": "HOLD", "fill": None, "tolas": 0}, "\t") == ("WAIT", "wait for a better entry.")
 
 
+def test_the_next_dated_event_follows_the_do_line_in_both_styles(msg_clock):
+    """Stage 16: the playbook's first event, its two branches in plain words, after the Do: (and Plan:) line."""
+    cpi = {"event": "US CPI for November", "at": "2026-11-25T13:30:00Z", "evidence": ["x"], "branches": [
+        {"when": "Hotter than expected", "gold": "down", "we_do": "we buy at Rs 374,000."},
+        {"when": "Cooler", "gold": "up", "we_do": "we hold."}]}
+    later = cpi | {"event": {"name": "US jobs", "at": "x"}, "at": "2026-12-04T13:30:00Z"}
+    m = _message(msg_clock, signals={"playbook": [later, cpi]})
+    nxt = "Next: 25 Nov 6:30 PM US CPI for November: hotter than expected → we buy at Rs 374,000; cooler → we hold."
+    assert m.text.splitlines()[2:5] == ["Do: buy 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584.", f"Plan: {PLAN}",
+                                        nxt]
+    assert compose.short(m, DESK).text.splitlines() == [
+        "BUY 1 TOLA NOW · Wed 11 Nov, 6 PM · paper", "", "Do: buy 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584.",
+        nxt, DESK, DISCLAIMER]
+    assert not [x for x in _message(msg_clock).text.splitlines() if x.startswith("Next:")], "none without a playbook"
+
+
 def test_a_missing_tt_bar_buy_leaves_net_worth_not_available(msg_clock):
     t = _message(msg_clock, account=_account("571416", 1, "428584", tt_buy=None), prices=QUOTES[:1]).text
     assert t.splitlines() == _layout(

@@ -43,6 +43,8 @@ class Rules:
     level_deadline_max_days: int = 21    # a BUY level stands at most this long (Stage 15)
     wait_edge_pct: Decimal = Decimal("0.5")   # a wait needs a level this much cheaper by its odds, or dearer waiting
     step_gap_days: int = 3   # after a buy, a wait needs no edge this long: steps are paced, never rushed (owner)
+    event_quiet_hours: int = 24   # before a playbook event a wait needs no edge, a BUY its why_before (Stage 16)
+    playbook_days: int = 21   # the playbook's events fall within this many days (Stage 16)
     # Data checks
     parity_wide_pct: Decimal = Decimal("10")                # > 10% from parity (world × dollar mid) → suspect
     world_verify_pct: Decimal = Decimal("0.5")              # two world sources within 0.5%...

@@ -570,6 +570,8 @@
         },
         "set_on": { "$ref": "#/definitions/date", "description": "Code (Stage 15): when this level was first set: the last final view's level it carries (same action, within 3% of that level's price, nearest first, each carried once, never one whose deadline has come), else today." },
         "first_price": { "$ref": "#/definitions/money", "description": "Code (Stage 15): its price when first set." },
+        "after": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Model (Stage 16, optional): a playbook event's name, or a date-time with its zone: only readings after it reach the level." },
+        "after_at": { "$ref": "#/definitions/utc", "description": "Code (Stage 16): when `after` is, in UTC." },
         "first_deadline": { "$ref": "#/definitions/date", "description": "Code (Stage 15): its deadline when first set; a carried level's deadline never goes past it, nor past set_on + Rules.level_deadline_max_days." },
         "premium_check": {
           "type": "object", "additionalProperties": false, "required": ["now_pct", "week", "needs_pct", "world_needed"],
@@ -737,6 +739,10 @@
             "properties": { "price": { "$ref": "#/definitions/money" }, "tolas": { "type": "integer", "minimum": 1 }, "set_on": { "$ref": "#/definitions/date" }, "first_price": { "$ref": "#/definitions/money" }, "sell": { "$ref": "#/definitions/money" }, "at": { "$ref": "#/definitions/utc" } }
           }
         },
+        "playbook": { "type": "array", "maxItems": 4, "items": { "$ref": "#/definitions/play" }, "description": "Model (Stage 16, required by code from the goal's start): the dated events of the next 21 days, each with what it means for gold and what we do." },
+        "why_lines": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S" }, "description": "Model (Stage 16): the decision's reasons in plain words, one a line." },
+        "biggest_risk": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S", "description": "Model (Stage 16): the biggest risk to the decision, in plain words." },
+        "why_before": { "$ref": "#/definitions/because", "description": "Model (Stage 16): why a BUY within Rules.event_quiet_hours before a playbook event can't wait for it: evidence opened this run." },
         "lowered_because": { "$ref": "#/definitions/because", "description": "Model (Stage 15): why a level reached since the last run is dropped or lowered without buying: new evidence opened this run." },
         "fallback_skipped": { "$ref": "#/definitions/because", "description": "Model (Stage 15): why an expired level's fallback buy is not taken: new evidence opened this run." },
         "long_view": { "$ref": "#/definitions/long_view" },
@@ -763,6 +769,26 @@
       "type": "object", "additionalProperties": false, "required": ["horizon", "rs_per_tola"],
       "description": "Code (Stage 14): from the remaining_move_after_costs answer whose chances are this horizon's: the chance-weighted TT-bar buy at its end less the TT-bar buy now, a tola (positive: likely dearer later).",
       "properties": { "horizon": { "$ref": "#/definitions/horizon" }, "rs_per_tola": { "$ref": "#/definitions/money" } }
+    },
+    "play": {
+      "type": "object", "additionalProperties": false, "required": ["event", "branches", "evidence"],
+      "description": "A dated event and what it means (Stage 16): a calendar.json event by name, or one from the news (name and a zoned time) cited from a news item or page opened in the run.",
+      "properties": {
+        "event": { "oneOf": [
+          { "type": "string", "minLength": 1, "maxLength": 120, "description": "A calendar.json event's name." },
+          { "type": "object", "additionalProperties": false, "required": ["name", "at"], "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+            "at": { "type": "string", "maxLength": 30, "description": "A date-time with its zone, e.g. 2026-11-25T18:30+05:00." } } }
+        ] },
+        "at": { "$ref": "#/definitions/utc", "description": "Code: the event's time." },
+        "branches": { "type": "array", "minItems": 2, "maxItems": 2, "items": {
+          "type": "object", "additionalProperties": false, "required": ["when", "gold", "we_do"],
+          "properties": {
+            "when": { "type": "string", "minLength": 1, "maxLength": 60, "description": "E.g. 'Hotter than expected'." },
+            "gold": { "enum": ["up", "down"], "description": "Which way gold likely goes then." },
+            "we_do": { "type": "string", "minLength": 1, "maxLength": 160, "description": "What we do then, plainly." } } } },
+        "evidence": { "$ref": "#/definitions/evidence_handles" }
+      }
     },
     "because": {
       "type": "object", "additionalProperties": false, "required": ["text", "evidence"],

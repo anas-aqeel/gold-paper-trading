@@ -308,7 +308,7 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
         f"Woken by: {i['text'].rstrip('.')} because {_one_line(i['reason'], 300).rstrip('.')}."
         + f" Why another run today: {_one_line(i['why_another'], 300)}" * bool(i.get("why_another"))
         for i in items if i["kind"] == "wake_up"] + ["Started by the hourly check: " + "; ".join(checks)] * bool(checks)
-    lines += [f"Do: {do}"] + [f"Plan: {plan}"] * bool(d["action"] != "HOLD" and plan) + _levels(
+    lines += [f"Do: {do}"] + [f"Plan: {plan}"] * bool(d["action"] != "HOLD" and plan) + next_line(s) + _levels(
         s["levels"], book.tolas, s.get("no_level")) + [
         "Why: " + " ".join(_one_line(x, 300) for x in sentences(d["reason"])[:2]),
         *[f"Our call: {_one_line(t['call'], 300).rstrip('.')} ({fmt_pct(t['confidence'])} by {fmt_day(by)}; wrong "
@@ -373,15 +373,29 @@ def control_message(text: str, *, clock: Clock) -> Notification:
 
 
 def short(message: Notification, link: str) -> Notification:
-    """[notifier] style short: the subject line, one line (a run's Do: or Why:, what an event check found), the
-    dashboard link and, but for an alert, the disclaimer."""
+    """[notifier] style short: the subject line, one line (a run's Do: or Why:, what an event check found) and a run's
+    Next: line, the dashboard link and, but for an alert, the disclaimer."""
     if message.kind not in ("run", "no_decision", "alert", "alert_cleared", "event"):
         return message
     first, *rest = message.text.split("\n")
     one = " ".join(x[2:] for x in rest if x.startswith("- ")) if message.kind == "event" else next(
         (x for x in rest if x.startswith(("Do: ", "Why: "))), None)
-    return replace(message, text="\n".join([first, "", *[one] * bool(one), link] + [DISCLAIMER] * (
+    nxt = [x for x in rest if x.startswith("Next: ")][:1] * (message.kind == "run")
+    return replace(message, text="\n".join([first, "", *[one] * bool(one), *nxt, link] + [DISCLAIMER] * (
         "alert" not in message.kind)))
+
+
+def next_line(signals: Mapping[str, Any]) -> list[str]:
+    """The playbook's first event (Stage 16): ['Next: 25 Nov 6:30 PM US inflation: hotter than expected → we buy at
+    Rs 374,000; cooler → we hold.'], or none."""
+    plays = sorted((x for x in signals.get("playbook", ()) if x.get("at")), key=lambda x: x["at"])
+    if not plays:
+        return []
+    x, k = plays[0], to_pkt(plays[0]["at"])
+    name = x["event"] if isinstance(x["event"], str) else x["event"]["name"]
+    return [f"Next: {k.day} {k:%b} {_at(x['at']).rsplit(', ', 1)[1]} {_one_line(name, 80)}: " + "; ".join(
+        f"{w[:1].lower()}{w[1:]} → {_one_line(b['we_do'], 160).rstrip('.')}"
+        for b in x["branches"] for w in [_one_line(b["when"], 60)]) + "."]
 
 
 def gate_report(conditions: Sequence[tuple[str, bool, str]], *, clock: Clock) -> Notification:
