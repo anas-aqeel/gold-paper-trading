@@ -130,6 +130,7 @@ def test_each_role_always_sees_its_skills_without_frontmatter(spec, settings, tm
     assert "## 2. The call and the plan" in text and "Never SELL under this goal." in flat, "Stage 14's"
     assert "- C14, major at most, never blocking: the call and the plan." in critic.system_text()
     assert "This goal only buys: never SELL." in flat, "review: the hard rules offer no sell"
+    assert "the main risk is already in the view's biggest_risk, so leave it out" in flat, "fix 0.9.4: two sentences"
     assert "prefer buying after a major print" in flat and "a playbook action that contradicts the plan" in " ".join(
         critic.system_text().split()), "Stage 16"
     assert ("Each level is a commitment: a deadline" in flat and "With no edge, buy a step now" in flat

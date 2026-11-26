@@ -114,6 +114,7 @@ def test_the_critique_input_is_objections_and_the_checklist():
 
 def test_the_decision_input_is_judgement_only():
     decision = Draft7Validator(kr.decision_input_schema())
+    assert "biggest_risk, so leave it out" in kr.decision_input_schema()["properties"]["reason"]["description"]
     for ok in ({"action": "HOLD", "reason": "One."}, {"action": "SELL", "tolas": 2, "reason": "One."}):
         assert not list(decision.iter_errors(ok)), ok
     for bad in ({"tolas": 0}, {"tolas": 1.5}, {"tolas": "2"}, {"action": "AVOID"}, {"price": "422156"},

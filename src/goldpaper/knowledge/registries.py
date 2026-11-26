@@ -140,7 +140,7 @@ def view_input_schema(voices: bool = False) -> dict:
                   **_part("horizon_view", "horizon", "chances", "counterpoints", "what_would_change"))
     level = obj("action", "tolas", "price", "reason", "evidence", "deadline", "reach_chance", "fallback",
                 **_part("level", "action", "tolas", "price", "reason", "evidence", "deadline", "reach_chance",
-                        "fallback", "fallback_why", "after"))
+                        "fallback", "fallback_why", "after", "reach_because"))
     w, s = d["wake_up"]["properties"], d["signals"]["properties"]
     when = {"type": "string", "maxLength": 30, "description": "A date-time with its zone (2026-11-14T14:00+05:00), or "
                                                              "YYYY-MM-DD (Karachi): the end of that day."}
@@ -197,7 +197,8 @@ def decision_input_schema() -> dict:
                tolas={"type": "integer", "minimum": 1,
                       "description": "Whole tolas to buy or sell (each a 1-tola bar); not for HOLD."},
                reason={"type": "string", "minLength": 1, "maxLength": 400,
-                       "description": "Why, in one or two plain sentences a non-trader understands."})
+                       "description": "What we do and why, in one or two plain sentences a non-trader understands; "
+                                      "the main risk is already in the view's biggest_risk, so leave it out."})
 
 
 def report_input_schema() -> dict:

@@ -558,6 +558,11 @@
           "properties": { "action": { "enum": ["buy", "none"] }, "tolas": { "type": "integer", "minimum": 1 } }
         },
         "fallback_why": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Model: why no fallback buy." },
+        "reach_because": {
+          "type": "object", "additionalProperties": false, "required": ["text", "evidence"],
+          "description": "Model (fix 0.9.4): why a reach_chance more than Rules.reach_gap above history_chance holds: news opened or pages fetched this run.",
+          "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 200 }, "evidence": { "$ref": "#/definitions/evidence_handles" } }
+        },
         "history_chance": {
           "type": "object", "additionalProperties": false, "required": ["days", "share"],
           "description": "Code (Stage 15): history's chance of reaching the level for the history_odds window nearest the deadline.",

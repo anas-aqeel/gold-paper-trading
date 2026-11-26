@@ -11,7 +11,7 @@ import json
 import re
 from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import urlsplit
@@ -37,6 +37,7 @@ PLACEHOLDER_HASH = "sha256:" + "0" * 64   # a hash the writer fills (a link or t
 PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", "release_tag")
 HORIZON_DAYS = {"days": 7, "weeks": 28, "months": 91}
 CALL_DAYS = HORIZON_DAYS["months"]          # a call's by: at most this many days ahead
+CHAIN_ROUNDS = 3   # a written chain of numbers: at most this many steps after the shown ones
 TRAIL_BAND = Decimal("0.03")              # a new level carries an old one within 3% of its price (Stage 15)
 LEVEL_RANGE_DAYS = 30                     # technicals' level candidates: at least the average daily range away
 LONG_SWING_DAYS = 1095                    # at its lows: a support from parity's swings of up to 3 years
@@ -136,18 +137,33 @@ def found(claim: tuple[str, Decimal, bool], seen: Sequence[Decimal]) -> bool:
     return near(x, ulp) or (pct and near(x / 100, ulp / 100))
 
 
-def written(cls: Sequence[tuple[str, Decimal, bool]], seen: Sequence[Decimal]) -> tuple[list[Decimal], set[Decimal]]:
-    """derived()'s operands and rates: the claims found among `seen`, and their percentages as fractions."""
+def chained(cls: Sequence[tuple[str, Decimal, bool]], seen: Sequence[Decimal]) -> list[tuple[str, Decimal, bool]]:
+    """The claims found among `seen` (sorted), then, round by round to a fixed point (at most CHAIN_ROUNDS), each one
+    step (derived()) from those so far: each step written, never an unwritten one."""
     ok = [cl for cl in cls if found(cl, seen)]
+    for _ in range(CHAIN_ROUNDS):
+        ops = sorted({cl[1] for cl in ok})
+        more = [cl for cl in cls if cl not in ok and derived(cl, ops, {c[1] / 100 for c in ok if c[2]})]
+        if not more:
+            break
+        ok += more
+    return ok
+
+
+def written(cls: Sequence[tuple[str, Decimal, bool]], seen: Sequence[Decimal]) -> tuple[list[Decimal], set[Decimal]]:
+    """derived()'s operands and rates: the claims found among `seen` or chained from them, and their percentages as
+    fractions."""
+    ok = chained(cls, seen)
     return sorted({cl[1] for cl in ok}), {cl[1] / 100 for cl in ok if cl[2]}
 
 
 def derived(claim: tuple[str, Decimal, bool], operands: Sequence[Decimal], rates: Iterable[Decimal] = ()) -> bool:
     """A claim that is the sum, difference, midpoint, product or ratio of two operands, a percentage the % change from
     one to the other or one as a share of the other, or an operand times a rate written with it (p%: a × p/100,
-    a × (1 ± p/100)), exact at its written places: one step, never a chain.
-    operands (sorted) and rates: found numbers written alongside it (written()), never all the run has seen
-    (price_history's closes alone give nearly every difference and % change)."""
+    a × (1 ± p/100)), exact at its written places: one step.
+    operands (sorted) and rates: numbers written alongside it, each shown or itself such a step (written()), never
+    all the run has seen (price_history's closes alone give nearly every difference and % change); each step written,
+    never an unwritten one."""
     _, x, pct = claim
     h = Decimal(1).scaleb(x.as_tuple().exponent) / 2
 
@@ -196,6 +212,7 @@ def cited(view: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys([h for f in view["findings"] for h in f["extensions"][DRIVER]["evidence"]]
                               + s["long_view"]["evidence"] + [h for a in s["answers"] for h in a["evidence"]]
                               + [h for x in s["levels"] + s.get("wake_ups", []) for h in x.get("evidence", ())]
+                              + [h for x in s["levels"] for h in x.get("reach_because", {}).get("evidence", ())]
                               + list(s.get("thesis", {}).get("evidence", ()))
                               + [h for k in ("lowered_because", "fallback_skipped", "why_before")
                                  for h in s.get(k, {}).get("evidence", ())]
@@ -292,15 +309,6 @@ def carried(new: Sequence[Mapping[str, Any]], old: Sequence[Mapping[str, Any]], 
     return out
 
 
-def needed_chance(lv: Mapping[str, Any], bar: Decimal) -> Decimal | None:
-    """The reach_chance that gives a BUY level an edge of `bar`% by its waiting cost (rounded up to 0.01); None when
-    no chance does: rc × (sell + w − price) − w ≥ bar% of the sell, w the waiting cost if above 0."""
-    sell, price = dec(lv["board_now"]), dec(lv["price"])
-    w = max(dec(lv["edge"].get("waiting_cost", {}).get("rs_per_tola", "0")), Decimal(0))
-    rc = (w + bar * sell / 100) / (sell + w - price) if sell + w > price else Decimal(2)
-    return rc.quantize(Decimal("0.01"), ROUND_CEILING) if rc <= 1 else None
-
-
 def _after(lv: Mapping[str, Any], when: Mapping[str, str | None]) -> dict:
     """A level's `after` (Stage 16) with its time in UTC: a playbook event's, else the zoned date-time given; without
     a time it is stored as written and refused."""
@@ -362,6 +370,7 @@ def view_texts(view: Mapping[str, Any]) -> list[str]:
                                                    f["extensions"][DRIVER].get("size_basis", ""))]
             + [t for v in view["views"] for t in v["counterpoints"] + v["what_would_change"]]
             + [lv[k] for lv in s["levels"] for k in ("reason", "fallback_why") if lv.get(k)]
+            + [lv["reach_because"]["text"] for lv in s["levels"] if lv.get("reach_because")]
             + [s["proposed"]["asymmetry"], s["long_view"]["text"]]
             + [s[k]["text"] for k in ("lowered_because", "fallback_skipped", "why_before") if s.get(k)]
             + list(s.get("why_lines", ()))
@@ -564,15 +573,15 @@ class WriteTools:
 
     @staticmethod
     def _unsourced(texts: Sequence[str], numbers: Sequence[Decimal]) -> list[Problem]:
-        """One refusal per number the texts claim that is not among `numbers` (sorted), nor derived from two that
-        are and that the texts also claim."""
+        """One refusal per number the texts claim that is not among `numbers` (sorted), nor a written chain from them
+        (chained(): each step written, never an unwritten one)."""
         cls = claims(texts)
-        ops, rates = written(cls, numbers)
+        ok = chained(cls, numbers)
         return [_fe(f"{w}: no answer, page, record or brief of this run shows it (your tool input does not count), nor "
-                    "is it one step (sum, difference, midpoint, product, ratio or %) from two numbers written with it. "
-                    "Take it from a tool (convert_currency and convert_units for longer sums), write those two "
-                    "numbers, or leave it out.", None)
-                for w in dict.fromkeys(cl[0] for cl in cls if not (found(cl, numbers) or derived(cl, ops, rates)))]
+                    "is it one step (sum, difference, midpoint, product, ratio or %) from two numbers written with it, "
+                    "each shown or itself such a step. Take it from a tool (convert_currency and convert_units for "
+                    "longer sums), write each step, or leave it out.", None)
+                for w in dict.fromkeys(cl[0] for cl in cls if cl not in ok)]
 
     def _tt(self) -> dict[str, Observation | None]:
         return {s: rp.readable_latest(self.store, self.state, rp.TT_SERIES, s) for s in ("sell", "buy")}
@@ -764,7 +773,7 @@ class WriteTools:
         this run priced it, else the view's); its trail: the last final view's level it carries, else today, its
         price and its deadline."""
         today, end = karachi_date(self.state.cutoff.as_of), _date(lv["deadline"])
-        out = {k: lv[k] for k in ("deadline", "reach_chance", "fallback", "fallback_why") if k in lv}
+        out = {k: lv[k] for k in ("deadline", "reach_chance", "fallback", "fallback_why", "reach_because") if k in lv}
         if end and x.get("history_odds"):
             h = min(x["history_odds"], key=lambda r: abs(r["days"] - (end - today).days))
             out["history_chance"] = {"days": h["days"], "share": h["reached"]["share"]}
@@ -809,13 +818,10 @@ class WriteTools:
                               + (f" (not opened: {', '.join(bad)})" if bad else "") + ".", "why_before"))
         if p["action"] == "HOLD" and not stepped and not soon and wait is not None and wait > -bar * tt_sell / 100 and (
                 best is None or best < bar):   # waiting for a dated event's data is a wait (Stage 16)
-            needs = "; ".join(f"level {i} at {rp.fmt_rs(lv['price'])} needs a reach_chance of "
-                              + (f"{n} or more" if (n := needed_chance(lv, bar)) else "more than 1: none gives it")
-                              for i, lv in enumerate(buys, 1))
             errors.append(_fe(f"By your own odds, waiting isn't cheaper than buying now (waiting cost "
                               f"{rp.fmt_rs(wait)}; best level edge {'none' if best is None else f'{best}%'}): buy a "
-                              f"step now (1 tola is fine), or show a level whose odds give an edge of at least {bar}%"
-                              + (f" ({needs})" if needs else "") + ".", "proposed/action"))
+                              "step now (1 tola is fine), or show a level nearer the price, or new evidence "
+                              "(reach_because) that a level's odds beat history's.", "proposed/action"))
         today, hit = karachi_date(self.state.cutoff.as_of), {(r["set_on"], r["first_price"]): r for r in reached}
         kept = {(lv["set_on"], lv["first_price"]): lv for lv in buys}
         olds = [lv for lv in (prev["extensions"][SIGNALS]["levels"] if prev else ()) if lv["action"] == "BUY"
@@ -1036,6 +1042,17 @@ class WriteTools:
                    and lv["after_at"] > rp.model_time(lv["deadline"], end=True)]
         can = int(book.cash // (tt_sell + self.rules.packing_per_tola_pkr))   # the tolas the cash buys
         errors += self._commitments(s, since, can, tt_sell) if buying else []
+        for i, lv in enumerate(s["levels"], 1) if buying else ():   # a chance far above history's says why (0.9.4)
+            h, rb = lv.get("history_chance"), lv.get("reach_because")
+            bad = self._unopened(rb["evidence"]) if rb else []
+            if h and lv["action"] == "BUY" and dec(lv["reach_chance"]) - dec(h["share"]) > self.rules.reach_gap and (
+                    not rb or bad):
+                errors.append(_fe(f"Level {i} ({rp.fmt_rs(lv['price'])}): your chance {rp.fmt_pct(lv['reach_chance'])} "
+                                  f"is {(dec(lv['reach_chance']) - dec(h['share'])) * 100:.0f} points above history's "
+                                  f"{rp.fmt_pct(h['share'])} over {h['days']} days: say why in reach_because, on news "
+                                  "you opened with read_news or pages you fetched this run"
+                                  + (f" (not opened: {', '.join(bad)})" if bad else "")
+                                  + ", or use a chance nearer history's.", f"levels/{i - 1}/reach_because"))
         t, by = d["thesis"], _date(d["thesis"]["by"])
         errors += [_fe("The call's test needs a stored series and one of its sides: "
                        f"{self.registries.watchable_words()}.", "thesis/test")] * (not self._stored(t["test"]))
@@ -1443,7 +1460,8 @@ class WriteTools:
         p = final["extensions"][SIGNALS]["proposed"]
         errors = [_fe(m, f) for bad, m, f in (
             (n is None, f"{action} needs tolas: a whole number of at least 1.", "tolas"),
-            (k not in (1, 2), f"reason must be one or two sentences; yours has {k}.", "reason")) if bad]
+            (k not in (1, 2), f"reason must be one or two sentences; yours has {k} (the main risk is in biggest_risk: "
+                              "leave it out).", "reason")) if bad]
         if not errors and (action, n) != (p["action"], p["tolas"]):
             errors = [_fe(f"Your final view {final['report_id']} proposes {trade(p)}; the decision must match it.",
                           "action")]

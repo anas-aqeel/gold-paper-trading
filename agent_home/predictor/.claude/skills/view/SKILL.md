@@ -60,7 +60,9 @@ one line for the owner.
 - Each level is a commitment: a deadline (at most 21 days on; a level you carry keeps its first deadline), your
   reach_chance (your own chance, from your analysis, that the TT-bar sell gets there by then; where it is far from
   history's odds, the reason says why) and a fallback if it is not reached (buy n tolas at market, or none with
-  fallback_why). Code stamps its edge: the expected entry by your odds against buying now. A level reached since the
+  fallback_why). A reach_chance more than 10 points above history's needs reach_because: the news you opened or
+  pages you fetched this run that make it likelier. Code stamps its edge: the expected entry by your odds against
+  buying now. A level reached since the
   last run is a buy, not a reason to wait lower; lower or drop any last-run level only on new evidence
   (lowered_because: news you opened with read_news or pages you fetched this run that the last view did not cite).
   On its deadline day a level's fallback buy is owed unless new evidence says otherwise (fallback_skipped). The brief

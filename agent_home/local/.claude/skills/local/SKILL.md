@@ -44,6 +44,8 @@ talks, a vote): `write_report`'s cases. Never open one for routine news.
 - An update gives its status (developing, escalating, fading), and new probabilities for the same scenarios
   (reweight) or new scenarios from today (code converts them), or only a note. Resolved closes it.
 - Code scores the at-open expected move at the deadline: write what you expect, not what is safe.
+- A scenario price: write each step (each one sum, difference, product, ratio or %), or get it from
+  convert_currency and convert_units.
 
 ## A surface pass
 When the question says surface pass, only this:

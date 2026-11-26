@@ -41,6 +41,7 @@ class Rules:
     packing_per_tola_pkr: Decimal = Decimal("2000")
     goal_since: str = "2026-11-24"   # the buying goal from the install date (Stage 14): no sells; the timing score
     level_deadline_max_days: int = 21    # a BUY level stands at most this long (Stage 15)
+    reach_gap: Decimal = Decimal("0.10")   # a level's own chance this far above history's needs reach_because
     wait_edge_pct: Decimal = Decimal("0.5")   # a wait needs a level this much cheaper by its odds, or dearer waiting
     step_gap_days: int = 3   # after a buy, a wait needs no edge this long: steps are paced, never rushed (owner)
     event_quiet_hours: int = 24   # before a playbook event a wait needs no edge, a BUY its why_before (Stage 16)

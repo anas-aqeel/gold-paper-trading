@@ -208,7 +208,8 @@ def test_a_sell_is_filled_at_the_tt_bar_buy_and_a_hold_has_no_fill(kstore, setti
 
 @pytest.mark.parametrize("decision, field, words", [
     (decide("BUY", None), "tolas", "BUY needs tolas: a whole number of at least 1."),
-    (decide(reason="One. Two. Three."), "reason", "reason must be one or two sentences; yours has 3."),
+    (decide(reason="One. Two. Three."), "reason", "reason must be one or two sentences; yours has 3 (the main risk is "
+                                                  "in biggest_risk: leave it out)."),
     (decide("BUY", 2), "action", "proposes BUY 1; the decision must match it."),
     (decide("HOLD"), "action", "proposes BUY 1; the decision must match it."),
 ])

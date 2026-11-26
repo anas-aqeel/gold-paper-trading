@@ -416,8 +416,9 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
     times as the emails write them; the minute's refresh leaves a run time being edited alone."""
     d, run_id = decided
     data = _api(d, run_id)
-    data[f"/api/runs/{run_id}/report"]["view"]["levels"][0]["history_odds"] = [
-        {"days": 7, "reached": {"share": "0.31"}}, {"days": 28, "reached": {"share": "0.52"}}]
+    data[f"/api/runs/{run_id}/report"]["view"]["levels"][0] |= {"history_odds": [
+        {"days": 7, "reached": {"share": "0.31"}}, {"days": 28, "reached": {"share": "0.52"}}], "reach_because": {
+        "text": "(Illustrative) Funds turned buyers this week.", "evidence": ["https://example.org/a"]}}
     data["/api/now"]["cases"] = [{"label": "GEO-1", "owner": "news", "title": "(Illustrative) Haven demand firms",
                                   "status": "escalating",
                                   "facts": "opened 27 Oct 2026 · 0 of 10 run days used · expected +0.43%"}]
@@ -468,6 +469,7 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
     plan = ("Our chance by 10 Nov: 30% · if not reached: buy 1 tola at market · this plan's expected cost vs buying "
             "now: Rs 1,547 cheaper.")   # Stage 15: each level's own odds, fallback and edge
     assert plan in full and "Level trail first price, moves, reached Rs 410,000 set 27 Oct." in full
+    assert f"{plan} Why our chance: (Illustrative) Funds turned buyers this week." in full, "fix 0.9.4"
     for words in (f"Our call 60% by 22 Jan {THESIS['call']} Why {THESIS['why']} We expect {THESIS['expect']} "
                   f"Wrong if {THESIS['wrong_if']} Code checks it at the end of 22 Jan World spot above $3,900.00/oz",
                   "Cost of waiting (few days): +Rs 3,000 a tola"):
