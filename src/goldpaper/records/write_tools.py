@@ -11,7 +11,7 @@ import json
 import re
 from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import urlsplit
@@ -38,6 +38,7 @@ PROVENANCE_KEYS = ("session_id", "model", "claude_code_version", "policy_hash", 
 HORIZON_DAYS = {"days": 7, "weeks": 28, "months": 91}
 CALL_DAYS = HORIZON_DAYS["months"]          # a call's by: at most this many days ahead
 CHAIN_ROUNDS = 3   # a written chain of numbers: at most this many steps after the shown ones
+SEED_FIGURES = 4   # a worked number seeds a further step only when written to this many significant figures
 TRAIL_BAND = Decimal("0.03")              # a new level carries an old one within 3% of its price (Stage 15)
 LEVEL_RANGE_DAYS = 30                     # technicals' level candidates: at least the average daily range away
 LONG_SWING_DAYS = 1095                    # at its lows: a support from parity's swings of up to 3 years
@@ -139,31 +140,26 @@ def found(claim: tuple[str, Decimal, bool], seen: Sequence[Decimal]) -> bool:
 
 def chained(cls: Sequence[tuple[str, Decimal, bool]], seen: Sequence[Decimal]) -> list[tuple[str, Decimal, bool]]:
     """The claims found among `seen` (sorted), then, round by round to a fixed point (at most CHAIN_ROUNDS), each one
-    step (derived()) from those so far: each step written, never an unwritten one."""
-    ok = [cl for cl in cls if found(cl, seen)]
+    step (derived()) from the found ones and the worked ones written to SEED_FIGURES or more significant figures (a
+    rough '2.1%' carries no price worked from it): each step written, never an unwritten one."""
+    shown = [cl for cl in cls if found(cl, seen)]
+    ok = list(shown)
     for _ in range(CHAIN_ROUNDS):
-        ops = sorted({cl[1] for cl in ok})
-        more = [cl for cl in cls if cl not in ok and derived(cl, ops, {c[1] / 100 for c in ok if c[2]})]
+        seeds = shown + [cl for cl in ok[len(shown):] if len(cl[1].as_tuple().digits) >= SEED_FIGURES]
+        more = [cl for cl in cls if cl not in ok and derived(cl, sorted({c[1] for c in seeds}),
+                                                              {c[1] / 100 for c in seeds if c[2]})]
         if not more:
             break
         ok += more
     return ok
 
 
-def written(cls: Sequence[tuple[str, Decimal, bool]], seen: Sequence[Decimal]) -> tuple[list[Decimal], set[Decimal]]:
-    """derived()'s operands and rates: the claims found among `seen` or chained from them, and their percentages as
-    fractions."""
-    ok = chained(cls, seen)
-    return sorted({cl[1] for cl in ok}), {cl[1] / 100 for cl in ok if cl[2]}
-
-
 def derived(claim: tuple[str, Decimal, bool], operands: Sequence[Decimal], rates: Iterable[Decimal] = ()) -> bool:
     """A claim that is the sum, difference, midpoint, product or ratio of two operands, a percentage the % change from
     one to the other or one as a share of the other, or an operand times a rate written with it (p%: a × p/100,
     a × (1 ± p/100)), exact at its written places: one step.
-    operands (sorted) and rates: numbers written alongside it, each shown or itself such a step (written()), never
-    all the run has seen (price_history's closes alone give nearly every difference and % change); each step written,
-    never an unwritten one."""
+    operands (sorted) and rates: numbers written alongside it, each shown or itself such a step (chained()), never
+    all the run has seen (price_history's closes alone give nearly every difference and % change)."""
     _, x, pct = claim
     h = Decimal(1).scaleb(x.as_tuple().exponent) / 2
 
@@ -307,6 +303,22 @@ def carried(new: Sequence[Mapping[str, Any]], old: Sequence[Mapping[str, Any]], 
         if i not in out and j not in used:
             out[i], _ = dict(old[j]), used.add(j)
     return out
+
+
+def _entry(price: Decimal, sell: Decimal, rc: Decimal, wait: Decimal) -> Decimal:
+    """A level's expected entry by its chance: rc × price + (1 − rc) × (the sell now + the waiting cost if above 0)."""
+    return rc * price + (1 - rc) * (sell + max(wait, Decimal(0)))
+
+
+def history_at(lv: Mapping[str, Any], today: date) -> tuple[Decimal, int] | None:
+    """History's chance of reaching a level by its deadline, and the days to it (fix 0.9.4): its 7-day share for 7
+    days or less, its 28-day share for 28 or more, linear in days between (one window alone stands for both)."""
+    odds, end = {r["days"]: dec(r["reached"]["share"]) for r in lv.get("history_odds", ())}, _date(lv["deadline"])
+    if not odds or not end:
+        return None
+    n = (end - today).days
+    lo, hi = odds.get(7, odds.get(28)), odds.get(28, odds.get(7))
+    return lo + (hi - lo) * min(max(n - 7, 0), 21) / 21, n
 
 
 def _after(lv: Mapping[str, Any], when: Mapping[str, str | None]) -> dict:
@@ -574,7 +586,7 @@ class WriteTools:
     @staticmethod
     def _unsourced(texts: Sequence[str], numbers: Sequence[Decimal]) -> list[Problem]:
         """One refusal per number the texts claim that is not among `numbers` (sorted), nor a written chain from them
-        (chained(): each step written, never an unwritten one)."""
+        (chained())."""
         cls = claims(texts)
         ok = chained(cls, numbers)
         return [_fe(f"{w}: no answer, page, record or brief of this run shows it (your tool input does not count), nor "
@@ -781,7 +793,7 @@ class WriteTools:
             days = (end - today).days if end else 0
             w = self._costed(d, "days" if days <= 7 else "weeks" if days <= 28 else "months") or costed
             rc, sell = dec(lv["reach_chance"]), dec(x["board_now"])
-            entry = rc * dec(x["price"]) + (1 - rc) * (sell + max(w["waiting_cost"] if w else Decimal(0), Decimal(0)))
+            entry = _entry(dec(x["price"]), sell, rc, w["waiting_cost"] if w else Decimal(0))
             out["edge"] = {"expected_entry": dec_str(entry, 0), "edge_rs": dec_str(sell - entry, 0),
                            "edge_pct": dec_str((sell - entry) / sell * 100, 2)} | ({"waiting_cost": {
                                "horizon": w["horizon"], "rs_per_tola": dec_str(w["waiting_cost"], 2)}} if w else {})
@@ -800,7 +812,19 @@ class WriteTools:
         if not can:
             return []
         buys = [lv for lv in s["levels"] if lv["action"] == "BUY"]
-        best = max((dec(lv["edge"]["edge_pct"]) for lv in buys), default=None)
+        today, gap = karachi_date(self.state.cutoff.as_of), self.rules.reach_gap
+        far = {}   # fix 0.9.4: a chance more than reach_gap above history's, no reason opened: capped there, refused
+        for i, lv in enumerate(s["levels"]):
+            h, rb = history_at(lv, today) if lv["action"] == "BUY" else None, lv.get("reach_because")
+            bad = self._unopened(rb["evidence"]) if rb else []
+            if h and dec(lv["reach_chance"]) > h[0] + gap and (not rb or bad):
+                far[i] = (*h, bad)
+
+        def edge(i: int, lv: Mapping[str, Any]) -> Decimal:   # its edge %, at its capped chance where refused
+            sell, rc = dec(lv["board_now"]), min(dec(lv["reach_chance"]), far[i][0] + gap if i in far else Decimal(1))
+            w = dec(lv["edge"].get("waiting_cost", {}).get("rs_per_tola", "0"))
+            return ((sell - _entry(dec(lv["price"]), sell, rc, w)) / sell * 100).quantize(Decimal("0.01"))
+        best = max((edge(i, lv) for i, lv in enumerate(s["levels"]) if lv["action"] == "BUY"), default=None)
         wait = dec(p["waiting_cost"]["rs_per_tola"]) if "waiting_cost" in p else None
         paced = to_utc_str(parse_utc(self.state.cutoff.as_of) - timedelta(days=self.rules.step_gap_days))
         stepped = any(x.body["action"] == "BUY" and x.as_of >= paced
@@ -822,7 +846,16 @@ class WriteTools:
                               f"{rp.fmt_rs(wait)}; best level edge {'none' if best is None else f'{best}%'}): buy a "
                               "step now (1 tola is fine), or show a level nearer the price, or new evidence "
                               "(reach_because) that a level's odds beat history's.", "proposed/action"))
-        today, hit = karachi_date(self.state.cutoff.as_of), {(r["set_on"], r["first_price"]): r for r in reached}
+        for i, (h, n, bad) in far.items() if p["action"] == "HOLD" else ():
+            lv, top = s["levels"][i], int((h + gap) * 100)   # never a limit above what passes, nor 10 points shown
+            errors.append(_fe(f"Level {i + 1} ({rp.fmt_rs(lv['price'])}): your chance {rp.fmt_pct(lv['reach_chance'])} "
+                              f"is {((dec(lv['reach_chance']) - h) * 100).to_integral_value(ROUND_CEILING)} points "
+                              "above history's "
+                              f"{rp.fmt_pct(h)} for {n} days: at most {top}% without reach_because. Say why in "
+                              "reach_because, on news you opened with read_news or pages you fetched this run"
+                              + (f" (not opened: {', '.join(bad)})" if bad else "")
+                              + f", or use a chance of at most {top}%.", f"levels/{i}/reach_because"))
+        hit = {(r["set_on"], r["first_price"]): r for r in reached}
         kept = {(lv["set_on"], lv["first_price"]): lv for lv in buys}
         olds = [lv for lv in (prev["extensions"][SIGNALS]["levels"] if prev else ()) if lv["action"] == "BUY"
                 and (tuple(trail(lv, prev).values()) in hit or not due(lv, self.state.cutoff.as_of))]
@@ -981,7 +1014,8 @@ class WriteTools:
         errors += self._unsourced(view_texts(body), self._numbers(body))
         run = sorted(Decimal(n) for n in self.state.numbers)
         for i, x in enumerate(d["drivers"]):   # a size from a figure read and a conversion, not the view's own guess
-            size, (ops, rates) = ("", abs(dec(x["rupees_per_tola"])), False), written(claims([x["size_basis"]]), run)
+            size, ok = ("", abs(dec(x["rupees_per_tola"])), False), chained(claims([x["size_basis"]]), run)
+            ops, rates = sorted({c[1] for c in ok}), {c[1] / 100 for c in ok if c[2]}
             if size[1] and not (ops and (found(size, run) or derived(size, ops, rates))):
                 errors.append(_fe(f"Driver {i + 1}'s {rp.fmt_rs(size[1])} a tola has no basis: write in size_basis the "
                                   "figure from its evidence that gives these rupees (with convert_units and "
@@ -1042,17 +1076,6 @@ class WriteTools:
                    and lv["after_at"] > rp.model_time(lv["deadline"], end=True)]
         can = int(book.cash // (tt_sell + self.rules.packing_per_tola_pkr))   # the tolas the cash buys
         errors += self._commitments(s, since, can, tt_sell) if buying else []
-        for i, lv in enumerate(s["levels"], 1) if buying else ():   # a chance far above history's says why (0.9.4)
-            h, rb = lv.get("history_chance"), lv.get("reach_because")
-            bad = self._unopened(rb["evidence"]) if rb else []
-            if h and lv["action"] == "BUY" and dec(lv["reach_chance"]) - dec(h["share"]) > self.rules.reach_gap and (
-                    not rb or bad):
-                errors.append(_fe(f"Level {i} ({rp.fmt_rs(lv['price'])}): your chance {rp.fmt_pct(lv['reach_chance'])} "
-                                  f"is {(dec(lv['reach_chance']) - dec(h['share'])) * 100:.0f} points above history's "
-                                  f"{rp.fmt_pct(h['share'])} over {h['days']} days: say why in reach_because, on news "
-                                  "you opened with read_news or pages you fetched this run"
-                                  + (f" (not opened: {', '.join(bad)})" if bad else "")
-                                  + ", or use a chance nearer history's.", f"levels/{i - 1}/reach_because"))
         t, by = d["thesis"], _date(d["thesis"]["by"])
         errors += [_fe("The call's test needs a stored series and one of its sides: "
                        f"{self.registries.watchable_words()}.", "thesis/test")] * (not self._stored(t["test"]))

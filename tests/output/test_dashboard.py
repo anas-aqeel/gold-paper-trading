@@ -470,6 +470,8 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
             "now: Rs 1,547 cheaper.")   # Stage 15: each level's own odds, fallback and edge
     assert plan in full and "Level trail first price, moves, reached Rs 410,000 set 27 Oct." in full
     assert f"{plan} Why our chance: (Illustrative) Funds turned buyers this week." in full, "fix 0.9.4"
+    assert "Biggest risk: (Illustrative) The dollar firms again." in full.split("Prices at the cutoff")[0], \
+        "fix 0.9.4: on the report's decision card"
     for words in (f"Our call 60% by 22 Jan {THESIS['call']} Why {THESIS['why']} We expect {THESIS['expect']} "
                   f"Wrong if {THESIS['wrong_if']} Code checks it at the end of 22 Jan World spot above $3,900.00/oz",
                   "Cost of waiting (few days): +Rs 3,000 a tola"):

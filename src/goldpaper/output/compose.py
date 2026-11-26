@@ -311,6 +311,7 @@ def run_message(*, decision: Mapping[str, Any], views: Sequence[Mapping[str, Any
     lines += [f"Do: {do}"] + [f"Plan: {plan}"] * bool(d["action"] != "HOLD" and plan) + next_line(s) + _levels(
         s["levels"], book.tolas, s.get("no_level")) + [
         "Why: " + " ".join(_one_line(x, 300) for x in sentences(d["reason"])[:2]),
+        *[f"Risk: {_one_line(r, 200)}" for r in [s.get("biggest_risk")] if r],
         *[f"Our call: {_one_line(t['call'], 300).rstrip('.')} ({fmt_pct(t['confidence'])} by {fmt_day(by)}; wrong "
           f"if {_one_line(t['wrong_if'], 300).rstrip('.')})." for t in [s.get("thesis")] if t
           for by in [call_day(t)] if by],

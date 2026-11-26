@@ -637,6 +637,7 @@ def test_three_days_of_two_runs_from_fixtures_to_the_outbox(day, reference):
         "deep breaks the case for holding. Reached if world gold falls to about $3,976 (−2.1%) with today's −0.9% "
         "premium; at today's world price the premium would have to drop to −3.0% (this week −0.8% to −0.8%).",
         "Why: (Illustrative) World strength usually reaches the local rate late.",
+        "Risk: (Illustrative) The dollar firms again.",   # the view's biggest_risk (fix 0.9.4)
         "Our call: (Illustrative) The dollar's slide lifts world gold over the coming weeks (60% by 22 Jan 2027; "
         "wrong if (Illustrative) The dollar firms again).",
         "Changed since the last run: (Illustrative) Nothing material.", "",

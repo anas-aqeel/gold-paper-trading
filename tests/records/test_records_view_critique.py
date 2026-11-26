@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -385,7 +386,8 @@ def test_a_difference_midpoint_or_change_of_two_numbers_written_with_it_is_deriv
     for w in ("3.87%", "Rs 19,145", "Rs 19,143", "4.54%", "4.36%", "4.55", "Rs 861,057", "Rs 4,210"):
         assert not wt.derived(wt.claims([w])[0], ops), w   # a % change only as a percentage; a sum only exact
     # a share of a percentage written with it (review): 1% of 420,956 = 4,209.56; 420,956 × 1.01 = 425,165.56
-    ops, rates = wt.written(wt.claims(["Rs 420,956, 1%"]), sorted(Decimal(x) for x in ("1", "420956")))
+    ok = wt.chained(wt.claims(["Rs 420,956, 1%"]), sorted(Decimal(x) for x in ("1", "420956")))
+    ops, rates = sorted({c[1] for c in ok}), {c[1] / 100 for c in ok if c[2]}
     assert (ops, rates) == ([Decimal(1), Decimal(420956)], {Decimal("0.01")})
     assert [wt.derived(wt.claims([w])[0], ops, rates)
             for w in ("Rs 4,210", "Rs 425,166", "Rs 416,746", "Rs 4,211")] == [True, True, True, False]
@@ -406,6 +408,9 @@ def test_a_written_chain_counts_each_step_written_and_never_an_unwritten_one():
     assert _refused(texts[1:], shown) == ["1.985%", "Rs 7,407", "Rs 365,729"], "an operand is written, never only seen"
     assert _refused(["Rs 365,728 (Rs 373,136 × 3,500 / 3,570.89)."], shown) == ["Rs 365,728"], "the middle unwritten"
     assert _refused(["Parity Rs 373,136 falls to Rs 361,234."], shown) == ["Rs 361,234"], "invented"
+    rough = ["World gold is $3,570.89, its 5 Nov low $3,496; parity Rs 373,136.",
+             "If gold falls 2.1%, parity goes to Rs 365,300."]   # review: a 2-figure % (3,570.89 to 3,496: -2.097%)
+    assert _refused(rough, shown + ("3496",)) == ["Rs 365,300"], "a rough % carries no price worked from it"
     chain = ("Rs 1,000 and Rs 250 make Rs 1,250; with Rs 1,000, Rs 2,250; with Rs 1,250, Rs 3,500; with Rs 2,250, "
              "Rs 5,750.")
     assert _refused([chain], ("1000", "250")) == ["Rs 5,750"], "four steps: the fourth is past 3 rounds"
@@ -1184,34 +1189,63 @@ def test_a_levels_after_falls_by_its_deadline_day(rig):
 
 @pytest.fixture
 def history(monkeypatch):
-    """600 days of parity closes dipping 2% every tenth day: a level 0.4% above today's TT-bar sell was reached within
-    7 days 10% of the time."""
-    from datetime import date, timedelta
+    """History's odds of reaching any level: 10% within 7 days, 31% within 28."""
     from goldpaper.knowledge import analysis as an
-    closes = [an.Point(date(2025, 1, 1) + timedelta(days=i), Decimal(98 if i % 10 == 2 else 100), ("x",))
-              for i in range(600)]
-    monkeypatch.setattr(an, "points", lambda store, cutoff, s: closes if s == "parity" else [])
+    monkeypatch.setattr(an, "reach_odds", lambda series, now, price, days: {
+        "days": days, "series": "parity", "from": "2025-01-01", "to": "2026-10-26", "effective_windows": "80.0",
+        "reached": {"share": {7: "0.10", 28: "0.31"}[days], "low": "0.05", "high": "0.40"}})
 
 
-def test_a_chance_more_than_10_points_above_historys_says_why_on_evidence_opened(kstore, settings, history):
+def test_historys_chance_is_read_at_the_levels_own_days():
+    """Review 2: linear in days between the 7-day and 28-day windows; one window alone stands for both."""
+    odds = [{"days": 7, "reached": {"share": "0.10"}}, {"days": 28, "reached": {"share": "0.31"}}]
+    today = date(2026, 10, 27)
+    at = lambda end, h=odds: wt.history_at({"deadline": end, "history_odds": h}, today)  # noqa: E731
+    assert [at(x) for x in ("2026-10-30", "2026-11-10", "2026-11-17", "2026-11-30")] == [
+        (Decimal("0.10"), 3), (Decimal("0.17"), 14), (Decimal("0.24"), 21), (Decimal("0.31"), 34)]
+    assert at("2026-11-10", odds[:1]) == (Decimal("0.10"), 14) and at("2026-11-10", []) is None
+
+
+REFUSED = ("levels/0/reach_because", "Level 1 (Rs 410,000): your chance 35% is 18 points above history's 17% for 14 "
+           "days: at most 27% without reach_because. Say why in reach_because, on news you opened with read_news or "
+           "pages you fetched this run{}, or use a chance of at most 27%.")
+EDGE = ("proposed/action", "By your own odds, waiting isn't cheaper than buying now (waiting cost Rs 3,000; best level "
+        "edge 0.26%): buy a step now (1 tola is fine), or show a level nearer the price, or new evidence "
+        "(reach_because) that a level's odds beat history's.")   # at 27%: Rs 1,092 cheaper; at its own 35%, 0.55%
+
+
+def test_a_wait_on_a_chance_far_above_historys_comes_back_with_both_refusals_at_once(kstore, settings, history):
+    """Review 1, 2, 5: a 14-day level at 35% against history's 17% for 14 days; its edge counts at most 27% until a
+    reason opened this run backs it, so the no-edge refusal comes with the first, never on the next resend."""
     rig = goal_rig(kstore, settings)
     obs = next(i for i in rig.state.read_ids if i.startswith("obs_"))
-    words = ("Level 1 (Rs 424,000): your chance 30% is 20 points above history's 10% over 7 days: say why in "
-             "reach_because, on news you opened with read_news or pages you fetched this run{}, or use a chance "
-             "nearer history's.")
-    buy = lambda **kw: view(levels=[level(price="424000", **kw)])  # noqa: E731
-    assert _refusals(rig.tools.write_view(buy())) == [("levels/0/reach_because", words.format(""))]
+    wait = lambda **kw: _wait(rig, level(reach_chance="0.35", **kw))  # noqa: E731
+    assert _refusals(wait()) == [EDGE, (REFUSED[0], REFUSED[1].format(""))]
     because = {"text": "(Illustrative) Funds turned buyers this week.", "evidence": [obs]}
-    assert _refusals(rig.tools.write_view(buy(reach_because=because))) == [
-        ("levels/0/reach_because", words.format(f" (not opened: {obs})"))]
-    ok(rig.tools.write_view(buy(reach_because=because | {"evidence": [WEB_URL]})))
+    assert _refusals(wait(reach_because=because)) == [EDGE, (REFUSED[0], REFUSED[1].format(f" (not opened: {obs})"))]
+    ok(wait(reach_because=because | {"evidence": [WEB_URL]}))
     assert rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"][0]["reach_because"]["evidence"] == [WEB_URL]
 
 
-@pytest.mark.parametrize("chance", ["0.2", "0.05"])   # 10 points above history's, or below it
-def test_a_chance_near_or_below_historys_needs_no_reason(kstore, settings, history, chance):
-    ok(goal_rig(kstore, settings).tools.write_view(view(levels=[level(price="424000", reach_chance=chance)])))
+def test_a_gap_just_over_10_points_never_reads_as_10(kstore, settings, history):
+    """Review 5: 27.5% against 17% is 10.5 points: shown as 11, the limit as 27%."""
+    r = _wait(goal_rig(kstore, settings), level(reach_chance="0.275"), level(price="380000", reach_chance="0.2"))
+    assert any("is 11 points above history's 17% for 14 days: at most 27%" in e.message for e in r.errors), r.errors
+
+
+@pytest.mark.parametrize("make", [
+    lambda: view(levels=[level(reach_chance="0.9")]),                                   # a BUY: no check
+    lambda: view(action="HOLD", levels=[level(reach_chance="0.27"), level(price="380000", reach_chance="0.2")]),
+])
+def test_a_buy_or_a_chance_within_10_points_of_historys_needs_no_reason(kstore, settings, history, make):
+    ok(goal_rig(kstore, settings).tools.write_view(make()))
+
+
+def test_with_no_cash_for_a_tola_a_far_chance_needs_no_reason(kstore, settings, history):
+    """Review 6: as the other Stage 15 rules, only while the cash buys a tola."""
+    waited(kstore, settings, [level(reach_chance="0.5")], buy=2)
+    ok(_wait(goal_rig(kstore, settings), level(reach_chance="0.9"), no_level="(Illustrative) The budget is spent."))
 
 
 def test_without_historys_chance_a_levels_own_is_never_checked(kstore, settings):
-    ok(goal_rig(kstore, settings).tools.write_view(view(levels=[level(reach_chance="0.9")])))
+    ok(_wait(goal_rig(kstore, settings), level(reach_chance="0.9")))

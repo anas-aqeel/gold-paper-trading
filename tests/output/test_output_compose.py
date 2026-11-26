@@ -307,6 +307,11 @@ def test_the_next_dated_event_follows_the_do_line_in_both_styles(msg_clock):
         "BUY 1 TOLA NOW · Wed 11 Nov, 6 PM · paper", "", "Do: buy 1 tola: Rs 426,584 + Rs 2,000 packing = Rs 428,584.",
         nxt, DESK, DISCLAIMER]
     assert not [x for x in _message(msg_clock).text.splitlines() if x.startswith("Next:")], "none without a playbook"
+    risky = _message(msg_clock, signals={"biggest_risk": "(Illustrative) A hot print pushes gold lower."})
+    full = risky.text.splitlines()
+    assert full[full.index(next(x for x in full if x.startswith("Why: "))) + 1] == (
+        "Risk: (Illustrative) A hot print pushes gold lower."), "fix 0.9.4: the risk stays in the full email"
+    assert "Risk:" not in compose.short(risky, DESK).text, "the short style keeps its one line"
 
 
 def test_a_missing_tt_bar_buy_leaves_net_worth_not_available(msg_clock):
@@ -549,7 +554,8 @@ def test_from_real_records_levels_outlook_account_and_a_contested_critic_line(ri
         "with a firmer rupee and looks bigger than a recovery. Reached if world gold falls to about $4,004 (−1.4%) "
         "with today's −0.8% premium; at today's world price the premium would have to drop to −2.2% (this week −0.8% "
         "to −0.8%).",
-        "Why: (Illustrative) World strength usually reaches the local rate late.", REAL_CALL,
+        "Why: (Illustrative) World strength usually reaches the local rate late.",
+        "Risk: (Illustrative) The dollar firms again.", REAL_CALL,
         "Changed since the last run: (Illustrative) Nothing material.", "",
         "Next few days: more likely down (55%) — (Illustrative) The rupee firms.",   # weeks: up beside a bigger push
         "Next few weeks: more likely up (60%) — (Illustrative) The dollar weakens.",  # down, so the push up is named

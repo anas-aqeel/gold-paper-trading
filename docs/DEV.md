@@ -142,12 +142,15 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    `RunState.web`; a driver's or a finding's news item must be in `RunState.opened` (`read_news`), its URL fetched.
    Numbers are ones a brief, read (records read with `get_report` or `get_finding` too, never a critique) or web
    result showed (`RunState.numbers`; never a write's receipt, nor `gateway.typed` input echoed back, but
-   `remaining_move_after_costs`' and `bracket_odds`' prices), or the difference, midpoint, % change or share of found
-   numbers written with it (`write_tools.derived`). A driver's rupee size is sourced through its `size_basis`; every
+   `remaining_move_after_costs`' and `bracket_odds`' prices), or one step (difference, midpoint, % change, share) from
+   two numbers written with it, each shown or itself such a step (`write_tools.chained`: up to 3 rounds; a worked
+   number seeds a further step only when written to 4 or more significant figures). A driver's rupee size is sourced through its `size_basis`; every
    view needs one of the predictor's own `RunState.after_costs` answers (in call order: a BUY's for its size, a
    HOLD's any) whose chances are those of the horizon it was priced for; code stamps its waiting cost on `proposed`.
    From `Rules.goal_since` a SELL is refused, and (Stage 15), while the cash buys a tola: a HOLD without a level edge
-   of `Rules.wait_edge_pct` (the refusal gives each level's needed reach_chance); a level of the last final view,
+   of `Rules.wait_edge_pct`, counting a level's chance at most `Rules.reach_gap` above history's for its own days
+   (`write_tools.history_at`, between the 7- and 28-day odds) unless its `reach_because` cites news opened or pages
+   fetched this run, which a wait's level so far above needs; a level of the last final view,
    reached since (`write_tools.levels_since`, counter-hours readings through the gate) or not yet due, dropped or
    lowered without `lowered_because`; a due level's fallback buy (owed from its deadline day, capped at what the cash
    buys) skipped without `fallback_skipped` (both on news opened or pages fetched this run that the last view did not

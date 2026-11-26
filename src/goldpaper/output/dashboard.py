@@ -130,6 +130,7 @@ def _view(d: Desk, v: dict) -> dict:
     horizons in words, drivers, wake-ups."""
     s = v["extensions"][SIGNALS]
     return {"stage": v["opinion_stage"], "as_of": v["as_of"], "no_level": s.get("no_level"),
+            "biggest_risk": s.get("biggest_risk"),
             "thesis": (t := s.get("thesis")) and t | {"test_words": events.watch_words(d.registries, t["test"])},
             "plan_summary": s.get("plan_summary"),
             "levels": [lv | {"premium_line": (pc := lv.get("premium_check")) and premium_words(pc),
