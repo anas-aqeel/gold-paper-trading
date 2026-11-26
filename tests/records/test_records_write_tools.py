@@ -206,10 +206,15 @@ def test_a_sell_is_filled_at_the_tt_bar_buy_and_a_hold_has_no_fill(kstore, setti
     assert (h["action"], h["tolas"], h["fill"]) == ("HOLD", 0, None) and validate(h, "decision") == []
 
 
+def test_a_reason_may_run_to_three_short_sentences(rig):
+    """Fix 0.9.5: five runs in a row wrote a short first sentence and were refused at three."""
+    ready(rig, "BUY", 1)
+    ok(rig.tools.write_decision(decide(reason="We buy a tola. The dollar slides. The bar follows.")))
+
+
 @pytest.mark.parametrize("decision, field, words", [
     (decide("BUY", None), "tolas", "BUY needs tolas: a whole number of at least 1."),
-    (decide(reason="One. Two. Three."), "reason", "reason must be one or two sentences; yours has 3 (the main risk is "
-                                                  "in biggest_risk: leave it out)."),
+    (decide(reason="One. Two. Three. Four."), "reason", "reason must be one to three short sentences; yours has 4."),
     (decide("BUY", 2), "action", "proposes BUY 1; the decision must match it."),
     (decide("HOLD"), "action", "proposes BUY 1; the decision must match it."),
 ])

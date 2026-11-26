@@ -360,7 +360,7 @@ def edge_words(n: int, lv: Mapping[str, Any]) -> str:
                if w else "")
             + f" against {rp.fmt_rs(lv['board_now'])} now: {rp.fmt_rs(abs(gain))} ({abs(dec(e['edge_pct']))}%) "
             f"{'cheaper' if gain >= 0 else 'dearer'}."
-            + (f" History gives {rp.fmt_pct(h['share'])} for {'the week' if h['days'] == 7 else '4 weeks'}." if h
+            + (f" History gives {rp.fmt_pct(h['share'])} for {h['days']} days." if h
                else ""))
 
 
@@ -738,7 +738,8 @@ class WriteTools:
         costed, (prev, reached, _) = self._costed(d), since
         old = carried(d.get("levels", []), prev["extensions"][SIGNALS]["levels"] if prev else [],
                       self.state.cutoff.as_of)
-        when = {x["event"] if isinstance(x["event"], str) else x["event"]["name"]: x.get("at") for x in plays}
+        when = {n: x.get("at") for raw, x in zip(d.get("playbook", ()), plays)   # a matched event by either name
+                for n in {e if isinstance(e, str) else e["name"] for e in (raw["event"], x["event"])}}
         signals = {"levels": [self._commit(self._level(lv, now, pts, week), lv, d, costed,
                                            old.get(i) and (old[i], prev)) | _after(lv, when)
                               for i, lv in enumerate(d.get("levels", []))],
@@ -786,9 +787,8 @@ class WriteTools:
         price and its deadline."""
         today, end = karachi_date(self.state.cutoff.as_of), _date(lv["deadline"])
         out = {k: lv[k] for k in ("deadline", "reach_chance", "fallback", "fallback_why", "reach_because") if k in lv}
-        if end and x.get("history_odds"):
-            h = min(x["history_odds"], key=lambda r: abs(r["days"] - (end - today).days))
-            out["history_chance"] = {"days": h["days"], "share": h["reached"]["share"]}
+        if h := history_at(x | {"deadline": lv["deadline"]}, today):   # the figure the reach rule uses (0.9.5)
+            out["history_chance"] = {"days": h[1], "share": dec_str(h[0], 2)}
         if lv["action"] == "BUY":
             days = (end - today).days if end else 0
             w = self._costed(d, "days" if days <= 7 else "weeks" if days <= 28 else "months") or costed
@@ -812,13 +812,13 @@ class WriteTools:
         if not can:
             return []
         buys = [lv for lv in s["levels"] if lv["action"] == "BUY"]
-        today, gap = karachi_date(self.state.cutoff.as_of), self.rules.reach_gap
+        gap = self.rules.reach_gap
         far = {}   # fix 0.9.4: a chance more than reach_gap above history's, no reason opened: capped there, refused
         for i, lv in enumerate(s["levels"]):
-            h, rb = history_at(lv, today) if lv["action"] == "BUY" else None, lv.get("reach_because")
+            h, rb = lv.get("history_chance") if lv["action"] == "BUY" else None, lv.get("reach_because")
             bad = self._unopened(rb["evidence"]) if rb else []
-            if h and dec(lv["reach_chance"]) > h[0] + gap and (not rb or bad):
-                far[i] = (*h, bad)
+            if h and dec(lv["reach_chance"]) > dec(h["share"]) + gap and (not rb or bad):
+                far[i] = (dec(h["share"]), h["days"], bad)
 
         def edge(i: int, lv: Mapping[str, Any]) -> Decimal:   # its edge %, at its capped chance where refused
             sell, rc = dec(lv["board_now"]), min(dec(lv["reach_chance"]), far[i][0] + gap if i in far else Decimal(1))
@@ -901,8 +901,9 @@ class WriteTools:
 
     def _playbook(self, d: Mapping[str, Any]) -> tuple[list[dict], list[Problem]]:
         """The playbook as stored (each event's time in UTC) and what is wrong with it: each event a calendar event by
-        its name, or one from the news ({name, at} with a zoned time) citing a news item or page opened this run; each
-        after the cutoff and within Rules.playbook_days."""
+        its name, or by its time ({name, at}: stored under the calendar name sharing the most words), or one from the
+        news ({name, at} with a zoned time) citing a news item or page opened this run; each after the cutoff and within
+        Rules.playbook_days."""
         c, out, errors = self.state.cutoff, [], []
         until = to_utc_str(parse_utc(c.as_of) + timedelta(days=self.rules.playbook_days))
         cal: dict[str, str] = {}   # each name's next time (a name recurs each year)
@@ -922,11 +923,15 @@ class WriteTools:
                     at = rp.model_time(ev["at"]) if "T" in ev["at"] else None
                 except ValueError:
                     pass
-                shut = self._unopened(x["evidence"])
-                why = (f"Event {i + 1} ({ev['name']}): at is a date-time with its zone." if not at else
-                       f"Event {i + 1} ({ev['name']}) is not on the calendar: cite the news item you opened or the "
-                       f"page you fetched this run that dates it (not opened: {', '.join(shut)}; open it with "
-                       "read_news this run)." if set(shut) == set(x["evidence"]) else None)
+                words = set(ev["name"].lower().split())
+                if same := sorted((-len(words & set(n.lower().split())), n) for n, t in cal.items() if t == at):
+                    ev, x = same[0][1], dict(x) | {"event": same[0][1]}   # at a calendar event's time: it (0.9.5)
+                elif not at:
+                    why = f"Event {i + 1} ({ev['name']}): at is a date-time with its zone."
+                elif set(shut := self._unopened(x["evidence"])) == set(x["evidence"]):
+                    why = (f"Event {i + 1} ({ev['name']}) is not on the calendar: cite the news item you opened or the "
+                           f"page you fetched this run that dates it (not opened: {', '.join(shut)}; open it with "
+                           "read_news this run).")
             if at and not why and not c.as_of < at <= until:
                 why = (f"Event {i + 1} ({ev if isinstance(ev, str) else ev['name']}) is at {fmt_pkt(at)}: only events "
                        f"after the cutoff and within {self.rules.playbook_days} days; drop it.")
@@ -1483,8 +1488,7 @@ class WriteTools:
         p = final["extensions"][SIGNALS]["proposed"]
         errors = [_fe(m, f) for bad, m, f in (
             (n is None, f"{action} needs tolas: a whole number of at least 1.", "tolas"),
-            (k not in (1, 2), f"reason must be one or two sentences; yours has {k} (the main risk is in biggest_risk: "
-                              "leave it out).", "reason")) if bad]
+            (k not in (1, 2, 3), f"reason must be one to three short sentences; yours has {k}.", "reason")) if bad]
         if not errors and (action, n) != (p["action"], p["tolas"]):
             errors = [_fe(f"Your final view {final['report_id']} proposes {trade(p)}; the decision must match it.",
                           "action")]

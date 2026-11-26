@@ -22,7 +22,6 @@ description: Decide when and how much gold to buy - BUY n whole tolas now, or wa
      why_before: why waiting those hours costs more, on evidence opened this run.
    - Never SELL under this goal.
 4. proposed.asymmetry: one line weighing buying now against the waiting cost, in rupees a tola.
-5. In session 2, after the final view: `write_decision` with its proposed action and tolas. reason: one or two plain
-   sentences a non-trader understands: what we do and why; the main risk is already in the view's biggest_risk, so
-   leave it out. Do not type a fill price, id or time:
-   code fills them.
+5. In session 2, after the final view: `write_decision` with its proposed action and tolas. reason: one to three
+   short plain sentences a non-trader understands: what we do and why; the main risk is in biggest_risk, so leave it
+   out. Do not type a fill price, id or time: code fills them.

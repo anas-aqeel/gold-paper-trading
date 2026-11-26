@@ -489,7 +489,7 @@ def test_each_level_carries_historys_odds_of_reaching_it_and_the_answer_lists_th
     assert history[1].startswith(
         "Level 2 (sell all at Rs 412,537, 2.0% below the TT-bar buy): in history it was reached within 7 days 70% of "
         "the time (") and history[1].endswith(f"; parity {closes[0].day} to {closes[-1].day}.")
-    assert buy["history_chance"] == {"days": 7, "share": "0.10"}, "the window nearest its deadline, 14 days on"
+    assert buy["history_chance"] == {"days": 14, "share": "0.10"}, "at its own 14 days (both windows 10% here)"
     assert {"70", "90"} <= rig.state.numbers, "shown by code: a reason may quote them"
 
 
@@ -1249,3 +1249,39 @@ def test_with_no_cash_for_a_tola_a_far_chance_needs_no_reason(kstore, settings, 
 
 def test_without_historys_chance_a_levels_own_is_never_checked(kstore, settings):
     ok(_wait(goal_rig(kstore, settings), level(reach_chance="0.9")))
+
+
+# --- fix 0.9.5
+
+CAL_FREE = [{"name": "US October jobs report", "at": "2026-11-06T13:30Z"},
+            {"name": "US October CPI", "at": "2026-11-10T18:30+05:00"}]   # calendar.json's times, other words
+
+
+def test_a_name_and_time_at_a_calendar_events_time_is_that_event(rig):
+    """The 26 Nov 16:30 run: {name, at} at exactly a calendar event's time is stored as that event, needs no evidence
+    opened, and a level may wait for it by the name written."""
+    reasoned(rig)
+    obs = next(i for i in rig.state.read_ids if i.startswith("obs_"))
+    ok(rig.tools.write_view(view(levels=[level(after="US October CPI")],
+                                 playbook=[play(e, evidence=[obs]) for e in CAL_FREE])))
+    s = rig.tools.latest_view()["extensions"][wt.SIGNALS]
+    assert [(x["event"], x["at"]) for x in s["playbook"]] == [("US jobs report for October", "2026-11-06T13:30:00Z"),
+                                                            ("US CPI for October", "2026-11-10T13:30:00Z")]
+    assert s["levels"][0]["after_at"] == "2026-11-10T13:30:00Z"
+
+
+def test_the_quiet_window_holds_for_a_calendar_event_given_by_its_time(kstore, settings):
+    rig = goal_rig(kstore, settings, as_of=JOBS_DAY)
+    ok(_wait(rig, level(), playbook=[play(CAL_FREE[0])]))   # no edge needed 6.5 hours before the print
+
+
+def test_history_chance_is_the_figure_the_reach_rule_uses(kstore, settings, history):
+    """The stamp: history's 17% at the level's 14 days, not the nearest window's 10%; the plan line and the
+    answer read it, and an older stamp (a window's 7 days) too."""
+    rig = goal_rig(kstore, settings)
+    r = ok(_wait(rig, level(reach_chance="0.27"), level(price="380000", reach_chance="0.2")))
+    lv = rig.tools.latest_view()["extensions"][wt.SIGNALS]["levels"][0]
+    assert lv["history_chance"] == {"days": 14, "share": "0.17"}
+    assert next(w.message for w in r.warnings if w.code == "LEVEL_EDGE").endswith("History gives 17% for 14 days.")
+    for h, words in (({"days": 14, "share": "0.17"}, "(history 17%)"), ({"days": 7, "share": "0.19"}, "(history 19%)")):
+        assert words in wt.plan_words(lv | {"history_chance": h})

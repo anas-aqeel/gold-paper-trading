@@ -565,8 +565,8 @@
         },
         "history_chance": {
           "type": "object", "additionalProperties": false, "required": ["days", "share"],
-          "description": "Code (Stage 15): history's chance of reaching the level for the history_odds window nearest the deadline.",
-          "properties": { "days": { "enum": [7, 28] }, "share": { "$ref": "#/definitions/chance" } }
+          "description": "Code (Stage 15): history's chance of reaching the level by its deadline. Since fix 0.9.5 at the level's own days (write_tools.history_at: the 7-day share up to 7 days, the 28-day share from 28, linear between; 2 places), the figure the reach rule uses; before, the history_odds window nearest the deadline (7 or 28).",
+          "properties": { "days": { "type": "integer", "minimum": 1 }, "share": { "$ref": "#/definitions/chance" } }
         },
         "edge": {
           "type": "object", "additionalProperties": false, "required": ["expected_entry", "edge_rs", "edge_pct"],

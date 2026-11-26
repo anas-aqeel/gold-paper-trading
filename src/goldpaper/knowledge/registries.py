@@ -197,8 +197,8 @@ def decision_input_schema() -> dict:
                tolas={"type": "integer", "minimum": 1,
                       "description": "Whole tolas to buy or sell (each a 1-tola bar); not for HOLD."},
                reason={"type": "string", "minLength": 1, "maxLength": 400,
-                       "description": "What we do and why, in one or two plain sentences a non-trader understands; "
-                                      "the main risk is already in the view's biggest_risk, so leave it out."})
+                       "description": "What we do and why, in one to three short plain sentences a non-trader "
+                                      "understands; the main risk is in biggest_risk, so leave it out."})
 
 
 def report_input_schema() -> dict:
