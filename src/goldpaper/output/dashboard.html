@@ -286,7 +286,7 @@ function nowMoney(nw) {   // prices now and the paper account, in plain words
     ${kv("World gold", p.world == null ? "—" : "$" + Math.round(N(p.world)).toLocaleString("en-US") + " / oz")}${kv("Local extra over world", p.premium_pct == null ? "—" : sp(p.premium_pct))}
     <span class="cap">${p.usual_pct == null ? "" : `Usually about ${sp(p.usual_pct)} this week. `}Rawalpindi/Islamabad bar.</span></section>
     <section class="card"><span class="n-lab">Your paper account</span>${kv("Gold", plural(m.tolas, "tola"))}${kv("Cash left", rs(m.cash))}${kv("Worth now", rs(m.worth))}
-    ${m.line ? `<span class="cap">${esc(m.line)}</span>` : ""}</section>`;
+    ${m.line ? `<span class="cap">${esc(m.line)}</span>` : ""}${m.period ? `<span class="cap">${esc(m.period)}</span>` : ""}</section>`;
 }
 async function vNow() {
   const nw = await get("now"), d = nw.decision;
@@ -297,10 +297,22 @@ async function vNow() {
     <section class="card"><span class="n-lab">We'll look again earlier if</span>${watch ? `<ul class="n-watch">${watch}</ul>` : `<p class="empty">Nothing set: the next routine run.</p>`}<span class="cap">Checked by code ${CHECKS}.</span></section>
     <a class="btn p" href="#report/${esc(d.run_id)}">Read the full report →</a></div></div>`, `<div class="phone">${controls(false)}</div>`].join("");
 }
+const TAGS = { level_reached: "A level reached", deadline_buy: "A deadline buy", no_edge_step: "A step without an edge", evidence_buy: "A buy on evidence", event_wait: "A wait for a print", wait_with_edge: "A wait with an edge", paced_wait: "A paced wait", cash_short: "Cash short" };
+function scoreCard(c) {   // Stage 17: the calls, each decision against what it weighed, the benchmarks and the periods
+  const x = c.calls, d = c.decisions, b = c.benchmarks, row = (k, v) => `<div class="n-kv"><span>${k}</span><b class="n-w">${v}</b></div>`;
+  return `<section class="card"><span class="n-lab">Scorecard</span>
+    ${row("Calls", `${x.true} came true, ${x.false} didn't, ${x.unresolved} not known${x.brier === "n/a" ? "" : ` · Brier ${esc(x.brier)} (0 is perfect)`}`)}
+    ${row("Against what we weighed", `${srs(d.total)} in all over ${plural(d.scored, "decision")}${d.unresolved ? `, ${d.unresolved} not known` : ""}`)}
+    ${d.tags.map(t => row(esc(TAGS[t.tag] || t.tag), `${plural(t.n, "time")} · ${srs(t.mean)} a tola on average`)).join("")}
+    ${b ? [["Ours", b.ours], ["Buying 1 tola each week", b.weekly], ["Everything on the first day", b.first_day]].filter(([, v]) => v).map(([k, v]) => row(k, `${v.entry == null ? "no buy" : rs(v.entry) + " a tola"} · worth ${rs(v.worth)}`)).join("") : ""}
+    ${c.periods.map(p => row(`Test period ${esc(p.label)}`, `from ${esc(when(p.start).split(",")[0])} · ${rs(p.cash)}`)).join("")}
+    ${c.headline == null ? "" : row("Every period together", srs(c.headline))}
+    <span class="cap">Positive: our path was cheaper than the alternative the run weighed. Code scores these; nothing here changes a decision.</span></section>`;
+}
 async function vAccount() {
   const [a, p] = await Promise.all([get("account"), get("prices")]);
   const worth = a.series.map(s => ({ label: day(s.day), value: s.net_worth }));
-  return [accountCard(a), card("s4", "Better than just holding gold?", "Rs", a.hold ? bars([{ label: "This account", value: a.net_worth, text: rs(a.net_worth) }, { label: `Holding ${a.hold.tolas} tolas`, value: a.hold.value, color: C.even, text: rs(a.hold.value) }], { lw: 106 }) + `<span class="cap">Net worth ${rs(a.net_worth)}: ${srs(a.pnl)} (${N(a.pnl_pct) > 0 ? "+" : ""}${a.pnl_pct}%) since the start of ${rs(a.start)}.</span>` : `<p class="empty">The comparison starts with the first decision.</p>`),
+  return [accountCard(a), scoreCard(a.scorecard), card("s4", "Better than just holding gold?", "Rs", a.hold ? bars([{ label: "This account", value: a.net_worth, text: rs(a.net_worth) }, { label: `Holding ${a.hold.tolas} tolas`, value: a.hold.value, color: C.even, text: rs(a.hold.value) }], { lw: 106 }) + `<span class="cap">Net worth ${rs(a.net_worth)}: ${srs(a.pnl)} (${N(a.pnl_pct) > 0 ? "+" : ""}${a.pnl_pct}%) since the start of ${rs(a.start)}.</span>` : `<p class="empty">The comparison starts with the first decision.</p>`),
     card("s5", "Cash and gold", "now", `<div class="row2"><div class="t"><b>Cash</b></div><span class="v">${rs(a.cash)}</span></div><div class="row2"><div class="t"><b>Gold</b><span>${a.average_cost ? "average cost " + rs(a.average_cost) + " a tola" : ""}</span></div><span class="v">${plural(a.tolas, "tola")}</span></div><div class="row2"><div class="t"><b>Realised gain or loss</b></div><span class="v">${srs(a.realised)}</span></div>`),
     card("s7", "Net worth by day", "Rs, against holding gold (dashed)", line(worth, { w: 640, h: 220, R: 110, second: a.series.filter(s => s.hold).map(s => ({ value: s.hold })), aria: "Net worth by day" })),
     card("s5", "Trades", `${a.trades.length}`, a.trades.length ? `<table><tbody>${a.trades.map(t => `<tr><td>${esc(when(t.as_of))}</td><td>${esc(t.trade)}</td><td class="r">${rs(t.amount)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">No trades yet.</p>`),

@@ -21,9 +21,11 @@ import traceback
 from collections import Counter
 from contextlib import closing, contextmanager, nullcontext
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
+from goldpaper import RELEASE_TAG
 from goldpaper.agent import cycle, runner
 from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.config import Settings, load_settings, read_secret
@@ -556,6 +558,23 @@ def cmd_source(args: argparse.Namespace, settings: Settings) -> int:
     return OK
 
 
+def cmd_period(args: argparse.Namespace, settings: Settings) -> int:
+    """A new test period (Stage 17): its label, start, release and cash; the book counts from it, the headline keeps
+    every period's result. Confirmed by email."""
+    clock = _clock()
+    if args.label in _store(settings).states("period") or args.label == "1":
+        say(f"Test period {args.label} already exists.")
+        return NOT_BUILT
+    now, cash = to_utc_str(clock.now()), Decimal(args.cash) if args.cash else settings.rules.start_cash_pkr
+    _writer(settings).append_state("period", args.label, {"label": args.label, "start": now, "release": RELEASE_TAG,
+                                                          "cash": str(cash)})
+    text = (f"Done: test period {args.label} starts {fmt_pkt(now)} with {rp.fmt_rs(cash)} cash (release "
+            f"{RELEASE_TAG}); the book counts from it, and the headline keeps every period's result.")
+    _outbox(settings, clock).send(compose.control_message(text, clock=clock))
+    say(text)
+    return OK
+
+
 def cmd_gate_report(args: argparse.Namespace, settings: Settings) -> int:
     """Gate G's report by email (plan §3.8): each condition met or not, with its numbers; you decide go or no-go."""
     store, clock = _store(settings), _clock()
@@ -615,7 +634,7 @@ COMMANDS: dict[str, Command] = {
     "health": cmd_health, "backup": cmd_backup, "restore-test": cmd_restore_test,
     "verify-chain": cmd_verify_chain, "prune-articles": cmd_prune_articles, "token": cmd_token, "source": cmd_source,
     "budget": cmd_budget, "backfill": cmd_backfill, "gate-report": cmd_gate_report, "dashboard": cmd_dashboard,
-    "control": cmd_control,
+    "control": cmd_control, "period": cmd_period,
 }
 
 
@@ -651,6 +670,10 @@ def build_parser() -> argparse.ArgumentParser:
     so = sub.add_parser("source", help="resume a paused source")
     so.add_argument("action", choices=["resume"])
     so.add_argument("source_id")
+    pe = sub.add_parser("period", help="start a test period: the book counts from it; the headline sums them all")
+    pe.add_argument("action", choices=["start"])
+    pe.add_argument("label")
+    pe.add_argument("--cash", help="its paper cash (default: the rules' starting cash)")
     sub.add_parser("gate-report", help="Gate G's report by email: each condition met or not")
     bu = sub.add_parser("budget", help="show or clear the agent's stop-all")
     bu.add_argument("action", choices=["show", "clear-stop"])

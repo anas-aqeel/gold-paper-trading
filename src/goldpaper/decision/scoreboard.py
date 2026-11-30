@@ -22,7 +22,7 @@ from goldpaper.decision import ledger
 from goldpaper.knowledge import analysis as an, cases, reports as rp, strategy
 from goldpaper.knowledge.gate import observation_gate, readable, record_gate
 from goldpaper.records.write_tools import CALL, LEVELS, SIGNALS
-from goldpaper.timeutil import MarketCalendar, fmt_pkt, karachi_date, parse_utc
+from goldpaper.timeutil import MarketCalendar, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, Observation, RunEvent, RunState
 
 CLASSES = ("up", "flat", "down")
@@ -137,16 +137,94 @@ def _benchmark(store: Any, cutoff: Cutoff, decisions: Sequence[Any], tt_buy: Dec
     return out + [f"buy-and-hold: {rp.fmt_rs(value)} ({n} tola{'s' * (n != 1)})"]
 
 
-def calls(store: Any, cutoff: Cutoff, decisions: Sequence[Any]) -> str | None:
-    """Each call (a decision's final view's thesis, Stage 14) once, however many runs kept it: by its test and `by`,
-    with its latest confidence, scored at the end of `by`: did its test come true there, and the Brier score of its
-    confidence. None before the first call; a call whose `by` is no date is skipped (logged)."""
-    theses = {(tuple(sorted(t["test"].items())), t["by"]): t for d in decisions if d.body.get("view_ref")
-              for v in [store.record(d.body["view_ref"])] if v and (t := v.body["extensions"][SIGNALS].get("thesis"))}
-    done = [(dec(t["confidence"]), int(rp.tripped(store, RunState(cutoff=replace(cutoff, as_of=end)), t["test"])))
-            for t in theses.values() if rp.call_day(t) and (end := rp.model_time(t["by"], end=True)) <= cutoff.as_of]
-    return f"Calls: {len(done)} scored, {sum(o for _, o in done)} came true" + (
-        f", mean Brier {_mean([(p - o) ** 2 for p, o in done])}" * bool(done)) + "." if theses else None
+def _fresh(store: Any, cutoff: Cutoff, at: str, read: Callable[[RunState], Any]) -> Any:
+    """read() at `at` when its reading was read within the last END_SESSIONS run days before it (cases' rule), else
+    None: a reading in force then, never an old one."""
+    w = read(RunState(cutoff=replace(cutoff, as_of=at)))
+    o = w[0] if isinstance(w, tuple) else w
+    return w if o is not None and cases.run_days(o.observed_at, at, cases.calendar()) < cases.END_SESSIONS else None
+
+
+def call_scores(store: Any, cutoff: Cutoff, decisions: Sequence[Any]) -> list[dict]:
+    """Each version of a call (a decision's final view's thesis: test, by, confidence; a revision is a new one) once,
+    with the decisions that carried it; scored at the end of `by` (Stage 17): outcome True or False on the reading in
+    force then, None (unresolved) without one, "open" before. A call whose `by` is no date is skipped (logged)."""
+    out: dict = {}
+    for d in decisions:
+        v = d.body.get("view_ref") and store.record(d.body["view_ref"])
+        if v and (t := v.body["extensions"][SIGNALS].get("thesis")) and rp.call_day(t):
+            key = (tuple(sorted(t["test"].items())), t["by"], t["confidence"])
+            out.setdefault(key, {"thesis": t, "decisions": []})["decisions"].append(d.record_id)
+    for x in out.values():
+        t, end = x["thesis"], rp.model_time(x["thesis"]["by"], end=True)
+        w = _fresh(store, cutoff, end, lambda st: rp.watched(store, st, t["test"])) if end <= cutoff.as_of else 0
+        x["outcome"] = "open" if w == 0 else w and rp.OPS[t["test"]["op"]](w[1], dec(t["test"]["threshold"]))
+    return list(out.values())
+
+
+def calls(xs: Sequence[dict]) -> str | None:
+    """call_scores() as 'Calls: n scored, k came true, u unresolved, mean Brier …' (Brier over the resolved); None
+    before a call."""
+    done = [x for x in xs if x["outcome"] != "open"]
+    known = [(dec(x["thesis"]["confidence"]), int(x["outcome"])) for x in done if x["outcome"] is not None]
+    return (f"Calls: {len(done)} scored, {sum(o for _, o in known)} came true, {len(done) - len(known)} unresolved"
+            + f", mean Brier {_mean([(p - o) ** 2 for p, o in known])}" * bool(known) + ".") if xs else None
+
+
+def alternatives(store: Any, cutoff: Cutoff, decisions: Sequence[Any], rules: Rules) -> list[dict]:
+    """Each decision's frozen alternative (Stage 17) against what happened, same tolas and packing: opp, the cost a
+    tola it would have added (positive: our path was cheaper), None when a quote is missing, "open" before it can be
+    told. A HOLD's path: the next BUY fills for those tolas within 28 days, else the day-28 quote; a BUY's alternative
+    wait: its level if the sell reached it (counter open) by the deadline, else the quote then (no level: 7 days on)."""
+    pack, out = rules.packing_per_tola_pkr, []
+    quote = lambda at: _fresh(store, cutoff, at, lambda st: rp.readable_latest(  # noqa: E731
+        store, st, rp.TT_SERIES, "sell")) if at <= cutoff.as_of else "open"
+    for i, d in enumerate(decisions):
+        if not (alt := d.body.get("alternative")):
+            continue
+        n, at = alt["tolas"], alt["at"]
+        if alt["action"] == "BUY":   # we waited
+            end, left, paid = to_utc_str(parse_utc(at) + timedelta(days=28)), n, Decimal(0)
+            for x in (x for x in decisions[i + 1:] if x.body["action"] == "BUY" and x.as_of <= end and left):
+                k = min(left, x.body["tolas"])
+                paid, left = paid + k * dec(x.body["fill"]["amount"]) / x.body["tolas"], left - k
+            q = quote(end) if left else None
+            opp = q if left and (q == "open" or q is None) else dec(alt["price"]) + pack - (
+                paid + (left * (dec(q.value) + pack) if left else 0)) / n
+        else:   # we bought
+            lv, ours = alt.get("level"), dec(d.body["fill"]["amount"]) / d.body["tolas"]
+            end = rp.model_time(lv["deadline"], end=True) if lv else to_utc_str(parse_utc(at) + timedelta(days=7))
+            hit = lv and any(dec(o.value) <= dec(lv["price"]) and o.observed_at > at and "market_closed" not in o.flags
+                             for o in an.readings(store, replace(cutoff, as_of=min(end, cutoff.as_of)), rp.TT_SERIES,
+                                                  "sell", at, usable=True))
+            q = dec(lv["price"]) if hit else quote(end)
+            opp = q if q == "open" or q is None else (q if hit else dec(q.value)) + pack - ours
+        out.append({"decision": d.record_id, "as_of": d.as_of, "action": d.body["action"], "tag": d.body.get("tag"),
+                    "tolas": n, "opp": opp})
+    return out
+
+
+def scorecard(store: Any, state: RunState, rules: Rules) -> dict:
+    """The Account page's scorecard (Stage 17), code only: the calls true, false and unresolved with their Brier; each
+    decision against its frozen alternative, in all (rupees) and by tag (n, mean a tola); steady weekly buying and
+    everything on the first day beside ours, from the period's start; the periods and the headline."""
+    cutoff, decisions = state.cutoff, ledger.decisions(store, state.cutoff)
+    xs = [x for x in call_scores(store, cutoff, decisions) if x["outcome"] != "open"]
+    known = [(dec(x["thesis"]["confidence"]), int(x["outcome"])) for x in xs if x["outcome"] is not None]
+    alts = alternatives(store, cutoff, decisions, rules)
+    done = [a for a in alts if isinstance(a["opp"], Decimal)]
+    s, pack = ledger.summary(state, store, rules), rules.packing_per_tola_pkr
+    tags = {a["tag"]: [b["opp"] for b in done if b["tag"] == a["tag"]] for a in done}
+    return {"calls": {"true": sum(o for _, o in known), "false": sum(1 - o for _, o in known),
+                      "unresolved": len(xs) - len(known), "brier": _mean([(p - o) ** 2 for p, o in known])},
+            "decisions": {"rows": alts[-10:], "total": sum(a["opp"] * a["tolas"] for a in done), "scored": len(done),
+                          "unresolved": sum(a["opp"] is None for a in alts),
+                          "tags": [{"tag": t, "n": len(v), "mean": sum(v) / len(v)} for t, v in tags.items()]},
+            "benchmarks": s.get("net_worth") is not None and {
+                "ours": {"entry": s["book"].average_cost(), "worth": s["net_worth"]},
+                "weekly": {"entry": s["weekly"][2], "worth": s["weekly"][1]},
+                "first_day": s["hold"] and {"entry": s["first"] + pack, "worth": s["hold"][1]}},
+            "periods": ledger.periods(store, rules, cutoff), "headline": ledger.headline(store, cutoff, rules)}
 
 
 def level_outcome(closes: Sequence[Decimal], support: Decimal | None, resistance: Decimal | None) -> str:
@@ -257,7 +335,14 @@ def compute(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar) 
     n = sum(bool(v["extensions"][SIGNALS]["levels"]) for v in finals)
     lines.append(f"Levels: {sum(map(bool, hits))} of {n} final views with levels had one hit before the next one"
                  + "".join(f"; last: {h}" for h in [h for h in hits if h][-1:]) + ".")
-    lines += [x for x in [cases.scores(store, cutoff), calls(store, cutoff, decisions)] if x]
+    xs = call_scores(store, cutoff, decisions)
+    call_line = calls(xs) if any(x["outcome"] != "open" for x in xs) else None   # the email's, once one is scored
+    lines += [x for x in [cases.scores(store, cutoff), calls(xs)] if x]
+    alts = alternatives(store, cutoff, decisions, rules)
+    done = [a for a in alts if isinstance(a["opp"], Decimal)]
+    lines += [f"Decisions against their alternatives: {len(done)} scored, {sum(a['opp'] is None for a in alts)} "
+              f"unresolved; our path {rp.fmt_rs(sum(a['opp'] * a['tolas'] for a in done), signed=True)} in all "
+              "(positive: cheaper than the alternative)."] * bool(alts)
     lines += [ledger.timing(store, cutoff, rules)] * bool(decisions)
     buy = rp.readable_latest(store, RunState(cutoff=cutoff), rp.TT_SERIES, "buy")
     if decisions and buy is not None:
@@ -268,7 +353,8 @@ def compute(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar) 
     phase2 = [x for x in week if x["run"] not in phase3]
     critics = {b["producer"]["version"] for b in reports if b["producer"]["name"] == "critic"}
     out = {"as_of": cutoff.as_of, "scored": len(scored), "open": open_, "unresolved": unresolved,
-           "score": per[0] if per else None, "critic": critic, "critic_keep": critic_keep,
+           "score": "; ".join(x for x in (per[0] if per else None, call_line) if x) or None,   # with the unresolved
+           "critic": critic, "critic_keep": critic_keep,
            "critic_rewritten": len(critics) > 1, "phase2": phase2, "first_view": views[0]["as_of"] if views else None,
            "weekly": []}
     if special := [b for b in reports if b["producer"]["kind"] == "agent" and "continuity" in b]:

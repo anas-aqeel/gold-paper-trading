@@ -9,12 +9,16 @@ from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 
+import pytest
+
+from goldpaper.config import RULES
+from goldpaper.contracts import validate
 from goldpaper.decision import scoreboard as sb
 from goldpaper.knowledge import analysis as an, strategy
 from goldpaper.types import Run
 
-from kfixtures import (PREV_RUN_ID, RUN_AT, WEB_URL, answer, as_critic, brief, critique, decide, full_run, make_rig,
-                       make_state, objection, ok, reasoned, shift, view)
+from kfixtures import (PREV_RUN_ID, RUN_AT, RUN_ID, WEB_URL, answer, as_critic, brief, critique, decide,
+                       full_run, goal_rig, level, make_rig, make_state, objection, ok, reasoned, shift, view, waited)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 ENDS = "2026-11-03T13:00:00Z"            # the days view of the 18:00 run of 27 Oct
@@ -272,26 +276,36 @@ def test_a_contested_final_never_counts_toward_the_phase_2_baseline(kstore, sett
 
 
 def test_each_call_is_scored_at_the_end_of_its_by(kstore, settings, calendar):
-    """Stage 14: the decided run's call (its final view's thesis: world spot above $3,900 by 22 Jan 2027, 60%) is
-    checked by code at the end of `by` on the stored series; Brier on its confidence."""
+    """Stage 14, 17: the decided run's call (world spot above $3,900 by 22 Jan 2027, 60%) is checked by code at the end
+    of `by` on the reading in force then: true or false, or unresolved without one read in the last 3 run days (the
+    October reading is not one); Brier over the resolved."""
     full_run(kstore, settings)
     line = lambda at: next(x for x in scores(kstore, settings, calendar, at)["lines"]  # noqa: E731
                            if x.startswith("Calls:"))
-    assert line(shift(ENDS, minutes=30)) == "Calls: 0 scored, 0 came true."
-    assert line("2027-01-22T18:00:00Z") == "Calls: 0 scored, 0 came true.", "22 Jan ends at 18:59:59 UTC"
-    assert line("2027-01-22T19:00:00Z") == "Calls: 1 scored, 1 came true, mean Brier 0.160.", "$4,061.16: (0.6 - 1)²"
+    assert line(shift(ENDS, minutes=30)) == "Calls: 0 scored, 0 came true, 0 unresolved."
+    assert line("2027-01-22T18:00:00Z") == "Calls: 0 scored, 0 came true, 0 unresolved.", "22 Jan ends 18:59:59 UTC"
+    assert line("2027-01-22T19:00:00Z") == "Calls: 1 scored, 0 came true, 1 unresolved.", "never false for want of one"
+    kstore.obs("gold.world.spot.usd_oz", "spot", "4061.16", "2027-01-21T12:00:00Z")
+    assert line("2027-01-22T19:00:00Z") == "Calls: 1 scored, 1 came true, 0 unresolved, mean Brier 0.160."
     kstore.obs("gold.world.spot.usd_oz", "spot", "3850.00", "2027-01-22T12:00:00Z")
-    assert line("2027-02-01T07:00:00Z") == "Calls: 1 scored, 0 came true, mean Brier 0.360."
+    assert line("2027-02-01T07:00:00Z") == "Calls: 1 scored, 0 came true, 0 unresolved, mean Brier 0.360."
 
 
-def test_a_call_kept_across_runs_is_scored_once_at_its_latest_confidence(kstore, settings, calendar, monkeypatch):
-    """Review (Stage 14): two runs keep one call (the same test and by), the second at 90%: one call, scored on 90%."""
+def test_each_version_of_a_call_is_scored_once_with_the_decisions_that_carried_it(kstore, settings, calendar,
+                                                                                    monkeypatch):
+    """Stage 17: two runs keep the call at 60%, a third revises it to 90%: two versions, each scored once."""
     import kfixtures
-    full_run(kstore, settings, run_id=PREV_RUN_ID, as_of=shift(RUN_AT, days=-1))
-    monkeypatch.setitem(kfixtures.THESIS, "confidence", "0.9")
-    full_run(kstore, settings)
-    assert [x for x in scores(kstore, settings, calendar, "2027-01-22T19:00:00Z")["lines"] if x.startswith(
-        "Calls:")] == ["Calls: 1 scored, 1 came true, mean Brier 0.010."], "(0.9 - 1)², not 2 scored"
+    from goldpaper.decision import ledger
+    for i, (at, run_id) in enumerate(((shift(RUN_AT, days=-1), PREV_RUN_ID), (RUN_AT, RUN_ID),
+                                      (shift(RUN_AT, days=1), "run_01M62ZMR00E4M2JBPP4EF0ZKYE"))):
+        monkeypatch.setitem(kfixtures.THESIS, "confidence", "0.9" if i == 2 else "0.6")
+        full_run(kstore, settings, run_id=run_id, as_of=at, decision=decide("HOLD", None))
+    kstore.obs("gold.world.spot.usd_oz", "spot", "4061.16", "2027-01-21T12:00:00Z")
+    cutoff = make_state(as_of="2027-01-22T19:00:00Z").cutoff
+    xs = sb.call_scores(kstore.reader, cutoff, ledger.decisions(kstore.reader, cutoff))
+    assert [(x["thesis"]["confidence"], len(x["decisions"]), x["outcome"]) for x in xs] == [("0.6", 2, True),
+                                                                                             ("0.9", 1, True)]
+    assert sb.calls(xs) == "Calls: 2 scored, 2 came true, 0 unresolved, mean Brier 0.085.", "(0.16 + 0.01) / 2"
 
 
 def test_a_stored_call_whose_by_is_no_date_is_skipped_not_fatal(kstore, settings, calendar, monkeypatch, caplog):
@@ -304,7 +318,8 @@ def test_a_stored_call_whose_by_is_no_date_is_skipped_not_fatal(kstore, settings
     monkeypatch.setitem(kfixtures.THESIS, "by", "2026-11-31")
     full_run(kstore, settings)
     out = scores(kstore, settings, calendar, "2027-01-22T19:00:00Z")
-    assert "Calls: 0 scored, 0 came true." in out["lines"] and "the call's by '2026-11-31' is no date" in caplog.text
+    assert not [x for x in out["lines"] if x.startswith("Calls:")] and (
+        "the call's by '2026-11-31' is no date" in caplog.text), "skipped, logged, and every other line built"
 
 
 def test_the_timing_score_weighs_our_buys_against_the_days_since_the_goal(kstore, settings, calendar):
@@ -321,3 +336,74 @@ def test_the_timing_score_weighs_our_buys_against_the_days_since_the_goal(kstore
         "Bought 2 tolas at average Rs 428,156; the average TT-bar sell (+packing) over the same days was Rs 432,823.")
     assert ledger.timing(kstore.reader, cutoff, settings.rules) in scores(kstore, settings, calendar,
                                                                           cutoff.as_of)["lines"]
+
+
+# --- Stage 17: each decision's frozen alternative and tag, scored against what happened
+
+def _decided(rig, made, decision):
+    """The draft, a critique with no objection, the final as drafted and the decision; its body."""
+    ok(rig.tools.write_view(made))
+    ok(as_critic(rig, critique()))
+    ok(rig.tools.write_view(made | {"stage": "final", "answers": []}))
+    ok(rig.tools.write_decision(decision))
+    return rig.store.reader.record(rig.state.decision_id).body
+
+
+LEVEL = {"price": "410000.00", "deadline": "2026-11-10"}
+
+
+@pytest.mark.parametrize("made, decision, tag, alt", [
+    (view(), decide(), "no_edge_step", {"action": "WAIT", "tolas": 1, "at": RUN_AT, "level": LEVEL}),   # 0.37% edge
+    (view(action="HOLD", levels=[level(reach_chance="0.5")]), decide("HOLD", None), "wait_with_edge",
+     {"action": "BUY", "tolas": 1, "at": RUN_AT, "price": "422156.00"}),
+    (view(levels=[], no_level="(Illustrative) None."), decide(), "no_edge_step",
+     {"action": "WAIT", "tolas": 1, "at": RUN_AT, "days": 7}),
+])
+def test_each_decision_stores_its_alternative_and_tag_when_made(kstore, settings, made, decision, tag, alt):
+    body = _decided(goal_rig(kstore, settings), made, decision)
+    assert (body["tag"], body["alternative"]) == (tag, alt)
+    assert validate(body, "decision") == []
+
+
+def test_a_wait_the_cash_cannot_act_on_has_no_alternative(kstore, settings):
+    """Never a missed buy: after BUY 2 the cash buys no tola."""
+    waited(kstore, settings, [level(reach_chance="0.5")], buy=2)
+    body = _decided(goal_rig(kstore, settings), view(action="HOLD", levels=[], no_level="(Illustrative) Spent."),
+                    decide("HOLD", None))
+    assert (body["tag"], body["alternative"]) == ("cash_short", None)
+
+
+def test_a_buy_is_scored_against_the_wait_it_weighed(kstore, settings):
+    """Bought at Rs 424,156 a tola against waiting for Rs 410,000 by 10 Nov: open until the level or the deadline,
+    unresolved with no price in force at the deadline, then the level the sell reached: Rs 12,156 dearer our way."""
+    from goldpaper.decision import ledger
+    _decided(goal_rig(kstore, settings), view(), decide())
+    alt = lambda at: sb.alternatives(kstore.reader, make_state(as_of=at).cutoff,  # noqa: E731
+                                     ledger.decisions(kstore.reader, make_state(as_of=at).cutoff), RULES)[0]["opp"]
+    assert alt("2026-10-28T13:00:00Z") == "open"
+    assert alt("2026-11-11T13:00:00Z") is None, "the October quote is no quote at the deadline"
+    kstore.prices("2026-10-29T06:00:00Z", overrides={(TT, "sell"): "409000", (TT, "buy"): "407800"})   # 11:00 PKT
+    assert alt("2026-10-30T13:00:00Z") == Decimal(410000) + 2000 - 424156
+
+
+def test_a_wait_is_scored_by_the_next_buy_and_the_scorecard_counts_it_by_tag(kstore, settings):
+    """Waited at Rs 422,156 (+ Rs 2,000 packing) with an edge; bought two days later at Rs 415,000: Rs 7,156 a tola
+    cheaper our way. The buy's own wait is still open."""
+    from goldpaper.decision import ledger
+    _decided(goal_rig(kstore, settings), view(action="HOLD", levels=[level(reach_chance="0.5")]), decide("HOLD", None))
+    later = shift(RUN_AT, days=2)
+    rig = goal_rig(kstore, settings, as_of=later, run_id="run_01M62ZMR00E4M2JBPP4EF0ZKYE", sell="415000")
+    _decided(rig, view(), decide())
+    c = make_state(as_of=shift(later, hours=1)).cutoff
+    assert [(a["tag"], a["opp"]) for a in sb.alternatives(kstore.reader, c, ledger.decisions(kstore.reader, c),
+                                                          RULES)] == [("wait_with_edge", Decimal(7156)),
+                                                                      ("no_edge_step", "open")]
+    card = sb.scorecard(kstore.reader, make_state(as_of=shift(later, hours=1)), RULES)["decisions"]
+    assert (card["total"], card["scored"], card["tags"]) == (Decimal(7156), 1, [
+        {"tag": "wait_with_edge", "n": 1, "mean": Decimal(7156)}])
+
+
+def test_the_emails_score_carries_the_calls_with_the_unresolved(kstore, settings, calendar):
+    full_run(kstore, settings)
+    assert scores(kstore, settings, calendar, "2027-01-22T19:00:00Z")["score"].endswith(
+        "Calls: 1 scored, 0 came true, 1 unresolved.")

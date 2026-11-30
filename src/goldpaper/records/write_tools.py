@@ -689,7 +689,7 @@ class WriteTools:
                      f"{rp.fmt_rs(dec(lv['price']))}): r{premium_words(lv['premium_check'])[1:]}"),
                     ("LEVEL_EDGE", lv.get("edge") and edge_words(i, lv))) if words]
         each = dec(tt["sell"].value) + self.rules.packing_per_tola_pkr
-        cash = ledger.book_of(ledger.decisions(self.store, self.state.cutoff), self.rules).cash
+        cash = ledger.book(self.store, self.state.cutoff, self.rules).cash
         facts += [Problem(code="BUDGET", level="warning", message=f"The cash ({rp.fmt_rs(cash)}) buys no tola at "
                           f"{rp.fmt_rs(each)} (TT-bar sell + packing): a wait needs no edge, no level is owed, and "
                           "no_level may say the budget is spent.")] * (
@@ -810,6 +810,7 @@ class WriteTools:
         cash buys, is taken or skipped on new evidence (fallback_skipped)."""
         (prev, reached, expired), p, bar, errors = since, s["proposed"], self.rules.wait_edge_pct, []
         if not can:
+            self.state.tag = "cash_short"
             return []
         buys = [lv for lv in s["levels"] if lv["action"] == "BUY"]
         gap = self.rules.reach_gap
@@ -840,8 +841,8 @@ class WriteTools:
                               "a BUY before it needs why_before: why waiting those hours costs more, on news you "
                               "opened with read_news or pages you fetched this run"
                               + (f" (not opened: {', '.join(bad)})" if bad else "") + ".", "why_before"))
-        if p["action"] == "HOLD" and not stepped and not soon and wait is not None and wait > -bar * tt_sell / 100 and (
-                best is None or best < bar):   # waiting for a dated event's data is a wait (Stage 16)
+        no_edge = wait is not None and wait > -bar * tt_sell / 100 and (best is None or best < bar)
+        if p["action"] == "HOLD" and not stepped and not soon and no_edge:   # waiting for a print is a wait (Stage 16)
             errors.append(_fe(f"By your own odds, waiting isn't cheaper than buying now (waiting cost "
                               f"{rp.fmt_rs(wait)}; best level edge {'none' if best is None else f'{best}%'}): buy a "
                               "step now (1 tola is fine), or show a level nearer the price, or new evidence "
@@ -881,6 +882,9 @@ class WriteTools:
                            f"{'s' * (need != 1)} or more" + (f" (the cash buys {can})" if total > can else "")
                            + ", or say what new evidence (opened this run) changed the call in fallback_skipped."
                            f"{stale_words(stale)}", "fallback_skipped") for lv in owed]
+        self.state.tag = (("level_reached" if reached else "deadline_buy" if owed else "no_edge_step" if no_edge
+                           else "evidence_buy") if p["action"] == "BUY" else
+                          "event_wait" if soon else "paced_wait" if stepped else "wait_with_edge")   # Stage 17
         return errors
 
     def _stale(self, because: Mapping[str, Any] | None, prev: Mapping[str, Any] | None) -> list[str] | None:
@@ -1038,7 +1042,7 @@ class WriteTools:
             elif not dec(lv["distance"]):
                 errors.append(_fe(f"Level {i + 1} ({lv['label']}) is the TT-bar {lv['board']['side']} now: a level "
                                   "is a price to re-decide at, away from it.", f"levels/{i}/price"))
-        p, book = s["proposed"], ledger.book_of(ledger.decisions(self.store, self.state.cutoff), self.rules)
+        p, book = s["proposed"], ledger.book(self.store, self.state.cutoff, self.rules)
         errors += [_fe("No BUY level: say why in no_level, what the evidence favours instead (we only buy: buy now, "
                        "or a level or event to buy at).", "no_level")] * (
             not s.get("no_level") and all(lv["action"] != "BUY" for lv in s["levels"]))
@@ -1499,7 +1503,25 @@ class WriteTools:
                   if f["extensions"][OBJECTION]["severity"] == "major"}
         contested = any(a["verdict"] == "reject" and a["objection"] in majors
                         for v in self._bodies("final") for a in v["extensions"][SIGNALS]["answers"])
-        return self._store_decision(action, n, tool_input["reason"].strip(), rows, final["report_id"], contested)
+        goal = karachi_date(st.cutoff.as_of).isoformat() >= self.rules.goal_since
+        return self._store_decision(action, n, tool_input["reason"].strip(), rows, final["report_id"], contested, {
+            "tag": st.tag, "alternative": self._alternative(action, n, final, rows[(rp.TT_SERIES, "sell")])} if goal
+            else {})
+
+    def _alternative(self, action: str, n: int, final: Mapping[str, Any], sell: Observation | None) -> dict | None:
+        """Stage 17, frozen when made: a BUY's wait for its view's nearest BUY level by that level's deadline (else 7
+        days); a HOLD's buy of that level's tolas (else 1, capped by the cash) at this run's TT-bar sell; none for a
+        HOLD the cash can't act on."""
+        levels = [lv for lv in final["extensions"][SIGNALS]["levels"] if lv["action"] == "BUY" and lv.get("deadline")]
+        near = min(levels, key=lambda lv: abs(dec(lv["price"]) - dec(sell.value)), default=None) if sell else None
+        at = self.state.cutoff.as_of
+        if action == "BUY":
+            return {"action": "WAIT", "tolas": n, "at": at} | ({"level": {
+                "price": near["price"], "deadline": near["deadline"]}} if near else {"days": 7})
+        can = int(ledger.book(self.store, self.state.cutoff, self.rules).cash // (
+            dec(sell.value) + self.rules.packing_per_tola_pkr)) if sell else 0
+        return {"action": "BUY", "tolas": min(near["tolas"] if near else 1, can), "at": at,
+                "price": dec_str(dec(sell.value), 2)} if can and action == "HOLD" else None
 
     def _fill(self, action: str, n: int, obs: Observation) -> dict | None:
         if action == "HOLD":
@@ -1510,7 +1532,7 @@ class WriteTools:
                 "observation_id": obs.observation_id}
 
     def _store_decision(self, action: str, n: int, reason: str, rows: Mapping[tuple[str, str], Observation | None],
-                        view_ref: RecordId, contested: bool) -> Receipt:
+                        view_ref: RecordId, contested: bool, scored: Mapping[str, Any] | None = None) -> Receipt:
         st, c, now = self.state, self.state.cutoff, self.clock.now()
         ids = (new_id("dcn", now), new_id("snp", now))
         side = "sell" if action == "BUY" else "buy"
@@ -1522,7 +1544,8 @@ class WriteTools:
                                   for (k, s), o in rows.items() if o is not None],
             "provenance": {k: self.provenance[k] for k in PROVENANCE_KEYS}, "snapshot_ref": ids[1], "prev_hash": None,
             "hash": PLACEHOLDER_HASH, "view_ref": view_ref, "contested": contested,
-        } | ({"slot": "event"} if st.trigger else {})
+        } | ({"slot": "event"} if st.trigger else {}) | {k: x for k, x in (scored or {}).items() if k == "alternative"
+                                                         or x is not None}
         snap = build_snapshot(st, snapshot_id=ids[1], decision_id=ids[0], decision_kind=action,
                               market_values=body["market_conditions"], provenance=body["provenance"],
                               files=agent_file_hashes(Path(self.settings.agent_home)))

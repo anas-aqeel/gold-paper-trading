@@ -544,7 +544,7 @@ News and voices come first: you asked above all for news, geopolitics and what t
   a day. Two passes of a fresh session: A sees only what the decision saw and judges it; B sees the outcome and says
   what changed. Conclusions: sound decision and unlucky (no lesson), missed evidence (stored before the cutoff and
   absent from what the run read), misread, rule-forced, rushed or too patient, cause uncertain. Opus and Sonnet are
-  compared on the same blinded past cases before one is chosen.
+  compared on the same past cases, outcomes hidden, before one is chosen.
 - **Step 3, lessons:** a review proposes 0 to 2, each tied to a situation from a fixed list; 3 distinct cases (one
   per market move) make a candidate; a candidate is shadow-tested (for later decisions in its situation, code scores
   what it would have done against what we did, by the frozen alternatives) and reaches the predictor's brief only
@@ -722,7 +722,7 @@ is switched on only when the stage before it is done.
     ING, APSGJA, your channels). A voice counts only after 5 scored calls.
 21. **Open cases:** built in Stage 11, ahead of the planned slot (owner, 20 Nov).
 22. **Review triggers:** a 5% move within 10 run days, either way, one review per move (owner, 30 Nov).
-23. **Reviewer:** at most 1 automatic review a day; Opus or Sonnet chosen after both review the same blinded past cases (owner, 30 Nov).
+23. **Reviewer:** at most 1 automatic review a day; Opus or Sonnet chosen after both review the same past cases, outcomes hidden (owner, 30 Nov).
 24. **A lesson** becomes a candidate at 3 distinct cases and is shadow-tested before the predictor sees it (owner, 30 Nov).
 25. **Resets** become test periods; the continuous headline sums every period (owner, 30 Nov).
 

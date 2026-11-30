@@ -462,20 +462,21 @@ def live_watch(report: Mapping[str, Any], as_of: str) -> list[dict]:
     return [w for w in report["continuity"]["watch"] if w["disposition"] in ("new", "carried") and w["until"] > as_of]
 
 
-def tripped(store: SqliteStoreReader, state: RunState, test: Mapping[str, Any]) -> bool:
-    """A watch test against the stored series at the cutoff: its latest value (level) or its % change since the value
-    in force `window` days before (pct_change), compared by a fixed table; no reading → not tripped."""
+def watched(store: SqliteStoreReader, state: RunState, test: Mapping[str, Any]) -> tuple[Observation, Decimal] | None:
+    """A watch test's reading at the cutoff and its value: the latest (level) or its % change since the value in force
+    `window` days before (pct_change); None without them."""
     now = readable_latest(store, state, test["series"], test["side"])
-    if now is None:
-        return False
-    x = dec(now.value)
-    if test["measure"] == "pct_change":
-        then = readable_latest(store, state, test["series"], test["side"],
-                               to_utc_str(parse_utc(now.observed_at) - timedelta(days=test["window"])))
-        if then is None or not dec(then.value):
-            return False
-        x = (x / dec(then.value) - 1) * 100
-    return OPS[test["op"]](x, dec(test["threshold"]))
+    if now is None or test["measure"] != "pct_change":
+        return now and (now, dec(now.value))
+    then = readable_latest(store, state, test["series"], test["side"],
+                           to_utc_str(parse_utc(now.observed_at) - timedelta(days=test["window"])))
+    return (now, (dec(now.value) / dec(then.value) - 1) * 100) if then and dec(then.value) else None
+
+
+def tripped(store: SqliteStoreReader, state: RunState, test: Mapping[str, Any]) -> bool:
+    """A watch test against the stored series at the cutoff, compared by a fixed table; no reading → not tripped."""
+    w = watched(store, state, test)
+    return w is not None and OPS[test["op"]](w[1], dec(test["threshold"]))
 
 
 def ordered_story_leads(items: Sequence[NewsItem], rules: Rules) -> list[tuple[NewsItem, tuple[NewsItem, ...], int]]:

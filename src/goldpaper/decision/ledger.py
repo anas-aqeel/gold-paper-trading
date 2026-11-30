@@ -1,19 +1,21 @@
 """The paper ledger (Q14), recomputed from the decision records readable at the cutoff: Rs 1,000,000 of paper cash
 and 1-tola bars. BUY n pays n × (TT-bar sell + packing); SELL n is paid n × TT-bar buy and takes n / held of the cost
 held (to the paisa, half-even; selling all that is held takes the rest), so net worth = start + realised + unrealised
-exactly. Buy-and-hold buys as many tolas as the cash allows at the first decision's TT-bar sell and keeps them."""
+exactly. Buy-and-hold buys as many tolas as the cash allows at the first decision's TT-bar sell and keeps them.
+Test periods (Stage 17): the book counts from the current period's start with its cash; the headline sums every
+period's result, so a fresh start never improves it."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from goldpaper.config import Rules
 from goldpaper.knowledge import analysis, reports as rp
 from goldpaper.knowledge.gate import readable, record_gate
-from goldpaper.timeutil import fmt_day, karachi_date
+from goldpaper.timeutil import fmt_day, karachi_date, pkt_at, to_utc_str
 from goldpaper.types import Cutoff, RunState, StoredRecord
 
 PAISA = Decimal("0.01")
@@ -99,11 +101,75 @@ def timing(store: Any, cutoff: Cutoff, rules: Rules) -> str:
             f"{rp.fmt_rs((sum(days) / len(days) + rules.packing_per_tola_pkr).quantize(Decimal(1)))}.")
 
 
+def periods(store: Any, rules: Rules, cutoff: Cutoff) -> list[dict]:
+    """The test periods begun by the cutoff, oldest first: period 1 implicit from the goal's start with the starting
+    cash (its book holds every decision before period 2), then each `goldpaper period start` row."""
+    first = {"label": "1", "start": to_utc_str(pkt_at(date.fromisoformat(rules.goal_since), "00:00")),
+             "cash": str(rules.start_cash_pkr), "release": None}
+    return [first] + sorted((p for p in store.states("period").values() if p["start"] <= cutoff.as_of),
+                            key=lambda p: p["start"])
+
+
+def _span(store: Any, cutoff: Cutoff, rules: Rules, ps: Sequence[dict], i: int) -> tuple[Rules, list[StoredRecord]]:
+    """Period i's rules (its cash as the start) and decisions, before the next period's start."""
+    end = ps[i + 1]["start"] if i + 1 < len(ps) else None
+    return replace(rules, start_cash_pkr=Decimal(ps[i]["cash"])), [
+        d for d in decisions(store, cutoff) if (not i or d.as_of >= ps[i]["start"]) and (end is None or d.as_of < end)]
+
+
+def period(store: Any, cutoff: Cutoff, rules: Rules) -> tuple[dict, Rules, list[StoredRecord]]:
+    """The current test period, its rules (its cash as the start) and its decisions."""
+    ps = periods(store, rules, cutoff)
+    return ps[-1], *_span(store, cutoff, rules, ps, len(ps) - 1)
+
+
+def book(store: Any, cutoff: Cutoff, rules: Rules) -> Book:
+    """The current test period's book."""
+    _, r, records = period(store, cutoff, rules)
+    return book_of(records, r)
+
+
+def headline(store: Any, cutoff: Cutoff, rules: Rules) -> Decimal | None:
+    """Every test period's profit and loss summed, each at the TT-bar buy at its end (the next start, else the
+    cutoff): continuous, so a fresh start never improves it; None while an end's price is missing."""
+    ps, total = periods(store, rules, cutoff), Decimal(0)
+    for i, end in enumerate([p["start"] for p in ps[1:]] + [cutoff.as_of]):
+        r, records = _span(store, cutoff, rules, ps, i)
+        buy = rp.readable_latest(store, RunState(cutoff=replace(cutoff, as_of=end)), rp.TT_SERIES, "buy")
+        if buy is None:
+            return None
+        total += book_of(records, r).net_worth(Decimal(buy.value)) - r.start_cash_pkr
+    return total
+
+
+def period_words(p: Mapping[str, Any], total: Decimal | None) -> str | None:
+    """'Test period 2 (from 1 Dec 2026); every period together: -Rs 3,200'; None without the headline."""
+    return None if total is None else (f"Test period {p['label']} (from {fmt_day(karachi_date(p['start']))}); every "
+                                       f"period together: {rp.fmt_rs(total, signed=True)}")
+
+
+def weekly(records: Sequence[StoredRecord], tt_buy: Decimal, rules: Rules) -> tuple[int, Decimal, Decimal | None]:
+    """Steady weekly buying from the period's start: 1 tola at each Karachi week's first scheduled run's TT-bar sell
+    plus packing while the cash buys one; (tolas, worth at tt_buy, average entry a tola)."""
+    cash, paid, n, weeks = rules.start_cash_pkr, Decimal(0), 0, set()
+    for r in records:
+        week = karachi_date(r.as_of).isocalendar()[:2]
+        sell = next((Decimal(m["value"]) for m in r.body["market_conditions"]
+                     if (m["name"], m["side"]) == (rp.TT_SERIES, "sell")), None)
+        if r.body.get("slot") != "event" and week not in weeks and sell is not None:
+            weeks.add(week)
+            if cash >= (each := sell + rules.packing_per_tola_pkr):
+                cash, paid, n = cash - each, paid + each, n + 1
+    return n, cash + n * tt_buy, paid / n if n else None
+
+
 def summary(state: RunState, store: Any, rules: Rules) -> dict:
-    """The ledger at the run's cutoff: its book and tt_buy (None when the TT-bar buy is missing, suspect or not read by
-    this run); with a tt_buy, also net_worth, pnl (against the starting cash), first (buy-and-hold's TT-bar sell) and
-    hold (buy-and-hold's tolas and value; None without a first)."""
-    records = decisions(store, state.cutoff)
+    """The ledger at the run's cutoff, of the current test period: its book and tt_buy (None when the TT-bar buy is
+    missing, suspect or not read by this run); with a tt_buy, also net_worth, pnl (against the period's cash), first
+    (buy-and-hold's TT-bar sell), hold (buy-and-hold's tolas and value; None without a first), weekly (steady weekly
+    buying's tolas, worth and average entry) and the period with the headline."""
+    base = rules
+    current, rules, records = period(store, state.cutoff, base)
     book = book_of(records, rules)
     sell, buy = (o if o and rp.price_quote(o, state.cutoff.slot).status not in ("suspect", "failed") else None
                  for o in (rp.readable_latest(store, state, rp.TT_SERIES, s) for s in ("sell", "buy")))
@@ -112,7 +178,9 @@ def summary(state: RunState, store: Any, rules: Rules) -> dict:
     tt_buy, first = Decimal(buy.value), anchor(records) or (Decimal(sell.value) if sell else None)
     worth = book.net_worth(tt_buy)
     return {"book": book, "tt_buy": tt_buy, "net_worth": worth, "pnl": worth - rules.start_cash_pkr, "first": first,
-            "hold": None if first is None else benchmark(first, tt_buy, rules)}
+            "hold": None if first is None else benchmark(first, tt_buy, rules),
+            "weekly": weekly(records, tt_buy, rules),
+            "period": current, "headline": headline(store, state.cutoff, base)}
 
 
 def lines(state: RunState, store: Any, rules: Rules) -> list[str]:
@@ -127,7 +195,8 @@ def lines(state: RunState, store: Any, rules: Rules) -> list[str]:
                       "or suspect)."]
     worth = s["net_worth"]
     out += [f"Unrealised P&L: {rp.fmt_rs(book.unrealised(tt_buy), signed=True)} (at the TT-bar buy "
-            f"{rp.fmt_rs(tt_buy)})", f"Net worth: {rp.fmt_rs(worth)}"]
+            f"{rp.fmt_rs(tt_buy)})", f"Net worth: {rp.fmt_rs(worth)}"] + [
+        x for x in [period_words(s["period"], s["headline"])] if x]
     if s["hold"] is None:
         return out
     n, value = s["hold"]

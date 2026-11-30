@@ -341,7 +341,7 @@ class Cycle:
         if on:   # every predictor session leaves the specialists' categories to them, and answers them in the view
             readers.scope = context.orchestrator_scope(state, self.registries)
         if session == "predictor_1" and state.picks:
-            book = ledger.book_of(ledger.decisions(self.store, state.cutoff), self.rules)
+            book = ledger.book(self.store, state.cutoff, self.rules)
             frame = Frame(settings=s, cards=self.cards, state=state, readers=readers, write_tools=tools, runlog=log,
                           clock=self.clock, rules=self.rules, asks=self.asks,
                           held=(book.tolas, book.average_cost(), book.cash),

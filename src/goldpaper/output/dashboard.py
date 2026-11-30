@@ -189,9 +189,10 @@ def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) 
                  and karachi_date(r.as_of).isoformat() >= rules.goal_since)
     tt = {x: rp.readable_latest(d.store, st, rp.TT_SERIES, x) for x in ("sell", "buy")}
     world, week = rp.readable_latest(d.store, st, rp.WORLD_SERIES, "spot"), an.premium_week(d.store, st.cutoff)
-    book = ledger.book_of(decisions, rules)
+    _, cur, mine = ledger.period(d.store, st.cutoff, rules)   # the current test period's book (Stage 17)
+    book = ledger.book_of(mine, cur)
     worth = tt["buy"] and book.cash + book.tolas * dec(tt["buy"].value)
-    gap = worth is not None and rules.start_cash_pkr - worth
+    gap = worth is not None and cur.start_cash_pkr - worth
     costs = tt["buy"] and book.tolas * (dec(tt["sell"].value) - dec(tt["buy"].value) + rules.packing_per_tola_pkr)
     t = s.get("thesis")
     return {
@@ -215,7 +216,8 @@ def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) 
                   "world": world and world.value, "usual_pct": week and week["median"],
                   "premium_pct": tt["buy"] and tt["buy"].extra.get("checks", {}).get("parity_gap_pct")},
         "money": {"tolas": book.tolas, "cash": book.cash, "worth": worth,
-                  "line": None if worth is None else _gap_words(gap, costs)},
+                  "line": None if worth is None else _gap_words(gap, costs), "period": ledger.period_words(
+                      ledger.periods(d.store, rules, st.cutoff)[-1], ledger.headline(d.store, st.cutoff, rules))},
         "watch": [{"dir": "down" if lv["crosses"] == "below" else "up", "words": f"The price {'drops' if lv['crosses']
                    == 'below' else 'rises'} to {rp.fmt_rs(lv['price'])} (our buy point)"} for lv in buys] + [
             {"dir": {"lt": "down", "le": "down", "gt": "up", "ge": "up"}.get(w["condition"].get("test", {}).get("op")),
@@ -226,8 +228,8 @@ def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) 
 def account(d: Desk) -> dict:
     """Cash, tolas, average cost, net worth, P&L, buy-and-hold, the timing score, the trades and a daily net-worth
     series."""
-    st, rules = d.state(), d.settings.rules
-    s, decisions = ledger.summary(st, d.store, rules), ledger.decisions(d.store, st.cutoff)
+    st, s = d.state(), ledger.summary(d.state(), d.store, d.settings.rules)
+    _, rules, decisions = ledger.period(d.store, st.cutoff, d.settings.rules)   # the current test period's
     book, worth, hold = s["book"], s.get("net_worth"), s.get("hold")
     first = decisions and karachi_date(decisions[0].as_of)
     series = []
@@ -242,6 +244,7 @@ def account(d: Desk) -> dict:
             "hold": hold and {"tolas": hold[0], "value": hold[1], "first": s["first"]},
             "since": decisions[0].as_of if decisions else None, "series": series,
             "timing": ledger.timing(d.store, st.cutoff, rules),
+            "scorecard": scoreboard.scorecard(d.store, st, d.settings.rules),
             "trades": [{"as_of": r.as_of, "trade": trade(r.body), "price": r.body["fill"]["price"],
                         "amount": r.body["fill"]["amount"]} for r in decisions if r.body["action"] != "HOLD"]}
 

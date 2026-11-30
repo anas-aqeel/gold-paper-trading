@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal as D
+from types import SimpleNamespace
 
 from goldpaper.config import RULES
 from goldpaper.decision import ledger as lg
@@ -85,10 +87,15 @@ def test_the_ledger_is_folded_from_the_stored_decisions_at_the_cutoff(kstore, se
     assert lg.anchor(records) == D(422156)
     assert lg.summary(rig.state, kstore.reader, RULES) == {
         "book": lg.Book(D("581688.00"), 1, D("424156.00"), D("5844.00")), "tt_buy": D(430000),
-        "net_worth": D(1011688), "pnl": D(11688), "first": D(422156), "hold": (2, D(1011688))}
+        "net_worth": D(1011688), "pnl": D(11688), "first": D(422156), "hold": (2, D(1011688)),
+        "weekly": (1, D(575844) + D(430000), D(424156)), "headline": D(11688), "period": {   # Stage 17
+            "label": "1", "start": "2026-11-23T19:00:00Z", "cash": "1000000", "release": None}}
     assert lg.lines(rig.state, kstore.reader, RULES) == [
         "Cash: Rs 581,688", "Tolas held: 1 (average cost Rs 424,156 a tola)", "Realised P&L: +Rs 5,844",
         "Unrealised P&L: +Rs 5,844 (at the TT-bar buy Rs 430,000)", "Net worth: Rs 1,011,688",
+        "Buy-and-hold: Rs 1,011,688 (2 tolas bought at the TT-bar sell Rs 422,156 plus packing)",
+        "Net worth vs buy-and-hold: Rs 0 (0.00%)"][:5] + [
+        "Test period 1 (from 24 Nov 2026); every period together: +Rs 11,688",
         "Buy-and-hold: Rs 1,011,688 (2 tolas bought at the TT-bar sell Rs 422,156 plus packing)",
         "Net worth vs buy-and-hold: Rs 0 (0.00%)"]
     other = make_state(run_id=NEXT_RUN_ID, as_of="2026-10-27T12:59:59Z").cutoff
@@ -99,3 +106,32 @@ def test_the_ledger_is_folded_from_the_stored_decisions_at_the_cutoff(kstore, se
     assert lg.summary(suspect, kstore.reader, RULES) == {"book": lg.book_of(records, RULES), "tt_buy": None}
     assert lg.lines(suspect, kstore.reader, RULES)[3:] == [
         "Unrealised P&L and net worth: not available (the TT-bar buy at the cutoff is missing, failed or suspect)."]
+
+
+def test_a_test_period_keeps_its_own_book_and_the_headline_keeps_every_period(kstore, settings):
+    """Stage 17: period 2 (Rs 500,000) begins after Monday's BUY 2: Tuesday's book counts from it, its P&L against
+    its own cash; the headline adds period 1's result at its end (Rs 993,600 - Rs 1,000,000), so a fresh start
+    never hides it."""
+    full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z", decision=decide("BUY", 2))
+    kstore.writer.append_state("period", "2", {"label": "2", "start": "2026-10-27T00:00:00Z", "release": "x",
+                                               "cash": "500000"})
+    rig = full_run(kstore, settings, decision=decide("BUY", 1))
+    c = rig.state.cutoff
+    assert [p["label"] for p in lg.periods(kstore.reader, RULES, c)] == ["1", "2"]
+    assert lg.book(kstore.reader, c, RULES) == lg.Book(D("75844.00"), 1, D("424156.00"))
+    s = lg.summary(rig.state, kstore.reader, RULES)
+    assert (s["pnl"], s["headline"]) == (D(-3200), D(-6400) + D(-3200)), "each at its end's TT-bar buy 420,956"
+    assert lg.lines(rig.state, kstore.reader, RULES)[5] == ("Test period 2 (from 27 Oct 2026); every period together: "
+                                                            "-Rs 9,600")
+
+
+def test_steady_weekly_buying_takes_one_tola_at_each_weeks_first_scheduled_run():
+    """Stage 17: while the cash buys one; an event run never counts; (tolas, worth, average entry)."""
+    def rec(at, sell, slot=None):
+        return SimpleNamespace(as_of=at, body={"market_conditions": [{"name": TT, "side": "sell", "value": sell}]}
+                               | ({"slot": slot} if slot else {}))
+    days = [rec("2026-11-23T07:00:00Z", "400000", "event"), rec("2026-11-23T13:00:00Z", "410000"),
+            rec("2026-11-24T07:00:00Z", "300000"), rec("2026-11-30T07:00:00Z", "420000"),
+            rec("2026-12-07T07:00:00Z", "430000")]
+    rules = replace(RULES, start_cash_pkr=D(900000))
+    assert lg.weekly(days, D(420000), rules) == (2, D(900000) - D(412000) - D(422000) + 2 * D(420000), D(417000))
