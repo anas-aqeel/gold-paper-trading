@@ -165,7 +165,7 @@ def now(d: Desk) -> dict:
         out["view"] = _view(d, views[-1])
         out["critic"] = {"line": compose.critic_line(views, critiques), "objections": sum(
             OBJECTION in f["extensions"] for c in critiques for f in c["findings"])}
-    return out | _plain(d, st, rec, decisions, views[-1] if views else None)
+    return out | _plain(d, st, rec, views[-1] if views else None)
 
 
 def _gap_words(gap: Decimal, costs: Decimal) -> str:
@@ -179,17 +179,17 @@ def _gap_words(gap: Decimal, costs: Decimal) -> str:
                                   else "not moved."))
 
 
-def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) -> dict:
+def _plain(d: Desk, st: RunState, rec: Any, view: dict | None) -> dict:
     """The simple Now page (Stage 16, the owner's mockup): what we did and the plan's progress, the reasons and the
     biggest risk, the dates to watch (the playbook, then each BUY level's deadline), our view in words, the prices,
     the account in plain words and what we watch, all from stored records; a date already past is left out."""
     rules, s, at = d.settings.rules, view["extensions"][SIGNALS] if view else {}, to_utc_str(d.clock.now())
     buys = [lv for lv in s.get("levels", ()) if lv["action"] == "BUY"]
-    bought = sum(r.body["tolas"] for r in decisions if r.body["action"] == "BUY"
+    _, cur, mine = ledger.period(d.store, st.cutoff, rules)   # the current test period's book (Stage 17)
+    bought = sum(r.body["tolas"] for r in mine if r.body["action"] == "BUY"   # in this period, under the goal
                  and karachi_date(r.as_of).isoformat() >= rules.goal_since)
     tt = {x: rp.readable_latest(d.store, st, rp.TT_SERIES, x) for x in ("sell", "buy")}
     world, week = rp.readable_latest(d.store, st, rp.WORLD_SERIES, "spot"), an.premium_week(d.store, st.cutoff)
-    _, cur, mine = ledger.period(d.store, st.cutoff, rules)   # the current test period's book (Stage 17)
     book = ledger.book_of(mine, cur)
     worth = tt["buy"] and book.cash + book.tolas * dec(tt["buy"].value)
     gap = worth is not None and cur.start_cash_pkr - worth

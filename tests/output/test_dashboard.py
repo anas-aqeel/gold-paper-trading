@@ -199,6 +199,10 @@ def test_the_now_page_is_what_we_did_the_dates_to_watch_and_our_view_in_plain_wo
     assert [dashboard._gap_words(Decimal(g), Decimal("3200")).split(", and the price ")[-1] for g in (
         "2300", "4000", "-500")] == ["has since gained Rs 900.", "has since lost Rs 800.", "Rs 500 above the start."]
     assert plain(dashboard.now(desk(kstore, settings)))["progress"] == {"bought": 0, "to_go": 1}, "before the goal"
+    kstore.writer.append_state("period", "2", {"label": "2", "start": "2026-10-27T13:30:00Z", "release": "x",
+                                               "cash": "1000000"})
+    assert plain(dashboard.now(desk(kstore, goal)))["progress"] == {"bought": 0, "to_go": 1}, "a new period's own buys"
+
     later = plain(dashboard.now(desk(kstore, goal, at="2026-10-28T05:00:00Z")))
     assert [x["name"] for x in later["dates"]] == ["Our deadline"], "the print at its time is past: left out"
     gone = plain(dashboard.now(desk(kstore, goal, at="2026-11-11T05:00:00Z")))
