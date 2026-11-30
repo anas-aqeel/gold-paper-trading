@@ -1038,8 +1038,9 @@ JOBS = "US jobs report for October"   # calendar.json: 6 Nov, 08:30 New York (13
 
 def play(event=JOBS, evidence=(WEB_URL,), **kw):
     """A playbook row: by default the October jobs report, its two branches citing the fetched page."""
-    return {"event": event, "branches": [{"when": "Strong", "gold": "down", "we_do": "We buy 1 tola at our buy point."},
-                                         {"when": "Weak", "gold": "up", "we_do": "We hold."}],
+    return {"event": event, "branches": [{"when": "Strong", "gold": "down", "we_do": "We buy 1 tola at our buy point.",
+                                          "chance": "0.6"}, {"when": "Weak", "gold": "up", "we_do": "We hold.",
+                                                             "chance": "0.4"}],
             "evidence": list(evidence)} | kw
 
 
@@ -1073,6 +1074,24 @@ def test_the_playbook_is_stored_with_each_events_time(rig):
         "2026-11-06T13:30:00Z", "2026-10-28T05:00:00Z"]
 
 
+def test_an_events_two_chances_sum_to_1_and_are_stored_rescaled_to_exactly_1(rig):
+    """30 Nov: within 0.02 of 1, rescaled to exactly 1 (2 places); further off, refused. The model's own chances are
+    numbers its text may quote ('62%'); an older stored row without them is still valid."""
+    reasoned(rig)
+    strong, weak = play()["branches"]
+    r = rig.tools.write_view(view(playbook=[play(branches=[strong | {"chance": "0.6"}, weak | {"chance": "0.3"}])]))
+    assert [(e.field, e.message) for e in r.errors] == [("playbook/0/branches", (
+        "Event 1 (US jobs report for October): its branches' chances sum to 0.9: make them sum to 1 (each how likely "
+        "that outcome is)."))]
+    ok(rig.tools.write_view(view(playbook=[play(branches=[strong | {"chance": "0.62", "when": "Strong (62%)"},
+                                                          weak | {"chance": "0.39"}])])))
+    body = rig.tools.latest_view()
+    assert [b["chance"] for b in body["extensions"][wt.SIGNALS]["playbook"][0]["branches"]] == ["0.61", "0.39"]
+    for b in body["extensions"][wt.SIGNALS]["playbook"][0]["branches"]:
+        del b["chance"]
+    assert validate(body, "report") == []
+
+
 def test_a_level_waiting_for_an_event_is_reached_only_by_readings_after_it(kstore, settings):
     """Stage 16: the 386,000-style level that waits for the print (after) is not reached by the morning's touch; the
     same level without after is."""
@@ -1102,8 +1121,8 @@ def test_the_live_25_nov_wait_for_the_print_stands(kstore, settings):
     """Regression (25 Nov): yesterday bought a tola and set Rs 386,000 to wait for today's 18:30 PKT inflation print;
     the sell touches it at 11:00 PKT; today's run keeps it and waits: accepted, nothing reached (steps are paced)."""
     pce = play({"name": "US PCE inflation", "at": "2026-10-27T18:30+05:00"}, branches=[
-        {"when": "Hotter", "gold": "down", "we_do": "We buy at Rs 386,000."}, {"when": "Cooler", "gold": "up",
-                                                                              "we_do": "We hold."}])
+        {"when": "Hotter", "gold": "down", "we_do": "We buy at Rs 386,000.", "chance": "0.3"},
+        {"when": "Cooler", "gold": "up", "we_do": "We hold.", "chance": "0.7"}])
     keep = level(price="386000", after="US PCE inflation")
     waited(kstore, settings, [keep], sell="393226", buy=1, playbook=[pce])
     kstore.prices("2026-10-27T06:00:00Z", overrides=board("385900"))   # 11:00 PKT

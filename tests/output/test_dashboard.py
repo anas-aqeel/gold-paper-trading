@@ -154,14 +154,15 @@ def test_a_levels_trail_shows_its_first_price_moves_reaches_and_reasons(kstore, 
 
 
 PCE = {"event": {"name": "US PCE inflation", "at": "2026-10-28T10:00+05:00"}, "evidence": [NEW], "branches": [
-    {"when": "Hotter", "gold": "down", "we_do": "We buy the 2nd tola at our buy point."},
-    {"when": "Cooler", "gold": "up", "we_do": "We hold our 1 tola and don't chase."}]}
+    {"when": "Hotter", "gold": "down", "we_do": "We buy the 2nd tola at our buy point.", "chance": "0.4"},
+    {"when": "Cooler", "gold": "up", "we_do": "We hold our 1 tola and don't chase.", "chance": "0.6"}]}
 
 
 def test_the_now_page_is_what_we_did_the_dates_to_watch_and_our_view_in_plain_words(kstore, settings):
     """Stage 16 (the owner's mockup): yesterday's buy of 1 tola under the goal, today a wait with one 2nd-tola level
     and a news-dated print in the playbook; the plan's progress counts the buys since the goal began and the open
-    levels; each horizon in words; the account in plain words; the level's deadline as the last date."""
+    levels; each horizon in words; the account in plain words; the level's deadline as the last date. 30 Nov: each
+    event's more likely branch first; the deadline's row has no chance."""
     waited(kstore, settings, [level(reach_chance="0.5")], buy=1)
     rig = goal_rig(kstore, settings)
     fetched(rig.state, NEW)
@@ -182,7 +183,8 @@ def test_the_now_page_is_what_we_did_the_dates_to_watch_and_our_view_in_plain_wo
     assert (now["did"]["action"], now["did"]["plan"], now["progress"]) == ("HOLD", view()["plan_summary"], {
         "bought": 1, "to_go": 1})
     assert (now["why_lines"], now["biggest_risk"]) == (wait["why_lines"], wait["biggest_risk"])
-    assert now["dates"] == [{"at": "2026-10-28T05:00:00Z", "name": "US PCE inflation", "branches": PCE["branches"]},
+    hotter, cooler = (b | {"chance": f"{b['chance']}0"} for b in PCE["branches"])   # stored to 2 places
+    assert now["dates"] == [{"at": "2026-10-28T05:00:00Z", "name": "US PCE inflation", "branches": [cooler, hotter]},
                             {"day": "2026-11-10", "name": "Our deadline", "branches": [{
                                 "when": "Not bought yet", "gold": None, "we_do": "If Rs 412,000 isn't reached: we buy "
                                 "1 tola at the market price. No more waiting."}]}]
@@ -408,9 +410,10 @@ def _api(d, run_id) -> dict:
     out = {f"/api/{n}": plain(f(d)) for n, f in dashboard.API.items()} | {
         f"/api/runs/{run_id}": plain(dashboard.run(d, run_id)), f"/api/runs/{run_id}/report": full}
     out["/api/now"]["dates"].insert(0, {"at": "2026-11-06T13:30:00Z", "name": "US jobs report for October",
-                                        "branches": [{"when": "Strong", "gold": "down",
+                                        "branches": [{"when": "Strong", "gold": "down", "chance": "0.70",
                                                       "we_do": "we buy 1 tola at Rs 410,000."},
-                                                     {"when": "Weak", "gold": "up", "we_do": "we hold."}]})
+                                                     {"when": "Weak", "gold": "up", "we_do": "we hold.",
+                                                      "chance": "0.30"}]})
     return out
 
 
@@ -454,9 +457,9 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
                   "Plan: 1 tola · 0 bought · 1 to go Why 1 (Illustrative) The dollar slides, and the bar follows "
                   "within days. Biggest risk: (Illustrative) The dollar firms again.",
                   "Dates to watch what each one means for gold, and what we do 6 Nov · 6:30 PM US jobs report for "
-                  "October Strong ▼ Gold likely falls → we buy 1 tola at Rs 410,000. Weak ▲ Gold likely rises → we "
-                  "hold. 10 Nov Our deadline Not bought yet If Rs 410,000 isn't reached: we buy 1 tola at the market "
-                  "price. No more waiting.",
+                  "October 70% · More likely Strong ▼ Gold likely falls → we buy 1 tola at Rs 410,000. 30% Weak ▲ "
+                  "Gold likely rises → we hold. 10 Nov Our deadline Not bought yet If Rs 410,000 isn't reached: we "
+                  "buy 1 tola at the market price. No more waiting.",
                   f"Our view {THESIS['call']} How sure 60% Next few days More likely up Next few weeks More likely "
                   f"up We're wrong if {THESIS['wrong_if']} Code checks this on 22 Jan and keeps score.",
                   "Prices now You pay for 1 tola Rs 422,156 You get back for 1 tola Rs 420,956 World gold $4,061 / oz "
@@ -474,8 +477,11 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
             "Rs 1,000,000 Every period together −Rs 3,200") in account, "Stage 17: the scorecard in plain words"
     data["/api/now"]["progress"] = {"bought": 2, "to_go": 0}
     data["/api/account"]["scorecard"]["periods"][0]["start"] = None
+    for b in data["/api/now"]["dates"][0]["branches"]:
+        b["chance"] = "0.50"
     again = _render(tmp_path, data)
     assert "Plan:" not in again["now"], "no open level: no plan bar (review 9)"
+    assert again["now"].count('<span class="chip g n-ch">50%</span>') == 2, "30 Nov: a 50/50 split marks neither"
     assert "Test period 1</span><b class=\"n-w\">no decision yet · Rs 1,000,000" in again["account"]
     assert full.index("Our call") < full.index("Decision"), "the call at the top"
     plan = ("Our chance by 10 Nov: 30% · if not reached: buy 1 tola at market · this plan's expected cost vs buying "

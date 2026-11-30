@@ -112,7 +112,7 @@ details.card { display: block; } details.card > summary { cursor: pointer; } .fb
 .n-date b { display: block; font: 800 24px/1 var(--display); } .n-date span { display: block; font: 600 11px var(--sans); color: var(--muted); margin-top: 4px; text-transform: uppercase; }
 .n-evb { flex: 1; min-width: 0; display: grid; gap: 8px; } .n-evt { font: 700 16px var(--sans); }
 .n-br { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; } .n-act { font-weight: 600; }
-.n-tag { flex: none; max-width: 45%; font: 700 12px var(--sans); padding: 4px 9px; border-radius: 12px; }
+.n-ch { flex: none; } .n-tag { flex: none; max-width: 45%; font: 700 12px var(--sans); padding: 4px 9px; border-radius: 12px; }
 .n-tag.dn { background: var(--down-soft); color: var(--down); } .n-tag.up { background: var(--up-soft); color: var(--up); } .n-tag.gd { background: var(--gold-soft); color: var(--gold-2); }
 .n-call { font: 600 17px/1.4 var(--sans); }
 .n-kv { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
@@ -271,7 +271,7 @@ function nowDid(nw) {   // what we did, the plan's progress, the reasons and the
 }
 function nowDates(nw) {   // the playbook's events, then each level's deadline
   const rows = nw.dates.map(x => `<div class="n-ev"><div class="n-date"><b>${esc(x.at ? kp(x.at, { day: "numeric" }) : N(x.day.slice(8)))}</b><span>${esc(x.at ? kp(x.at, { month: "short" }) + " · " + hm(x.at) : day(x.day).split(" ")[1])}</span></div>
-    <div class="n-evb"><span class="n-evt">${esc(x.name)}</span>${x.branches.map(b => `<div class="n-br">${b.gold ? `<span class="n-tag ${TAG[b.gold][0]}">${esc(b.when)} ${TAG[b.gold][1]}</span><span>Gold likely ${b.gold === "up" ? "rises" : "falls"} → <span class="n-act">${esc(b.we_do)}</span></span>` : `<span class="n-tag gd">${esc(b.when)}</span><span class="n-act">${esc(b.we_do)}</span>`}</div>`).join("")}</div></div>`);
+    <div class="n-evb"><span class="n-evt">${esc(x.name)}</span>${x.branches.map((b, i, bs) => `<div class="n-br">${b.chance == null ? "" : `<span class="chip g n-ch">${pct(b.chance)}${i === 0 && N(b.chance) > N(bs[1].chance) ? " · More likely" : ""}</span>`}${b.gold ? `<span class="n-tag ${TAG[b.gold][0]}">${esc(b.when)} ${TAG[b.gold][1]}</span><span>Gold likely ${b.gold === "up" ? "rises" : "falls"} → <span class="n-act">${esc(b.we_do)}</span></span>` : `<span class="n-tag gd">${esc(b.when)}</span><span class="n-act">${esc(b.we_do)}</span>`}</div>`).join("")}</div></div>`);
   return card("", "Dates to watch", "what each one means for gold, and what we do", rows.join("") || `<p class="empty">No dated event in the next three weeks.</p>`);
 }
 function nowView(o) {   // our call and the next days and weeks in words, as the email says them

@@ -141,7 +141,7 @@ def view_input_schema(voices: bool = False) -> dict:
     level = obj("action", "tolas", "price", "reason", "evidence", "deadline", "reach_chance", "fallback",
                 **_part("level", "action", "tolas", "price", "reason", "evidence", "deadline", "reach_chance",
                         "fallback", "fallback_why", "after", "reach_because"))
-    w, s = d["wake_up"]["properties"], d["signals"]["properties"]
+    w, s, br = d["wake_up"]["properties"], d["signals"]["properties"], d["play"]["properties"]["branches"]
     when = {"type": "string", "maxLength": 30, "description": "A date-time with its zone (2026-11-14T14:00+05:00), or "
                                                              "YYYY-MM-DD (Karachi): the end of that day."}
     r = registries()
@@ -176,7 +176,8 @@ def view_input_schema(voices: bool = False) -> dict:
         fallback_skipped=s["fallback_skipped"], why_before=s["why_before"], why_lines=s["why_lines"],
         biggest_risk=s["biggest_risk"], playbook=s["playbook"] | {"items": {
             k: x for k, x in d["play"].items() if k != "properties"} | {"properties": {
-                k: x for k, x in d["play"]["properties"].items() if k != "at"}}},
+                k: x for k, x in d["play"]["properties"].items() if k != "at"} | {"branches": br | {
+                    "items": br["items"] | {"required": [*br["items"]["required"], "chance"]}}}}},
         answers={"type": "array", "maxItems": 24, "items": d["answer"],
                  "description": "Final only: one for each blocking, major or C9 objection, and any other you answer."},
         **({"voices": d["signals"]["properties"]["voices"]} if voices else {})), d)

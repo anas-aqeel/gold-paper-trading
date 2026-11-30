@@ -54,7 +54,10 @@ def test_the_view_input_is_the_judgement_the_model_writes():
     wake = {"kind": "time", "condition": {"at": "2026-10-28T14:00+05:00"}, "reason": "x", "evidence": web,
             "expires_at": "2026-10-29"}
     because = {"text": "x", "evidence": web}
+    branch = {"when": "Strong", "gold": "down", "we_do": "x", "chance": "0.5"}
+    play = {"event": "US CPI for November", "branches": [branch, branch], "evidence": web}
     for ok in (view(), view("final", answers=[answer]), view(action="HOLD"), view(levels=[], no_level="x"),
+               view(playbook=[play]),
                view(lowered_because=because, fallback_skipped=because),
                view(levels=[level("SELL", "all", "419000", web), level("BUY", 2, "425000.50", web, fallback={
                    "action": "none"}, fallback_why="x")]),
@@ -93,7 +96,10 @@ def test_the_view_input_is_the_judgement_the_model_writes():
                 {"thesis": THESIS | {"test": THESIS["test"] | {"series": "gold.world.spot.eur_oz"}}},
                 {"thesis": THESIS | {"test": THESIS["test"] | {"side": None}}},
                 {"wake_ups": [wake | {"kind": "price", "condition": {"test": THESIS["test"] | {"side": None}}}]},
-                {"proposed": view()["proposed"] | {"waiting_cost": {"horizon": "days", "rs_per_tola": "1"}}}):
+                {"proposed": view()["proposed"] | {"waiting_cost": {"horizon": "days", "rs_per_tola": "1"}}},
+                # 30 Nov: each branch's chance is written
+                {"playbook": [play | {"branches": [{k: x for k, x in branch.items() if k != "chance"}] * 2}]},
+                {"playbook": [play | {"branches": [branch | {"chance": "70%"}] * 2}]}):
         assert list(v.iter_errors(view() | bad)), bad
     for name in ("thesis", "plan_summary"):
         assert list(v.iter_errors({k: x for k, x in view().items() if k != name})), f"{name} is required"

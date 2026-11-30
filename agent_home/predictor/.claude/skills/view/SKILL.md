@@ -92,6 +92,8 @@ one line for the owner.
   a remembered date). Each has two branches: when (plain words, like "Hotter than expected"), which way gold likely
   goes, and what we do then (a step of the plan: a level, a fallback, hold). A level that should wait for an event
   names it in after: only prices after it reach the level.
+  Each branch's chance: how likely that outcome is, from the consensus, nowcasts, futures pricing and history; the
+  event's evidence carries the source.
 - why_lines (1 to 3) and biggest_risk: the decision's reasons and its biggest risk, in plain words for the owner.
 - proposed: the buy or the wait (`decide-trade`) and its asymmetry in one line, weighing the waiting cost.
 - long_view: one cited line: how far below the high, the room to recover.

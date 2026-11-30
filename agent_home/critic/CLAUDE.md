@@ -65,5 +65,5 @@ no view or decision. No money moves and nothing is advice.
   waiting cost is ignored; a step is "buy on dips" with no cause or no reachable trigger; a level's reach_chance far
   (over 0.25) from its history_chance without a reason; a last-run level (reached or not) lowered or dropped
   without new evidence; an expired level's fallback buy skipped; a BUY resting only on "waiting has no edge",
-  without the call's evidence; a playbook action that contradicts the plan, the levels or the fallbacks, or a branch
-  with no cause.
+  without the call's evidence; a playbook action that contradicts the plan, the levels or the fallbacks, a branch
+  with no cause, or a branch's chance with no basis.

@@ -201,7 +201,8 @@ def _plain(d: Desk, st: RunState, rec: Any, view: dict | None) -> dict:
         "progress": {"bought": bought, "to_go": sum(lv["tolas"] for lv in buys)},
         "why_lines": s.get("why_lines", []), "biggest_risk": s.get("biggest_risk"),
         "dates": [{"at": x["at"], "name": x["event"] if isinstance(x["event"], str) else x["event"]["name"],
-                   "branches": x["branches"]} for x in sorted(s.get("playbook", ()), key=lambda x: x["at"])
+                   "branches": sorted(x["branches"], key=lambda b: -dec(b.get("chance", 0)))}   # more likely first
+                  for x in sorted(s.get("playbook", ()), key=lambda x: x["at"])
                   if x["at"] > at] + [
             {"day": lv["deadline"], "name": "Our deadline", "branches": [{"when": "Not bought yet", "gold": None,
              "we_do": f"If {rp.fmt_rs(lv['price'])} isn't reached: "

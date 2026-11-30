@@ -909,7 +909,8 @@ class WriteTools:
         """The playbook as stored (each event's time in UTC) and what is wrong with it: each event a calendar event by
         its name, or by its time ({name, at}: stored under the calendar name sharing the most words), or one from the
         news ({name, at} with a zoned time) citing a news item or page opened this run; each after the cutoff and within
-        Rules.playbook_days."""
+        Rules.playbook_days; its branches' chances summing to 1 within cases.TOLERANCE, rescaled to exactly 1 (2
+        places)."""
         c, out, errors = self.state.cutoff, [], []
         until = to_utc_str(parse_utc(c.as_of) + timedelta(days=self.rules.playbook_days))
         cal: dict[str, str] = {}   # each name's next time (a name recurs each year)
@@ -938,11 +939,16 @@ class WriteTools:
                     why = (f"Event {i + 1} ({ev['name']}) is not on the calendar: cite the news item you opened or the "
                            f"page you fetched this run that dates it (not opened: {', '.join(shut)}; open it with "
                            "read_news this run).")
+            name, total = ev if isinstance(ev, str) else ev["name"], sum(dec(b["chance"]) for b in x["branches"])
             if at and not why and not c.as_of < at <= until:
-                why = (f"Event {i + 1} ({ev if isinstance(ev, str) else ev['name']}) is at {fmt_pkt(at)}: only events "
-                       f"after the cutoff and within {self.rules.playbook_days} days; drop it.")
-            errors += [_fe(why, f"playbook/{i}/event")] * bool(why)
-            out.append(dict(x) | ({"at": at} if at and not why else {}))   # a refused one names no level's after
+                why = (f"Event {i + 1} ({name}) is at {fmt_pkt(at)}: only events after the cutoff and within "
+                       f"{self.rules.playbook_days} days; drop it.")
+            errors += [_fe(why, f"playbook/{i}/event")] * bool(why) + [_fe(
+                f"Event {i + 1} ({name}): its branches' chances sum to {total}: make them sum to 1 (each how likely "
+                "that outcome is).", f"playbook/{i}/branches")] * (abs(total - 1) > cases.TOLERANCE)
+            first = dec_str(dec(x["branches"][0]["chance"]) / (total or 1), 2)   # the two sum to exactly 1
+            out.append(dict(x) | {"branches": [b | {"chance": p} for b, p in zip(x["branches"], (
+                first, dec_str(1 - dec(first), 2)))]} | ({"at": at} if at and not why else {}))   # refused: no after
         return out, errors
 
     def _wake_ups(self, d: Mapping[str, Any]) -> tuple[list[dict], list[Problem]]:
@@ -1022,7 +1028,8 @@ class WriteTools:
                    for h in cited(body) if h not in seen]
         errors += [_fe(f"Driver {i + 1} cites {h[:200]}, which you have not read: {UNREAD}", f"drivers/{i}/evidence")
                    for i, x in enumerate(d["drivers"]) for h in self._unread(x["evidence"]) if h in seen]
-        errors += self._unsourced(view_texts(body), self._numbers(body))
+        own = {dec(b["chance"]) for x in d.get("playbook", ()) for b in x["branches"]}   # its own, as written
+        errors += self._unsourced(view_texts(body), sorted({*self._numbers(body), *own}))
         run = sorted(Decimal(n) for n in self.state.numbers)
         for i, x in enumerate(d["drivers"]):   # a size from a figure read and a conversion, not the view's own guess
             size, ok = ("", abs(dec(x["rupees_per_tola"])), False), chained(claims([x["size_basis"]]), run)

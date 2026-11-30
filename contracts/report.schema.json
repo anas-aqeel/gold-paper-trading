@@ -791,7 +791,8 @@
           "properties": {
             "when": { "type": "string", "minLength": 1, "maxLength": 60, "description": "E.g. 'Hotter than expected'." },
             "gold": { "enum": ["up", "down"], "description": "Which way gold likely goes then." },
-            "we_do": { "type": "string", "minLength": 1, "maxLength": 160, "description": "What we do then, plainly." } } } },
+            "we_do": { "type": "string", "minLength": 1, "maxLength": 160, "description": "What we do then, plainly." },
+            "chance": { "$ref": "#/definitions/chance", "description": "Model (30 Nov, required by write_view's input; older records have none): how likely this outcome is. The two sum to 1 within 0.02; code rescales them to exactly 1, 2 places." } } } },
         "evidence": { "$ref": "#/definitions/evidence_handles" }
       }
     },

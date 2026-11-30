@@ -157,8 +157,9 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
    cite). A new level carries an old one (`write_tools.carried`: within 3%, each once); a carried level keeps its
    first deadline. Code stamps `history_chance`, `edge` (its waiting cost from the horizon nearest the deadline) and
    the trail (`set_on`, `first_price`, `first_deadline`). Stage 16: the `playbook` (a calendar event by name, or
-   {name, at} dated by news opened this run, within `Rules.playbook_days`), `why_lines` and `biggest_risk` are
-   always required (the input schema); a level's `after` (a playbook event or a zoned time, by its deadline day) holds
+   {name, at} dated by news opened this run, within `Rules.playbook_days`; each branch's `chance`, the two summing to
+   1 within 0.02, stored rescaled to exactly 1), `why_lines` and `biggest_risk` are always required (the input
+   schema); a level's `after` (a playbook event or a zoned time, by its deadline day) holds
    off reaching, the hourly check's crossing and its fallback until then; within `Rules.event_quiet_hours` before a
    calendar event in the playbook a HOLD needs no edge, no fallback is owed, and a BUY needs `why_before` on evidence
    opened this run. The call (`thesis`) needs a stored series and side and a
