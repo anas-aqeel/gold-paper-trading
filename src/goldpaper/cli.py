@@ -44,8 +44,8 @@ from goldpaper.timeutil import MarketCalendar, SystemClock, fmt_pkt, karachi_dat
 from goldpaper.types import Cutoff, NewsItem, Notification
 
 OK, FAILED, NOT_BUILT, SKIPPED, RETRY = 0, 1, 2, 3, 75
-PRICE_TOOLS = ("live-gold-rate", "gold-api", "silver", "gold-api-xag", "sarafa")   # `collect all` order: gold-api
-# second verifies world spot; silver (the dashboard's only) before XAG: gold-api's 30 s spacing has passed by then
+PRICE_TOOLS = ("live-gold-rate", "gold-api", "sarafa")   # `collect all` order: gold-api second verifies world spot
+SILVER_TOOLS = ("gold-api-xag", "silver")   # the dashboard's only: hourly, after the news (a block pauses all pakgold)
 WRITER_USER_ROLES = {"goldpaper-collector": "collector", "goldpaper-agent": "agent", "goldpaper-sender": "sender",
                      "goldpaper-writer": "admin"}
 RUN_EXIT = {"decided": OK, "no_decision_data": OK, "no_decision_agent": OK, "skipped_holiday": SKIPPED,
@@ -154,9 +154,9 @@ def _collect_context(settings: Settings, clock, store):
 
 
 def _collectors(what: str) -> list[Any] | None:
-    """`all`: the live gold rate, world spot, silver (pakgold and world), the sarafa.pk card, then Kitco's gold quote
-    and every active news, macro and voices feed; `hourly` (the check): the same but the sarafa.pk card and Kitco, and
-    the news feeds (one GDELT request); or one tool or source."""
+    """`all`: the live gold rate, world spot, the sarafa.pk card, then Kitco's gold quote and every active news, macro
+    and voices feed; `hourly` (the check): the live gold rate, world spot, the news feeds (one GDELT request), then
+    world and pakgold silver; or one tool or source."""
     tools = {"live-gold-rate": prices.LiveGoldRateCollector, "gold-api": prices.GoldApiCollector,
              "silver": prices.SilverRateCollector, "gold-api-xag": lambda: prices.GoldApiCollector(prices.GOLD_API_XAG),
              "sarafa": prices.SarafaCardCollector}
@@ -164,8 +164,8 @@ def _collectors(what: str) -> list[Any] | None:
         return [tools[what]()]
     reg = Registries()
     if what == "hourly":
-        return [tools[t]() for t in PRICE_TOOLS[:4]] + [news.FeedCollector(f["feed_id"]) for f in reg.active_feeds()
-                                                        if rp.news_feed(f)]
+        return [tools[t]() for t in PRICE_TOOLS[:2]] + [news.FeedCollector(f["feed_id"]) for f in reg.active_feeds()
+                                                        if rp.news_feed(f)] + [tools[t]() for t in SILVER_TOOLS]
     if what != "all" and not reg.source(what):
         return None
     if what != "all" and not reg.source_active(what):
@@ -651,7 +651,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="goldpaper", description="Gold paper-trading research system (paper only).")
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("collect", help="all a run reads, the hourly check's, one price tool, or one source's feeds"
-                   ).add_argument("what", metavar="all|hourly|" + "|".join(PRICE_TOOLS) + "|SOURCE_ID")
+                   ).add_argument("what", metavar="all|hourly|" + "|".join(PRICE_TOOLS + SILVER_TOOLS) + "|SOURCE_ID")
     sub.add_parser("writer", help="the single store writer").add_argument("action", choices=["serve"])
     sub.add_parser("init-db", help="create or migrate the store")
     sub.add_parser("run", help="the cycle of the current slot, the event run the check allowed, or (owner) a review "

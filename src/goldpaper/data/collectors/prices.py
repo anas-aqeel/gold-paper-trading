@@ -292,15 +292,12 @@ class LiveGoldRateCollector(_ToolCollector):
         return raw.get("sources") or {}
 
 
-class SilverRateCollector(_ToolCollector):
+class SilverRateCollector(LiveGoldRateCollector):
     name, feed_id, pages = "pakgold_silver", "feed_pakgold_silver", SILVER_PAGES
     read = staticmethod(live_gold_rate.silver_rate)
 
     def _map(self, raw, fetch_ids, fetched_at, mode):
         return observations_from_silver_rate(raw, fetch_id=fetch_ids["silver_pkr"], fetched_at=fetched_at, mode=mode)
-
-    def _page_reports(self, raw):
-        return raw.get("sources") or {}
 
 
 class SarafaCardCollector(_ToolCollector):

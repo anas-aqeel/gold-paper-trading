@@ -67,8 +67,9 @@ def check_observation(obs: Observation, *, world: Observation | None, fx_buy: Ob
         if abs(gap) > band:
             flags.append("wide_bound")
             suspect = True
+            unit = "a per-gram or per-kg price" if obs.name in SILVER_LOCAL else "a per-10 g price"   # off the band
             reasons.append(f"{dec_str(gap, 2)}% from parity (Rs {par:,.0f}): more than "
-                           f"{band}%, maybe a wrong unit such as a per-10 g price read as per tola.")
+                           f"{band}%, maybe a wrong unit such as {unit} read as per tola.")
     flags = list(dict.fromkeys(flags))
     if suspect:
         return CheckVerdict("suspect", tuple(flags), " ".join(reasons), details)

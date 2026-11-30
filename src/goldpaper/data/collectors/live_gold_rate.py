@@ -17,13 +17,14 @@ URLS = {
     "local_pkr": "https://www.pakgold.net/",
 }
 SILVER_URL = "https://www.pakgold.net/silver-rate-pakistan"
+PAGES = {**URLS, "silver_pkr": SILVER_URL}
 SILVER_BOARDS = {"tt_bar": "Silver TT Bar", "999": "Local Silver"}   # each board's label, as the page writes it
 MAX_AGE_SECONDS, MAX_BYTES = 300, 3_000_000
 PKT = timezone(timedelta(hours=5))
 ERROR_MESSAGES = {"HTTP_ERROR": "Source returned an unsuccessful HTTP status.",
     "TIMEOUT": "Source request timed out.", "NETWORK_ERROR": "Source could not be reached.",
     "INVALID_RESPONSE": "Source did not return supported HTML.",
-    "EXTRACTION_FAILED": "Required unambiguous gold quotes could not be extracted.",
+    "EXTRACTION_FAILED": "Required unambiguous {metal} quotes could not be extracted.",
     "INTERNAL_ERROR": "Source could not be processed."}
 
 class Node:
@@ -106,7 +107,7 @@ def safe_time(fn,warnings,source,field):
         warnings.append(issue(source,"UNKNOWN_TIMESTAMP",field)); return None
 
 def source_template(s):
-    return {"url":URLS.get(s,SILVER_URL),"status":"unavailable","http_status":None,"retrieved_at":None,
+    return {"url":PAGES[s],"status":"unavailable","http_status":None,"retrieved_at":None,
         "source_updated_at":None,"timestamp_kind":None,"age_seconds":None,"freshness":"unavailable","error":None}
 def international_template():
     return {"status":"unavailable","source":None,"currency":"USD","unit":"troy_ounce",
@@ -188,7 +189,8 @@ def load_source(s,clock,user_agent):
         code=page_error_code(e)
         if isinstance(e,HTTPError): info["http_status"]=e.code
     info["retrieved_at"]=iso(clock.now())
-    if code: info.update(status="error",error={"code":code,"message":ERROR_MESSAGES[code]})
+    if code: info.update(status="error",error={"code":code,"message":ERROR_MESSAGES[code].format(
+        metal="silver" if s=="silver_pkr" else "gold")})
     return info,data
 
 def age(timestamp,now):

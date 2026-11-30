@@ -1,5 +1,5 @@
 [Unit]
-Description=goldpaper: once, by hand (systemctl start goldpaper-backfill): world gold and interbank dollar history
+Description=goldpaper: once, by hand (systemctl start goldpaper-backfill): world gold, silver and interbank dollar history
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target
 OnFailure=goldpaper-alert@%n.service

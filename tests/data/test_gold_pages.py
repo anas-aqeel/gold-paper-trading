@@ -106,6 +106,7 @@ def test_a_failed_pakgold_page_is_reported_never_guessed(pages, frozen_clock, pa
     page_report = raw["sources"]["local_pkr"]
     assert (raw["status"], page_report["error"]["code"], page_report["http_status"], raw["local"]["status"],
             raw["international"]["spot"]) == ("partial", code, status, "unavailable", "4061.1600")
+    assert "gold quotes" in page_report["error"]["message"] or code != "EXTRACTION_FAILED"
 
 
 def test_parts_nothing_stores_cannot_fail_a_page(pages, frozen_clock):
@@ -182,6 +183,8 @@ def test_pakgold_silver_reads_both_boards_by_their_text_at_the_pages_time(pages,
     rows, problems = prices.observations_from_silver_rate(late, fetch_id="fch_1", fetched_at="2026-12-01T05:00:00Z")
     assert late["status"] == "partial" and [p.code for p in problems] == ["SOURCE_TIME_STALE"]
     assert {o.flags for o in rows} == {("not_confirmed_today",)}, "as the gold board's"
+    with pytest.raises(KeyError):
+        live_gold_rate.source_template("nope")   # an unknown page is a bug, never read as the silver page
 
 
 @pytest.mark.parametrize("page", [
@@ -193,13 +196,16 @@ def test_a_changed_silver_page_stores_nothing(pages, frozen_clock, page):
     frozen_clock.set(SILVER_AT)
     pages[live_gold_rate.SILVER_URL] = page
     raw = live_gold_rate.silver_rate(frozen_clock, ["silver_pkr"], UA)
-    assert (raw["status"], raw["sources"]["silver_pkr"]["error"]["code"]) == ("error", "EXTRACTION_FAILED")
+    assert (raw["status"], raw["sources"]["silver_pkr"]["error"]) == ("error", {
+        "code": "EXTRACTION_FAILED", "message": "Required unambiguous silver quotes could not be extracted."})
     assert prices.observations_from_silver_rate(raw, fetch_id="fch_1", fetched_at=SILVER_AT)[0] == []
 
 
-def test_silver_is_checked_against_world_silver_within_40_percent(pages, ctx, writer, reader, frozen_clock, make_obs):
+def test_silver_is_checked_against_world_silver_within_40_percent(pages, ctx, writer, reader, frozen_clock, make_obs,
+                                                                   sleeps):
     """The TT-bar sell 5,180 is 13.7% over parity (43.18 × 0.375 × 281.25): kept, its check logged; a price 50% over
-    is suspect; a page time after the counter closes is market_closed, as gold's."""
+    is suspect, in silver's words; a page time after the counter closes is market_closed, as gold's. The page is read
+    at most once a minute, as the gold page."""
     frozen_clock.set("2026-11-30T14:09:00Z")
     writer.append_observations([make_obs("silver.world.spot.usd_oz", "spot", "43.18", "2026-11-30T14:09:00Z",
                                          source_id="src_gold_api", source_tool="gold_api", mode="test"),
@@ -209,6 +215,8 @@ def test_silver_is_checked_against_world_silver_within_40_percent(pages, ctx, wr
     run_collector(prices.SilverRateCollector(), ctx, writer)
     tt = reader.latest_observation("silver.pk.rwp.tt_bar.tola", "sell", mode="test")
     assert (tt.status, tt.flags, tt.extra["checks"]["parity_gap_pct"]) == ("unverified", (), "13.7426")
+    run_collector(prices.SilverRateCollector(), ctx, writer)
+    assert sleeps == [60.0]
     pages[live_gold_rate.SILVER_URL] = SILVER.replace("5,180", "6,830").replace(
         "2026-11-30T19:09:14", "2026-11-30T21:15:00")                               # 21:15 PKT: the counter is shut
     frozen_clock.set("2026-11-30T16:15:10Z")
@@ -216,6 +224,7 @@ def test_silver_is_checked_against_world_silver_within_40_percent(pages, ctx, wr
     tt, k999 = (reader.latest_observation(f"silver.pk.rwp.{k}.tola", "sell", mode="test") for k in ("tt_bar", "999"))
     assert (tt.status, tt.flags, k999.status, k999.flags) == (
         "suspect", ("wide_bound", "market_closed"), "unverified", ("market_closed",))
+    assert tt.reason.endswith("more than 40%, maybe a wrong unit such as a per-gram or per-kg price read as per tola.")
 
 
 @pytest.mark.parametrize("error,code", [

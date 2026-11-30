@@ -1,5 +1,5 @@
 [Unit]
-Description=goldpaper: collect for the hourly check: the live gold rate, world spot, silver, the news feeds and one GDELT request
+Description=goldpaper: collect for the hourly check: the live gold rate, world spot, the news feeds and one GDELT request, then silver
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target
 OnFailure=goldpaper-alert@%n.service

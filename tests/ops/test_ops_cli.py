@@ -68,7 +68,6 @@ def collected(env, monkeypatch):
 
 
 APP = ["feed_app_business"]
-GOLD_SILVER = ["feed_gold_api_xau", "pakgold_silver", "feed_gold_api_xag"]
 BR = ["feed_brecorder_latest", "feed_brecorder_markets", "feed_brecorder_print"]
 STAGE_2 = ["feed_dawn_business", "feed_tribune_business", "feed_bbc_world", "feed_ing_think", "feed_treasury_nominal",
            "feed_treasury_real", "feed_ecb_rates", "feed_cftc_gold"]
@@ -81,15 +80,16 @@ VOICES = ["feed_saxo_hansen", "feed_cpm_substack", "feed_marc_to_market", "feed_
     ("silver", ["pakgold_silver"]), ("gold-api-xag", ["feed_gold_api_xag"]),
     ("src_brecorder", BR),   # a source: its active feeds in turn
     ("src_app", [*APP, "feed_app_interbank"]), ("src_fed", ["feed_fed_monetary"]), ("src_gdelt", ["feed_gdelt"]),
-    # a run's collection: the live gold rate, world spot, silver (30 Nov), the sarafa.pk card, Kitco's quote, then every
-    # active news, macro and voices feed
-    ("all", ["live_gold_rate", *GOLD_SILVER, "association_rate", "feed_kitco_spot", *BR, *APP, "feed_fed_monetary",
+    # a run's collection: the live gold rate, world spot, the sarafa.pk card, Kitco's quote, then every active news,
+    # macro and voices feed; no silver (review, 30 Nov: a block on its page would pause pakgold's gold board)
+    ("all", ["live_gold_rate", "feed_gold_api_xau", "association_rate", "feed_kitco_spot", *BR, *APP, "feed_fed_monetary",
              "feed_app_interbank", *STAGE_2, "feed_gdelt", *VOICES]),
     ("src_kalshi", ["feed_kalshi_gold", "feed_kalshi_fed"]),
     ("src_kitco", ["feed_kitco_spot", "feed_kitco_podcast", "feed_kitco_news"]),
-    # the hourly check's: the live gold rate, world spot, silver, the news RSS and WordPress feeds (no voices) and one
-    # GDELT request
-    ("hourly", ["live_gold_rate", *GOLD_SILVER, *BR, *APP, "feed_fed_monetary", *STAGE_2[:3], "feed_gdelt"]),
+    # the hourly check's: the live gold rate, world spot, the news RSS and WordPress feeds (no voices) and one GDELT
+    # request, then world and pakgold silver
+    ("hourly", ["live_gold_rate", "feed_gold_api_xau", *BR, *APP, "feed_fed_monetary", *STAGE_2[:3], "feed_gdelt",
+                "feed_gold_api_xag", "pakgold_silver"]),
 ])
 def test_collect_wiring(collected, what, expected, settings, capsys):
     assert cli.main(["collect", what]) == 0 and collected == expected
@@ -102,7 +102,7 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert cli.main(["collect", "src_ary"]) == 3 and "not active" in capsys.readouterr().err   # a retired source
     assert collected == []
     monkeypatch.setattr(cli, "_collect_context", lambda *a: "boom")
-    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 31
+    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 29
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
 
