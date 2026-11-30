@@ -535,6 +535,10 @@ News and voices come first: you asked above all for news, geopolitics and what t
     evidence buy, event wait, wait with edge, paced wait; each tag scored by its frozen alternatives.
   - Benchmarks from each period's start: steady weekly buying (one tola at the week's first run while the cash buys
     one) and everything on the first day, with the same cash and packing.
+  - A fresh view first (owner, 30 Nov: no bias toward its own decisions): predictor session 1's brief keeps the
+    facts (past fills, the portfolio, the last view's levels with what was reached or expired, which Stage 15's
+    rules need) but not the last view's chances, call or reasons; write_reasoning's answer shows them, and get_report
+    refuses the predictor's own past views and reasoning until then. The view then says what changed and why.
   - Test periods: `goldpaper period start <label>` opens one with its start date, release, cash and benchmarks; the
     book counts from it. The headline is continuous: every period's result summed, so a fresh start can never improve
     it.
@@ -724,7 +728,7 @@ is switched on only when the stage before it is done.
 22. **Review triggers:** a 5% move within 10 run days, either way, one review per move (owner, 30 Nov).
 23. **Reviewer:** at most 1 automatic review a day; Opus or Sonnet chosen after both review the same past cases, outcomes hidden (owner, 30 Nov).
 24. **A lesson** becomes a candidate at 3 distinct cases and is shadow-tested before the predictor sees it (owner, 30 Nov).
-25. **Resets** become test periods; the continuous headline sums every period (owner, 30 Nov).
+25. **Resets** become test periods; the continuous headline sums every period (owner, 30 Nov); no new period now: the existing portfolio continues as period 1.
 
 **Your ongoing tasks:**
 - **Calendar:** US CPI and jobs dates once a year; FOMC once a year, checked after each of its 8 meetings; SBP MPC dates
