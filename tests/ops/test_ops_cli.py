@@ -56,8 +56,8 @@ def collected(env, monkeypatch):
     ran = []
 
     def fake_run(collector, ctx, writer):
-        ran.append(collector.feed_id if isinstance(collector, (cli.news.FeedCollector, cli.macro.MacroCollector))
-                   else collector.name)
+        ran.append(collector.feed_id if isinstance(collector, (cli.news.FeedCollector, cli.macro.MacroCollector,
+                                                               cli.prices.GoldApiCollector)) else collector.name)
         if ran[-1] == "feed_app_business" and ctx == "boom":
             raise RuntimeError("parser crashed")
         return CollectResult(fetch_logs=(FetchLog(fetch_id="fch_1", feed_id="f", source_id="s", collector="c",
@@ -68,6 +68,7 @@ def collected(env, monkeypatch):
 
 
 APP = ["feed_app_business"]
+GOLD_SILVER = ["feed_gold_api_xau", "pakgold_silver", "feed_gold_api_xag"]
 BR = ["feed_brecorder_latest", "feed_brecorder_markets", "feed_brecorder_print"]
 STAGE_2 = ["feed_dawn_business", "feed_tribune_business", "feed_bbc_world", "feed_ing_think", "feed_treasury_nominal",
            "feed_treasury_real", "feed_ecb_rates", "feed_cftc_gold"]
@@ -76,18 +77,19 @@ VOICES = ["feed_saxo_hansen", "feed_cpm_substack", "feed_marc_to_market", "feed_
 
 
 @pytest.mark.parametrize("what,expected", [
-    ("live-gold-rate", ["live_gold_rate"]), ("sarafa", ["association_rate"]), ("gold-api", ["gold_api"]),
+    ("live-gold-rate", ["live_gold_rate"]), ("sarafa", ["association_rate"]), ("gold-api", ["feed_gold_api_xau"]),
+    ("silver", ["pakgold_silver"]), ("gold-api-xag", ["feed_gold_api_xag"]),
     ("src_brecorder", BR),   # a source: its active feeds in turn
     ("src_app", [*APP, "feed_app_interbank"]), ("src_fed", ["feed_fed_monetary"]), ("src_gdelt", ["feed_gdelt"]),
-    # a run's collection: the live gold rate, world spot, the sarafa.pk card, Kitco's quote, then every active news,
-    # macro and voices feed
-    ("all", ["live_gold_rate", "gold_api", "association_rate", "feed_kitco_spot", *BR, *APP, "feed_fed_monetary",
+    # a run's collection: the live gold rate, world spot, silver (30 Nov), the sarafa.pk card, Kitco's quote, then every
+    # active news, macro and voices feed
+    ("all", ["live_gold_rate", *GOLD_SILVER, "association_rate", "feed_kitco_spot", *BR, *APP, "feed_fed_monetary",
              "feed_app_interbank", *STAGE_2, "feed_gdelt", *VOICES]),
     ("src_kalshi", ["feed_kalshi_gold", "feed_kalshi_fed"]),
     ("src_kitco", ["feed_kitco_spot", "feed_kitco_podcast", "feed_kitco_news"]),
-    # the hourly check's: the live gold rate, world spot, the news RSS and WordPress feeds (no voices) and one GDELT
-    # request
-    ("hourly", ["live_gold_rate", "gold_api", *BR, *APP, "feed_fed_monetary", *STAGE_2[:3], "feed_gdelt"]),
+    # the hourly check's: the live gold rate, world spot, silver, the news RSS and WordPress feeds (no voices) and one
+    # GDELT request
+    ("hourly", ["live_gold_rate", *GOLD_SILVER, *BR, *APP, "feed_fed_monetary", *STAGE_2[:3], "feed_gdelt"]),
 ])
 def test_collect_wiring(collected, what, expected, settings, capsys):
     assert cli.main(["collect", what]) == 0 and collected == expected
@@ -100,7 +102,7 @@ def test_collect_refusals_and_a_crash(collected, monkeypatch, capsys):
     assert cli.main(["collect", "src_ary"]) == 3 and "not active" in capsys.readouterr().err   # a retired source
     assert collected == []
     monkeypatch.setattr(cli, "_collect_context", lambda *a: "boom")
-    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 29
+    assert cli.main(["collect", "all"]) == 1 and collected[-1] == "feed_lbma_survey" and len(collected) == 31
     assert "feed_app_business: crashed (RuntimeError: parser crashed); the next one still runs." in \
         capsys.readouterr().err
 

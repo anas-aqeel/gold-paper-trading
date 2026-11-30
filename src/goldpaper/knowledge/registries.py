@@ -286,7 +286,7 @@ ONLY = "Only the fields listed: no *_note or other extra fields."
 def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSpec]:
     d = {n: _tool(reg, n)["description"] for n in TOOL_NAMES if n != "ask"}
     unit, ccy = {"type": "string", "enum": list(GRAMS)}, {"type": "string", "enum": ["USD", "PKR"]}
-    series = {"type": "string", "enum": [n for n in reg.active(reg.metrics, "name")    # odds and forecasts: ask voices
+    series = {"type": "string", "enum": [n for n in reg.watchable()    # odds and forecasts: ask voices
                                          if n not in reg.card("voices", "tool")["metrics"]]}
     days = {"type": "integer", "minimum": 1, "maximum": 365}
     daily = {"type": "string", "enum": list(an.SERIES), "description": "; ".join(f"{k}: {v}" for k, v in

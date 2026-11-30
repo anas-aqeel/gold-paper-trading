@@ -1,7 +1,7 @@
 """PakGold's local Rawa/TT-bar buy/sell, dollar and world spot card, and LivePriceOfGold's world spot ticker: three
-pages read concurrently into one v3 dict. Local gold is never converted to USD. Amounts are 4-dp Decimal strings (round
-half up) or null with a warning; times are the pages' own (UTC), never guessed. Status: success (every page ok and
-fresh), partial (usable prices left), error."""
+pages read concurrently into one v3 dict; pakgold's silver page on its own (silver_rate). Local gold is never converted
+to USD. Amounts are 4-dp Decimal strings (round half up) or null with a warning; times are the pages' own (UTC), never
+guessed. Status: success (every page ok and fresh), partial (usable prices left), error."""
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -16,6 +16,8 @@ URLS = {
     "converted_spot_pkr": "https://www.livepriceofgold.com/pakistan-gold-price.html",
     "local_pkr": "https://www.pakgold.net/",
 }
+SILVER_URL = "https://www.pakgold.net/silver-rate-pakistan"
+SILVER_BOARDS = {"tt_bar": "Silver TT Bar", "999": "Local Silver"}   # each board's label, as the page writes it
 MAX_AGE_SECONDS, MAX_BYTES = 300, 3_000_000
 PKT = timezone(timedelta(hours=5))
 ERROR_MESSAGES = {"HTTP_ERROR": "Source returned an unsuccessful HTTP status.",
@@ -104,7 +106,7 @@ def safe_time(fn,warnings,source,field):
         warnings.append(issue(source,"UNKNOWN_TIMESTAMP",field)); return None
 
 def source_template(s):
-    return {"url":URLS[s],"status":"unavailable","http_status":None,"retrieved_at":None,
+    return {"url":URLS.get(s,SILVER_URL),"status":"unavailable","http_status":None,"retrieved_at":None,
         "source_updated_at":None,"timestamp_kind":None,"age_seconds":None,"freshness":"unavailable","error":None}
 def international_template():
     return {"status":"unavailable","source":None,"currency":"USD","unit":"troy_ounce",
@@ -134,15 +136,19 @@ def parse_liveprice(html,source):
     q["source_updated_at"]=safe_time(lambda:parse_time(ts[0],True) if len(ts)==1 else None,w,source,"source_updated_at")
     return {"international":q,"updated_at":q["source_updated_at"],"warnings":w}
 
+def page_time(d,w,source):
+    """The page's one zoned <time datetime> in UTC, else None with a warning."""
+    times=[n.attrs["datetime"] for n in d.root.find("time")
+           if re.fullmatch(r"\d{4}-\d{2}-\d{2}T.*(?:[+-]\d{2}:\d{2}|Z)",n.attrs.get("datetime",""))]
+    return safe_time(lambda:datetime.fromisoformat(times[0]) if len(times)==1 else None,w,source,"source_updated_at")
+
 def parse_pakgold(html):
     d,w=DOM(html),[]; source="local_pkr"; loc=local_template()
     for key,prefix in (("rawa","Rawa"),("tt_bar","Pcs")):
         p=loc[key]
         for side in ("buy","sell"): p[side]=read(d,w,source,"v"+prefix+side.title(),required=True)
         if Decimal(p["buy"])>Decimal(p["sell"]): raise ExtractionError("Crossed buy/sell")
-    times=[n.attrs["datetime"] for n in d.root.find("time")
-           if re.fullmatch(r"\d{4}-\d{2}-\d{2}T.*(?:[+-]\d{2}:\d{2}|Z)",n.attrs.get("datetime",""))]
-    loc["source_updated_at"]=safe_time(lambda:datetime.fromisoformat(times[0]) if len(times)==1 else None,w,source,"source_updated_at")
+    loc["source_updated_at"]=page_time(d,w,source)
     conf=d.one(id="vRateTime")
     loc["base_confirmed_at"]=safe_time(lambda:parse_time(conf.text()),w,source,"base_confirmed_at")
     q=international_template(); q.update(source=source,timestamp_kind="page_updated",source_updated_at=loc["source_updated_at"])
@@ -157,12 +163,27 @@ def parse_pakgold(html):
     w.append(issue(source,"LOCAL_VALUES_INCLUDE_PROVIDER_ADJUSTMENTS","local.pricing_method"))
     return {"local":loc,"international":q,"fx":fx,"updated_at":loc["source_updated_at"],"warnings":w}
 
+def parse_pakgold_silver(html):
+    """Each board by its text, exactly once: 'Silver TT Bar (per tola) Sell 5,180 PKR Buy 5,120 PKR Updated 30-11-2026
+    05:42 PM PKT' (its Updated: when the rate was set); the page's own time (<time datetime>) as for gold."""
+    d,w=DOM(html),[]; text=d.root.text(); boards={}
+    for key,label in SILVER_BOARDS.items():
+        m=re.findall(re.escape(label)+r" \(per tola\) Sell ([\d,]+) PKR Buy ([\d,]+) PKR Updated "
+                     r"(\d{2}-\d{2}-\d{4} \d{1,2}:\d{2} [AP]M) PKT",text)
+        if len(m)!=1: raise ExtractionError("Missing/duplicate silver board")
+        sell,buy=amount(number(m[0][0])),amount(number(m[0][1]))
+        if Decimal(buy)>Decimal(sell): raise ExtractionError("Crossed buy/sell")
+        boards[key]={"sell":sell,"buy":buy,"confirmed_at":safe_time(lambda:parse_time(m[0][2]),w,"silver_pkr",key)}
+    return {"boards":boards,"updated_at":page_time(d,w,"silver_pkr"),"warnings":w}
+
 def load_source(s,clock,user_agent):
     info,data,code=source_template(s),None,None
     try:
-        html=fetch_html(URLS[s],user_agent,MAX_BYTES); info["http_status"]=200
-        data=parse_pakgold(html) if s=="local_pkr" else parse_liveprice(html,s)
-        info.update(status="ok",source_updated_at=data["updated_at"],timestamp_kind="page_updated" if s=="local_pkr" else "page_live_update")
+        html=fetch_html(info["url"],user_agent,MAX_BYTES); info["http_status"]=200
+        own={"local_pkr":parse_pakgold,"silver_pkr":parse_pakgold_silver}.get(s)   # pakgold's pages
+        data=own(html) if own else parse_liveprice(html,s)
+        info.update(status="ok",source_updated_at=data["updated_at"],
+                    timestamp_kind="page_updated" if own else "page_live_update")
     except Exception as e:
         code=page_error_code(e)
         if isinstance(e,HTTPError): info["http_status"]=e.code
@@ -177,6 +198,20 @@ def freshness(timestamp,now):
     if a is None: return "unknown",None
     if a < -90: return "clock_skew",a
     return ("stale" if a>MAX_AGE_SECONDS else "fresh"),max(a,0)
+
+def silver_rate(clock,keys,user_agent):
+    """pakgold's silver page: both boards a tola, the page's time and its freshness (as the gold page's); status
+    success, partial (stale or no page time) or error."""
+    info,data=load_source("silver_pkr",clock,user_agent); now=getattr(clock,"precise_now",clock.now)()
+    r={"schema_version":"1.0","status":"error","retrieved_at":iso(now),"boards":None,"source_updated_at":None,
+       "sources":{"silver_pkr":info},"warnings":[],"errors":[]}
+    if info["status"]!="ok": r["errors"].append({"source":"silver_pkr",**info["error"]}); return r
+    info["freshness"],info["age_seconds"]=freshness(info["source_updated_at"],now)
+    fresh=info["freshness"]=="fresh"
+    r.update(status="success" if fresh else "partial",boards=data["boards"],source_updated_at=data["updated_at"],
+             warnings=[issue("silver_pkr","SOURCE_TIME_"+info["freshness"].upper(),"source_updated_at")]*(not fresh)
+             +data["warnings"])
+    return r
 
 def live_gold_rate(clock,keys,user_agent):
     """Reads only the pages in keys (a paused site's pages are left out and stay unavailable), as user_agent."""

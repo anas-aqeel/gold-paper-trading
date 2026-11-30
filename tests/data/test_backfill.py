@@ -101,6 +101,16 @@ def test_gold_api_history_sends_the_key_in_a_header_only(ctx, writer, reader, fa
         ("2026-10-26T07:00:00Z", "4012.4000", "src_gold_api", "daily")]
 
 
+def test_gold_api_history_gives_world_silver_from_its_own_feed(ctx, writer, reader, fake_transport):
+    """30 Nov: XAG's daily averages as world silver (the dashboard's chart and the gold/silver ratio)."""
+    fake_transport.add("https://api.gold-api.com/history?symbol=XAG", match="prefix", body=b'[{"day": "2026-10-26", '
+                       b'"avg_price": 48.25}]', headers={"Content-Type": "application/json"})
+    run_collector(backfill.Backfill(backfill.GOLD_API_XAG, "test-key"), ctx, writer)
+    assert [(o.observed_at, o.value, o.unit) for o in stored(reader, "silver.world.spot.usd_oz")] == [
+        ("2026-10-26T07:00:00Z", "48.2500", "USD/oz")] and stored(reader) == []
+    assert [b.feed_id for b in backfill.collectors("k")][:2] == [backfill.GOLD_API, backfill.GOLD_API_XAG]
+
+
 def test_a_block_pauses_the_source_and_no_further_call_is_made(ctx, writer, reader, fake_transport):
     fake_transport.add("https://api.gold-api.com/history", status=403, match="prefix")
     r = run_collector(backfill.Backfill(backfill.GOLD_API, "test-key"), ctx, writer)

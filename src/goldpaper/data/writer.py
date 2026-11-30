@@ -185,7 +185,8 @@ class LocalWriter:
         return ("UNKNOWN_VALUE", mp, "mode") if (mp := self._mode_problem(obs.mode)) else None
 
     def _context(self, obs: Observation) -> dict[str, Observation | None]:
-        """World spot and both dollar sides (parity), and another source's world reading within 5 minutes."""
+        """World spot (silver's for a local silver price) and both dollar sides (parity), and another source's world
+        reading within 5 minutes."""
         def usable(name: str, side: str, **kw: Any) -> Observation | None:
             return self.reader.latest_observation(name, side, mode=obs.mode, usable=True, **kw)
         second, t = None, parse_utc(obs.observed_at)
@@ -193,7 +194,8 @@ class LocalWriter:
             window = timedelta(seconds=self.rules.world_fresh_seconds)
             second = usable(obs.name, obs.side, other_source=obs.source_id, observed_from=to_utc_str(t - window),
                             observed_by=to_utc_str(t + window))
-        return {"world": usable(*checks.WORLD_SERIES, observed_by=obs.observed_at),
+        world = checks.SILVER_WORLD if obs.name in checks.SILVER_LOCAL else checks.WORLD_SERIES
+        return {"world": usable(*world, observed_by=obs.observed_at),
                 "fx_buy": usable(checks.FX, "buy", observed_by=obs.observed_at),
                 "fx_sell": usable(checks.FX, "sell", observed_by=obs.observed_at), "second_source": second}
 
@@ -206,7 +208,8 @@ class LocalWriter:
                                            clock_skew_seconds=clock_offset(self.reader.state("clock", "offset"), now))
         flags = list(verdict.flags)
         if (obs.name in checks.COUNTER_SERIES and not self.calendar.in_counter_hours(obs.observed_at)) or \
-                (obs.name == checks.WORLD_SERIES[0] and not world_market_open(obs.observed_at)):
+                (obs.name in (checks.WORLD_SERIES[0], checks.SILVER_WORLD[0])
+                 and not world_market_open(obs.observed_at)):
             flags.append("market_closed")
         extra = {**obs.extra, "checks": dict(verdict.details)} if verdict.details else dict(obs.extra)
         return dataclasses.replace(obs, stored_at=stored_at, status=verdict.status, flags=tuple(dict.fromkeys(flags)),

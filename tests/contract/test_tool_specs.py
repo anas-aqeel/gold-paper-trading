@@ -292,3 +292,11 @@ def test_the_write_tools_state_the_checks_they_get_refused_by(registries):
     view = specs["write_view"].input_schema["properties"]
     assert view["changed"]["description"].endswith("At most 300 characters.")
     assert view["levels"]["items"]["properties"]["reason"]["description"].endswith("At most 300 characters.")
+
+
+def test_silver_stays_out_of_every_agents_tools(registries):
+    """30 Nov: silver is the dashboard's only: no watch test, call, wake-up or price_history names it."""
+    assert {"silver.world.spot.usd_oz", "silver.pk.rwp.tt_bar.tola"} <= {m["name"] for m in registries.metrics}
+    for session in kr.SESSION_TOOLS:
+        assert "silver" not in json.dumps([s.input_schema for s in kr.session_tools(registries, session)]), session
+    assert "silver" not in registries.watchable_words()

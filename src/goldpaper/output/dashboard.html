@@ -247,6 +247,15 @@ function nowPricesCard(p, cls = "s4") {
   return card(cls, "Gold prices right now", "Rs a tola" + (tt[0] ? " · " + when(tt[0].observed_at).split(", ")[1] : ""), rows.length ? bars(rows) + `<span class="cap">${prem}</span>` : `<p class="empty">No prices stored yet.</p>`);
 }
 const worldCard = (p, cls = "s6") => card(cls, "World gold, last 90 days", "$ an ounce", line(series(p.world), { w: 560, h: 220, R: 104, fmt: v => "$" + Math.round(N(v)).toLocaleString("en-US"), aria: "World gold by day" }));
+const silverWorldCard = (s, cls = "s6") => card(cls, "World silver, last 90 days", "$ an ounce", line(series(s.history), { w: 560, h: 220, R: 104, fmt: v => "$" + N(v).toFixed(2), aria: "World silver by day" }));
+function silverCard(s, cls = "s6") {   // shown only: no silver decisions (30 Nov 2026)
+  const na = (x, f) => x == null ? "not available" : f(x), b = s.boards;
+  const row = (k, x) => `<tr><td>${k}</td>${["tola", "kg"].map(u => ["sell", "buy"].map(side => `<td class="r">${na(x[side]?.[u], rs)}</td>`).join("")).join("")}</tr>`;
+  return card(cls, "Silver", `shown only: we buy gold${s.at ? " · " + when(s.at) : ""}`, kv("World silver", na(s.world, v => "$" + N(v).toFixed(2) + " an ounce"))
+    + `<div class="tw"><table><thead><tr><th>Pakistan</th><th class="r">Sell a tola</th><th class="r">Buy a tola</th><th class="r">Sell a kg</th><th class="r">Buy a kg</th></tr></thead><tbody>${row("TT-bar", b.tt_bar)}${row("999 (chandi)", b["999"])}</tbody></table></div>`
+    + kv("TT-bar over the world price", na(s.premium_pct, v => `${Math.abs(N(v))}% ${N(v) >= 0 ? "above" : "below"}`))
+    + kv("Gold/silver ratio", na(s.ratio, v => `${N(v).toFixed(1)} ounces of silver to one of gold`)));
+}
 const fxCard = (p, cls = "s6") => card(cls, "Dollar in rupees, open market", "Rs a dollar, buy-sell middle", line(series(p.usd_pkr), { w: 560, h: 220, R: 104, fmt: v => N(v).toFixed(1), aria: "Open-market dollar by day" }));
 function runsCard(runs, cls = "s6", n = 6) {
   return card(cls, "Recent runs", "tap a run to see inside", runs.length ? `<div class="tw"><table><thead><tr><th>When</th><th>Result</th><th>Decision</th><th class="r">Time</th><th class="r">Cost</th><th class="r">Specialists</th></tr></thead><tbody>` +
@@ -320,7 +329,7 @@ async function vAccount() {
 }
 async function vPrices() {
   const p = await get("prices");
-  return [nowPricesCard(p, "s4"), card("s8", "TT-bar buy and sell, last 90 days", "Rs a tola; sell dashed", line(series(p.tt_buy), { second: series(p.tt_sell), aria: "TT-bar buy and sell by day" })), worldCard(p), fxCard(p),
+  return [nowPricesCard(p, "s4"), card("s8", "TT-bar buy and sell, last 90 days", "Rs a tola; sell dashed", line(series(p.tt_buy), { second: series(p.tt_sell), aria: "TT-bar buy and sell by day" })), worldCard(p), silverWorldCard(p.silver), silverCard(p.silver), fxCard(p),
     card("s6", "Parity, last 90 days", "world gold × the dollar × 0.375, Rs a tola", line(series(p.parity), { w: 560, h: 220, R: 104, aria: "Parity by day" }))].join("");
 }
 async function vSpecialists() {

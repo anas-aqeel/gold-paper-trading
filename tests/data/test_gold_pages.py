@@ -12,6 +12,7 @@ import urllib.response
 
 import pytest
 
+from goldpaper.config import REPO_ROOT
 from goldpaper.data import http
 from goldpaper.data.collectors import live_gold_rate, prices, sarafa
 from goldpaper.data.collectors.base import run_collector
@@ -23,6 +24,10 @@ PAKGOLD = """<time datetime="2026-10-27T22:50:27+05:00"></time><i id="vRateTime"
 <b id="vRawaBuy">Rs 417,456</b><b id="vRawaSell">Rs 418,656</b><b id="vPcsBuy">420,956</b><b id="vPcsSell">422,156</b>
 <b id="vPcsHigh">422,548</b><b id="vPcsLow">417,374</b><b id="vPcsDiff">▲ 3,956</b><b id="vGoldOz">$4,058.77</b>
 <div id="vCurList"><div class="v2-cur-line">USD <b>277.50</b> <b>280.00</b></div></div><br/><img src="x"/>"""
+
+
+SILVER = (REPO_ROOT / "tests/fixtures/pakgold-silver-2026-11-30.html").read_text(encoding="utf-8")   # the real page,
+SILVER_AT = "2026-11-30T14:09:20Z"                                                               # trimmed
 
 
 def lpg(usd: bool) -> str:
@@ -52,7 +57,8 @@ def pages(monkeypatch, frozen_clock):
     """url → a page, an exception the request raises, or (status, headers) for an answer without a page."""
     frozen_clock.set(READ_AT)
     routes = {PAKGOLD_URL: PAKGOLD, live_gold_rate.URLS["international_usd"]: lpg(True),
-              live_gold_rate.URLS["converted_spot_pkr"]: lpg(False), sarafa.SOURCE_URL: sarafa_page()}
+              live_gold_rate.URLS["converted_spot_pkr"]: lpg(False), sarafa.SOURCE_URL: sarafa_page(),
+              live_gold_rate.SILVER_URL: SILVER}
 
     def https_open(handler, req):
         assert (req.get_header("User-agent"), req.timeout) == (UA, 20)
@@ -155,6 +161,61 @@ def test_sarafa_card(pages, frozen_clock, ctx, writer):
     assert [o.value for o in run_collector(prices.SarafaCardCollector(), ctx, writer).observations] == ["418800"]
     pages[sarafa.SOURCE_URL] = sarafa_page(rate=428830)                       # the embedded data disagrees
     assert sarafa.read(frozen_clock, UA)["error"]["code"] == "EXTRACTION_FAILED"
+
+
+# --- silver (30 Nov 2026): the dashboard's only
+
+def test_pakgold_silver_reads_both_boards_by_their_text_at_the_pages_time(pages, frozen_clock):
+    """Each board by 'Silver TT Bar (per tola) Sell 5,180 PKR Buy 5,120 PKR Updated 30-11-2026 05:42 PM PKT'; rows at
+    the page's Updated time (19:09:14 PKT), each board's own Updated kept."""
+    frozen_clock.set(SILVER_AT)
+    raw = live_gold_rate.silver_rate(frozen_clock, ["silver_pkr"], UA)
+    assert (raw["status"], raw["source_updated_at"], raw["warnings"], raw["errors"]) == (
+        "success", "2026-11-30T14:09:14Z", [], [])
+    rows, problems = prices.observations_from_silver_rate(raw, fetch_id="fch_1", fetched_at=SILVER_AT)
+    assert {(o.name, o.side): o.value for o in rows} == {
+        ("silver.pk.rwp.tt_bar.tola", "sell"): "5180.0000", ("silver.pk.rwp.tt_bar.tola", "buy"): "5120.0000",
+        ("silver.pk.rwp.999.tola", "sell"): "5005.0000", ("silver.pk.rwp.999.tola", "buy"): "4945.0000"}
+    assert {(o.observed_at, o.extra["base_confirmed_at"], o.flags, o.unit) for o in rows} == {
+        ("2026-11-30T14:09:14Z", "2026-11-30T12:42:00Z", (), "PKR/tola")} and problems == []
+    late = live_gold_rate.silver_rate(frozen_clock.set("2026-12-01T05:00:00Z") or frozen_clock, ["silver_pkr"], UA)
+    rows, problems = prices.observations_from_silver_rate(late, fetch_id="fch_1", fetched_at="2026-12-01T05:00:00Z")
+    assert late["status"] == "partial" and [p.code for p in problems] == ["SOURCE_TIME_STALE"]
+    assert {o.flags for o in rows} == {("not_confirmed_today",)}, "as the gold board's"
+
+
+@pytest.mark.parametrize("page", [
+    SILVER.replace("Silver TT Bar (per tola)", "Silver TT Bar"),                  # a board's label changed
+    SILVER + SILVER.split("<!-- Silver TT-Bar hero -->")[1],                         # two TT-bar boards: never pick one
+    SILVER.replace("5,120", "5,190"),                                                # crossed buy/sell
+    SILVER.replace("5,180", "Call")])
+def test_a_changed_silver_page_stores_nothing(pages, frozen_clock, page):
+    frozen_clock.set(SILVER_AT)
+    pages[live_gold_rate.SILVER_URL] = page
+    raw = live_gold_rate.silver_rate(frozen_clock, ["silver_pkr"], UA)
+    assert (raw["status"], raw["sources"]["silver_pkr"]["error"]["code"]) == ("error", "EXTRACTION_FAILED")
+    assert prices.observations_from_silver_rate(raw, fetch_id="fch_1", fetched_at=SILVER_AT)[0] == []
+
+
+def test_silver_is_checked_against_world_silver_within_40_percent(pages, ctx, writer, reader, frozen_clock, make_obs):
+    """The TT-bar sell 5,180 is 13.7% over parity (43.18 × 0.375 × 281.25): kept, its check logged; a price 50% over
+    is suspect; a page time after the counter closes is market_closed, as gold's."""
+    frozen_clock.set("2026-11-30T14:09:00Z")
+    writer.append_observations([make_obs("silver.world.spot.usd_oz", "spot", "43.18", "2026-11-30T14:09:00Z",
+                                         source_id="src_gold_api", source_tool="gold_api", mode="test"),
+                                *(make_obs("fx.usdpkr.open_market", side, v, "2026-11-30T14:09:00Z", mode="test")
+                                  for side, v in (("buy", "280.00"), ("sell", "282.50")))])
+    frozen_clock.set(SILVER_AT)
+    run_collector(prices.SilverRateCollector(), ctx, writer)
+    tt = reader.latest_observation("silver.pk.rwp.tt_bar.tola", "sell", mode="test")
+    assert (tt.status, tt.flags, tt.extra["checks"]["parity_gap_pct"]) == ("unverified", (), "13.7426")
+    pages[live_gold_rate.SILVER_URL] = SILVER.replace("5,180", "6,830").replace(
+        "2026-11-30T19:09:14", "2026-11-30T21:15:00")                               # 21:15 PKT: the counter is shut
+    frozen_clock.set("2026-11-30T16:15:10Z")
+    run_collector(prices.SilverRateCollector(), ctx, writer)
+    tt, k999 = (reader.latest_observation(f"silver.pk.rwp.{k}.tola", "sell", mode="test") for k in ("tt_bar", "999"))
+    assert (tt.status, tt.flags, k999.status, k999.flags) == (
+        "suspect", ("wide_bound", "market_closed"), "unverified", ("market_closed",))
 
 
 @pytest.mark.parametrize("error,code", [

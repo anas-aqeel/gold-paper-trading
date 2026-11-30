@@ -1,7 +1,7 @@
-"""Price collectors: the live gold rate and sarafa.pk page readers, gold-api.com (the second world source and our clock
-check) and the parser of APP's daily interbank dollar post. While a reader runs, redirects stay on the same host and
-nothing is stored from a page that tried to leave it. Failures are logged, never guessed; the readers' own codes pass
-through verbatim."""
+"""Price collectors: the live gold rate, pakgold silver and sarafa.pk page readers, gold-api.com (the second world gold
+source and our clock check; world silver too) and the parser of APP's daily interbank dollar post. While a reader runs,
+redirects stay on the same host and nothing is stored from a page that tried to leave it. Failures are logged, never
+guessed; the readers' own codes pass through verbatim."""
 
 from __future__ import annotations
 
@@ -28,7 +28,8 @@ from goldpaper.types import CollectResult, FetchLog, Observation, Problem, Recor
 LIVE_GOLD_RATE_PAGES = {k: (u, "src_pakgold" if k == "local_pkr" else "src_livepriceofgold")
                         for k, u in live_gold_rate.URLS.items()}           # page key → (url, source)
 SARAFA_CARD_PAGES = {"sarafa": (sarafa.SOURCE_URL, "src_sarafa_pk")}
-GOLD_API_FEED = "feed_gold_api_xau"
+SILVER_PAGES = {"silver_pkr": (live_gold_rate.SILVER_URL, "src_pakgold")}
+GOLD_API_FEED, GOLD_API_XAG = "feed_gold_api_xau", "feed_gold_api_xag"
 CLOCK_ALERT_KEY = "clock_offset"
 INTERBANK = "fx.usdpkr.interbank"
 APP_INTERBANK = re.compile(r"against (?:the )?US Dollar in (?:the )?interbank trading,? and closed at "
@@ -73,6 +74,13 @@ def _failed(raw: Mapping[str, Any], tool: str, what: str) -> Problem:
                    source=tool)
 
 
+def _board_flags(confirmed_at: Any, ts: str | None, fetched_at: UtcStr) -> list[str]:
+    """A pakgold board's flags: not_confirmed_today (its rate was not set today, Karachi), no_timezone (no page time)."""
+    confirmed, _ = parse_source_time(confirmed_at)
+    return ["not_confirmed_today"] * (confirmed is None or karachi_date(confirmed) != karachi_date(fetched_at)) \
+        + ["no_timezone"] * (ts is None)
+
+
 def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
                                      mode: RunMode = "live", page_fetch_ids: Mapping[str, RecordId] | None = None
                                      ) -> tuple[list[Observation], list[Problem]]:
@@ -101,9 +109,7 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
     local = raw.get("local") or {}
     if local.get("status") == "available":
         ts = src_time(local, "local.source_updated_at")
-        confirmed, _ = parse_source_time(local.get("base_confirmed_at"))
-        flags = ["not_confirmed_today"] * (confirmed is None or karachi_date(confirmed) != karachi_date(fetched_at)) \
-            + ["no_timezone"] * (ts is None)
+        flags = _board_flags(local.get("base_confirmed_at"), ts, fetched_at)
         extra = {**meta, **{k: local.get(k) for k in ("base_confirmed_at", "market", "timestamp_kind",
                                                        "pricing_method")}}
         for block, name in (("tt_bar", TT_BAR), ("rawa", RAWA)):
@@ -132,6 +138,25 @@ def observations_from_live_gold_rate(raw: Mapping[str, Any], *, fetch_id: Record
             extra={**meta, "page": page, "timestamp_kind": intl.get("timestamp_kind"),
                    "cross_check": {k: cross.get(k) for k in ("spot", "source", "source_updated_at")}})
     return rows, problems
+
+
+def observations_from_silver_rate(raw: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
+                                  mode: RunMode = "live") -> tuple[list[Observation], list[Problem]]:
+    """pakgold's silver boards → TT-bar and 999 buy/sell a tola at the page's time, flagged as the gold board's rows
+    (not_confirmed_today: the board's own Updated day is not today's)."""
+    tool = "pakgold_silver"
+    problems = _passthrough(raw.get("warnings"), tool) + _passthrough(raw.get("errors"), tool, "error")
+    if raw.get("status") not in ("success", "partial"):
+        return [], problems + [_failed(raw, tool, "pakgold silver reader")]
+    ts, p = parse_source_time(raw.get("source_updated_at"), source=tool, field="source_updated_at")
+    rows = []
+    for key, b in raw["boards"].items():   # tt_bar, 999: checks.SILVER_LOCAL
+        rows += [_obs(f"silver.pk.rwp.{key}.tola", side, v, "PKR/tola", "src_pakgold", tool=tool, source_ts=ts,
+                      fetched_at=fetched_at, fetch_id=fetch_id, raw=raw, mode=mode,
+                      flags=_board_flags(b.get("confirmed_at"), ts, fetched_at),
+                      extra={"board": key, "base_confirmed_at": b.get("confirmed_at"), "tool_status": raw["status"]})
+                 for side in ("buy", "sell") if (v := _value(b.get(side))) is not None]
+    return rows, problems + [p] * bool(p)
 
 
 def observations_from_sarafa_card(raw: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
@@ -267,6 +292,17 @@ class LiveGoldRateCollector(_ToolCollector):
         return raw.get("sources") or {}
 
 
+class SilverRateCollector(_ToolCollector):
+    name, feed_id, pages = "pakgold_silver", "feed_pakgold_silver", SILVER_PAGES
+    read = staticmethod(live_gold_rate.silver_rate)
+
+    def _map(self, raw, fetch_ids, fetched_at, mode):
+        return observations_from_silver_rate(raw, fetch_id=fetch_ids["silver_pkr"], fetched_at=fetched_at, mode=mode)
+
+    def _page_reports(self, raw):
+        return raw.get("sources") or {}
+
+
 class SarafaCardCollector(_ToolCollector):
     name, feed_id, pages = "association_rate", "feed_sarafa_card", SARAFA_CARD_PAGES
     read = staticmethod(lambda clock, keys, user_agent: sarafa.read(clock, user_agent))
@@ -279,13 +315,15 @@ class SarafaCardCollector(_ToolCollector):
 
 
 def observation_from_gold_api(payload: Mapping[str, Any], *, fetch_id: RecordId, fetched_at: UtcStr,
-                              mode: RunMode = "live") -> Observation | Problem:
-    """gold-api.com JSON (parsed with parse_float=Decimal) → one world spot row; not XAU/USD or no price → Problem."""
+                              mode: RunMode = "live", symbol: str = "XAU", name: str = WORLD_SERIES[0]
+                              ) -> Observation | Problem:
+    """gold-api.com JSON (parsed with parse_float=Decimal) → one world spot row of `name`; not symbol/USD or no price
+    → Problem."""
     def failed(msg: str) -> Problem:
         return problem("SOURCE_FAILED", f"gold-api.com {msg}", field="price", source="src_gold_api")
 
-    if payload.get("symbol") not in (None, "XAU") or payload.get("currency") not in (None, "USD"):
-        return failed(f"answered for {payload.get('symbol')}/{payload.get('currency')}, not XAU/USD.")
+    if payload.get("symbol") not in (None, symbol) or payload.get("currency") not in (None, "USD"):
+        return failed(f"answered for {payload.get('symbol')}/{payload.get('currency')}, not {symbol}/USD.")
     price = payload.get("price")
     try:
         value = Decimal(str(price))
@@ -294,21 +332,22 @@ def observation_from_gold_api(payload: Mapping[str, Any], *, fetch_id: RecordId,
     if not value.is_finite() or value <= 0:
         return failed(f"gave no positive price ({price}).")
     ts, prob = parse_source_time(payload.get("updatedAt"), source="src_gold_api", field="updatedAt")
-    return _obs(WORLD_SERIES[0], "spot", dec_str(value, 4), "USD/oz", "src_gold_api", tool="gold_api", source_ts=ts,
+    return _obs(name, "spot", dec_str(value, 4), "USD/oz", "src_gold_api", tool="gold_api", source_ts=ts,
                 fetched_at=fetched_at, fetch_id=fetch_id, raw={k: str(v) for k, v in payload.items()}, mode=mode,
                 flags=["no_timezone"] if prob is not None and prob.code == "NO_TIMEZONE" else [],
                 extra={"updatedAtReadable": payload.get("updatedAtReadable"), "price_text": str(price)})
 
 
 class GoldApiCollector:
-    """World spot at each collection; its HTTPS Date header measures our clock (2 s off → alert, no new decision)."""
+    """World spot at each collection (feed_gold_api_xag: world silver, its feed's metric); gold's HTTPS Date header
+    measures our clock (2 s off → alert, no new decision)."""
     name = "gold_api"
 
-    def __init__(self) -> None:
-        self.pending_states: list[tuple[str, str, dict]] = []
+    def __init__(self, feed_id: str = GOLD_API_FEED) -> None:
+        self.feed_id, self.pending_states = feed_id, []
 
     def collect(self, ctx: CollectContext) -> CollectResult:
-        feed = ctx.registries.feed(GOLD_API_FEED)
+        feed = ctx.registries.feed(self.feed_id)
         if no := refused(ctx, feed, self.name, [(feed and feed["url"], "src_gold_api")]):
             return no
         f = fetch(self, ctx, feed, feed["url"], expect=("application/json",), prefix=b"{")
@@ -318,10 +357,13 @@ class GoldApiCollector:
                 payload = json.loads(f.resp.body, parse_float=Decimal)
             except (ValueError, UnicodeDecodeError):
                 payload = None
-            got = observation_from_gold_api(payload, fetch_id=f.fetch_id, fetched_at=f.resp.fetched_at,
-                                            mode=ctx.settings.mode) if isinstance(payload, dict) else \
-                problem("SOURCE_FAILED", "gold-api.com did not return a JSON object.", source="src_gold_api")
-        self._measure_clock(f, ctx)
+            got = observation_from_gold_api(
+                payload, fetch_id=f.fetch_id, fetched_at=f.resp.fetched_at, mode=ctx.settings.mode,
+                symbol=feed["url"].rsplit("/", 1)[1], name=feed.get("metric", WORLD_SERIES[0])
+            ) if isinstance(payload, dict) else problem("SOURCE_FAILED", "gold-api.com did not return a JSON object.",
+                                                        source="src_gold_api")
+        if self.feed_id == GOLD_API_FEED:
+            self._measure_clock(f, ctx)
         log = f.log(outcome="bad_content", problem=got) if isinstance(got, Problem) else f.log()
         return CollectResult(observations=(got,) if isinstance(got, Observation) else (), fetch_logs=(log,),
                              problems=(log.problem,) if log.problem else ())

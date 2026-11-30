@@ -24,6 +24,7 @@ from goldpaper import units
 from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.config import ROLES, Settings
 from goldpaper.contracts import Registries, dec
+from goldpaper.data.checks import SILVER_LOCAL, SILVER_WORLD
 from goldpaper.decision import events, ledger, scoreboard
 from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis as an, cases, reports as rp
@@ -56,10 +57,12 @@ FEEDS = {"app_business": "APP business", "app_gold_history": "APP gold rate hist
          "bundesbank_usdpkr": "Bundesbank USD/PKR history", "cftc_gold": "CFTC positioning",
          "cpm_substack": "CPM Group", "dawn_business": "Dawn business", "ecb_rates": "ECB dollar rates",
          "fed_monetary": "Federal Reserve", "gdelt": "GDELT world news", "gold_api_xau": "World gold price",
-         "gold_api_history": "World gold history", "ing_think": "ING Think", "kalshi_fed": "Kalshi Fed odds",
+         "gold_api_history": "World gold history", "gold_api_xag": "World silver price",
+         "gold_api_xag_history": "World silver history", "ing_think": "ING Think", "kalshi_fed": "Kalshi Fed odds",
          "kalshi_gold": "Kalshi gold odds", "kitco_news": "Kitco news", "kitco_podcast": "Kitco podcast",
          "kitco_spot": "Kitco spot", "lbma_survey": "LBMA survey", "live_gold_rate": "TT-bar board (pakgold.net)",
-         "marc_to_market": "Marc Chandler", "nbp_gold": "NBP gold history", "robin_brooks": "Robin Brooks",
+         "marc_to_market": "Marc Chandler", "nbp_gold": "NBP gold history", "pakgold_silver": "Silver board "
+         "(pakgold.net)", "robin_brooks": "Robin Brooks",
          "sarafa_card": "Karachi sarafa card", "saxo_hansen": "Saxo (Ole Hansen)",
          "treasury_nominal": "US Treasury yields", "treasury_real": "US real yields",
          "tribune_business": "Tribune business", "zeal_essays": "Adam Hamilton"}
@@ -253,7 +256,7 @@ def account(d: Desk) -> dict:
 
 def prices(d: Desk) -> dict:
     """The TT-bar buy and sell, world gold, parity and the open-market dollar by day; each price now, with the local
-    ones' premium over parity."""
+    ones' premium over parity; silver."""
     st = d.state()
     fx = {side: dict(an.day_closes(d.store, st.cutoff, rp.FX_SERIES, side, _since(d, DAYS), usable=True))
           for side in ("buy", "sell")}
@@ -267,7 +270,27 @@ def prices(d: Desk) -> dict:
     return {"tt_buy": _series(d, st, "tt_bar_buy"), "tt_sell": _series(d, st, "tt_bar_sell"),
             "world": _series(d, st, "world"), "parity": parity, "now": quotes,
             "usd_pkr": [{"day": day.isoformat(), "value": units.fx_mid(o.value, fx["sell"][day].value)}
-                        for day, o in fx["buy"].items() if day in fx["sell"]]}
+                        for day, o in fx["buy"].items() if day in fx["sell"]], "silver": _silver(d, st)}
+
+
+def _silver(d: Desk, st: RunState) -> dict:
+    """Silver, the dashboard's only (30 Nov 2026): world silver, pakgold's TT-bar and 999 boards a tola and a kg, the
+    TT-bar sell's premium over parity at the open-market dollar mid, the gold/silver ratio and world silver by day;
+    None where nothing usable is stored."""
+    def last(name: str, side: str) -> Any:
+        return rp.readable_latest(d.store, st, name, side, usable=True)
+    world, gold, buy, sell = last(*SILVER_WORLD), last(rp.WORLD_SERIES, "spot"), *(last(rp.FX_SERIES, s)
+                                                                                    for s in ("buy", "sell"))
+    par = world and buy and sell and units.parity(world.value, units.fx_mid(buy.value, sell.value))
+    tt = last(SILVER_LOCAL[0], "sell")
+    return {"world": world and world.value, "at": tt and tt.observed_at,
+            "boards": {name.split(".")[3]: {side: o and {"tola": o.value, "kg": units.convert_units(
+                o.value, "tola", "kg", "price_per_unit").quantize(Decimal(1))} for side in ("sell", "buy")
+                for o in [last(name, side)]} for name in SILVER_LOCAL},
+            "premium_pct": par and tt and (dec(tt.value) / par * 100 - 100).quantize(Decimal("0.1")),
+            "ratio": gold and world and (dec(gold.value) / dec(world.value)).quantize(Decimal("0.1")),
+            "history": [{"day": day.isoformat(), "value": o.value} for day, o in an.day_closes(
+                d.store, st.cutoff, *SILVER_WORLD, _since(d, DAYS), usable=True)]}
 
 
 def _cost(evs: list) -> Decimal | None:   # JSON: a Decimal string

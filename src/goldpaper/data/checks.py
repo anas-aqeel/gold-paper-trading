@@ -22,7 +22,9 @@ SARAFA = "gold.pk.khi.sarafa_card.tola_24k"
 WORLD_SERIES = ("gold.world.spot.usd_oz", "spot")
 FX = "fx.usdpkr.open_market"
 LOCAL_SERIES = (TT_BAR, RAWA, SARAFA)
-COUNTER_SERIES = (TT_BAR, RAWA)   # the TT-bar counter's hours (Q1): market_closed outside them
+SILVER_WORLD = ("silver.world.spot.usd_oz", "spot")   # silver: the dashboard's only (30 Nov 2026)
+SILVER_LOCAL = ("silver.pk.rwp.tt_bar.tola", "silver.pk.rwp.999.tola")
+COUNTER_SERIES = (TT_BAR, RAWA, *SILVER_LOCAL)   # the TT-bar counter's hours (Q1): market_closed outside them
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,8 +43,8 @@ def check_observation(obs: Observation, *, world: Observation | None, fx_buy: Ob
                       fx_sell: Observation | None, second_source: Observation | None, now: datetime,
                       clock_skew_seconds: float | None, rules: Rules) -> CheckVerdict:
     """A positive value (a yield may be zero or negative); no future source time; the clock flag; a local price within
-    10% of parity (world spot × the dollar mid, skipped without both dollar sides); world spot verified when a second
-    source agrees."""
+    10% of parity (world spot × the dollar mid, skipped without both dollar sides), a local silver price within 40% of
+    its parity (world: world silver); world spot verified when a second source agrees."""
     flags, reasons, details = list(obs.flags), [], {}
     value = dec(obs.value)
     suspect = value <= 0 and obs.unit != "pct"
@@ -55,17 +57,18 @@ def check_observation(obs: Observation, *, world: Observation | None, fx_buy: Ob
     if clock_skew_seconds is not None and abs(clock_skew_seconds) >= rules.clock_skew_alert_seconds:
         flags.append("clock_suspect")
 
-    if obs.name in LOCAL_SERIES and value > 0 and world and fx_buy and fx_sell:
+    band = rules.silver_parity_wide_pct if obs.name in SILVER_LOCAL else rules.parity_wide_pct
+    if obs.name in LOCAL_SERIES + SILVER_LOCAL and value > 0 and world and fx_buy and fx_sell:
         par = parity(world.value, fx_mid(fx_buy.value, fx_sell.value))
         gap = _pct(value, par)
         details.update(parity_pkr_per_tola=dec_str(par), parity_gap_pct=dec_str(gap),
                        parity_world_obs=world.observation_id, parity_fx_buy_obs=fx_buy.observation_id,
                        parity_fx_sell_obs=fx_sell.observation_id)
-        if abs(gap) > rules.parity_wide_pct:
+        if abs(gap) > band:
             flags.append("wide_bound")
             suspect = True
             reasons.append(f"{dec_str(gap, 2)}% from parity (Rs {par:,.0f}): more than "
-                           f"{rules.parity_wide_pct}%, maybe a wrong unit such as a per-10 g price read as per tola.")
+                           f"{band}%, maybe a wrong unit such as a per-10 g price read as per tola.")
     flags = list(dict.fromkeys(flags))
     if suspect:
         return CheckVerdict("suspect", tuple(flags), " ".join(reasons), details)

@@ -189,6 +189,13 @@ def test_session_1_sees_the_last_views_facts_and_its_judgement_only_after_its_re
         later.state, kstore.reader, registries=kstore.registries, rules=settings.rules).text, "the critic's unchanged"
 
 
+def test_silver_stored_is_never_in_the_brief(seeded, settings):
+    """30 Nov: silver is the dashboard's only."""
+    seeded.obs("silver.world.spot.usd_oz", "spot", "48.25", shift(RUN_AT, minutes=-4))
+    seeded.obs("silver.pk.rwp.tt_bar.tola", "sell", "5180", shift(RUN_AT, minutes=-4))
+    assert "silver" not in brief(make_rig(seeded, settings)).text.lower()
+
+
 def test_the_brief_shows_kitcos_check_beside_world_spot(seeded, settings):
     seeded.obs("gold.world.spot.usd_oz.kitco", "spot", "4071.10", shift(RUN_AT, minutes=-4))
     t = brief(make_rig(seeded, settings)).text

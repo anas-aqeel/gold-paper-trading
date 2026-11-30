@@ -49,6 +49,8 @@ SOURCE_OF = {
     "gold.world.spot.usd_oz": ("src_livepriceofgold", "live_gold_rate"),
     "gold.world.spot.usd_oz.kitco": ("src_kitco", "kitco_spot"),
     "gold.pk.khi.sarafa_card.tola_24k": ("src_sarafa_pk", "association_rate"),
+    "silver.world.spot.usd_oz": ("src_gold_api", "gold_api"),
+    "silver.pk.rwp.tt_bar.tola": ("src_pakgold", "pakgold_silver"),
 }
 SAMPLE = {  # 27 Oct 2026 (the page readers' sample outputs)
     ("gold.world.spot.usd_oz", "spot"): "4061.16",

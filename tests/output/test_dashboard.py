@@ -226,9 +226,42 @@ def test_every_view_builds_from_an_empty_store(kstore, settings):
     a = plain(dashboard.account(d))
     assert (a["cash"], a["net_worth"], a["hold"], a["series"], a["trades"]) == ("1000000", None, None, [], [])
     assert plain(dashboard.prices(d)) == {"tt_buy": [], "tt_sell": [], "world": [], "parity": [], "now": [],
-                                          "usd_pkr": []}
+                                          "usd_pkr": [], "silver": {   # 30 Nov: nothing stored is None, never 0
+        "world": None, "at": None, "boards": {k: {"sell": None, "buy": None} for k in ("tt_bar", "999")},
+        "premium_pct": None, "ratio": None, "history": []}}
     assert dashboard.runs(d) == [] and dashboard.scores(d)["scored"] == 0
     assert plain(dashboard.health_view(d))["last_check"] is None and plain(dashboard.schedule(d))["wake_ups"] == []
+
+
+def silver(kstore):
+    """World silver on 26 and 27 Oct and the TT-bar board at 17:50 PKT; no 999 board."""
+    for at, v in (("2026-10-26T12:00:00Z", "48.10"), ("2026-10-27T12:00:00Z", "48.25")):
+        kstore.obs("silver.world.spot.usd_oz", "spot", v, at)
+    for side, v in (("sell", "5180"), ("buy", "5120")):
+        kstore.obs("silver.pk.rwp.tt_bar.tola", side, v, "2026-10-27T12:50:00Z")
+
+
+def test_the_prices_page_has_silver(decided, kstore):
+    """30 Nov: world silver, each board a tola and a kg (1,000 g ÷ 11.6638038 g), the TT-bar sell's premium over parity
+    (48.25 × 0.375 × the dollar mid 278.75: Rs 5,043.63), the gold/silver ratio and world silver by day; a board not
+    stored is None, never 0."""
+    silver(kstore)
+    assert plain(dashboard.prices(decided[0])["silver"]) == {
+        "world": "48.25", "at": "2026-10-27T12:50:00Z",
+        "boards": {"tt_bar": {"sell": {"tola": "5180", "kg": "444109"}, "buy": {"tola": "5120", "kg": "438965"}},
+                   "999": {"sell": None, "buy": None}},
+        "premium_pct": "2.7", "ratio": "84.2", "history": [{"day": "2026-10-26", "value": "48.10"},
+                                                           {"day": "2026-10-27", "value": "48.25"}]}
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_silver_card_says_not_available_never_0(decided, kstore, tmp_path):
+    silver(kstore)
+    prices = unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", _render(tmp_path, _api(*decided))["prices"])))
+    assert ("Silver shown only: we buy gold · Tue 27 Oct, 5:50 PM World silver $48.25 an ounce Pakistan Sell a tola Buy "
+            "a tola Sell a kg Buy a kg TT-bar Rs 5,180 Rs 5,120 Rs 444,109 Rs 438,965 999 (chandi) not available not "
+            "available not available not available TT-bar over the world price 2.7% above Gold/silver ratio 84.2 ounces "
+            "of silver to one of gold") in prices and "World silver, last 90 days $ an ounce" in prices
 
 
 # ---------------------------------------------------------------- the server, in-process over a Unix socket

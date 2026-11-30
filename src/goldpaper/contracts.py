@@ -163,8 +163,9 @@ class Registries:
         return next((m for m in self.metrics if m["name"] == name), None)
 
     def watchable(self) -> dict[str, list[str]]:
-        """The series a watch test can name, each with its sides: the active metrics."""
-        return {m["name"]: m["sides"] for m in self.metrics if m["status"] == "active"}
+        """The series the agents may name (a watch test, price_history), each with its sides: the active metrics but
+        the dashboard's own (display_only: silver)."""
+        return {m["name"]: m["sides"] for m in self.metrics if m["status"] == "active" and not m.get("display_only")}
 
     def watchable_words(self) -> str:
         return "; ".join(f"{n} ({' or '.join(s)})" for n, s in self.watchable().items())

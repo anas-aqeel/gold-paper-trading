@@ -199,3 +199,23 @@ def test_gold_api_collector_and_clock(ctx, writer, reader, frozen_clock, fake_tr
     n = len(fake_transport.requests)
     assert run_collector(prices.GoldApiCollector(), ctx, writer).fetch_logs[0].outcome == "rate_limited"
     assert len(fake_transport.requests) == n                    # backing off: no request
+
+
+def test_gold_api_reads_world_silver_without_measuring_the_clock_again(ctx, writer, reader, frozen_clock,
+                                                                       fixtures_dir, make_obs):
+    """30 Nov: XAG from its own feed, as world silver (the dashboard's only); gold's read measures the clock. A weekend
+    reading is market_closed, as world gold's."""
+    frozen_clock.set("2026-11-30T14:09:00Z")
+    result = run_collector(prices.GoldApiCollector(prices.GOLD_API_XAG), ctx, writer)
+    (o,) = result.observations
+    assert (o.name, o.side, o.value, o.unit, o.observed_at, result.fetch_logs[0].feed_id) == (
+        "silver.world.spot.usd_oz", "spot", "43.1800", "USD/oz", "2026-11-30T14:08:59Z", "feed_gold_api_xag")
+    assert reader.state("clock", "offset") is None
+    payload = json.loads((fixtures_dir / "gold_api/price-XAU.json").read_text())
+    assert prices.observation_from_gold_api(payload, fetch_id=FETCH, fetched_at=READ_AT, symbol="XAG").code == \
+        "SOURCE_FAILED", "gold's answer is never stored as silver"
+    frozen_clock.set("2026-11-28T12:00:00Z")                   # Saturday
+    writer.append_observations([make_obs("silver.world.spot.usd_oz", "spot", "43.10", "2026-11-28T12:00:00Z",
+                                         source_id="src_gold_api", source_tool="gold_api", mode="test")])
+    assert reader.latest_observation("silver.world.spot.usd_oz", "spot", mode="test",
+                                     observed_by="2026-11-28T12:00:00Z").flags == ("market_closed",)

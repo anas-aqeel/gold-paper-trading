@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "passthrough_sources": ["live_gold_rate", "association_rate"],
+  "passthrough_sources": ["live_gold_rate", "association_rate", "pakgold_silver"],
   "items": [
     {"code": "SOURCE_FAILED", "level": "warning", "meaning": "One source could not be read."},
     {"code": "ALL_SOURCES_FAILED", "level": "error", "meaning": "No source could be read."},

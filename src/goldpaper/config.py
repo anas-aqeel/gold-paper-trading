@@ -48,6 +48,7 @@ class Rules:
     playbook_days: int = 21   # the playbook's events fall within this many days (Stage 16)
     # Data checks
     parity_wide_pct: Decimal = Decimal("10")                # > 10% from parity (world × dollar mid) → suspect
+    silver_parity_wide_pct: Decimal = Decimal("40")         # silver's: its local premium runs 12-16% (30 Nov 2026)
     world_verify_pct: Decimal = Decimal("0.5")              # two world sources within 0.5%...
     world_fresh_seconds: int = 300                          # ...read within 5 min of each other → verified
     clock_skew_alert_seconds: int = 2

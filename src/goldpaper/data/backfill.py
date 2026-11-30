@@ -1,10 +1,11 @@
 """cli backfill, run once: world gold history (gold-api daily averages when its key is set, and NBP's daily gold price
-from 2013 in dollars at NBP's own dollar rate, dated the business day before: the market it prices) and the interbank
-dollar (APP's archive of SBP closes, then the Bundesbank's twice-monthly rate for older days), as live observations
-marked extra.backfill; `backfill app-gold`: the sarafa association's 24-karat rate a tola from APP's whole archive of
-daily gold-rate posts (extra.backfill "app_archive"). Fetches go through the
-collectors' guards and stop at the first failure; a row is stored only before its series' first collected row and
-once per Karachi day (the first source to give that day wins), so a re-run adds only what is new."""
+from 2013 in dollars at NBP's own dollar rate, dated the business day before: the market it prices), world silver
+(gold-api's, the dashboard's only) and the interbank dollar (APP's archive of SBP closes, then the Bundesbank's
+twice-monthly rate for older days), as live observations marked extra.backfill; `backfill app-gold`: the sarafa
+association's 24-karat rate a tola from APP's whole archive of daily gold-rate posts (extra.backfill "app_archive").
+Fetches go through the collectors' guards and stop at the first failure; a row is stored only before its series'
+first collected row and once per Karachi day (the first source to give that day wins), so a re-run adds only what is
+new."""
 
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from goldpaper.timeutil import karachi_date, to_utc_str
 from goldpaper.types import CollectResult, Observation, Problem, RunMode
 
 GOLD_API, APP, APP_GOLD = "feed_gold_api_history", "feed_app_interbank", "feed_app_gold_history"
+GOLD_API_XAG = "feed_gold_api_xag_history"
 NBP, BUNDESBANK = "feed_nbp_gold", "feed_bundesbank_usdpkr"
 DAYS = 365
 GOLD_API_CALLS = 3              # the year in three /history calls (its free tier allows 10 an hour)
@@ -196,7 +198,8 @@ class Backfill:
             self.usd = {d: self.usd[d] for d in ds[-1:] if d in self.usd}
         else:
             days = bundesbank_days(body) if kind == "bundesbank_csv" else gold_api_days(body)
-        name, side, unit = (INTERBANK, "level", "PKR/USD") if kind == "bundesbank_csv" else (*WORLD_SERIES, "USD/oz")
+        name, side, unit = (INTERBANK, "level", "PKR/USD") if kind == "bundesbank_csv" else (
+            f.feed.get("metric", WORLD_SERIES[0]), "spot", "USD/oz")
         return [prices._obs(name, side, v, unit, f.feed["source_id"], tool=kind, source_ts=f"{d}T07:00:00Z",
                             fetched_at=at, fetch_id=f.fetch_id, raw={"day": d, "value": v}, mode=mode, flags=[],
                             extra={"backfill": "daily"}) for d, v in days], []
@@ -238,7 +241,7 @@ def _new(ctx: CollectContext, rows: list[Observation]) -> list[Observation]:
 
 
 def collectors(gold_api_key: str | None) -> list[Backfill]:
-    """World gold from gold-api with your key, then NBP's from 2013; the interbank dollar from APP, then the
-    Bundesbank."""
-    return [Backfill(GOLD_API, gold_api_key)] * bool(gold_api_key) + [Backfill(NBP), Backfill(APP),
-                                                                      Backfill(BUNDESBANK)]
+    """World gold and silver from gold-api with your key, then NBP's gold from 2013; the interbank dollar from APP,
+    then the Bundesbank."""
+    return [Backfill(f, gold_api_key) for f in (GOLD_API, GOLD_API_XAG) if gold_api_key] + [
+        Backfill(NBP), Backfill(APP), Backfill(BUNDESBANK)]

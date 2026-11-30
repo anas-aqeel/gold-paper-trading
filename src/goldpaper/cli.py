@@ -44,7 +44,8 @@ from goldpaper.timeutil import MarketCalendar, SystemClock, fmt_pkt, karachi_dat
 from goldpaper.types import Cutoff, NewsItem, Notification
 
 OK, FAILED, NOT_BUILT, SKIPPED, RETRY = 0, 1, 2, 3, 75
-PRICE_TOOLS = ("live-gold-rate", "gold-api", "sarafa")   # `collect all` order: gold-api second verifies world spot
+PRICE_TOOLS = ("live-gold-rate", "gold-api", "silver", "gold-api-xag", "sarafa")   # `collect all` order: gold-api
+# second verifies world spot; silver (the dashboard's only) before XAG: gold-api's 30 s spacing has passed by then
 WRITER_USER_ROLES = {"goldpaper-collector": "collector", "goldpaper-agent": "agent", "goldpaper-sender": "sender",
                      "goldpaper-writer": "admin"}
 RUN_EXIT = {"decided": OK, "no_decision_data": OK, "no_decision_agent": OK, "skipped_holiday": SKIPPED,
@@ -153,16 +154,17 @@ def _collect_context(settings: Settings, clock, store):
 
 
 def _collectors(what: str) -> list[Any] | None:
-    """`all`: the live gold rate, world spot, the sarafa.pk card, then Kitco's gold quote and every active news, macro
-    and voices feed; `hourly` (the check): the live gold rate, world spot and the news feeds (one GDELT request); or
-    one tool or source."""
+    """`all`: the live gold rate, world spot, silver (pakgold and world), the sarafa.pk card, then Kitco's gold quote
+    and every active news, macro and voices feed; `hourly` (the check): the same but the sarafa.pk card and Kitco, and
+    the news feeds (one GDELT request); or one tool or source."""
     tools = {"live-gold-rate": prices.LiveGoldRateCollector, "gold-api": prices.GoldApiCollector,
+             "silver": prices.SilverRateCollector, "gold-api-xag": lambda: prices.GoldApiCollector(prices.GOLD_API_XAG),
              "sarafa": prices.SarafaCardCollector}
     if what in tools:
         return [tools[what]()]
     reg = Registries()
     if what == "hourly":
-        return [tools[t]() for t in PRICE_TOOLS[:2]] + [news.FeedCollector(f["feed_id"]) for f in reg.active_feeds()
+        return [tools[t]() for t in PRICE_TOOLS[:4]] + [news.FeedCollector(f["feed_id"]) for f in reg.active_feeds()
                                                         if rp.news_feed(f)]
     if what != "all" and not reg.source(what):
         return None
@@ -669,7 +671,7 @@ def build_parser() -> argparse.ArgumentParser:
     rt.add_argument("--work-dir", help="keep the restored files here (default: a temp folder, removed)")
     sub.add_parser("verify-chain", help="re-check the record chain")
     sub.add_parser("prune-articles", help="delete article text older than 90 days")
-    sub.add_parser("backfill", help="once: world gold and interbank dollar history").add_argument(
+    sub.add_parser("backfill", help="once: world gold, silver and interbank dollar history").add_argument(
         "what", nargs="?", choices=["app-gold"], help="app-gold: the sarafa association's gold rate from APP's archive")
     t = sub.add_parser("token", help="record the Claude login token's expiry date")
     t.add_argument("action", choices=["expires-on"])

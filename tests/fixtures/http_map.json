@@ -76,6 +76,14 @@
       }
     },
     {
+      "url": "https://api.gold-api.com/price/XAG",
+      "file": "gold_api/price-XAG.json",
+      "headers": {
+        "Content-Type": "application/json",
+        "Date": "Mon, 30 Nov 2026 14:09:00 GMT"
+      }
+    },
+    {
       "url": "https://api.gold-api.com/history",
       "match": "prefix",
       "file": "backfill/gold-api-history.json",

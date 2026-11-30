@@ -1,5 +1,5 @@
 [Unit]
-Description=goldpaper: collect at run start: the live gold rate, world spot, the sarafa.pk card, then the news feeds
+Description=goldpaper: collect at run start: the live gold rate, world spot, silver, the sarafa.pk card, then the news feeds
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target
 OnFailure=goldpaper-alert@%n.service
