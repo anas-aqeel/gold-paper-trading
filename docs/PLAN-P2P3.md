@@ -516,46 +516,41 @@ News and voices come first: you asked above all for news, geopolitics and what t
 - **Email:** `[notifier] style = "short"`: a run, no-decision or alert is one line and the dashboard link
   (`[dashboard] url`); "full" until the owner confirms the dashboard.
 
-### 3.18 Stage 17: memory, reviews and lessons (owner, 25 Nov; proposed)
-- **Why:** scores say how often we were right, never why we were wrong, and nothing counts a move we missed. The
-  predictor sees only its last 5 decisions and last view, so older experience is lost. No decision is ever undone
-  or deleted: a review learns from it instead (owner, 25 Nov).
-- **Memory, five layers** (nothing deleted; each layer built from the ones above it):
-  1. Facts: prices, news, voices notes (store, code only).
-  2. Run records: each run's brief, Reports, reasoning, views, critiques, decisions, cases (hash-chained).
-  3. Scores: calls, theses, cases, voices, specialists, strategy rules, timing (code, from 1 and 2).
-  4. Reviews (new): why a decision or a miss happened, linked to the runs it reviews.
-  5. Lessons (new): what we learned and how often it held; a fold over reviews, like cases (§3.12).
-- **Who sees what:** the predictor and the critic get up to 5 lessons matching today (confirmed first) and the
-  strategy line; each specialist gets the lessons tagged to its area; a reader `lessons` and `reviews` (by id or
-  decision) for more. The reviewer gets the reviewed run as it was and what happened after. The owner gets a Learning
-  page.
-- **Review triggers (semi-automatic):**
-  - Code, always on: a missed rise (the TT-bar sell up 5% or more within 10 run days while the cash bought a tola) and
-    a regretted buy (down 5% or more within 10 run days of a BUY); a thesis scored wrong. At most 1 a day; the rest
-    queue.
-  - The system's own: write_view may set up to 3 `review_if` (a price test as a wake-up's, or a date; a reason; at most
-    30 days), checked by the hourly check, firing once.
-  - The owner's: "Review this decision" on a run's page and "Review these dates" for a move; `goldpaper review`.
-  - A review runs after the day's runs, never delays or changes a decision, and counts in the weekly budget.
-- **The review:** a fresh session (not the one that decided). It names one cause per decision: missed evidence (it
-  was stored by the cutoff and not read), misread, rule-forced, rushed, too patient, or sound with bad luck (what
-  changed came after the cutoff); and 0 to 2 lessons, each a situation from a fixed tag list, the lesson (at most
-  200 characters), and whether it supports or contradicts an existing lesson. Code refuses hindsight: "missed
-  evidence" must cite an item stored by the reviewed cutoff, "bad luck" one stored after it. Code fills the move, the
-  rupee cost against the alternative (bought later, or not at all) and the decision's strategy tag.
-- **Lessons:** a candidate from 1 review; confirmed at 3 supporting reviews in different weeks; retired when
-  contradictions reach its support. Tags are matched to today by code (a calendar event within 48 hours, the premium
-  over its week's median, the 10-day move, S1 and S4). A lesson guides, never rules: a decision against a confirmed
-  one says why (the critic's C15, major at most). A lesson that would change a code rule goes to the owner as a
-  proposal; code and config never change by themselves.
-- **Strategy scorecard:** code tags each decision (level reached, fallback, no-edge step, event wait, evidence buy,
-  wait with edge, paced wait) and scores each tag by entry against the TT-bar sell's average over the next 28 days;
-  the whole goal against steady weekly buying and against all at once on the first day.
-- **Fresh start:** `goldpaper period start <label>` (and a dashboard control) opens a new test period with the start
-  cash; the book counts from it; every record, review, lesson and period result is kept.
-- **Tests:** the fold and its twins, the hindsight check, each trigger firing once, the cap, the brief block, C15,
-  the scorecard against hand values, periods.
+### 3.18 Stage 17: scorecard, reviews and lessons (owner, approved 30 Nov)
+- **Why:** scores say how often we were right, never why, and nothing counts a move we missed. No decision is ever
+  undone or deleted: a review learns from it instead. Built in three steps, each reviewed before it goes live:
+  scorecard first, reviews second, lessons last (owner, 30 Nov).
+- **Memory, five layers** (nothing deleted; each built from those above): facts (code); run records (hash-chained);
+  scores (code); reviews (new); lessons (new).
+- **Step 1, scorecard and scoring:**
+  - A call's test is true, false or unresolved: no reading in force at its `by` within the last 3 run days is
+    unresolved, never false. Each distinct version (test, by, confidence) is scored once, tied to the decisions that
+    carried it; a revision is a new version.
+  - Each decision stores, when made, its frozen alternative and its tag. A HOLD while the cash buys a tola: buying
+    the plan's next step (its nearest level's tolas, else 1) at that run's TT-bar sell. A BUY: the wait the run
+    weighed (its nearest BUY level if the sell reaches it by that level's deadline, else that deadline's quote; with
+    no level, the quote 7 days on). A HOLD the cash cannot act on: none, never a missed buy. Code scores each against
+    what happened (same cash, packing and deadline): the hypothetical opportunity cost, shown apart from the
+    portfolio's profit and loss; unresolved when a quote is missing. Tags: level reached, deadline buy, no-edge step,
+    evidence buy, event wait, wait with edge, paced wait; each tag scored by its frozen alternatives.
+  - Benchmarks from each period's start: steady weekly buying (one tola at the week's first run while the cash buys
+    one) and everything on the first day, with the same cash and packing.
+  - Test periods: `goldpaper period start <label>` opens one with its start date, release, cash and benchmarks; the
+    book counts from it. The headline is continuous: every period's result summed, so a fresh start can never improve
+    it.
+- **Step 2, reviews:** started by code (a 5% move within 10 run days either way, one review per move naming its local
+  quote; a call scored false; a sample of good waits and buys), by the system's own `review_if` (up to 3 a run, at
+  most 30 days) or by the owner (a run's Review button, Review these dates, `goldpaper review`); at most 1 automatic
+  a day. Two passes of a fresh session: A sees only what the decision saw and judges it; B sees the outcome and says
+  what changed. Conclusions: sound decision and unlucky (no lesson), missed evidence (stored before the cutoff and
+  absent from what the run read), misread, rule-forced, rushed or too patient, cause uncertain. Opus and Sonnet are
+  compared on the same blinded past cases before one is chosen.
+- **Step 3, lessons:** a review proposes 0 to 2, each tied to a situation from a fixed list; 3 distinct cases (one
+  per market move) make a candidate; a candidate is shadow-tested (for later decisions in its situation, code scores
+  what it would have done against what we did, by the frozen alternatives) and reaches the predictor's brief only
+  after it does better; then a decision against it says why (the critic's C15); retired when later cases go against
+  it. A lesson that would change a code rule goes to the owner; code and config never change by themselves.
+- **Tests:** each rule above, its twins where reference.py defines one.
 
 ## 4. Relationship map
 
@@ -669,7 +664,7 @@ is switched on only when the stage before it is done.
 | 14 | The buying-timing goal: buy n tolas now or wait with a plan, from one argued call a run (its test scored by code at its date, Brier on its confidence); code stamps the waiting cost; plan_summary in the email and the dashboard; the timing score against the average TT-bar sell since 24 Nov; the critic's C14 (major at most); the predictor at effort xhigh | owner, 23 Nov | Every live view carries a call with a test and a plan that follows from it; calls scored |
 | 15 | Commitment and the edge of waiting: each BUY level has a deadline (21 days at most), the analyst's own reach chance and a fallback; code stamps history's chance and the edge (the expected entry by those odds against buying now); while the cash buys a tola, a wait without a 0.5% edge is refused, a last-run level (reached or not) is kept, bought, or lowered or dropped only on new evidence, and a level's fallback buy is owed from its deadline day (capped by cash) unless new evidence says otherwise; the brief lists both; each level's trail on the dashboard; C14 checks them (major at most) | owner, 24 Nov | No live level is lowered after being reached without new evidence; every wait carries an edge |
 | 16 | The event playbook, event-aware buying and the simple Now page: each view carries 0 to 4 dated events of the next 21 days (a calendar event, or one dated from news opened in the run), each with two branches (which way gold likely goes, what we do), and the decision's reasons and biggest risk in plain words; a level may wait for an event (after); within 24 hours before a calendar one a wait needs no edge and a BUY says why it can't wait; the Now page as the owner's mockup (what we did and the plan's progress, the dates to watch with our deadlines, our view in words, prices, the account, what we watch); the short email's Next line; C14 checks the playbook | owner, 25 Nov | A live day's print is planned for before any buy; the owner reads Now without help |
-| 17 | Memory, reviews and lessons (§3.18): reviews started by code, by the system's own `review_if` or by you, each naming a cause with no hindsight; lessons confirmed at 3 reviews and shown when they match today; the strategy scorecard against steady weekly buying; test periods instead of resets | D22–D25 | A live missed move and a live buy reviewed; a lesson shown in a brief; the scorecard on the Learning page |
+| 17 | Scorecard, reviews and lessons (§3.18), in that order: honest scoring (three outcomes, the version in force, frozen alternatives, tags, benchmarks, test periods); two-pass reviews; shadow-tested lessons | D22–D25 | Step 1: every decision scored against its alternative and both benchmarks; step 2: past runs reviewed correctly; step 3: a lesson passes its shadow test |
 
 ## 7. Your decisions D1–D25 (recommended default first)
 1. **Phase 1 live sign-off (Q15):** about 20 live runs over 2 weeks, with no chain, gate or delivery failure.
@@ -726,10 +721,10 @@ is switched on only when the stage before it is done.
 20. **Forecasters:** you approve the first entries (LBMA survey analysts, Reuters poll, Goldman Sachs, JPMorgan, UBS,
     ING, APSGJA, your channels). A voice counts only after 5 scored calls.
 21. **Open cases:** built in Stage 11, ahead of the planned slot (owner, 20 Nov).
-22. **Review triggers:** a 5% move within 10 run days, both ways (recommended), or 7.5%, or 10%.
-23. **Reviewer:** Opus at effort high, about $2–4 a review, at most 1 automatic a day (recommended), or Sonnet.
-24. **A lesson is confirmed** at 3 supporting reviews in different weeks (recommended), or 2, or 5.
-25. **Resets** become test periods; every past period stays and is scored (recommended).
+22. **Review triggers:** a 5% move within 10 run days, either way, one review per move (owner, 30 Nov).
+23. **Reviewer:** at most 1 automatic review a day; Opus or Sonnet chosen after both review the same blinded past cases (owner, 30 Nov).
+24. **A lesson** becomes a candidate at 3 distinct cases and is shadow-tested before the predictor sees it (owner, 30 Nov).
+25. **Resets** become test periods; the continuous headline sums every period (owner, 30 Nov).
 
 **Your ongoing tasks:**
 - **Calendar:** US CPI and jobs dates once a year; FOMC once a year, checked after each of its 8 meetings; SBP MPC dates
