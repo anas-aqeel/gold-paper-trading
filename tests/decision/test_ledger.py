@@ -127,6 +127,8 @@ def test_a_test_period_keeps_its_own_book_and_the_headline_keeps_every_period(ks
     assert (s["pnl"], s["headline"]) == (D(-3200), D(-6400) + D(-3200)), "each at its end's TT-bar buy 420,956"
     assert lg.lines(rig.state, kstore.reader, RULES)[5] == ("Test period 2 (from 27 Oct 2026); every period together: "
                                                             "-Rs 9,600")
+    assert lg.timing(kstore.reader, c, replace(RULES, goal_since="2026-10-01")).startswith(
+        "Bought 1 tola at average Rs 424,156"), "this period's buy only, not period 1's two"
 
 
 def test_steady_weekly_buying_takes_one_tola_at_each_weeks_first_scheduled_run():

@@ -87,10 +87,12 @@ def anchor(records: Sequence[StoredRecord]) -> Decimal | None:
 
 
 def timing(store: Any, cutoff: Cutoff, rules: Rules) -> str:
-    """The buying-timing score since the goal began: our buys' average cost a tola (packing in) against the average
-    TT-bar sell plus packing over the same days (daily closes, from rules.goal_since to the cutoff)."""
-    since = date.fromisoformat(rules.goal_since)
-    buys = [d.body for d in decisions(store, cutoff) if d.body["action"] == "BUY" and karachi_date(d.as_of) >= since]
+    """The buying-timing score of the current test period under the goal: our buys' average cost a tola (packing in)
+    against the average TT-bar sell plus packing over the same days (daily closes, from the later of
+    rules.goal_since and the period's start to the cutoff)."""
+    p, _, records = period(store, cutoff, rules)
+    since = max(date.fromisoformat(rules.goal_since), karachi_date(p["start"]) if p["start"] else date.min)
+    buys = [d.body for d in records if d.body["action"] == "BUY" and karachi_date(d.as_of) >= since]
     days = [p.value for p in analysis.points(store, cutoff, "tt_bar_sell") if p.day >= since]
     if not buys or not days:
         return "Buying since " + fmt_day(since) + ": no purchase yet."
