@@ -139,7 +139,7 @@ def test_a_changed_app_post_fails_closed(registries):
 
 
 def test_cli_backfill_runs_nbp_app_and_the_bundesbank_without_a_key(cli_env, monkeypatch, writer, reader,
-                                                                    fake_transport, frozen_clock):
+                                                                    fake_transport, frozen_clock, capsys):
     frozen_clock.set("2026-11-05T07:00:00Z")
     monkeypatch.setattr(cli, "_store", lambda s: reader)
     monkeypatch.setattr(cli, "_writer", lambda s: writer)
@@ -149,6 +149,7 @@ def test_cli_backfill_runs_nbp_app_and_the_bundesbank_without_a_key(cli_env, mon
                                                                                 state_dir=state_dir))
     assert cli.main(["backfill"]) == cli.OK
     assert {o.source_id for o in stored(reader)} == {"src_nbp"} and len(stored(reader, prices.INTERBANK)) == 4
+    assert "No gold_api_key: world gold and silver history skipped" in capsys.readouterr().err
 
 
 GOLD = "gold.pk.association.tola_24k"

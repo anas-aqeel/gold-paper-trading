@@ -242,9 +242,10 @@ def cmd_backfill(args: argparse.Namespace, settings: Settings) -> int:
     """Once: world gold and interbank dollar history for the long view and base rates; `app-gold`: the sarafa
     association's daily gold rate from APP's archive. A re-run adds only new rows."""
     clock, store, writer = _clock(), _store(settings), _writer(settings)
-    ctx, failed = _collect_context(settings, clock, store), False
-    for collector in [backfill.Backfill(backfill.APP_GOLD)] if args.what == "app-gold" else backfill.collectors(
-            read_secret("gold_api_key")):
+    ctx, failed, key = _collect_context(settings, clock, store), False, read_secret("gold_api_key")
+    if args.what != "app-gold" and not key:
+        say("No gold_api_key: world gold and silver history skipped (set it with set-secret.sh gold_api_key).")
+    for collector in [backfill.Backfill(backfill.APP_GOLD)] if args.what == "app-gold" else backfill.collectors(key):
         r = base.run_collector(collector, ctx, writer)
         failed |= any(f.outcome != "ok" for f in r.fetch_logs)
         say(f"{collector.feed_id}: {sum(f.items_new for f in r.fetch_logs)} rows stored from {len(r.fetch_logs)} "

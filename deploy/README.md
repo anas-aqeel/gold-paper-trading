@@ -13,7 +13,8 @@ Runs goldpaper on an Ubuntu 22.04 or 24.04 VPS with systemd. Nothing here holds 
    `backup_age_recipient` (the age public key; the private key stays off the VPS), optionally `gold_api_key`.
    `--addresses` re-asks the addresses.
 4. Set `[agent] model` (and `[agent.critic]`, `[budget.weekly]`) in `/etc/goldpaper/config.toml`;
-   `sudo goldpaper token expires-on YYYY-MM-DD`; once, `sudo systemctl start goldpaper-backfill` (price history),
+   `sudo goldpaper token expires-on YYYY-MM-DD`; once, `sudo systemctl start goldpaper-backfill` (price history;
+   world gold and silver history need `gold_api_key`, and it says when they are skipped),
    and `sudo goldpaper backfill app-gold` (the sarafa association's daily gold rate from APP's archive; a re-run adds
    only new days, and a 401, 403 or 429 stops it: it reports, never retries).
 5. Check: `sudo goldpaper health --no-alerts`, `systemctl list-timers 'goldpaper-*'`, `sudo goldpaper notify-test`.
