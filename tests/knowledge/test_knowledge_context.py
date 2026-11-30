@@ -15,7 +15,8 @@ from goldpaper.timeutil import parse_utc
 from goldpaper.types import Brief
 
 from kfixtures import (GOAL, NEWS_FEEDS, PREV_RUN_ID, RUN_AT, WEB_URL, answer, as_critic, brief, costed, critique,
-                       decide, full_run, make_rig, make_state, objection, ok, reasoned, shift, view)
+                       decide, fetched, full_run, make_rig, make_state, objection, ok, reasoned, reasoning, shift,
+                       view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
@@ -141,7 +142,10 @@ def test_the_brief_holds_rules_goal_cutoff_prices_costs_long_view_portfolio_news
                                                        minutes=9).text
 
 
-def test_session_1_sees_the_last_final_views_chances_levels_and_wake_ups_by_code_built_fields(kstore, settings):
+def test_session_1_sees_the_last_views_facts_and_its_judgement_only_after_its_reasoning(kstore, settings):
+    """Stage 17, a fresh view first (owner, 30 Nov: no bias toward its own decisions): session 1's brief keeps the last
+    final view's levels and wake-ups (Stage 15's rules need them) but not its chances or call; get_report refuses the
+    predictor's own past views until write_reasoning, whose answer then shows them. The critic's brief is unchanged."""
     kstore.prices()
     rig = make_rig(kstore, settings)
     brief(rig)
@@ -158,13 +162,27 @@ def test_session_1_sees_the_last_final_views_chances_levels_and_wake_ups_by_code
     later = make_rig(kstore, settings, state=make_state(run_id=new_id("run", parse_utc("2026-10-28T07:00:00Z")),
                                                         as_of="2026-10-28T07:00:00Z"))
     t = brief(later).text
-    assert (f"\n\nLast run (27 Oct 2026, 18:00 PKT): final view {final} (its reasons: get_report).\n"
-            "- chances: days up 50%, flat 30%, down 20%; weeks up 50%, flat 30%, down 20%; months up 50%, flat 30%, "
-            "down 20%.\n- levels: buy 1 tola if the case holds at Rs 410,000 (TT-bar sell).\n"
-            "- wake-ups: price, TT-bar (Rawalpindi/Islamabad) buy below Rs 415,000, until 30 Oct 2026, 23:59 PKT.\n"
-            "- its call, 60% by 2027-01-22: its test (World spot above $3,900.00/oz) is true at this cutoff; say in "
-            "changed whether you keep, revise or drop the call.\n\n") in t, "so a change can be explained"
-    assert final in later.state.read_ids and "Illustrative" not in t, "its reasons stay in the view"
+    head = f"Last run (27 Oct 2026, 18:00 PKT): final view {final} "
+    facts = ("- levels: buy 1 tola if the case holds at Rs 410,000 (TT-bar sell).\n- wake-ups: price, TT-bar "
+             "(Rawalpindi/Islamabad) buy below Rs 415,000, until 30 Oct 2026, 23:59 PKT.")
+    chances = ("- chances: days up 50%, flat 30%, down 20%; weeks up 50%, flat 30%, down 20%; months up 50%, flat 30%, "
+               "down 20%.")
+    call = ("- its call, 60% by 2027-01-22: its test (World spot above $3,900.00/oz) is true at this cutoff; say in "
+            "changed whether you keep, revise or drop the call.")
+    assert f"\n\n{head}(its chances, call and reasons come after your reasoning).\n{facts}\n\n" in t
+    assert "- chances:" not in t and "its call" not in t and "Illustrative" not in t
+    assert later.readers.get_report(final)["problems"][0]["message"] == (
+        "Your last view and reasoning come after you write your reasoning: form today's view from today's evidence "
+        "first.")
+    fetched(later.state)
+    r = ok(later.tools.write_reasoning(reasoning(later.state)))
+    assert [x.message for x in r.warnings if x.code == "LAST_VIEW"] == [
+        f"{head}(its reasons: get_report).\n{chances}\n{call}"]
+    assert "report" in later.readers.get_report(final), "after the reasoning"
+    costed(later, 1)
+    ok(later.tools.write_view(view(action="HOLD")))
+    assert f"\n\n{head}(its reasons: get_report).\n{chances}\n{facts}\n{call}\n\n" in context.critic_brief(
+        later.state, kstore.reader, registries=kstore.registries, rules=settings.rules).text, "the critic's unchanged"
 
 
 def test_the_brief_shows_kitcos_check_beside_world_spot(seeded, settings):

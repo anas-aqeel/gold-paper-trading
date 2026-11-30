@@ -140,6 +140,11 @@ class Readers:
             "tool": "get_report", "record_type": "reasoning", "gate": record_gate(stored)}
         if code := self._check(read):
             return self._refuse(code)
+        if self.state.role == "predictor" and not self.state.reasoning_id and (
+                not report or stored.body["producer"]["name"] == "predictor"):   # a fresh view first (Stage 17)
+            self.last_reads[-1]["answer"] = "FRESH_VIEW_FIRST"
+            return self._refuse("FRESH_VIEW_FIRST", "Your last view and reasoning come after you write your reasoning: "
+                                                   "form today's view from today's evidence first.")
         self.state.read_ids.append(stored.record_id)
         if section in (None, "findings"):   # read in full: a summary or one finding is not the Report
             self.state.opened.add(stored.record_id)

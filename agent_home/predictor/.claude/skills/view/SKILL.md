@@ -24,7 +24,8 @@ One central call a run, argued in depth (the view's thesis):
 - expect, by (a date), confidence (a chance) and wrong_if: what would prove it wrong.
 - test: one condition code checks at the end of by, a watch test on a stored series (for example world spot above
   3,500); it is scored on your confidence.
-The brief shows the last call and its test: say in changed whether you keep, revise or drop it.
+Form today's view from today's evidence first: write_reasoning's answer then shows the last view's chances and its
+call with its test; say in changed whether you keep, revise or drop the call.
 Then the plan from the call: the BUY now (tolas, 0 to wait), the levels (BUY steps a price can reach) and wake-ups
 (calendar or news for event steps); each step's reason says how it follows from the call. plan_summary: the plan in
 one line for the owner.
@@ -43,8 +44,9 @@ one line for the owner.
   items you opened with read_news, pages you fetched). A horizon called up or down needs a fundamental driver citing
   a news item or a web page: prices and our own records (reasoning, views, critiques, decisions) are not reasons.
 - No hard rules: judge each situation. A level or a chance moves when the evidence moves, and you say what changed.
-- changed: what changed in the evidence since the last run's final view (the brief's "Last run": its chances,
-  levels and wake-ups) as it moved yours; "Nothing material" when nothing did.
+- changed: what changed in the evidence since the last run's final view (its levels and wake-ups in the brief's
+  "Last run", its chances and call in write_reasoning's answer) as it moved yours; "Nothing material" when nothing
+  did.
 - levels (0 to 4): BUY steps where the owner re-decides, never orders: touching a price is never by itself a reason
   to act. Give one only where your forecast supports buying there; without one, say why in no_level (for example
   "the call favours buying now"). A level comes from the prediction (news,

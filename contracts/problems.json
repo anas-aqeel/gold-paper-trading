@@ -12,6 +12,8 @@
     {"code": "LLM_OUTPUT_INVALID", "level": "error", "meaning": "The model's output could not be made valid; nothing was kept."},
     {"code": "UNIT_SUSPECT", "level": "warning", "meaning": "A number looks like the wrong unit or scale (lakh, per 10 g)."},
     {"code": "LEVEL_HISTORY", "level": "warning", "meaning": "A level is stored with history's odds of reaching it within 7 and 28 days; weigh them in its reason."},
+    {"code": "LAST_VIEW", "level": "warning", "meaning": "write_reasoning's answer (Stage 17): the last final view's chances and call, held back from the brief so today's view is formed first."},
+    {"code": "FRESH_VIEW_FIRST", "level": "error", "meaning": "get_report before write_reasoning (Stage 17): the predictor's own past views and reasoning come after its reasoning."},
     {"code": "LEVEL_EDGE", "level": "warning", "meaning": "A BUY level is stored with its edge (Stage 15): the expected entry by its own reach_chance against buying now, and history's chance for the window nearest its deadline."},
     {"code": "BUDGET", "level": "warning", "meaning": "The cash buys no tola at the TT-bar sell plus packing (Stage 15): a wait needs no edge and no level is owed."},
     {"code": "LEVEL_PREMIUM", "level": "warning", "meaning": "A level is stored with its premium facts: the premium it needs at today's world price against this week's, and the world price that reaches it at today's premium; its reason says which path gets there."},

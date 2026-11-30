@@ -199,6 +199,7 @@ def test_a_record_read_back_lends_its_numbers_to_the_reader(rig, kstore, setting
     assert rig.gateway.dispatch("write_reasoning", reasoning(rig.state, premise=claim))["status"] == "accepted"
     two = make_rig(kstore, settings, state=make_state())
     two.state.read_ids.extend(rig.state.read_ids)
+    two.state.reasoning_id = rig.state.reasoning_id   # session 2: after the reasoning (Stage 17: a fresh view first)
     assert "512345" not in two.state.numbers
     assert "reasoning" in two.gateway_for("predictor_2").dispatch("get_report", {"report_id": rig.state.reasoning_id})
     assert "512345" in two.state.numbers

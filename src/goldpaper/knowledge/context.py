@@ -205,21 +205,22 @@ def _past(d: StoredRecord) -> str:
                                                                else "") + (", contested" if b.get("contested") else ""))
 
 
-def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries) -> str:
+def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries, fresh: bool = False) -> str:
     """The last run's final view in code-built fields, so a change can be explained: its chances, levels,
     wake-ups and its call's test, true or not at this cutoff (the call and the reasons: in the view); its levels
     reached since, and those expired unreached with their fallbacks (Stage 15). Only the latest final view's wake-ups
-    are watched."""
+    are watched. fresh (predictor session 1, Stage 17: no bias toward its own view): the facts only, its chances and
+    call held back for write_reasoning's answer (state.held_back)."""
     v = rp.last_final(store, state.cutoff)
     if v is None:
         return "Last run: no final view yet."
     state.read_ids.append(v["report_id"])
     s, (reached, expired) = v["extensions"][SIGNALS], levels_since(store, state.cutoff, v)
-    return "\n".join([
-        f"Last run ({fmt_pkt(v['as_of'])}): final view {v['report_id']} (its reasons: get_report).",
-        "- chances: " + "; ".join(f"{x['horizon']} up {rp.fmt_pct(x['chances']['up'])}, flat "
-                                  f"{rp.fmt_pct(x['chances']['flat'])}, down {rp.fmt_pct(x['chances']['down'])}"
-                                  for x in v["views"]) + ".",
+    head = f"Last run ({fmt_pkt(v['as_of'])}): final view {v['report_id']} (its reasons: get_report)."
+    held = [head, "- chances: " + "; ".join(f"{x['horizon']} up {rp.fmt_pct(x['chances']['up'])}, flat "
+                                            f"{rp.fmt_pct(x['chances']['flat'])}, down "
+                                            f"{rp.fmt_pct(x['chances']['down'])}" for x in v["views"]) + "."]
+    lines = [head, held[1],
         "- levels: " + ("; ".join(f"{lv['label']} at {rp.fmt_rs(lv['price'])} (TT-bar {lv['board']['side']})"
                                   for lv in s["levels"]) or "none") + ".",
         "- wake-ups: " + ("; ".join(f"{w['kind']}, {events.wake_words(registries, w, words=False)}, until "
@@ -232,7 +233,13 @@ def _last_view(state: RunState, store: SqliteStoreReader, registries: Registries
           f"{fmt_pkt(r['at'])}): a reached level is a buy; lower it only on new evidence (lowered_because)."
           for r in reached],
         *[f"- Expired: {level_act(lv)} at {rp.fmt_rs(lv['price'])} by {short_day(lv['deadline'])}, not reached; its "
-          f"fallback: {fallback_words(lv)}." for lv in expired]])
+          f"fallback: {fallback_words(lv)}." for lv in expired]]
+    if not fresh:
+        return "\n".join(lines)
+    calls = [x for x in lines if x.startswith("- its call")]
+    state.held_back = "\n".join(held + calls)
+    return "\n".join([head.replace("(its reasons: get_report)", "(its chances, call and reasons come after your "
+                                    "reasoning)")] + [x for x in lines[2:] if x not in calls])
 
 
 def _story(item: NewsItem, registries: Registries) -> str:
@@ -282,7 +289,7 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
                _shown(state, [i for d in recent for i in (d.record_id, d.body.get("view_ref")) if i],
                       [_past(d) for d in recent], "Your last decisions, newest first (read a final view with "
                       "get_report):", "- none yet"),
-               _last_view(state, store, registries), cases.block(store, state, rules.packing_per_tola_pkr),
+               _last_view(state, store, registries, fresh=True), cases.block(store, state, rules.packing_per_tola_pkr),
                _shown(state, [i.item_id for i, _, _ in news], [_story(i, registries) for i, _, _ in news] + more,
                       "News since the last run (id, source, time, categories; read an item with read_news):"),
                *[_specialists(state, asks, rules.specialist_parallel)] * bool(scope),

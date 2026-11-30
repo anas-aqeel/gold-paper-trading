@@ -309,6 +309,7 @@ class RunState:
     numbers: set[str] = field(default_factory=set)     # every number in the briefs, tool answers and web results
     after_costs: list[dict] = field(default_factory=list)   # each answer: tolas, horizon, up, flat, down, waiting_cost
     tag: str | None = None                             # the latest view's situation, for its decision (Stage 17)
+    held_back: str | None = None                       # the last view's chances and call, after the reasoning
     rejected_writes: dict[str, int] = field(default_factory=dict)
     blocked_tools: int = 0
     trigger: dict | None = None                        # an event run's trigger, code-built (brief and snapshot)

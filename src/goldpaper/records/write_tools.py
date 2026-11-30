@@ -649,8 +649,10 @@ class WriteTools:
         body = {"contract": "reasoning", "schema_version": "1.0", "reasoning_id": rid, "written_at": to_utc_str(now),
                 "as_of": c.as_of, "stored_at": to_utc_str(now), "run": to_dict(c.ref()), "scenarios": scenarios,
                 "premortem": tool_input["premortem"]}
+        held = [Problem(code="LAST_VIEW", level="warning", message=st.held_back)] if st.held_back else []
+        st.numbers |= numbers_in(st.held_back or "")   # shown now: the view may quote them (Stage 17: fresh view first)
         r = self._accept(tool, PendingRecord(record_type="reasoning", record_id=rid, body=body, run=c.ref(),
-                                             as_of=c.as_of), "reasoning")
+                                             as_of=c.as_of), "reasoning", held)
         st.reasoning_id = rid
         return r
 
