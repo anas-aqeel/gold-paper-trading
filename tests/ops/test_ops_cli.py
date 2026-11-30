@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import kfixtures
-from goldpaper import cli
+from goldpaper import RELEASE_TAG, cli
 from goldpaper.decision import events
 from goldpaper.ops import health
 from goldpaper.cli import JobBusy, job_lock
@@ -231,8 +231,8 @@ def test_a_test_period_starts_once_and_is_confirmed_by_email(env, capsys):
     """Stage 17: `goldpaper period start <label> [--cash N]` writes its row (label, start, release, cash) and an email
     confirms it; a label is used once (period 1 is the implicit first)."""
     assert cli.main(["period", "start", "2", "--cash", "500000"]) == 0
-    assert env.store.states("period")["2"] == {"label": "2", "start": "2026-10-27T13:00:00Z", "release": "p1-dev",
-                                               "cash": "500000"}
+    assert env.store.states("period")["2"] == {"label": "2", "start": "2026-10-27T13:00:00Z",
+                                               "release": RELEASE_TAG, "cash": "500000"}   # install.sh stamps it
     assert "Done: test period 2 starts 27 Oct 2026, 18:00 PKT with Rs 500,000 cash" in _queued(env.settings)[-1]
     assert cli.main(["period", "start", "2"]) != 0 and cli.main(["period", "start", "1"]) != 0
     assert "Test period 1 already exists." in capsys.readouterr().err
