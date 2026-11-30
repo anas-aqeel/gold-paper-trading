@@ -93,7 +93,8 @@ def levels(store: Any, state: RunState, prev: Mapping[str, Any]) -> tuple[list[d
         if i not in before:
             out.append(item("level", f"{rp.series_label(rp.TT_SERIES, lv['board']['side'])} is "
                                      f"{rp.fmt_rs(board.value)}, {lv['crosses']} the level {rp.fmt_rs(lv['price'])} "
-                                     f"({lv['label']}) of final view {view['report_id']}.",
+                                     f"({lv['label']}) of final view {view['report_id']} (read it after your "
+                                     "reasoning).",
                             [view["report_id"], board.observation_id]))
     return out, {"view": view["report_id"], "crossed": crossed}
 

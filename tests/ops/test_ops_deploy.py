@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from goldpaper import cli
+from goldpaper.data import writer as wr
 from goldpaper.config import REPO_ROOT, RULES, SECRET_ENV
 
 DEPLOY, UNITS = REPO_ROOT / "deploy", REPO_ROOT / "deploy" / "systemd"
@@ -199,6 +200,14 @@ def test_each_service_loads_only_its_own_secret_and_only_the_sender_delivers():
     assert one(run, "IPAddressAllow") == "127.0.0.53"                       # the DNS stub
     (names,) = re.findall(r"^NAMES=\((.*)\)$", (DEPLOY / "set-secret.sh").read_text(), re.M)
     assert sorted(names.split()) == sorted(holders) == sorted(SECRET_ENV)   # install.sh and set-secret.sh use NAMES
+
+
+def test_sudo_goldpaper_runs_each_command_as_a_user_whose_role_may_write_its_state():
+    (case,) = re.findall(r"^\s*([\w|-]+)\) user=goldpaper-writer ;;$", (DEPLOY / "goldpaper-admin.sh").read_text(), re.M)
+    writes = {"verify-chain": "chain", "token": "token", "source": "source", "budget": "budget", "period": "period"}
+    for command, kind in writes.items():
+        user = "goldpaper-writer" if command in case.split("|") else "goldpaper-sender"
+        wr.check_role(wr.WRITER_ROLES[cli.WRITER_USER_ROLES[user]], "append_state", (kind, "k", {"active": True}))
 
 
 def _next(spec: str, base: str, n: int) -> list[str]:

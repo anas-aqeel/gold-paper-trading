@@ -193,7 +193,7 @@ def test_the_now_page_is_what_we_did_the_dates_to_watch_and_our_view_in_plain_wo
                             "premium_pct": "-0.8391"}   # the price check's gap at the latest read
     assert now["money"] == {"tolas": 1, "cash": "575844.00", "worth": "996800.00", "line": (
         "Rs 3,200 below the start: buying cost Rs 3,200 (packing and the dealer's gap), and the price has since not "
-        "moved."), "period": "Test period 1 (from 1 Oct 2026); every period together: -Rs 3,200"}   # Stage 17
+        "moved."), "period": "Test period 1 (from 26 Oct 2026); every period together: -Rs 3,200"}   # Stage 17
     assert now["watch"] == [{"dir": "down", "words": "The price drops to Rs 412,000 (our buy point)"}], \
         "a wake-up at the buy point is listed once"
     assert [dashboard._gap_words(Decimal(g), Decimal("3200")).split(", and the price ")[-1] for g in (
@@ -466,10 +466,13 @@ def test_the_page_shows_plain_words_only(decided, tmp_path):
     account = unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", views["account"])))
     assert ("Scorecard Calls 0 came true, 0 didn't, 0 not known Against what we weighed Rs 0 in all over 0 decisions "
             "Ours Rs 424,156 a tola · worth Rs 996,800 Buying 1 tola each week Rs 424,156 a tola · worth Rs 996,800 "
-            "Everything on the first day Rs 424,156 a tola · worth Rs 993,600 Test period 1 from Tue 24 Nov · "
+            "Everything on the first day Rs 424,156 a tola · worth Rs 993,600 Test period 1 from Tue 27 Oct · "
             "Rs 1,000,000 Every period together −Rs 3,200") in account, "Stage 17: the scorecard in plain words"
     data["/api/now"]["progress"] = {"bought": 2, "to_go": 0}
-    assert "Plan:" not in _render(tmp_path, data)["now"], "no open level: no plan bar (review 9)"
+    data["/api/account"]["scorecard"]["periods"][0]["start"] = None
+    again = _render(tmp_path, data)
+    assert "Plan:" not in again["now"], "no open level: no plan bar (review 9)"
+    assert "Test period 1</span><b class=\"n-w\">no decision yet · Rs 1,000,000" in again["account"]
     assert full.index("Our call") < full.index("Decision"), "the call at the top"
     plan = ("Our chance by 10 Nov: 30% · if not reached: buy 1 tola at market · this plan's expected cost vs buying "
             "now: Rs 1,547 cheaper.")   # Stage 15: each level's own odds, fallback and edge

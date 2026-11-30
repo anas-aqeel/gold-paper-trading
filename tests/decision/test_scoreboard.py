@@ -287,6 +287,9 @@ def test_each_call_is_scored_at_the_end_of_its_by(kstore, settings, calendar):
     assert line("2027-01-22T19:00:00Z") == "Calls: 1 scored, 0 came true, 1 unresolved.", "never false for want of one"
     kstore.obs("gold.world.spot.usd_oz", "spot", "4061.16", "2027-01-21T12:00:00Z")
     assert line("2027-01-22T19:00:00Z") == "Calls: 1 scored, 1 came true, 0 unresolved, mean Brier 0.160."
+    assert kstore.obs("gold.world.spot.usd_oz", "spot", "3850.00", "2027-01-22T10:00:00Z",
+                      source_ts="2027-01-23T10:00:00Z").status == "suspect"
+    assert line("2027-01-22T19:00:00Z") == "Calls: 1 scored, 1 came true, 0 unresolved, mean Brier 0.160.", "usable"
     kstore.obs("gold.world.spot.usd_oz", "spot", "3850.00", "2027-01-22T12:00:00Z")
     assert line("2027-02-01T07:00:00Z") == "Calls: 1 scored, 0 came true, 0 unresolved, mean Brier 0.360."
 
@@ -305,7 +308,8 @@ def test_each_version_of_a_call_is_scored_once_with_the_decisions_that_carried_i
     xs = sb.call_scores(kstore.reader, cutoff, ledger.decisions(kstore.reader, cutoff))
     assert [(x["thesis"]["confidence"], len(x["decisions"]), x["outcome"]) for x in xs] == [("0.6", 2, True),
                                                                                              ("0.9", 1, True)]
-    assert sb.calls(xs) == "Calls: 2 scored, 2 came true, 0 unresolved, mean Brier 0.085.", "(0.16 + 0.01) / 2"
+    assert sb.calls(xs) == {"true": 2, "false": 0, "unresolved": 0, "brier": "0.085", "line": (
+        "Calls: 2 scored, 2 came true, 0 unresolved, mean Brier 0.085.")}, "(0.16 + 0.01) / 2"
 
 
 def test_a_stored_call_whose_by_is_no_date_is_skipped_not_fatal(kstore, settings, calendar, monkeypatch, caplog):
@@ -349,7 +353,7 @@ def _decided(rig, made, decision):
     return rig.store.reader.record(rig.state.decision_id).body
 
 
-LEVEL = {"price": "410000.00", "deadline": "2026-11-10"}
+LEVEL = {"price": "410000.00", "deadline": "2026-11-10", "crosses": "below"}
 
 
 @pytest.mark.parametrize("made, decision, tag, alt", [
@@ -386,6 +390,19 @@ def test_a_buy_is_scored_against_the_wait_it_weighed(kstore, settings):
     assert alt("2026-10-30T13:00:00Z") == Decimal(410000) + 2000 - 424156
 
 
+def test_a_buys_wait_for_a_level_above_is_reached_only_at_or_above_it(kstore, settings):
+    """Review (Stage 17): a level crossed above (Rs 430,000) is not reached while the sell sits below it."""
+    from goldpaper.decision import ledger
+    body = _decided(goal_rig(kstore, settings), view(levels=[level(price="430000")]), decide())
+    assert body["alternative"]["level"]["crosses"] == "above"
+    c = make_state(as_of="2026-10-30T13:00:00Z").cutoff
+    alt = lambda: sb.alternatives(kstore.reader, c, ledger.decisions(kstore.reader, c), RULES)[0]["opp"]  # noqa: E731
+    kstore.prices("2026-10-29T06:00:00Z", overrides={(TT, "sell"): "425000", (TT, "buy"): "423800"})
+    assert alt() == "open"
+    kstore.prices("2026-10-30T06:00:00Z", overrides={(TT, "sell"): "430500", (TT, "buy"): "429300"})
+    assert alt() == Decimal(430000) + 2000 - 424156
+
+
 def test_a_wait_is_scored_by_the_next_buy_and_the_scorecard_counts_it_by_tag(kstore, settings):
     """Waited at Rs 422,156 (+ Rs 2,000 packing) with an edge; bought two days later at Rs 415,000: Rs 7,156 a tola
     cheaper our way. The buy's own wait is still open."""
@@ -398,9 +415,21 @@ def test_a_wait_is_scored_by_the_next_buy_and_the_scorecard_counts_it_by_tag(kst
     assert [(a["tag"], a["opp"]) for a in sb.alternatives(kstore.reader, c, ledger.decisions(kstore.reader, c),
                                                           RULES)] == [("wait_with_edge", Decimal(7156)),
                                                                       ("no_edge_step", "open")]
-    card = sb.scorecard(kstore.reader, make_state(as_of=shift(later, hours=1)), RULES)["decisions"]
+    card = sb.scorecard(kstore.reader, c, RULES, {})["decisions"]
     assert (card["total"], card["scored"], card["tags"]) == (Decimal(7156), 1, [
         {"tag": "wait_with_edge", "n": 1, "mean": Decimal(7156)}])
+
+
+def test_a_suspect_quote_never_scores_a_wait(kstore, settings):
+    """Review (Stage 17): a suspect sell of Rs 4,221 on day 28 is no quote; the wait is scored on the usable sell of
+    the day before, Rs 430,000: Rs 7,844 a tola dearer our way."""
+    from goldpaper.decision import ledger
+    _decided(goal_rig(kstore, settings), view(action="HOLD", levels=[level(reach_chance="0.5")]), decide("HOLD", None))
+    kstore.prices("2026-11-23T06:00:00Z", overrides={(TT, "sell"): "430000", (TT, "buy"): "428800"})
+    kstore.prices("2026-11-24T06:00:00Z", overrides={(TT, "sell"): "4221", (TT, "buy"): "4200"})
+    assert kstore.reader.latest_observation(TT, "sell").status == "suspect"
+    c = make_state(as_of="2026-11-24T14:00:00Z").cutoff
+    assert sb.alternatives(kstore.reader, c, ledger.decisions(kstore.reader, c), RULES)[0]["opp"] == Decimal(-7844)
 
 
 def test_the_emails_score_carries_the_calls_with_the_unresolved(kstore, settings, calendar):

@@ -21,7 +21,7 @@ import traceback
 from collections import Counter
 from contextlib import closing, contextmanager, nullcontext
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
@@ -561,11 +561,18 @@ def cmd_source(args: argparse.Namespace, settings: Settings) -> int:
 def cmd_period(args: argparse.Namespace, settings: Settings) -> int:
     """A new test period (Stage 17): its label, start, release and cash; the book counts from it, the headline keeps
     every period's result. Confirmed by email."""
+    try:
+        cash = Decimal(args.cash) if args.cash else settings.rules.start_cash_pkr
+    except InvalidOperation:
+        cash = None
+    if cash is None or not cash.is_finite() or cash <= 0:
+        say(f"Not an amount above 0: --cash {args.cash!r}.")
+        return NOT_BUILT
     clock = _clock()
     if args.label in _store(settings).states("period") or args.label == "1":
         say(f"Test period {args.label} already exists.")
         return NOT_BUILT
-    now, cash = to_utc_str(clock.now()), Decimal(args.cash) if args.cash else settings.rules.start_cash_pkr
+    now = to_utc_str(clock.now())
     _writer(settings).append_state("period", args.label, {"label": args.label, "start": now, "release": RELEASE_TAG,
                                                           "cash": str(cash)})
     text = (f"Done: test period {args.label} starts {fmt_pkt(now)} with {rp.fmt_rs(cash)} cash (release "

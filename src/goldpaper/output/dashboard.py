@@ -228,7 +228,8 @@ def _plain(d: Desk, st: RunState, rec: Any, decisions: list, view: dict | None) 
 def account(d: Desk) -> dict:
     """Cash, tolas, average cost, net worth, P&L, buy-and-hold, the timing score, the trades and a daily net-worth
     series."""
-    st, s = d.state(), ledger.summary(d.state(), d.store, d.settings.rules)
+    st = d.state()
+    s = ledger.summary(st, d.store, d.settings.rules)
     _, rules, decisions = ledger.period(d.store, st.cutoff, d.settings.rules)   # the current test period's
     book, worth, hold = s["book"], s.get("net_worth"), s.get("hold")
     first = decisions and karachi_date(decisions[0].as_of)
@@ -244,7 +245,7 @@ def account(d: Desk) -> dict:
             "hold": hold and {"tolas": hold[0], "value": hold[1], "first": s["first"]},
             "since": decisions[0].as_of if decisions else None, "series": series,
             "timing": ledger.timing(d.store, st.cutoff, rules),
-            "scorecard": scoreboard.scorecard(d.store, st, d.settings.rules),
+            "scorecard": scoreboard.scorecard(d.store, st.cutoff, d.settings.rules, s),
             "trades": [{"as_of": r.as_of, "trade": trade(r.body), "price": r.body["fill"]["price"],
                         "amount": r.body["fill"]["amount"]} for r in decisions if r.body["action"] != "HOLD"]}
 

@@ -15,7 +15,7 @@ from typing import Any, Mapping, Sequence
 from goldpaper.config import Rules
 from goldpaper.knowledge import analysis, reports as rp
 from goldpaper.knowledge.gate import readable, record_gate
-from goldpaper.timeutil import fmt_day, karachi_date, pkt_at, to_utc_str
+from goldpaper.timeutil import fmt_day, karachi_date
 from goldpaper.types import Cutoff, RunState, StoredRecord
 
 PAISA = Decimal("0.01")
@@ -102,12 +102,12 @@ def timing(store: Any, cutoff: Cutoff, rules: Rules) -> str:
 
 
 def periods(store: Any, rules: Rules, cutoff: Cutoff) -> list[dict]:
-    """The test periods begun by the cutoff, oldest first: period 1 implicit from the goal's start with the starting
-    cash (its book holds every decision before period 2), then each `goldpaper period start` row."""
-    first = {"label": "1", "start": to_utc_str(pkt_at(date.fromisoformat(rules.goal_since), "00:00")),
-             "cash": str(rules.start_cash_pkr), "release": None}
-    return [first] + sorted((p for p in store.states("period").values() if p["start"] <= cutoff.as_of),
-                            key=lambda p: p["start"])
+    """The test periods begun by the cutoff, oldest first: period 1 implicit from its first decision (None before
+    one) with the starting cash (its book holds every decision before period 2), then each `goldpaper period start`
+    row."""
+    rows = sorted((p for p in store.states("period").values() if p["start"] <= cutoff.as_of), key=lambda p: p["start"])
+    first = next((d.as_of for d in decisions(store, cutoff) if not rows or d.as_of < rows[0]["start"]), None)
+    return [{"label": "1", "start": first, "cash": str(rules.start_cash_pkr), "release": None}] + rows
 
 
 def _span(store: Any, cutoff: Cutoff, rules: Rules, ps: Sequence[dict], i: int) -> tuple[Rules, list[StoredRecord]]:
@@ -135,7 +135,7 @@ def headline(store: Any, cutoff: Cutoff, rules: Rules) -> Decimal | None:
     ps, total = periods(store, rules, cutoff), Decimal(0)
     for i, end in enumerate([p["start"] for p in ps[1:]] + [cutoff.as_of]):
         r, records = _span(store, cutoff, rules, ps, i)
-        buy = rp.readable_latest(store, RunState(cutoff=replace(cutoff, as_of=end)), rp.TT_SERIES, "buy")
+        buy = rp.readable_latest(store, RunState(cutoff=replace(cutoff, as_of=end)), rp.TT_SERIES, "buy", usable=True)
         if buy is None:
             return None
         total += book_of(records, r).net_worth(Decimal(buy.value)) - r.start_cash_pkr
@@ -144,8 +144,9 @@ def headline(store: Any, cutoff: Cutoff, rules: Rules) -> Decimal | None:
 
 def period_words(p: Mapping[str, Any], total: Decimal | None) -> str | None:
     """'Test period 2 (from 1 Dec 2026); every period together: -Rs 3,200'; None without the headline."""
-    return None if total is None else (f"Test period {p['label']} (from {fmt_day(karachi_date(p['start']))}); every "
-                                       f"period together: {rp.fmt_rs(total, signed=True)}")
+    since = f"from {fmt_day(karachi_date(p['start']))}" if p["start"] else "no decision yet"
+    return None if total is None else (f"Test period {p['label']} ({since}); every period together: "
+                                       f"{rp.fmt_rs(total, signed=True)}")
 
 
 def weekly(records: Sequence[StoredRecord], tt_buy: Decimal, rules: Rules) -> tuple[int, Decimal, Decimal | None]:

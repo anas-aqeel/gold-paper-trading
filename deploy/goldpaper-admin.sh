@@ -4,7 +4,7 @@ set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { printf 'run with sudo\n' >&2; exit 2; }
 user=goldpaper-sender
 case "${1:-}" in
-    token|source|budget|verify-chain) user=goldpaper-writer ;;
+    token|source|budget|verify-chain|period) user=goldpaper-writer ;;
     backfill) user=goldpaper-collector ;;   # fetches and stores prices, as the backfill unit does
 esac
 exec runuser -u "$user" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \

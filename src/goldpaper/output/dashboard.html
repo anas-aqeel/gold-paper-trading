@@ -297,7 +297,7 @@ async function vNow() {
     <section class="card"><span class="n-lab">We'll look again earlier if</span>${watch ? `<ul class="n-watch">${watch}</ul>` : `<p class="empty">Nothing set: the next routine run.</p>`}<span class="cap">Checked by code ${CHECKS}.</span></section>
     <a class="btn p" href="#report/${esc(d.run_id)}">Read the full report →</a></div></div>`, `<div class="phone">${controls(false)}</div>`].join("");
 }
-const TAGS = { level_reached: "A level reached", deadline_buy: "A deadline buy", no_edge_step: "A step without an edge", evidence_buy: "A buy on evidence", event_wait: "A wait for a print", wait_with_edge: "A wait with an edge", paced_wait: "A paced wait", cash_short: "Cash short" };
+const TAGS = { level_reached: "A level reached", deadline_buy: "A deadline buy", no_edge_step: "A step without an edge", evidence_buy: "A buy on evidence", event_wait: "A wait for a print", wait_with_edge: "A wait with an edge", paced_wait: "A paced wait" };
 function scoreCard(c) {   // Stage 17: the calls, each decision against what it weighed, the benchmarks and the periods
   const x = c.calls, d = c.decisions, b = c.benchmarks, row = (k, v) => `<div class="n-kv"><span>${k}</span><b class="n-w">${v}</b></div>`;
   return `<section class="card"><span class="n-lab">Scorecard</span>
@@ -305,7 +305,7 @@ function scoreCard(c) {   // Stage 17: the calls, each decision against what it 
     ${row("Against what we weighed", `${srs(d.total)} in all over ${plural(d.scored, "decision")}${d.unresolved ? `, ${d.unresolved} not known` : ""}`)}
     ${d.tags.map(t => row(esc(TAGS[t.tag] || t.tag), `${plural(t.n, "time")} · ${srs(t.mean)} a tola on average`)).join("")}
     ${b ? [["Ours", b.ours], ["Buying 1 tola each week", b.weekly], ["Everything on the first day", b.first_day]].filter(([, v]) => v).map(([k, v]) => row(k, `${v.entry == null ? "no buy" : rs(v.entry) + " a tola"} · worth ${rs(v.worth)}`)).join("") : ""}
-    ${c.periods.map(p => row(`Test period ${esc(p.label)}`, `from ${esc(when(p.start).split(",")[0])} · ${rs(p.cash)}`)).join("")}
+    ${c.periods.map(p => row(`Test period ${esc(p.label)}`, `${p.start ? `from ${esc(when(p.start).split(",")[0])}` : "no decision yet"} · ${rs(p.cash)}`)).join("")}
     ${c.headline == null ? "" : row("Every period together", srs(c.headline))}
     <span class="cap">Positive: our path was cheaper than the alternative the run weighed. Code scores these; nothing here changes a decision.</span></section>`;
 }

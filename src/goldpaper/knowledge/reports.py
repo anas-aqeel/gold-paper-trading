@@ -189,10 +189,11 @@ def price_series(registries: Registries) -> list[tuple[str, str]]:
 
 
 def readable_latest(store: SqliteStoreReader, state: RunState, name: str, side: str,
-                    observed_by: str | None = None) -> Observation | None:
+                    observed_by: str | None = None, usable: bool = False) -> Observation | None:
+    """usable: never a suspect reading (scoring)."""
     c = state.cutoff
     o = store.latest_observation(name, side, stored_by=c.as_of, observed_by=min(observed_by or c.as_of, c.as_of),
-                                 mode="live")
+                                 mode="live", usable=usable)
     return o if o is not None and readable(observation_gate(o), c.gate_run()) else None
 
 
@@ -462,14 +463,15 @@ def live_watch(report: Mapping[str, Any], as_of: str) -> list[dict]:
     return [w for w in report["continuity"]["watch"] if w["disposition"] in ("new", "carried") and w["until"] > as_of]
 
 
-def watched(store: SqliteStoreReader, state: RunState, test: Mapping[str, Any]) -> tuple[Observation, Decimal] | None:
+def watched(store: SqliteStoreReader, state: RunState, test: Mapping[str, Any], usable: bool = False
+            ) -> tuple[Observation, Decimal] | None:
     """A watch test's reading at the cutoff and its value: the latest (level) or its % change since the value in force
-    `window` days before (pct_change); None without them."""
-    now = readable_latest(store, state, test["series"], test["side"])
+    `window` days before (pct_change); None without them. usable: as readable_latest."""
+    now = readable_latest(store, state, test["series"], test["side"], usable=usable)
     if now is None or test["measure"] != "pct_change":
         return now and (now, dec(now.value))
     then = readable_latest(store, state, test["series"], test["side"],
-                           to_utc_str(parse_utc(now.observed_at) - timedelta(days=test["window"])))
+                           to_utc_str(parse_utc(now.observed_at) - timedelta(days=test["window"])), usable)
     return (now, (dec(now.value) / dec(then.value) - 1) * 100) if then and dec(then.value) else None
 
 

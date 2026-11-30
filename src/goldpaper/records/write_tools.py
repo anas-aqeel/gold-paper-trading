@@ -1519,7 +1519,7 @@ class WriteTools:
         at = self.state.cutoff.as_of
         if action == "BUY":
             return {"action": "WAIT", "tolas": n, "at": at} | ({"level": {
-                "price": near["price"], "deadline": near["deadline"]}} if near else {"days": 7})
+                k: near[k] for k in ("price", "deadline", "crosses")}} if near else {"days": 7})
         can = int(ledger.book(self.store, self.state.cutoff, self.rules).cash // (
             dec(sell.value) + self.rules.packing_per_tola_pkr)) if sell else 0
         return {"action": "BUY", "tolas": min(near["tolas"] if near else 1, can), "at": at,

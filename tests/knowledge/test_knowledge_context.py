@@ -16,7 +16,7 @@ from goldpaper.types import Brief
 
 from kfixtures import (GOAL, NEWS_FEEDS, PREV_RUN_ID, RUN_AT, WEB_URL, answer, as_critic, brief, costed, critique,
                        decide, fetched, full_run, make_rig, make_state, objection, ok, reasoned, reasoning, shift,
-                       view)
+                       stage_events, view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
@@ -121,7 +121,8 @@ def test_the_brief_holds_rules_goal_cutoff_prices_costs_long_view_portfolio_news
            "Rs 420,956 (27 Oct 2026); 30 days high Rs 420,956 (27 Oct 2026)" in t
     assert "- TT-bar buy premium over parity on 27 Oct 2026: -Rs 3,562 (-0.84%).\n" in t
     assert ("Your paper portfolio at the cutoff (facts from the record):\n- Cash: Rs 1,000,000\n- Tolas held: 0\n"
-            "- Realised P&L: Rs 0\n") in t and "newest first (read a final view with get_report):\n- none yet\n" in t
+            "- Realised P&L: Rs 0\n") in t and ("newest first (read a final view with get_report after your "
+                                                 "reasoning):\n- none yet\n") in t
     assert "\n\nLast run: no final view yet.\n\n" in t
     item = seeded.reader.news_first_stored_between(None, RUN_AT, mode="live")[0]
     assert ("News since the last run (id, source, time, categories; read an item with read_news):\n"
@@ -142,7 +143,7 @@ def test_the_brief_holds_rules_goal_cutoff_prices_costs_long_view_portfolio_news
                                                        minutes=9).text
 
 
-def test_session_1_sees_the_last_views_facts_and_its_judgement_only_after_its_reasoning(kstore, settings):
+def test_session_1_sees_the_last_views_facts_and_its_judgement_only_after_its_reasoning(kstore, settings, reference):
     """Stage 17, a fresh view first (owner, 30 Nov: no bias toward its own decisions): session 1's brief keeps the last
     final view's levels and wake-ups (Stage 15's rules need them) but not its chances or call; get_report refuses the
     predictor's own past views until write_reasoning, whose answer then shows them. The critic's brief is unchanged."""
@@ -171,9 +172,12 @@ def test_session_1_sees_the_last_views_facts_and_its_judgement_only_after_its_re
             "changed whether you keep, revise or drop the call.")
     assert f"\n\n{head}(its chances, call and reasons come after your reasoning).\n{facts}\n\n" in t
     assert "- chances:" not in t and "its call" not in t and "Illustrative" not in t
-    assert later.readers.get_report(final)["problems"][0]["message"] == (
+    assert later.gateway.dispatch("get_report", {"report_id": final})["problems"][0]["message"] == (
         "Your last view and reasoning come after you write your reasoning: form today's view from today's evidence "
         "first.")
+    assert reference.stage_problems(stage_events(later.runlog), later.state.gate_run()) == [], "no gate read logged"
+    early = make_rig(kstore, settings, state=make_state(run_id=PREV_RUN_ID, as_of=shift(RUN_AT, days=-1)))
+    assert early.readers.get_report(final)["problems"][0]["code"] == "NOT_AVAILABLE_AT_CUTOFF", "a later one: unseen"
     fetched(later.state)
     r = ok(later.tools.write_reasoning(reasoning(later.state)))
     assert [x.message for x in r.warnings if x.code == "LAST_VIEW"] == [
@@ -235,7 +239,7 @@ def test_the_brief_lists_the_last_decisions_newest_first_by_id_without_their_wor
     assert ("- Cash: Rs 996,800\n- Tolas held: 0\n- Realised P&L: -Rs 3,200\n" in t
             and "- Net worth: Rs 996,800\n" in t), "the ledger: BUY 1 at Rs 424,156, SELL 1 at Rs 420,956"
     sell, hold = (r.body for r in kstore.reader.records("decision")[::-1][:2])
-    assert ("Your last decisions, newest first (read a final view with get_report):\n"
+    assert ("Your last decisions, newest first (read a final view with get_report after your reasoning):\n"
             "- 27 Oct 2026, 12:00 PKT: SELL 1, received Rs 420,956 (TT-bar sell Rs 422,156, buy Rs 420,956); decision "
             f"{sell['decision_id']}, final view {sell['view_ref']}\n- 26 Oct 2026, 18:00 PKT: HOLD (TT-bar sell "
             f"Rs 422,156, buy Rs 420,956); decision {hold['decision_id']}, final view {hold['view_ref']}\n\n") in t

@@ -78,7 +78,7 @@ def test_a_level_alerts_once_per_crossing(kstore, settings, check):
         found = check.run(at)["triggers"]
         assert [t["kind"] for t in found] == ["level"] * n, (at, sell)
     assert ("TT-bar (Rawalpindi/Islamabad) sell is Rs 410,000, below the level Rs 410,000 (buy 1 tola if the case "
-            "holds)") in found[0]["text"]
+            "holds)") in found[0]["text"] and found[0]["text"].endswith(" (read it after your reasoning).")
 
 
 def test_a_level_waiting_for_an_event_is_crossed_only_by_a_reading_after_it(kstore, settings, check):

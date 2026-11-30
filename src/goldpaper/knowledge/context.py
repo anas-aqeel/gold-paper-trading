@@ -288,7 +288,7 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
                _portfolio(state, store, rules),
                _shown(state, [i for d in recent for i in (d.record_id, d.body.get("view_ref")) if i],
                       [_past(d) for d in recent], "Your last decisions, newest first (read a final view with "
-                      "get_report):", "- none yet"),
+                      "get_report after your reasoning):", "- none yet"),
                _last_view(state, store, registries, fresh=True), cases.block(store, state, rules.packing_per_tola_pkr),
                _shown(state, [i.item_id for i, _, _ in news], [_story(i, registries) for i, _, _ in news] + more,
                       "News since the last run (id, source, time, categories; read an item with read_news):"),

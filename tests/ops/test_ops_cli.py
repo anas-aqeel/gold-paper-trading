@@ -236,6 +236,10 @@ def test_a_test_period_starts_once_and_is_confirmed_by_email(env, capsys):
     assert "Done: test period 2 starts 27 Oct 2026, 18:00 PKT with Rs 500,000 cash" in _queued(env.settings)[-1]
     assert cli.main(["period", "start", "2"]) != 0 and cli.main(["period", "start", "1"]) != 0
     assert "Test period 1 already exists." in capsys.readouterr().err
+    for bad in ("-1", "0", "Infinity", "NaN", "Rs 5"):   # -1: a book no decision could be written to
+        assert cli.main(["period", "start", "3", "--cash", bad]) != 0
+        assert f"Not an amount above 0: --cash {bad!r}." in capsys.readouterr().err
+    assert "3" not in env.store.states("period")
 
 
 def test_token_budget_and_articles(env, capsys):
