@@ -666,8 +666,8 @@ def test_each_wake_up_kind_is_stored_in_utc_with_its_condition_checkable_by_code
     ok(monday.tools.write_view(view(wake_ups=[
         wake("time", {"at": "2026-11-05T14:00+05:00"}, "2026-11-06"), wake("price", {"test": BELOW}),
         wake("news", {"categories": ["geopolitics"], "words": ["Hormuz"]}), wake("voice", {"forecaster_id": "fcr_ing"}),
-        wake("calendar", {"event": "US jobs report for October"})])))
-    stored = monday.tools.latest_view()["extensions"][wt.SIGNALS]["wake_ups"]
+        wake("calendar", {"event": "US jobs report for October", "at": "2026-11-06T09:00+05:00"})])))
+    stored = monday.tools.latest_view()["extensions"][wt.SIGNALS]["wake_ups"]   # a calendar time given: code's kept
     assert [(w["kind"], w["condition"], w["expires_at"]) for w in stored] == [
         ("time", {"at": "2026-11-05T09:00:00Z"}, "2026-11-06T18:59:59Z"),
         ("price", {"test": BELOW}, "2026-11-07T18:59:59Z"),

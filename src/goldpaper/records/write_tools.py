@@ -973,7 +973,8 @@ class WriteTools:
             kind, test, event = w["kind"], cond.get("test"), cond.get("event")
             match = [e for e in rp.calendar_events(self.registries) if e["name"] == event and e["status"] == "active"
                      and c.as_of < e["at"] <= until] if event else []
-            why += [f"a {kind} wake-up's condition has {', '.join(WAKE[kind])} only"] * bool(set(cond) - {*WAKE[kind]})
+            why += [f"a {kind} wake-up's condition has {', '.join(WAKE[kind])} only"] * bool(
+                set(cond) - {*WAKE[kind]} - ({"at"} if kind == "calendar" else set()))   # a calendar time: code's
             why += ["it expires after the cutoff, at most 7 days on"] * (
                 not c.as_of < until <= to_utc_str(parse_utc(c.as_of) + timedelta(days=WAKE_DAYS)))
             if kind == "time" and not (at and c.as_of < at <= until):
@@ -995,7 +996,7 @@ class WriteTools:
             why += ["why_another is only for a day that has had an extra run: leave it out"] * (
                 not extra and bool(w.get("why_another")))
             errors += [_fe(f"Wake-up {i + 1}: {x}.", f"wake_ups/{i}") for x in why]
-            cond |= {"at": at} if at else {"at": match[0]["at"]} if match else {}
+            cond |= {"at": match[0]["at"]} if match else {"at": at} if at else {}
             out.append({k: w[k] for k in ("kind", "reason", "why_another", "evidence") if k in w}
                        | {"condition": cond, "expires_at": until})
         return out, errors
