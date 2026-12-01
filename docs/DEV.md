@@ -181,7 +181,8 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 8. Every hour 11:00–21:00 PKT Mon–Sat, its gate clear of the runs (`goldpaper-check.service`, the agent's user): `collect hourly`
    (its own unit), then `cli check` → `events.run_check`: the triggers, an alert (none when only wake-ups fired and their run starts), the quick check on a story
    candidate (counted in the weekly use); when the gate allows, the trigger goes to state `('event', 'check')` and
-   `cli run event` runs it (cap 52 min, never retried). The light run's timer fires at 18:00 and 19:00; `cli due`, the
+   `cli check --then-run` runs it in the same process (cap 52 min, never retried; one ExecStart, as a second one
+   loses LoadCredential on systemd 249). The light run's timer fires at 18:00 and 19:00; `cli due`, the
    collection's `ExecCondition`, lets only the one the calendar picks collect and run. `cli run owner` (the owner's
    `systemctl start goldpaper-run@owner`, after `goldpaper-collect-hourly`): a full review now, in the day's event slot.
 

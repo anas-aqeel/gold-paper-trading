@@ -301,7 +301,7 @@ def cmd_due(args: argparse.Namespace, settings: Settings) -> int:
 @locked("check")
 def cmd_check(args: argparse.Namespace, settings: Settings) -> int:
     """Hourly, code only: the triggers since the last run, an alert at once, and the event run's trigger when the gate
-    allows one (`run event` runs it next); a story candidate gets one quick check by the fast model."""
+    allows one (`run event`, or --then-run here); a story candidate gets one quick check by the fast model."""
     clock, store, writer = _clock(), _store(settings), _writer(settings)
     try:
         with job_lock("run", settings.locks_dir):
@@ -323,6 +323,8 @@ def cmd_check(args: argparse.Namespace, settings: Settings) -> int:
     emit(out)
     say(f"Check: {len(out['triggers'])} new triggers, {len(out['stories'])} stories quick-checked; " + (
         "an event run follows." if out["event_run"] else f"no event run ({out['why_not'] or 'nothing new'})."))
+    if out["event_run"] and args.then_run:   # one ExecStart: on systemd 249 a second loses LoadCredential (1 Dec)
+        return cmd_run(argparse.Namespace(kind="event"), settings)
     return OK
 
 
@@ -657,7 +659,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("init-db", help="create or migrate the store")
     sub.add_parser("run", help="the cycle of the current slot, the event run the check allowed, or (owner) a review "
                               "now").add_argument("kind", choices=["daily", "event", "owner"])
-    sub.add_parser("check", help="hourly, code only: moves, level crosses, breaking stories; alerts, event gate")
+    sub.add_parser("check", help="hourly, code only: moves, level crosses, breaking stories; alerts, event gate"
+                   ).add_argument("--then-run", action="store_true", help="then the event run it allowed, in this process")
     sub.add_parser("due", help="exit 0 when a daily run starts now (the collection's condition), else 1")
     n = sub.add_parser("notify", help="the notifier queue")
     n.add_argument("action", choices=["retry", "list", "unit-failed", "skip"])

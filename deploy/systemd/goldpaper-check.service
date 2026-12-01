@@ -13,8 +13,8 @@ LoadCredential=claude_oauth_token:/etc/goldpaper/credentials/claude_oauth_token
 # each session is killed with its whole process group when the run times out
 KillMode=control-group
 MemoryMax=1200M
-ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli check
-ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli run event
+# one ExecStart: on systemd 249 a second one cannot see the LoadCredential directory (1 Dec)
+ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli check --then-run
 # the event run's cap (Rules.event_cap_minutes) plus 10 minutes
 TimeoutStartSec=62min
 SuccessExitStatus=3

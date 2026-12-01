@@ -152,7 +152,8 @@ def test_each_job_calls_a_real_cli_command():
     assert collect["Service"]["ExecStart"] == [f"{PY} collect all"]
     assert collect["Service"]["ExecStartPost"] == [f"{PY} prune-articles"]
     assert collect["Service"]["ExecCondition"] == [f"{PY} due"], "only when the run starts an attempt now"
-    assert SERVICES["goldpaper-check.service"]["Service"]["ExecStart"] == [f"{PY} check", f"{PY} run event"]
+    assert SERVICES["goldpaper-check.service"]["Service"]["ExecStart"] == [f"{PY} check --then-run"], \
+        "one ExecStart: a second loses LoadCredential on systemd 249"
 
 
 def test_each_run_collects_first_retries_once_30_minutes_after_a_failure_then_backs_up():

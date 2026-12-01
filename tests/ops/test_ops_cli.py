@@ -146,6 +146,19 @@ def test_run_event_needs_a_fresh_trigger_and_is_never_retried(env, monkeypatch, 
         "event", {"at": to_utc_str(env.clock.now()), "items": [events.OWNER]}), "the owner's run needs no check"
 
 
+def test_check_then_run_starts_the_allowed_event_run_in_the_same_process(env, monkeypatch, capsys):
+    """One ExecStart (systemd 249 drops LoadCredential for a second): --then-run starts the run the gate allowed."""
+    ran = []
+    monkeypatch.setattr(events, "run_check", lambda **kw: {"triggers": [1], "stories": [], "event_run": True,
+                                                           "why_not": None})
+    monkeypatch.setattr(cli, "cmd_run", lambda args, settings: ran.append(args.kind) or cli.SKIPPED)
+    assert cli.main(["check"]) == cli.OK and ran == [], "without the flag the check only hands over"
+    assert cli.main(["check", "--then-run"]) == cli.SKIPPED and ran == ["event"]
+    monkeypatch.setattr(events, "run_check", lambda **kw: {"triggers": [], "stories": [], "event_run": False,
+                                                           "why_not": None})
+    assert cli.main(["check", "--then-run"]) == cli.OK and ran == ["event"], "no run when the gate allowed none"
+
+
 def test_due_tells_the_collection_whether_a_run_starts_now(env, frozen_clock):
     frozen_clock.set("2026-10-27T13:00:00Z")                            # Tue 18:00 PKT
     assert cli.main(["due"]) == cli.OK
