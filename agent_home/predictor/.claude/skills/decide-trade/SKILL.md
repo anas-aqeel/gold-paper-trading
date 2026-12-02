@@ -14,7 +14,9 @@ description: Decide when and how much gold to buy - BUY n whole tolas now, or wa
      sized by the call's confidence and the cash left; keep cash only for an entry the call gives a real chance.
    - WAIT (HOLD, 0 tolas) only when waiting is cheaper by your own odds: a level whose edge (write_view's answer)
      is at least 0.5% of the sell, or a waiting cost below -0.5% of it. With no edge, buy a step now (1 tola) and
-     plan the next: code refuses a wait without one, except within 3 days of a buy (steps are paced, never rushed).
+     plan the next: code refuses a wait without one, except within 3 days of a buy (steps are paced, never rushed:
+     inside those days a buy needs a reached level, a due fallback or waiting that costs more). No buy at a TT-bar
+     read marked market_closed: hold, and a run with an open board buys.
    - Every BUY rests on the call's evidence opened this run (why now, why this size); "waiting has no edge" alone
      is never the reason.
    - Plan around the dated events: prefer buying after a major print. Within 24 hours before a calendar event in

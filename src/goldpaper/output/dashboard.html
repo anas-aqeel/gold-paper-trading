@@ -306,7 +306,7 @@ async function vNow() {
     <section class="card"><span class="n-lab">We'll look again earlier if</span>${watch ? `<ul class="n-watch">${watch}</ul>` : `<p class="empty">Nothing set: the next routine run.</p>`}<span class="cap">Checked by code ${CHECKS}.</span></section>
     <a class="btn p" href="#report/${esc(d.run_id)}">Read the full report →</a></div></div>`, `<div class="phone">${controls(false)}</div>`].join("");
 }
-const TAGS = { level_reached: "A level reached", deadline_buy: "A deadline buy", no_edge_step: "A step without an edge", evidence_buy: "A buy on evidence", event_wait: "A wait for a print", wait_with_edge: "A wait with an edge", paced_wait: "A paced wait" };
+const TAGS = { level_reached: "A level reached", deadline_buy: "A deadline buy", no_edge_step: "A step without an edge", evidence_buy: "A buy on evidence", event_wait: "A wait for a print", wait_with_edge: "A wait with an edge", paced_wait: "A paced wait", board_closed: "A wait for an open board" };
 function scoreCard(c) {   // Stage 17: the calls, each decision against what it weighed, the benchmarks and the periods
   const x = c.calls, d = c.decisions, b = c.benchmarks, row = (k, v) => `<div class="n-kv"><span>${k}</span><b class="n-w">${v}</b></div>`;
   return `<section class="card"><span class="n-lab">Scorecard</span>

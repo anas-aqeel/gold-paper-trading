@@ -836,6 +836,22 @@ def test_within_three_days_of_a_buy_a_wait_needs_no_edge(kstore, settings):
     waited(kstore, settings, [level()], buy=1)
     ok(_wait(goal_rig(kstore, settings), level()))
 
+def test_within_three_days_of_a_buy_a_step_without_an_edge_waits_too(kstore, settings):
+    """Owner (24 Nov), live 2 Dec: a second no-edge step two days after the first is refused; a wait stands."""
+    waited(kstore, settings, [level()], buy=1)
+    rig = goal_rig(kstore, settings)
+    assert "Steps are paced: we bought" in " ".join(e.message for e in rig.tools.write_view(view()).errors)
+    ok(_wait(rig, level()))
+
+
+def test_no_buy_fills_at_a_board_marked_closed(kstore, settings):
+    """Live 2 Dec, 21:01 PKT: the TT-bar read was marked market_closed; a BUY is refused, a wait is not."""
+    rig = goal_rig(kstore, settings, as_of="2026-10-27T18:10:00Z")   # read 23:00 PKT: the board is shut
+    assert "The local market is closed" in " ".join(e.message for e in rig.tools.write_view(view()).errors)
+    ok(_wait(rig, level()))   # no edge (0.37%) and no recent buy: a wait still stands while the board is shut
+    assert rig.state.tag == "board_closed"
+
+
 def test_a_wait_whose_waiting_cost_is_below_the_bar_needs_no_level_edge(kstore, settings):
     """Stage 15: likely cheaper later by -Rs 2,228 a tola (up Rs 3,544 at 50%, down Rs 20,000 at 20%): a wait
     stands, and the edge counts no negative waiting cost (0.3 × 410,000 + 0.7 × 422,156 = Rs 418,509.20)."""
@@ -948,6 +964,13 @@ def test_a_fallback_owed_is_capped_at_what_the_cash_buys_and_owed_on_its_deadlin
         "fallback_skipped", "Level Rs 415,000's deadline (27 Oct) has come unreached: its fallback is buy 2 tolas at "
         "market. Propose BUY 1 tola or more (the cash buys 1), or say what new evidence (opened this run) changed the "
         "call in fallback_skipped.")]
+
+
+def test_a_fallback_owed_waits_for_an_open_board(kstore, settings):
+    """1 Dec: on its deadline day at 23:00 PKT the board is shut, so the fallback buy waits for the next open run."""
+    waited(kstore, settings, [level(price="415000", deadline="2026-10-27", fallback={"action": "buy", "tolas": 1})],
+           buy=1, as_of="2026-10-24T13:00:00Z")
+    ok(_wait(goal_rig(kstore, settings, as_of="2026-10-27T18:10:00Z"), level(reach_chance="0.5")))
 
 
 def test_a_carried_level_never_moves_its_deadline_later(kstore, settings):

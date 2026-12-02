@@ -69,7 +69,7 @@
     "view_ref": { "type": "string", "pattern": "^rpt_[0-9A-HJKMNP-TV-Z]{26}$", "description": "The final view it matches (its proposed action and tolas)." },
     "contested": { "type": "boolean", "description": "A major objection of the run's critiques was rejected, not accepted." },
     "slot": { "const": "event", "description": "An event run's decision: one a Karachi day, beside the 12:00 and 18:00 slots. Absent for a scheduled run." },
-    "tag": { "enum": ["level_reached", "deadline_buy", "no_edge_step", "evidence_buy", "event_wait", "wait_with_edge", "paced_wait", "cash_short"], "description": "Code (Stage 17), from the buying goal's start: the situation the decision was made in, as the final view's checks found it." },
+    "tag": { "enum": ["level_reached", "deadline_buy", "no_edge_step", "evidence_buy", "event_wait", "wait_with_edge", "paced_wait", "cash_short", "board_closed"], "description": "Code (Stage 17), from the buying goal's start: the situation the decision was made in, as the final view's checks found it." },
     "alternative": {
       "description": "Code (Stage 17), frozen when made: what the run weighed against the decision, scored later against what happened (same tolas and packing). A HOLD while the cash buys a tola: BUY its nearest level's tolas (else 1, capped by the cash) at that run's TT-bar sell. A BUY: WAIT for its nearest BUY level by that level's deadline, else 7 days. Null: a HOLD the cash cannot act on.",
       "oneOf": [{ "type": "null" }, {

@@ -830,8 +830,8 @@ class WriteTools:
         best = max((edge(i, lv) for i, lv in enumerate(s["levels"]) if lv["action"] == "BUY"), default=None)
         wait = dec(p["waiting_cost"]["rs_per_tola"]) if "waiting_cost" in p else None
         paced = to_utc_str(parse_utc(self.state.cutoff.as_of) - timedelta(days=self.rules.step_gap_days))
-        stepped = any(x.body["action"] == "BUY" and x.as_of >= paced
-                      for x in ledger.decisions(self.store, self.state.cutoff))   # a step bought lately: no rush
+        stepped = max((x.as_of for x in ledger.decisions(self.store, self.state.cutoff)
+                       if x.body["action"] == "BUY" and x.as_of >= paced), default=None)   # a step bought lately
         quiet = to_utc_str(parse_utc(self.state.cutoff.as_of) + timedelta(hours=self.rules.event_quiet_hours))
         soon = next((x for x in s.get("playbook", ()) if isinstance(x["event"], str)   # calendar events only
                      and self.state.cutoff.as_of < x.get("at", "") <= quiet), None)
@@ -844,7 +844,8 @@ class WriteTools:
                               "opened with read_news or pages you fetched this run"
                               + (f" (not opened: {', '.join(bad)})" if bad else "") + ".", "why_before"))
         no_edge = wait is not None and wait > -bar * tt_sell / 100 and (best is None or best < bar)
-        if p["action"] == "HOLD" and not stepped and not soon and no_edge:   # waiting for a print is a wait (Stage 16)
+        closed = "market_closed" in self._tt()["sell"].flags   # a shut board fills nothing: what is owed waits for it
+        if p["action"] == "HOLD" and not stepped and not soon and not closed and no_edge:   # a print's wait (Stage 16)
             errors.append(_fe(f"By your own odds, waiting isn't cheaper than buying now (waiting cost "
                               f"{rp.fmt_rs(wait)}; best level edge {'none' if best is None else f'{best}%'}): buy a "
                               "step now (1 tola is fine), or show a level nearer the price, or new evidence "
@@ -874,7 +875,7 @@ class WriteTools:
                                f"{short_day(key[0])}) is {'lowered' if new else 'dropped'}")
                               + ": buy now, keep it, or say what new evidence (opened this run) changed the call in "
                               f"lowered_because.{stale_words(stale)}", "lowered_because"))
-        owed = [lv for lv in expired if lv.get("fallback", {}).get("action") == "buy"] * (not soon)
+        owed = [lv for lv in expired if lv.get("fallback", {}).get("action") == "buy"] * (not soon and not closed)
         total = sum(lv["fallback"]["tolas"] for lv in owed)
         need = min(total, can)
         stale = self._stale(s.get("fallback_skipped"), prev)
@@ -884,9 +885,15 @@ class WriteTools:
                            f"{'s' * (need != 1)} or more" + (f" (the cash buys {can})" if total > can else "")
                            + ", or say what new evidence (opened this run) changed the call in fallback_skipped."
                            f"{stale_words(stale)}", "fallback_skipped") for lv in owed]
+        if p["action"] == "BUY" and stepped and no_edge and not reached and not owed:   # paced, never rushed (owner)
+            errors.append(_fe(f"Steps are paced: we bought {fmt_pkt(stepped)}, and within {self.rules.step_gap_days} "
+                              "days of a buy a step needs a reason: a level reached, a fallback due, or waiting that "
+                              f"costs more than {bar}% (yours: {rp.fmt_rs(wait) if wait is not None else 'none'}). "
+                              "Hold for now: a wait needs no edge inside these days.", "proposed/action"))
         self.state.tag = (("level_reached" if reached else "deadline_buy" if owed else "no_edge_step" if no_edge
                            else "evidence_buy") if p["action"] == "BUY" else
-                          "event_wait" if soon else "paced_wait" if stepped else "wait_with_edge")   # Stage 17
+                          "board_closed" if closed else "event_wait" if soon else "paced_wait" if stepped
+                          else "wait_with_edge")   # Stage 17
         return errors
 
     def _stale(self, because: Mapping[str, Any] | None, prev: Mapping[str, Any] | None) -> list[str] | None:
@@ -1067,6 +1074,10 @@ class WriteTools:
             errors.append(_fe("HOLD proposes 0 tolas; BUY at least 1.", "proposed/tolas"))
         elif why := ledger.refusal(book, p["action"], p["tolas"], tt_sell, self.rules):
             errors.append(_fe(why, "proposed/tolas"))
+        elif p["action"] == "BUY" and "market_closed" in (sell := self._tt()["sell"]).flags:   # no fill at a shut board
+            errors.append(_fe(f"The local market is closed: the TT-bar sell read at {fmt_pkt(sell.observed_at)} is "
+                              "marked closed, so no one can buy at it. Propose HOLD; a run with an open board can "
+                              "buy.", "proposed/action"))
         elif "waiting_cost" not in p:
             errors.append(_fe(f"Call remaining_move_after_costs for {p['tolas'] or 'any number of'} tolas and a "
                               "horizon, with scenarios whose chances of up, flat and down (its chances_by_flat_band) "
