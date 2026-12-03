@@ -146,6 +146,20 @@ def test_the_gate_allows_one_and_refuses_while_busy_or_over_the_degrade_level(ks
     assert gate() == "weekly Claude use is at 60%"
 
 
+def test_a_spent_budget_starts_no_event_run(kstore, settings, calendar, check, monkeypatch):
+    """3 Dec: with the cash under one tola every run could only hold, so a trigger alerts but starts no run."""
+    from goldpaper.decision import ledger
+    why = "the cash left buys no tola, so a run could only hold"
+    assert ev.gate(kstore.reader, check.gov, calendar, kstore.registries, settings.rules, WED_3PM, False,
+                   short=True) == why
+    monkeypatch.setattr(ledger, "book", lambda *a: ledger.Book(Decimal(200000), 2, Decimal(800000)))
+    kstore.prices(shift(WED_3PM, minutes=-10))   # a tola at about Rs 424,000
+    story(kstore, "https://www.reuters.example/a", 30)
+    story(kstore, "https://www.dawn.example/b", 20, STORY + " overnight")
+    out = check.run(answer=json.dumps(YES))
+    assert out["triggers"] and (out["event_run"], out["why_not"]) == (False, why)
+
+
 def test_the_light_run_moves_to_19_00_on_winter_cpi_and_jobs_days(kstore, settings):
     r, reg = settings.rules, kstore.registries
     assert rp.run_start("2026-11-10T13:00:00Z", reg, r) == "2026-11-10T14:00:00Z"   # CPI at 18:30 PKT

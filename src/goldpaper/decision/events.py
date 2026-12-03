@@ -22,6 +22,7 @@ from jsonschema import Draft7Validator
 from goldpaper.config import Rules
 from goldpaper.contracts import Registries, covers, dec
 from goldpaper.data.dedupe import group_stories, outlet
+from goldpaper.decision import ledger
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.records.write_tools import SIGNALS
@@ -203,7 +204,7 @@ def next_run(now: str, calendar: MarketCalendar, registries: Registries, rules: 
 
 
 def gate(store: Any, governor: Any, calendar: MarketCalendar, registries: Registries, rules: Rules, now: str,
-         busy: bool, woken: bool = False) -> str | None:
+         busy: bool, woken: bool = False, short: bool = False) -> str | None:
     """Why no event run may start now, or None. The day's first event run starts as briefed; after it, only a wake-up
     whose view gave why_another (woken) starts another, never the safety net's triggers (move, level, story). Rules
     carry the owner's run times (control.scheduled)."""
@@ -221,6 +222,7 @@ def gate(store: Any, governor: Any, calendar: MarketCalendar, registries: Regist
             (not woken and any(r.kind == "event" and karachi_date(r.scheduled_for) == today for r in runs),
              "an event run has already run today, and no wake-up gave why_another"),
             (busy, "a run is under way"),
+            (short, "the cash left buys no tola, so a run could only hold"),
             (any(r.kind == "daily" and r.status == "failed" and r.attempt == 1 and r.scheduled_for not in slots
                  and parse_utc(r.finished_at or now) > parse_utc(now) - timedelta(hours=1) for r in runs),
              "a failed run's retry is still due"),
@@ -262,8 +264,11 @@ def run_check(*, store: Any, writer: Any, notifier: Any, governor: Any, calendar
             found.append(item("story", f"A breaking story at {log[-1]['outlets']} outlets within "
                                        f"{rules.story_check_hours} h; the quick check says it matters for gold: "
                                        f"{answer['matters']}. Read the items.", [i.item_id for i in group]))
+    sell = rp.readable_latest(store, state, rp.TT_SERIES, "sell", usable=True)   # a spent budget runs nothing
+    short = sell is not None and (ledger.book(store, state.cutoff, rules).cash
+                                  < dec(sell.value) + rules.packing_per_tola_pkr)
     why = gate(store, governor, calendar, registries, rules, now, busy,
-               any(f["kind"] == "wake_up" and f.get("why_another") for f in found)) if found else None
+               any(f["kind"] == "wake_up" and f.get("why_another") for f in found), short) if found else None
     trigger = {"at": now, "items": found} if found else None
     triggers = [t for t in prev.get("triggers") or () if t["at"] > keep] + ([trigger] if found else [])
     writer.append_state(KIND, KEY, {"at": now, "move_run": last.run_id if any(f["kind"] == "move" for f in found)
