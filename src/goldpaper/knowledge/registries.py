@@ -4,7 +4,7 @@ askable producer is on no list, or a card is off its rules."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, Mapping, Sequence
 
 from goldpaper.config import ROLES
@@ -89,6 +89,39 @@ def _tool(reg: Registries, name: str) -> dict:
 
 def obj(*required: str, **props: Any) -> dict:
     return {"type": "object", "additionalProperties": False, "required": list(required), "properties": props}
+
+
+_NULL = {"type": "null"}
+
+
+def _ids(node: Mapping[str, Any]) -> bool:
+    """An array of evidence handles (ids or URLs)."""
+    return node.get("type") == "array" and node.get("items", {}).get("pattern") == _defs()["handle"]["pattern"]
+
+
+def _lenient(node: Any) -> Any:
+    """A tool's input schema as the model may fill it (live census, 4 Dec): an unknown key passes only as null, an id
+    list may repeat an id; strict() then drops and dedupes them. The record contracts stay strict."""
+    if isinstance(node, list):
+        return [_lenient(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: _lenient(v) for k, v in node.items() if not (k == "uniqueItems" and _ids(node))}
+    return out | ({"additionalProperties": _NULL} if node.get("additionalProperties") is False else {})
+
+
+def strict(value: Any, schema: Mapping[str, Any]) -> Any:
+    """A validated input as its handler takes it: each key its object's schema does not list dropped (only a null one
+    passes validation), each id list's repeats dropped, order kept."""
+    if isinstance(value, list):
+        items = [strict(v, schema.get("items", {})) for v in value]
+        return list(dict.fromkeys(items)) if _ids(schema) else items
+    if not isinstance(value, dict):
+        return value
+    node = next((b for b in (schema, *schema.get("oneOf", ())) if "properties" in b), {})
+    props = node.get("properties", {})
+    return {k: strict(v, props.get(k, {})) for k, v in value.items()
+            if k in props or node.get("additionalProperties") != _NULL}
 
 
 def decimal(description: str) -> dict:
@@ -352,7 +385,7 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
         ToolSpec("write_report", "write", d["write_report"] + " Once per pass. " + NUMBERS + CITES.format("pass")
                  + ONLY, _sized(report_input_schema())),
     ]
-    return {s.name: s for s in specs}
+    return {s.name: replace(s, input_schema=_lenient(s.input_schema)) for s in specs}
 
 
 def session_tools(reg: Registries, session: str, names: Sequence[str] | None = None, voices: bool = False

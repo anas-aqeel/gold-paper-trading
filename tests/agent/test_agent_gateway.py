@@ -12,7 +12,7 @@ from goldpaper.agent.gateway import Gateway
 from goldpaper.knowledge.registries import SESSION_TOOLS, session_tools
 
 from kfixtures import (WEB_URL, as_critic, brief, critique, decide, fetched, make_rig, make_state, objection, ok,
-                       reasoned, reasoning, stage_events, view)
+                       reasoned, reasoning, seeded_rig, stage_events, view)
 
 TT = "gold.pk.rwp.tt_bar.tola_24k"
 
@@ -50,10 +50,10 @@ def test_invalid_input_is_refused_before_anything_runs(rig):
     before, shown = len(rig.store.reader.chain()), list(rig.state.read_ids)
     session = {"write_decision": "predictor_2", "write_critique": "critic"}
     for name, tool_input, field in [
-        ("ask", {"producer": "broker"}, "producer"), ("ask", {"producer": "news", "as_of": "2030-01-01"}, None),
+        ("ask", {"producer": "broker"}, "producer"), ("ask", {"producer": "news", "as_of": "2030-01-01"}, "as_of"),
         ("get_report", {"report_id": "../../etc/passwd"}, "report_id"),
         ("get_report", {"report_id": "rpt_01M5Z870BGQJYZE13Y23CC08KX", "section": "secrets"}, "section"),
-        ("write_decision", decide(price="400000"), None), ("write_decision", decide(tolas=0), "tolas"),
+        ("write_decision", decide(price="400000"), "price"), ("write_decision", decide(tolas=0), "tolas"),
         ("write_decision", decide("SELL", 1.5), "tolas"), ("price_history", {"series": TT, "days": 366}, "days"),
         ("news_history", {"days": 121}, "days"), ("write_reasoning", "not an object", None),
         ("convert_units", {"value": 1.5, "from_unit": "tola", "to_unit": "gram", "kind": "amount"}, "value"),
@@ -279,3 +279,24 @@ def test_the_sdk_server_answers_calls_with_schemas_that_resolve(rig):
     schemas = {t["name"]: t["inputSchema"] for t in tools}
     jsonschema.validate({"series": TT, "days": 90}, schemas["price_history"])
     jsonschema.validate(view(), schemas["write_view"])
+
+
+def test_an_id_shown_nested_in_an_answer_may_be_cited_and_is_not_read(kstore, settings):
+    """Live census (4 Dec): the news Report's item id, only nested in get_report's answer (not one of its report,
+    finding, metric or evidence ids), may be cited; it is not read for that. An id never shown is still refused."""
+    rig = seeded_rig(kstore, settings, shown=False)
+    g = rig.gateway
+    digest = g.dispatch("ask", {"producer": "news"})
+    shown = json.dumps(g.dispatch("get_report", {"report_id": digest["digest"]["report_id"]}))
+    (nested,) = set(re.findall(r"nws_[0-9A-HJKMNP-TV-Z]{26}", shown))
+    assert nested not in json.dumps(digest) and nested not in rig.state.read_ids + list(rig.state.opened)
+    refused = g.dispatch("write_reasoning", reasoning(rig.state, evidence=["obs_01M8ZV26M82ESDBJVDB39WEMR8"]))
+    assert "obs_01M8ZV26M82ESDBJVDB39WEMR8, which this run did not show you" in json.dumps(refused)
+    assert g.dispatch("write_reasoning", reasoning(rig.state, evidence=[nested]))["status"] == "accepted"
+
+
+def test_a_repeated_id_is_stored_once_in_its_order(rig):
+    """Live census (4 Dec): [a, b, a] was refused as non-unique before our handler ran; it is stored as [a, b]."""
+    a, b = rig.state.read_ids[:2]
+    r = rig.gateway.dispatch("write_reasoning", reasoning(rig.state, evidence=[a, b, a]))
+    assert rig.store.reader.record(r["record_id"]).body["scenarios"][0]["evidence"] == [a, b]

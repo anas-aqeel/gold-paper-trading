@@ -27,7 +27,8 @@ def test_each_session_has_its_own_closed_tool_list(registries):
         assert tuple(s.name for s in specs) == names
         for s in specs:
             Draft7Validator.check_schema(s.input_schema)
-            assert s.input_schema["additionalProperties"] is False and s.description, s.name
+            assert s.input_schema["additionalProperties"] == {"type": "null"} and s.description, s.name   # 4 Dec
+            assert '"additionalProperties": false' not in json.dumps(s.input_schema), "an unknown key only as null"
             assert "$ref" not in json.dumps(s.input_schema), f"{s.name}: an input stands alone"
     assert {session: {s.name for s in kr.session_tools(registries, session) if s.kind == "write"}
             for session in kr.SESSION_TOOLS} == {"predictor_1": {"write_reasoning", "write_view"},

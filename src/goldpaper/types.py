@@ -307,6 +307,7 @@ class RunState:
     seen: list[dict] = field(default_factory=list)
     web: list[dict] = field(default_factory=list)      # every web search and fetch, as the hook logged it
     numbers: set[str] = field(default_factory=set)     # every number in the briefs, tool answers and web results
+    shown_ids: set[str] = field(default_factory=set)   # every record id in a reader's answer: citable, not read
     after_costs: list[dict] = field(default_factory=list)   # each answer: tolas, horizon, up, flat, down, waiting_cost
     tag: str | None = None                             # the latest view's situation, for its decision (Stage 17)
     held_back: str | None = None                       # the last view's chances and call, after the reasoning

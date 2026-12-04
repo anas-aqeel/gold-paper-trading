@@ -403,6 +403,28 @@ def test_each_pass_has_its_own_state_what_it_was_shown_and_its_resends(framed, r
         "a follow-up cites only what its own pass read"
 
 
+def test_a_null_extra_key_is_dropped_and_a_repeated_id_kept_once(framed, rig, registries):
+    """Live census (4 Dec): the CLI refused impact.status=null and a repeated evidence id before our handler ran. Now
+    an unknown key passes only as null and is not stored, an id is kept once, a known null (impact.probability)
+    stays; an unknown key with a value is still refused."""
+    frame = framed()
+    g = Gateway(session="predictor_1", state=rig.state, readers=rig.readers, write_tools=rig.tools, runlog=rig.runlog,
+                tool_specs=session_tools(registries, "predictor_1", frame.served), clock=rig.clock, frame=frame)
+    ask(frame, "news_deep", use_id="n1")
+    seen = frame.parts("news_deep")[0].news_history(30)["items"][0]["item_id"]
+    frame.parts("news_deep")[0].read_news(seen)
+    sent = report([seen, seen])
+    sent["findings"][0]["impact"] |= {"status": None}
+    for use_id, impact in (("w1", {"status": "new"}), ("w2", {})):
+        assert call(frame, "mcp__predictor__write_report", use_id=use_id, agent="news_deep") == {}
+        got = g.dispatch("write_report", sent | {"findings": [sent["findings"][0] | {"impact": sent["findings"][0][
+            "impact"] | impact}]}, use_id)
+    assert "'status' is not a field of this tool" in json.dumps(g.calls[-2]["answer"]) and got["status"] == "accepted"
+    (finding,) = rig.store.reader.record(got["record_id"]).body["findings"]
+    assert finding["extensions"]["specialist/finding@1"]["evidence"] == [seen]
+    assert "status" not in finding["impact"] and finding["impact"]["probability"] is None, "a known null stays"
+
+
 def test_builds_on_is_pinned_by_hash_watch_items_carry_and_a_price_move_revises(framed, rig, kstore, on):
     frame = framed()
     ask(frame, "news_deep", use_id="n1")

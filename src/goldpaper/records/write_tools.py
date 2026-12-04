@@ -113,6 +113,11 @@ def numbers_in(obj: Any) -> set[str]:
     return {n.replace(",", "") for n in re.findall(_NUMBER, text)}
 
 
+def ids_in(obj: Any) -> set[str]:
+    """Every record id in a tool answer, nested ones too (a finding's extensions' evidence)."""
+    return set(re.findall(r"\b[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}\b", json.dumps(obj, ensure_ascii=False, default=str)))
+
+
 def claims(texts: Sequence[str]) -> list[tuple[str, Decimal, bool]]:
     """The numbers a text claims (written, value, percent?): money (Rs, PKR, $, USD), percentages, decimals and
     anything of 100 or more; small whole counts ('3 days', 'C4') and bare years ('end-2027') are not claims."""
@@ -559,10 +564,12 @@ class WriteTools:
 
     def _shown(self) -> dict[str, str | None]:
         """Ids this run showed the model, each with the producer of the Report it came from (None outside one): what
-        it read (the snapshot's read_ids: the brief's prices, reports, history rows, news items, rates) and the
-        findings, metrics and evidence inside the reports it read."""
-        out: dict[str, str | None] = dict.fromkeys(self.state.read_ids)
-        for r in [self.store.record(i).body for i in list(out) if i.startswith("rpt_")]:
+        it read (the snapshot's read_ids: the brief's prices, reports, history rows, news items, rates), the
+        findings, metrics and evidence inside the reports it read, and any other id a reader's answer held (cited,
+        never read for it)."""
+        read = dict.fromkeys(self.state.read_ids)
+        out: dict[str, str | None] = dict.fromkeys(self.state.shown_ids) | read
+        for r in [self.store.record(i).body for i in read if i.startswith("rpt_")]:
             p = r["producer"]["name"]
             out |= {r["report_id"]: p} | {x[k]: p for part, k in (("findings", "finding_id"), ("metrics", "metric_id"),
                                                                   ("evidence", "evidence_id")) for x in r[part]}

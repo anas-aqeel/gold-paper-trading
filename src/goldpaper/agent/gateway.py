@@ -18,9 +18,9 @@ from jsonschema import Draft7Validator
 from goldpaper.config import RULES, Rules
 from goldpaper.contracts import bytes_hash
 from goldpaper.knowledge.readers import Readers
-from goldpaper.knowledge.registries import SESSION_TOOLS, ToolSpec
+from goldpaper.knowledge.registries import SESSION_TOOLS, ToolSpec, strict
 from goldpaper.records.runlog import RunLog
-from goldpaper.records.write_tools import WriteTools, numbers_in
+from goldpaper.records.write_tools import WriteTools, ids_in, numbers_in
 from goldpaper.timeutil import Clock, to_utc_str
 from goldpaper.types import Problem, Receipt, RunState
 
@@ -81,6 +81,8 @@ def _rule(e: Any) -> str:
     """jsonschema's message, with a list's copy replaced by the rule it broke: 'the list is too short (minItems 3)'."""
     if isinstance(e.instance, list):
         return e.message.replace(repr(e.instance), "the list") + f" ({e.validator} {e.validator_value})"
+    if list(e.relative_schema_path)[-2:] == ["additionalProperties", "type"]:   # an unknown key passes only as null
+        return f"{e.path[-1]!r} is not a field of this tool: leave it out"
     if isinstance(e.instance, str) and e.validator in ("maxLength", "minLength"):
         too = "long" if e.validator == "maxLength" else "short"
         return f"the text is too {too} ({len(e.instance)} characters; the limit is {e.validator_value})"
@@ -156,7 +158,7 @@ class Gateway:
                                  for e in errors]}
         r.last_reads = []
         try:
-            return self._call(name, dict(tool_input), r, w)
+            return self._call(name, strict(tool_input, self.specs[name].input_schema), r, w)
         except Exception as exc:  # a bug or a store failure: the model is told plainly, the runner sees failures
             self.failures += 1
             r.state.failed_tools.append(name)
@@ -198,6 +200,8 @@ class Gateway:
                 "news", "tool"):   # the news tool's quoted text, never a specialist's own
             self._collect_quoted(answer)
         rid = body.get("report_id")   # a record the model wrote passed this check; a critique did not (none runs)
+        if self.specs[name].kind != "write":   # citable; never read for it (read_ids, opened)
+            r.state.shown_ids |= ids_in(answer) - ids_in(d)
         if self.specs[name].kind != "write" and not (rid and r.store.record(rid).body["producer"]["name"] == "critic"):
             r.state.numbers |= numbers_in(answer) - (set() if name in OWN_PRICES else typed(d))
         return answer
