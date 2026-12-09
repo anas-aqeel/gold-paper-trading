@@ -591,16 +591,27 @@ class WriteTools:
         return sorted({Decimal(n) for n in self.state.numbers} | _own_numbers(view))
 
     @staticmethod
-    def _unsourced(texts: Sequence[str], numbers: Sequence[Decimal]) -> list[Problem]:
+    def _unsourced(texts: Sequence[str], numbers: Sequence[Decimal], before: set[Decimal] | None = None
+                   ) -> list[Problem]:
         """One refusal per number the texts claim that is not among `numbers` (sorted), nor a written chain from them
-        (chained())."""
+        (chained()); one refused before in this run, only re-rounded, is told so (live 9 Dec: a pass lost its last
+        resend on Rs 7,735 → Rs 7,734)."""
         cls = claims(texts)
-        ok = chained(cls, numbers)
-        return [_fe(f"{w}: no answer, page, record or brief of this run shows it (your tool input does not count), nor "
-                    "is it one step (sum, difference, midpoint, product, ratio or %) from two numbers written with it, "
-                    "each shown or itself such a step. Take it from a tool (convert_currency and convert_units for "
-                    "longer sums), write each step, or leave it out.", None)
-                for w in dict.fromkeys(cl[0] for cl in cls if cl not in ok)]
+        ok, before = chained(cls, numbers), set() if before is None else before
+
+        def again(x: Decimal) -> str:
+            return (" You wrote this figure before: re-rounding it does not show it, so write the step that makes it "
+                    "or leave it out.") if any(abs(x - b) <= abs(b) / 200 for b in before) else ""
+        bad = {cl[0]: cl[1] for cl in cls if cl not in ok}
+        out = [_fe(f"{w}: no answer, page, record or brief of this run shows it (your tool input does not count), nor "
+                   "is it one step (sum, difference, midpoint, product, ratio or %) from two numbers written with it, "
+                   "each shown or itself such a step. Take it from a tool (convert_currency and convert_units for "
+                   "longer sums), write each step, or leave it out." + again(x), None) for w, x in bad.items()]
+        before |= set(bad.values())
+        return out
+
+    def _refused(self, texts: Sequence[str], numbers: Sequence[Decimal]) -> list[Problem]:
+        return self._unsourced(texts, numbers, self.state.refused_claims)
 
     def _tt(self) -> dict[str, Observation | None]:
         return {s: rp.readable_latest(self.store, self.state, rp.TT_SERIES, s) for s in ("sell", "buy")}
@@ -647,7 +658,7 @@ class WriteTools:
                        "brief or a tool answer, or URLs you searched or fetched in this run.",
                        f"scenarios/{i}/evidence")
                    for i, s in enumerate(scenarios) for h in s["evidence"] if h not in seen]
-        errors += self._unsourced([s[k] for s in scenarios for k in REASONING_TEXTS]
+        errors += self._refused([s[k] for s in scenarios for k in REASONING_TEXTS]
                                   + list(tool_input["premortem"].values()), sorted(Decimal(n) for n in st.numbers))
         if errors:
             return self._refuse(tool, "reasoning", errors)
@@ -1044,7 +1055,7 @@ class WriteTools:
         errors += [_fe(f"Driver {i + 1} cites {h[:200]}, which you have not read: {UNREAD}", f"drivers/{i}/evidence")
                    for i, x in enumerate(d["drivers"]) for h in self._unread(x["evidence"]) if h in seen]
         own = {dec(b["chance"]) for x in d.get("playbook", ()) for b in x["branches"]}   # its own, as written
-        errors += self._unsourced(view_texts(body), sorted({*self._numbers(body), *own}))
+        errors += self._refused(view_texts(body), sorted({*self._numbers(body), *own}))
         run = sorted(Decimal(n) for n in self.state.numbers)
         for i, x in enumerate(d["drivers"]):   # a size from a figure read and a conversion, not the view's own guess
             size, ok = ("", abs(dec(x["rupees_per_tola"])), False), chained(claims([x["size_basis"]]), run)
@@ -1278,11 +1289,11 @@ class WriteTools:
         own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {
             dec(lv) for x in d.get("calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None}
         shown = sorted({Decimal(n) for n in st.numbers} | own_numbers)
-        problems += self._unsourced(texts + [t for x in d["watch"] if not x.get("carry") for t in _watch_texts(x)],
+        problems += self._refused(texts + [t for x in d["watch"] if not x.get("carry") for t in _watch_texts(x)],
                                     shown)
         acts = [x for k in ("opens", "updates") for x in (d.get("cases") or {}).get(k, ())]   # a case's own numbers
         scen = [s for x in acts for k in ("scenarios", "scenarios_from_today", "reweight") for s in x.get(k) or ()]
-        problems += self._unsourced([x["note"] for x in acts if x.get("note")] + [s["label"] for s in scen
+        problems += self._refused([x["note"] for x in acts if x.get("note")] + [s["label"] for s in scen
                                                                                   if "move_low_pct" in s],
                                     sorted(set(shown) | {abs(dec(s[k])) for s in scen for k in (
                                         "probability", "move_low_pct", "move_high_pct") if k in s}))

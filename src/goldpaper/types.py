@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Literal, Mapping, TypeVar
 
 UtcStr = str
@@ -308,6 +309,7 @@ class RunState:
     web: list[dict] = field(default_factory=list)      # every web search and fetch, as the hook logged it
     numbers: set[str] = field(default_factory=set)     # every number in the briefs, tool answers and web results
     shown_ids: set[str] = field(default_factory=set)   # every record id in a reader's answer: citable, not read
+    refused_claims: set[Decimal] = field(default_factory=set)   # numbers the number check refused in this run
     after_costs: list[dict] = field(default_factory=list)   # each answer: tolas, horizon, up, flat, down, waiting_cost
     tag: str | None = None                             # the latest view's situation, for its decision (Stage 17)
     held_back: str | None = None                       # the last view's chances and call, after the reasoning

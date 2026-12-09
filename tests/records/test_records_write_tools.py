@@ -107,6 +107,15 @@ def test_a_number_in_the_pre_mortem_needs_a_source_like_one_in_the_view(rig):
     assert "$4,135: no answer, page, record or brief" in first(rig.tools.write_reasoning(told))
 
 
+def test_a_refused_figure_only_re_rounded_is_told_so(rig):
+    """Live 9 Dec: a pass lost its last resend on Rs 7,735 then Rs 7,734; the second refusal says why it can't pass."""
+    told = reasoning(rig.state)
+    told["premortem"]["would_reverse_if"] = "(Illustrative) World spot closes above $4,135."
+    assert "You wrote this figure before" not in first(rig.tools.write_reasoning(told))
+    told["premortem"]["would_reverse_if"] = "(Illustrative) World spot closes above $4,134."
+    assert "You wrote this figure before" in first(rig.tools.write_reasoning(told))
+
+
 def _without_counter_argument(state):
     out = reasoning(state)
     del out["scenarios"][0]["counter_argument"]
