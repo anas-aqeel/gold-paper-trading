@@ -1255,12 +1255,15 @@ class WriteTools:
                    for i, f in enumerate(d["findings"]) for h in self._unread(f["evidence"]) if h in seen]
         errors += [_fe(f"Watch item {i + 1}: {w['test']['series']} {w['test']['side']} is not a stored series and "
                        "side.", f"watch/{i}/test") for i, w in enumerate(d["watch"])
-                   if not w.get("carry") and not self._stored(w["test"])]
+                   if not w.get("carry") and w.get("test") and not self._stored(w["test"])]
         errors += [_fe(f"Watch item {i + 1} is already true at the cutoff: watch for what would prove your view "
                        "wrong, not what is.", f"watch/{i}/test") for i, w in enumerate(d["watch"])
-                   if not w.get("carry") and rp.tripped(self.store, st, w["test"])]
+                   if not w.get("carry") and w.get("test") and rp.tripped(self.store, st, w["test"])]
         errors += [_fe(f"{w} is not an open watch item of your last Report (carry each once).", "watch")
                    for w in dict.fromkeys(carry) if w not in live or carry.count(w) > 1]
+        errors += [_fe(f"Watch item {i + 1}: a new item needs its text and test (an item you keep: carry alone).",
+                       f"watch/{i}") for i, w in enumerate(d["watch"]) if not w.get("carry")
+                   and not (w.get("text") and w.get("test"))]
         errors += [_fe("A surface pass says how much is new: change_size none, minor or major.", "change_size")
                    ] * (p["pass"] == "surface" and not d.get("change_size"))
         voices = own.keeps(VOICES)
@@ -1289,7 +1292,8 @@ class WriteTools:
         own_numbers = {dec(x) for v in d["views"] for x in v["chances"].values()} | {
             dec(lv) for x in d.get("calls", ()) for lv in (x.get("target"), x.get("invalidation")) if lv is not None}
         shown = sorted({Decimal(n) for n in st.numbers} | own_numbers)
-        problems += self._refused(texts + [t for x in d["watch"] if not x.get("carry") for t in _watch_texts(x)],
+        problems += self._refused(texts + [t for x in d["watch"] if not x.get("carry") and x.get("text")
+                                           and x.get("test") for t in _watch_texts(x)],
                                     shown)
         acts = [x for k in ("opens", "updates") for x in (d.get("cases") or {}).get(k, ())]   # a case's own numbers
         scen = [s for x in acts for k in ("scenarios", "scenarios_from_today", "reweight") for s in x.get(k) or ()]

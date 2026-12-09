@@ -242,8 +242,9 @@ def report_input_schema() -> dict:
                   **_part("horizon_view", "horizon", "chances", "counterpoints", "what_would_change"))
     finding = obj("title", "statement", "category", "impact", "evidence", **text, category=d["code"],
                   impact=d["impact"], evidence=d["evidence_handles"])
-    watch = obj("text", "test", text=d["watch_item"]["properties"]["text"], test=d["watch_test"],
-                carry=d["id_watch"] | {"description": "To keep an item of your last Report: its watch_id."})
+    watch = obj(text=d["watch_item"]["properties"]["text"], test=d["watch_test"],   # carried: its id alone (9 Dec)
+                carry=d["id_watch"] | {"description": "To keep an item of your last Report: its watch_id alone "
+                                                       "(code keeps its text and test). A new item: text and test."})
     v = d["voice_call"]["properties"]
     when = {"type": "string", "maxLength": 30, "description": "YYYY-MM-DD (Karachi) or a date-time with its zone."}
     scen = obj("label", "probability", "move_low_pct", "move_high_pct",
@@ -277,7 +278,7 @@ def report_input_schema() -> dict:
                category=d["code"])
     return _inline(obj(
         "summary", "views", "findings", "watch", "view_status",
-        summary={"type": "string", "minLength": 1, "maxLength": 1500,
+        summary={"type": "string", "minLength": 1, "maxLength": 2000,
                  "description": "What you found, in plain words; the chances go in views."},
         views={"type": "array", "minItems": 3, "maxItems": 3, "items": horizon,
                "description": "One each for days, weeks and months."},

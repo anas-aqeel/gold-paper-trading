@@ -34,7 +34,7 @@
     "status_reason": { "type": ["string", "null"], "maxLength": 500 },
     "summary": {
       "type": "string",
-      "maxLength": 1500,
+      "maxLength": 2000,
       "description": "Plain-text digest of the evidence: what happened and what was found. No direction or probability for gold here; those belong in impact, so a reader can hide signals and still read the facts."
     },
     "findings": {

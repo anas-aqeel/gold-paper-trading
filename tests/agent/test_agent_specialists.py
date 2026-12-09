@@ -355,13 +355,15 @@ def test_write_report_fills_codes_part_and_checks_the_models(framed, rig, on, ks
                                                                                      "down": "0.2"})],
                  watch=[{"text": "x", "test": dict(report()["watch"][0]["test"], series="made.up")},
                         {"text": "y", "test": tripped},
-                        {"text": "z", "test": report()["watch"][0]["test"], "carry": "wch_01M5Z80K90M4Y44N9C69NTYZYP"}])
+                        {"text": "z", "test": report()["watch"][0]["test"], "carry": "wch_01M5Z80K90M4Y44N9C69NTYZYP"},
+                        {"text": "w"}])   # new, without its test
     errors = [e["message"] for e in w.write_report(bad).contract()["errors"]]
     assert [m.split(":")[0].split(",")[0] for m in errors] == [
         "The months chances sum to 0.9", "Finding 1 is in sentiment.voices", "Finding 1 cites "
         "nws_01M5Z80K90M4Y44N9C69NTYZYP", f"Finding 1 cites {seen}", "Watch item 1",
         "Watch item 2 is already true at the cutoff",
-        "wch_01M5Z80K90M4Y44N9C69NTYZYP is not an open watch item of your last Report (carry each once)."]
+        "wch_01M5Z80K90M4Y44N9C69NTYZYP is not an open watch item of your last Report (carry each once).",
+        "Watch item 4"]
     assert f"Finding 1 cites {seen}, which you have not read: open a news item with read_news" in errors[3]
     r.read_news(seen)
     unsourced = w.write_report(report([seen], summary="(Illustrative) Gold could add Rs 7,777 this week."))
@@ -437,7 +439,7 @@ def test_builds_on_is_pinned_by_hash_watch_items_carry_and_a_price_move_revises(
     text = ask(frame2, "news_deep")["hookSpecificOutput"]["updatedInput"]["prompt"]
     assert f"Your last Report: {first.record_id} (cutoff {RUN_AT}, 27 Oct 2026, 18:00 PKT)" in text
     wid = first.body["continuity"]["watch"][0]["watch_id"]
-    carried = report(view_status="carried", watch=[{"text": "z", "test": report()["watch"][0]["test"], "carry": wid}])
+    carried = report(view_status="carried", watch=[{"carry": wid}])   # its id alone (live 9 Dec)
     body = later.store.reader.record(answer(frame2, "news_deep", carried).record_id).body
     c = body["continuity"]
     assert c["builds_on"] == {"report_id": first.record_id, "content_hash": content_hash(first.body)}

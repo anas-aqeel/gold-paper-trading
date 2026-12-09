@@ -131,6 +131,13 @@ def test_the_decision_input_is_judgement_only():
         assert list(decision.iter_errors({"action": "BUY", "tolas": 1, "reason": "One."} | bad)), bad
 
 
+def test_a_carried_watch_item_is_its_id_alone():
+    """Live 9 Dec: four passes sent {"carry": id} only; code keeps the item's text and test."""
+    watch = kr.report_input_schema()["properties"]["watch"]["items"]
+    assert not list(Draft7Validator(watch).iter_errors({"carry": "wch_01M5Z80K90M4Y44N9C69NTYZYP"}))
+    assert kr.report_input_schema()["properties"]["summary"]["maxLength"] == 2000
+
+
 def test_the_read_tools_take_known_series_ids_and_bounded_days(registries):
     s = validators(registries)
     assert not list(s["price_history"].iter_errors({"series": TT, "days": 365}))
