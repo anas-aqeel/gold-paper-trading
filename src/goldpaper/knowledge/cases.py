@@ -163,7 +163,7 @@ def block(store: Any, state: RunState, packing: Decimal, titles: bool = True) ->
     """The briefs' open-cases block: facts, at most ROWS cases; their Reports join the read ids. None open:
     nothing. titles=False: each by its finding's id (a review's pass A: a title is the specialist's text)."""
     found = rows(store, state, packing)
-    state.read_ids.extend(i for r in found[:ROWS] for i in r["reports"] + r["ids"])
+    state.read_ids.extend(i for r in found[:ROWS] for i in r["reports"] + r["ids"] + [r["finding_id"]])
     return (HEAD + "\n" + "\n".join(f"- {line(r, titles)} · Report {r['report_id']}." for r in found[:ROWS])
             + f"\n- and {len(found) - ROWS} more." * (len(found) > ROWS)) if found else ""
 

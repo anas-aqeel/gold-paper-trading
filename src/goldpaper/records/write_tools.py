@@ -1238,22 +1238,26 @@ class WriteTools:
         return [_fe(f"Missed {i + 1}: {x['id']} {why}.", f"missed/{i}") for i, x in enumerate(d.get("missed", ()))
                 if (why := "was not shown to you" if x["id"] not in seen else
                     "was read by the run under review" if x["id"] in rv["read"] else
-                    "was not stored by its cutoff" if not self._stored_by(x["id"], rv["gate"]) else None)
+                    self._not_stored_by(x["id"], rv["gate"]))
                 ] + self._refused(texts, sorted(Decimal(n) for n in self.state.numbers))
 
-    def _stored_by(self, h: str, gate: Mapping[str, Any]) -> bool:
-        """A news item, a reading or a record readable at `gate`; a finding, evidence or metric by the Report this pass
-        read it in."""
+    def _not_stored_by(self, h: str, gate: Mapping[str, Any]) -> str | None:
+        """Why `h` is no evidence stored by `gate`, else None: a news item, a reading or a record readable at it; a
+        finding, evidence or metric by the Report this pass read it in."""
         if h[:4] in ("fnd_", "evd_", "met_"):
-            return any(readable(record_gate(r), gate) for i in dict.fromkeys(self.state.read_ids)
-                       if i.startswith("rpt_") and h in ids_in((r := self.store.record(i)).body))
-        if h.startswith("nws_"):
-            return any(readable(news_gate(i), gate) for i in self.store.select(NewsItem, "news_item", [
+            if not (rs := [r for i in dict.fromkeys(self.state.read_ids) if i.startswith("rpt_")
+                           and h in ids_in((r := self.store.record(i)).body)]):
+                return "is in no Report you have read: read its Report first"
+            ok = any(readable(record_gate(r), gate) for r in rs)
+        elif h.startswith("nws_"):
+            ok = any(readable(news_gate(i), gate) for i in self.store.select(NewsItem, "news_item", [
                 ("item_id = ?", h)], "version"))
-        if h.startswith("obs_"):
-            return any(readable(observation_gate(o), gate) for o in self.store.select(Observation, "observation", [
+        elif h.startswith("obs_"):
+            ok = any(readable(observation_gate(o), gate) for o in self.store.select(Observation, "observation", [
                 ("observation_id = ?", h)], "observed_at"))
-        return bool(r := self.store.record(h)) and readable(record_gate(r), gate)
+        else:
+            ok = bool(r := self.store.record(h)) and readable(record_gate(r), gate)
+        return None if ok else "was not stored by its cutoff"
 
     def _review(self, tool: str, d: Mapping[str, Any], errors: list[Problem]) -> Receipt:
         """The pass's record: its own run and time (never the reviewed run's, so no later pass A reads it)."""

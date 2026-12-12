@@ -57,7 +57,8 @@ SESSION_RULES = {
     "critic": "- Check the view against C1 to C14 and write one critique (write_critique); you write no view or "
               "decision.",
     "reviewer_a": "- Judge the past decision below with only what its run could see, then write one judgement "
-                  "(write_judgement). You never see what happened after it.",
+                  "(write_judgement). You never see what happened after it.\n- Judge as of the decision's time: the "
+                  "date your session shows is today's, not the decision's.",
     "reviewer_b": "- The outcome is below: conclude why the decision turned out as it did and write one review "
                   "(write_review).",
 }

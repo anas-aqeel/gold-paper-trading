@@ -58,30 +58,38 @@ class Reviews:
 
     def next(self) -> tuple[list[str], str, str]:
         """Code's triggers queued and old ones expired; then the night's comparison or reviews: the keys run, a note
-        and how the night ended: failed (preflight, or a due review wrote nothing: OnFailure alerts), skipped (the
-        budget stopped it) or ok."""
+        and how the night ended: failed (preflight, a due review that wrote nothing, or a stop not the owner's, a login
+        or billing failure: OnFailure alerts), skipped (the budget stopped it) or ok."""
         now = to_utc_str(self.clock.now())
         reviews.queue(self.store, self.writer, reviews.automatic(self.store, reviews.at(now), self.rules,
                                                                  self.calendar), now)
         reviews.expire(self.store, self.writer, now, self.rules)
         if problems := preflight(self.settings, self.environ, euid=self.euid, roles=("reviewer",)):
             return [], "No review: " + " ".join(p.message for p in problems), "failed"
-        rows = self.store.states(reviews.KIND)
-        compare = next(((k, dict(r)) for k, r in rows.items() if r["status"] == "queued" and r["kind"] == "compare"),
-                       None)
-        if compare and (ran := self.compare(*compare))[0]:   # it takes the night; one that waits blocks no review
-            return ran
+        done, note, end = self._night(now)
+        stop = (self.governor.stop_all_in_force() or {}).get("error_class") not in (None, "owner")
+        return done, note, "failed" if stop else end
+
+    def _night(self, now: str) -> tuple[list[str], str, str]:
+        rows, waits = self.store.states(reviews.KIND), ""
+        if compare := next(((k, dict(r)) for k, r in rows.items() if r["status"] == "queued"
+                            and r["kind"] == "compare"), None):
+            keys, note, end = self.compare(*compare)
+            if keys:   # it takes the night; one that waits blocks no review
+                return keys, note, end
+            waits = note + " "
         if not self.settings.roles.get("reviewer", {}).get("model"):
-            return [], "No review runs before [agent.reviewer] model is set (after `review compare`).", "ok"
-        done, failed = [], False
+            return [], waits + "No review runs before [agent.reviewer] model is set (after `review compare`).", "ok"
+        done, empty = [], 0
         for k, row in reviews.due(self.store, now, self.rules):   # the budget before each review: a stop ends the night
             if not (budget := self.governor.allow()).allowed:
-                return done, f"{len(done)} reviews ran; then: {budget.reason}", "failed" if failed else "skipped"
+                return done, f"{waits}{len(done)} reviews ran; then: {budget.reason}", "failed" if empty else "skipped"
             if row["kind"] == "owner" or not budget.degrade:   # at the degrade level: the owner's only
                 b = self.review(k, row)[1]
                 done += [k] * bool(b)
-                failed |= not b and self.governor.allow().allowed   # it wrote nothing, and not for the budget
-        return done, f"{len(done)} reviews ran." + " One wrote nothing." * failed, "failed" if failed else "ok"
+                empty += not b and self.governor.allow().allowed   # it wrote nothing, and not for the budget
+        return done, f"{waits}{len(done)} reviews ran." + f" {empty} wrote nothing." * bool(empty), \
+            "failed" if empty else "ok"
 
     def review(self, key: str, row: dict) -> tuple[dict | None, dict | None]:
         """Both passes of one request (pass B alone once its pass A is stored: never a second A), its state row
@@ -152,6 +160,8 @@ class Reviews:
                 for r in self.store.records(t, root_run_id=d.run.root_run_id)]
         opened = [r["read"] for e in self.store.run_events(d.run.run_id) if e.type == "tool_call"   # its specialists'
                   for r in e.data.get("reads", ()) if r["answer"] == "ok"]
+        opened += [self.store.record(r["report_id"]).body for r in opened if r["tool"] == "get_report"
+                   and r.get("report_id") and r.get("section") in (None, "findings")]   # a Report read in full
         rv = {"run": {"run_id": run.run_id, "root_run_id": run.run_id, "mode": mode}, "tag": d.body.get("tag"),
               "reviewed": {"decision_id": d.record_id, "root_run_id": d.run.root_run_id, "as_of": d.as_of,
                            "action": d.body["action"], "tolas": d.body["tolas"] or 0},
@@ -233,8 +243,8 @@ class Reviews:
         shutil.rmtree(Path(s.data_dir) / "agent" / run.run_id, ignore_errors=True)
         self.governor.record_use(result, run_id=run.run_id, session=session, model=model)
         self.ended = result.error_class   # a comparison's model or startup error is that model's: never a stop of runs
-        verdict = self.governor.record_result(result) if rv["run"]["mode"] != "test" or self.ended in (
-            "auth", "billing", "rate_limit") else "ok"   # a stop_all or usage limit: allow() refuses the next pass
+        verdict = self.governor.record_result(result) if rv["run"]["mode"] != "test" or self.ended not in (
+            "model_not_found", "startup_check") else "ok"   # a stop_all or usage limit: allow() refuses the next pass
         log.log("session_end", "runner", data={"session": session, "ok": result.ok, "error_class": result.error_class,
                                                "verdict": verdict, "minutes": minutes,
                                                "total_cost_usd_estimate": result.total_cost_usd})

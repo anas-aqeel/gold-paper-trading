@@ -76,9 +76,11 @@ class Readers:
         self._check({"tool": tool, "record_type": record_type, "gate": gate})
         return self._refuse(NOT_AVAILABLE, why)
 
-    def _report_read(self, stored: StoredRecord, tool: str) -> dict:
-        return {"tool": tool, "record_type": "report", "producer": stored.body["producer"]["name"],
-                "root_run_id": stored.body["run"]["root_run_id"], "gate": record_gate(stored)}
+    def _report_read(self, stored: StoredRecord, tool: str, **more: Any) -> dict:
+        """A Report's read, by its id (and what of it: a review's missed evidence excludes what its run read)."""
+        return {"tool": tool, "record_type": "report", "report_id": stored.record_id, **more,
+                "producer": stored.body["producer"]["name"], "root_run_id": stored.body["run"]["root_run_id"],
+                "gate": record_gate(stored)}
 
     # --- ask
     def ask(self, producer: str, tool_input: Mapping[str, Any]) -> dict:
@@ -140,7 +142,7 @@ class Readers:
         if stored is None or stored.record_type not in kinds or self._hidden(stored):
             return self._absent("get_report", "report")
         report = stored.record_type == "report"
-        read = self._report_read(stored, "get_report") if report else {
+        read = self._report_read(stored, "get_report", section=section) if report else {
             "tool": "get_report", "record_type": stored.record_type, "gate": record_gate(stored)}
         if self.state.role == "predictor" and not self.state.reasoning_id and (
                 not report or stored.body["producer"]["name"] == "predictor") and not gateway(
@@ -167,7 +169,7 @@ class Readers:
             return self._absent("get_finding", "report", f"{finding_id} is in no Report you have read: read the "
                                                          "Report that holds it with get_report first.")
         stored, finding = found
-        if code := self._check(self._report_read(stored, "get_finding")):
+        if code := self._check(self._report_read(stored, "get_finding", finding_id=finding_id)):
             return self._refuse(code)
         ev = [e for e in stored.body["evidence"] if e["evidence_id"] in finding["evidence_ids"]]
         mets = [m for m in stored.body["metrics"] if m["metric_id"] in finding["metric_ids"]]

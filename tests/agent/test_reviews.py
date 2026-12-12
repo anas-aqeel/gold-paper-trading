@@ -66,9 +66,9 @@ def refused(words):
     return must(lambda a: a.get("status") == "rejected" and words in json.dumps(a))
 
 
-def decided(make_cycle, scripts):
-    """The 27 Oct 18:00 run: BUY 2."""
-    cycle, ns = make_cycle(FakeCycle(predictor_1=FakeModel(scripts.predictor_1()),
+def decided(make_cycle, scripts, *first):
+    """The 27 Oct 18:00 run: BUY 2 (session 1 starting with `first`)."""
+    cycle, ns = make_cycle(FakeCycle(predictor_1=FakeModel([*first, *scripts.predictor_1()]),
                                      critic=FakeModel(scripts.critic()), predictor_2=FakeModel(scripts.predictor_2())))
     assert cycle.run().status == "decided"
     return cycle, ns, ns.store.records("decision")[-1]
@@ -180,6 +180,8 @@ def test_a_reviewer_has_no_web_is_told_of_none_and_has_its_minutes(make_cycle, s
     assert not [e for e in ns.store.run_events(a["run"]["run_id"]) if e.type == "web"]
     assert [(s.session, s.timeout_seconds) for s in specs] == [("reviewer_a", 15 * 60), ("reviewer_b", 10 * 60)]
     told = [*prompts(ns, a).values(), *(tool_allowed("Bash", {}, s)[1] for s in specs)]
+    date = "Judge as of the decision's time: the date your session shows is today's, not the decision's."
+    assert date in told[0] and date not in told[1], "pass A's rules"
     assert len(told) == 4 and not [t for t in told if "Web" in t or "URL" in t or "web result" in t]
 
 
@@ -191,7 +193,8 @@ def test_a_pass_stores_nothing_under_the_reviewed_run(make_cycle, scripts):
     mine = lambda: [r.record_id for r in ns.store.chain() if r.run.root_run_id == d.run.root_run_id]  # noqa: E731
     before, at_cutoff = mine(), must(lambda a: a.get("created_at") == d.as_of)
     rv, _ = reviewer(cycle, ns, [FakeStep("write_judgement", judge(misread=[{"id": "nws_01M5Z80K90E4M2JBPP4EF0ZKYE",
-                                                                             "why": "x"}]), expect=refused("not read")),
+                                                                             "why": "(Illustrative) Rs 888,888."}]),
+                                          expect=refused_all("not read", "Rs 888,888: no answer")),
                                  FakeStep("write_judgement", judge(would_have={"action": "BUY", "tolas": None}),
                                           expect=refused("whole tolas for a BUY")),
                                  FakeStep("write_judgement", judge(), expect=at_cutoff)])
@@ -230,6 +233,11 @@ def test_a_conclusion_fits_the_decision_and_its_evidence_and_each_pass_writes_on
     cycle, ns, d = decided(make_cycle, scripts)
     old = day.news("(Illustrative) Central banks keep buying", stored_at="2026-10-17T09:00:00Z")
     later = day.news("(Illustrative) Gold jumps after the print", stored_at="2026-10-27T15:00:00Z")
+    day.at("2026-10-27T15:30:00Z")
+    rpt = Readers(state=RunState(cutoff=rq.at("2026-10-27T15:30:00Z"), role="predictor"), store=day.reader,
+                  writer=day.writer, registries=day.registries, clock=day.clock, rules=RULES).ask("news", {})[
+        "digest"]["report_id"]   # a Report stored after the cutoff
+    late = min(i for i in ids_of(ns.store.record(rpt).body) if i.startswith("fnd_"))
     cycle.clock.set(NIGHT)
     history, never = FakeStep("news_history", {"days": 30}), "nws_01M5Z80K90E4M2JBPP4EF0ZKYE"
     rv, _ = reviewer(cycle, ns, [FakeStep("write_judgement", judge(), expect=accepted)], [
@@ -237,9 +245,11 @@ def test_a_conclusion_fits_the_decision_and_its_evidence_and_each_pass_writes_on
          FakeStep("write_review", conclude(conclusion="rule_forced"), expect=refused("no code rule")),
          FakeStep("write_review", conclude(conclusion="rushed"), expect=accepted),
          FakeStep("write_review", conclude(conclusion="rushed"), expect=refused("stored already"))],
-        [history, FakeStep("write_review", conclude(conclusion="missed_evidence"), expect=refused("name the evidence")),
-         FakeStep("write_review", conclude(conclusion="missed_evidence", missed=[{"id": later.item_id, "why": "x"}]),
-                  expect=refused(f"{later.item_id} was not stored by its cutoff")),
+        [history, FakeStep("get_report", {"report_id": rpt}),
+         FakeStep("write_review", conclude(conclusion="missed_evidence"), expect=refused("name the evidence")),
+         FakeStep("write_review", conclude(conclusion="missed_evidence", missed=[
+             {"id": later.item_id, "why": "x"}, {"id": late, "why": "x"}]), expect=refused_all(
+             f"{later.item_id} was not stored by its cutoff", f"{late} was not stored by its cutoff")),
          FakeStep("write_review", conclude(conclusion="sound_unlucky"), expect=accepted)],
         [history, FakeStep("write_review", conclude(conclusion="misread", evidence=[old.item_id]),
                            expect=refused("cite in evidence what its run read")),
@@ -280,6 +290,8 @@ def test_pass_a_is_given_session_1s_brief_between_its_markers_with_its_open_case
     cycle, ns, d = decided(make_cycle, scripts)
     monkeypatch.setattr(cases, "block", real)
     monkeypatch.setattr(cases, "rows", lambda *a, **k: [case])   # rebuilt for pass A at its cutoff
+    cases.block(ns.store, st := RunState(cutoff=rq.at(RUN_AT)), RULES.packing_per_tola_pkr)
+    assert fnd in st.read_ids, "a session shown a case by its title was shown its finding: no review's missed evidence"
     pack = Path(ns.settings.packs_dir) / ns.store.record(d.body["snapshot_ref"]).body["brief"].split(":")[1]
     assert all(w in pack.read_text() for w in ("A rule after a blank line", case["title"], "write_reasoning"))
     cycle.clock.set(NIGHT)
@@ -295,35 +307,48 @@ def test_pass_a_is_given_session_1s_brief_between_its_markers_with_its_open_case
                             "Rules (fixed by code") if w in given]
 
 
-def test_missed_evidence_may_be_a_finding_an_item_a_specialist_opened_was_read_and_numbers_are_checked(
-        make_cycle, scripts, day):
-    """A finding of a Report stored before the cutoff (unread by its run) is missed evidence; an item its news
-    specialist opened (the run log's reads) was read by the run; each number a pass writes was shown to it."""
-    day.at("2026-10-27T12:00:00Z")
-    early = Readers(state=RunState(cutoff=rq.at("2026-10-27T12:00:00Z"), role="predictor"), store=day.reader,
-                    writer=day.writer, registries=day.registries, clock=day.clock, rules=RULES).ask("news", {})
+def test_missed_evidence_may_be_a_finding_its_run_did_not_read_and_each_number_was_shown(make_cycle, scripts,
+                                                                                          day):
+    """Of two news Reports stored before the cutoff, its session 1 read one in full (a logged get_report): its
+    findings were read by the run; the other's are missed evidence. An item its news specialist opened (the run log)
+    was read by the run. A finding cited from no Report this pass read: read its Report first. Each number a pass
+    writes, its whys too, was shown to it."""
+    reports = []
+    for at in ("2026-10-27T11:00:00Z", "2026-10-27T12:00:00Z"):
+        day.at(at)
+        reports.append(Readers(state=RunState(cutoff=rq.at(at), role="predictor"), store=day.reader, writer=day.writer,
+                               registries=day.registries, clock=day.clock, rules=RULES).ask("news", {})["digest"][
+            "report_id"])
     day.at(RUN_AT)
-    cycle, ns, d = decided(make_cycle, scripts)
-    fnd = next(i for i in sorted(ids_of(ns.store.record(early["digest"]["report_id"]).body)) if i.startswith("fnd_"))
+    seen, unread = reports
+    cycle, ns, d = decided(make_cycle, scripts, FakeStep("get_report", {"report_id": seen}, expect=must(
+        lambda a: "report" in a)))
+    fnd = {r: min(i for i in ids_of(ns.store.record(r).body) if i.startswith("fnd_")) for r in reports}
     opened = day.news("(Illustrative) Central banks keep buying", stored_at="2026-10-17T09:00:00Z")
     RunLog(run_id=d.run.run_id, writer=cycle.writer, clock=cycle.clock, start_seq=len(ns.store.run_events(
         d.run.run_id))).log_tool_call("read_news", {"item_id": opened.item_id}, reads=[{"read": {
             "tool": "read_news", "record_type": "news", "item_id": opened.item_id}, "answer": "ok"}], actor="news")
     cycle.clock.set(NIGHT)
     rv, _ = reviewer(cycle, ns, [
-        FakeStep("news_history", {"days": 30}), FakeStep("get_report", {"report_id": early["digest"]["report_id"]}),
+        FakeStep("news_history", {"days": 30}), *[FakeStep("get_report", {"report_id": r}) for r in reports],
         FakeStep("write_judgement", judge(missed=[{"id": opened.item_id, "why": "x"}]),
                  expect=refused("was read by the run under review")),
-        FakeStep("write_judgement", judge(why="(Illustrative) Rs 999,999 was in reach."),
-                 expect=refused("Rs 999,999: no answer")),
+        FakeStep("write_judgement", judge(why="(Illustrative) Rs 999,999 was in reach.", missed=[
+            {"id": fnd[seen], "why": "x"}]), expect=refused_all(f"{fnd[seen]} was read by the run under review",
+                                                                 "Rs 999,999: no answer")),
         FakeStep("write_judgement", judge(why="(Illustrative) The TT-bar buy was Rs 420,956.",
-                                          missed=[{"id": fnd, "why": "(Illustrative) Steady demand."}]),
+                                          missed=[{"id": fnd[unread], "why": "(Illustrative) Steady demand."}]),
                  expect=accepted)], [
-        FakeStep("write_review", conclude(what_changed="(Illustrative) It fell Rs 77,777."),
-                 expect=refused("Rs 77,777: no answer")),
+        FakeStep("write_review", conclude(what_changed="(Illustrative) It fell Rs 77,777.", missed=[
+            {"id": fnd[unread], "why": "(Illustrative) Rs 888,888 more."}]), expect=refused_all(
+            "Rs 77,777: no answer", "Rs 888,888: no answer", "is in no Report you have read: read its Report first")),
         FakeStep("write_review", conclude(), expect=accepted)])
     a, b = rv.review("owner:1", owner_row(d))
-    assert [x["id"] for x in a["missed"]] == [fnd] and b
+    assert [x["id"] for x in a["missed"]] == [fnd[unread]] and b
+
+
+def refused_all(*words):
+    return must(lambda a: a.get("status") == "rejected" and all(w in json.dumps(a) for w in words))
 
 
 def ids_of(body):
@@ -512,13 +537,14 @@ def degraded(after: int = 0):
     return SimpleNamespace(allow=lambda: SimpleNamespace(allowed=True, degrade=next(n) >= after, reason="Allowed.",
                                                          weekly_utilization_pct=65.0),
                            record_use=lambda *a, **k: None, record_result=lambda r: "ok",
-                           record_rate_limit=lambda i: None)
+                           record_rate_limit=lambda i: None, stop_all_in_force=lambda: None)
 
 
 def test_the_budget_is_checked_before_every_pass_and_a_stop_is_no_failed_try(make_cycle, scripts):
     """Pass A of the first review writes, then ends in a login failure (a stop-all): its pass B and the next review
-    never start and the night is skipped (as a stopped run is); the row keeps its pass A, not a try. With the stop
-    cleared, the next night runs its pass B alone: one pass A on the dashboard."""
+    never start and the night fails (OnFailure alerts: the stop is not the owner's); the row keeps its pass A, not a
+    try. The owner's pause skips the night. With the stop cleared, the next night runs its pass B alone: one pass A on
+    the dashboard."""
     cycle, ns, d = decided(make_cycle, scripts)
     cycle.clock.set(NIGHT)
     rq.requested(ns.store, cycle.writer, NIGHT, run_id=d.run.run_id)
@@ -527,7 +553,7 @@ def test_the_budget_is_checked_before_every_pass_and_a_stop_is_no_failed_try(mak
     fake.sessions["reviewer_a"] = [FakeModel([FakeStep("write_judgement", judge(), expect=accepted)],
                                              error_class="auth")]
     done, note, end = rv.next()
-    assert (done, fake.played, end) == ([], ["reviewer_a"], "skipped") and note.startswith(
+    assert (done, fake.played, end) == ([], ["reviewer_a"], "failed") and note.startswith(
         "0 reviews ran; then: Claude runs are stopped since")
     (key, row), = [(k, r) for k, r in ns.store.states(rq.KIND).items() if r["kind"] == "owner"]
     assert (row["status"], row.get("tries"), row["why"]) == ("queued", None, "the budget stopped it before pass B")
@@ -553,9 +579,9 @@ def test_a_review_that_wrote_nothing_fails_the_night_is_tried_once_more_and_the_
     rq.requested(ns.store, cycle.writer, RUN_AT, run_id=d.run.run_id)
     rq.queue(ns.store, cycle.writer, [("move:m", d, "move", "t", [])], RUN_AT)
     rv, fake = reviewer(cycle, ns, [FakeStep("price_history", {"series": TT, "days": 3})])
-    for night in (NIGHT, "2026-10-28T17:30:00Z", "2026-10-29T17:30:00Z"):
+    for night, n in ((NIGHT, 2), ("2026-10-28T17:30:00Z", 2), ("2026-10-29T17:30:00Z", 1)):
         cycle.clock.set(night)
-        assert rv.next() == ([], "0 reviews ran. One wrote nothing.", "failed")
+        assert rv.next() == ([], f"0 reviews ran. {n} wrote nothing.", "failed")
     assert sorted((r["kind"], r["status"], r["tries"], r["why"]) for r in ns.store.states(rq.KIND).values()) == [
         ("move", "skipped", 2, "pass A wrote nothing"), ("owner", "queued", 3, "pass A wrote nothing")]
     assert fake.played == ["reviewer_a"] * 5
@@ -581,29 +607,43 @@ def test_the_comparison_runs_only_with_cases_given_prints_its_cost_and_stores_in
 
 
 def test_the_comparison_waits_for_the_budget_never_runs_twice_and_a_stop_ends_it(make_cycle, scripts):
-    """At the degrade level it waits, queued, and the night's reviews run; reaching it after a pass ends it; a login
-    failure stops it and the runs (skipped); one left running (killed) is never picked again."""
+    """At the degrade level it waits, queued, the night's note says so, and the reviews run (none before the reviewer
+    model is set); reaching it after a pass ends it. Any error but a model's own goes to the budget: an unknown one
+    stops the runs (the night fails), a usage limit ends it (skipped). One left running (killed) is never picked
+    again."""
     cycle, ns, d = decided(make_cycle, scripts)
     compare(ns, cycle, d, "compare:1")
     rq.requested(ns.store, cycle.writer, RUN_AT, run_id=d.run.run_id)
     cycle.clock.set(NIGHT)
+    waits = "The reviewer comparison waits: weekly use is at 65%, the degrade level. "
+    rv, _ = reviewer(cycle, ns, [], roles={})
+    rv.governor = degraded()
+    assert rv.next() == ([], waits + "No review runs before [agent.reviewer] model is set (after `review compare`).",
+                         "ok")
     rv, fake = reviewer(cycle, ns, [FakeStep("write_judgement", judge(), expect=accepted)])
     rv.governor = degraded()
-    (key,), _, _ = rv.next()
-    assert key.startswith("owner:") and ns.store.states(rq.KIND)["compare:1"]["status"] == "queued", "it blocks none"
+    (key,), note, _ = rv.next()
+    assert key.startswith("owner:") and note == waits + "1 reviews ran." and ns.store.states(rq.KIND)[
+        "compare:1"]["status"] == "queued", "it blocks none"
     rv.governor = degraded(after=2)   # its start and its first pass
     assert rv.next() == (["compare:1"], "The reviewer comparison ran; its table is emailed. It stopped: weekly use "
                                         "is at 65%, the degrade level.", "skipped")
     assert fake.played == ["reviewer_a", "reviewer_b", "reviewer_a"] and "m-two" not in ns.notifier.sent[-1].text
     rv.governor = ns.governor
     compare(ns, cycle, d, "compare:2")
-    fake.sessions["reviewer_a"] = [FakeModel([], error_class="auth")]
+    fake.sessions["reviewer_a"] = [FakeModel([], error_class="unknown")]
     done, note, end = rv.next()
-    assert (done, end, len(fake.played)) == (["compare:2"], "skipped", 4) and "It stopped: Claude runs are stopped" \
+    assert (done, end, len(fake.played)) == (["compare:2"], "failed", 4) and "It stopped: Claude runs are stopped" \
         in note and ns.governor.stop_all_in_force()
     ns.governor.clear_stop_all()
-    compare(ns, cycle, d, "compare:3", status="running")
-    assert rv.next() == ([], "0 reviews ran.", "ok") and len(fake.played) == 4
+    compare(ns, cycle, d, "compare:3")
+    fake.sessions["reviewer_a"] = [FakeModel([], error_class="rate_limit", resets_at="2026-10-28T05:00:00Z")]
+    done, note, end = rv.next()
+    assert (done, end, len(fake.played)) == (["compare:3"], "skipped", 5) and "It stopped: The Claude usage limit " \
+        "is reached until" in note and not ns.governor.stop_all_in_force()
+    compare(ns, cycle, d, "compare:4", status="running")
+    cycle.clock.set("2026-10-28T17:30:00Z")   # the limit has reset
+    assert rv.next() == ([], "0 reviews ran.", "ok") and len(fake.played) == 5
 
 
 def compare(ns, cycle, d, key, **row):
