@@ -3,6 +3,8 @@ Description=goldpaper: the night's reviews (up to 3 of yours and 1 automatic), o
 Wants=goldpaper-writer.service network-online.target
 After=goldpaper-writer.service network-online.target
 OnFailure=goldpaper-alert@%n.service
+# an encrypted backup after each night that ends well: reviews are records
+OnSuccess=goldpaper-backup.service
 # Runs as goldpaper-agent, never root; auth only CLAUDE_CODE_OAUTH_TOKEN, loaded here and nowhere else.
 
 [Service]
@@ -19,7 +21,7 @@ TimeoutStartSec=300min
 SuccessExitStatus=3
 ReadWritePaths=/var/lib/goldpaper/packs /var/lib/goldpaper/runs /var/lib/goldpaper/agent /var/lib/goldpaper/outbox/queue /var/lib/goldpaper/outbox/alerts /var/lib/goldpaper/outbox/keys /var/lib/goldpaper/locks
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-# Anthropic only: a reviewer has no web; never this host, the tailnet, private or metadata ranges; the DNS stub stays
-# reachable
+# public internet, as the run's (a reviewer has no web tools: only Claude is called); never this host, the tailnet,
+# private or metadata ranges; the DNS stub stays reachable
 IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
 IPAddressAllow=127.0.0.53

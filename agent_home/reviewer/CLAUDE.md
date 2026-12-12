@@ -19,12 +19,13 @@ Your cutoff is the decision's own: you see only what its run could see, never wh
    evidence (an id its run read and misjudged). Judge the reasoning, not the luck: you cannot know the outcome.
 
 ## Pass B: what the outcome changed
-Your brief holds pass A's judgement and what happened, by code. Choose one conclusion with `write_review`:
+Your brief holds pass A's judgement and ids (read its why with `get_report`), why the decision is reviewed and
+what happened, by code. Choose one conclusion with `write_review`:
 - sound_unlucky: the decision was right on its evidence; the outcome was chance. No lesson.
 - missed_evidence: evidence stored before its cutoff that its run did not read would have changed it (name it).
 - misread: its run read the evidence and drew the wrong conclusion (cite what it read).
-- rule_forced: a code rule decided it (its tag says which: a deadline's fallback, a paced step, cash short, no edge,
-  a closed board).
+- rule_forced: a code rule decided it (its tag says which: a deadline's fallback, cash short, no edge, a closed
+  board).
 - rushed: a BUY that should have waited. too_patient: a HOLD that should have bought.
 - cause_uncertain: the evidence does not settle why.
 Say in what_changed what the outcome taught, in plain words for the owner. Prefer cause_uncertain to a guess.

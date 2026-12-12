@@ -68,7 +68,7 @@ def automatic(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar
             continue
         end = min(cutoff.as_of, to_utc_str(parse_utc(d.as_of) + timedelta(days=21)))   # 10 run days, holidays too
         for o in an.readings(store, replace(cutoff, as_of=end), rp.TT_SERIES, "buy", d.as_of, usable=True):
-            if cases.run_days(d.as_of, o.observed_at, calendar) >= rules.review_move_days:
+            if cases.run_days(d.as_of, o.observed_at, calendar) > rules.review_move_days:   # the 10th counts
                 break
             if abs(pct := (dec(o.value) / base - 1) * 100) >= rules.review_move_pct:
                 out.append((f"move:{o.observation_id}", d, "move", f"The TT-bar buy moved {pct:+.1f}% within "
@@ -77,7 +77,8 @@ def automatic(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar
                 after = o.observed_at
                 break
     out += [(f"call:{x['decisions'][0]}", store.record(x["decisions"][0]), "call_false",
-             f"Its call came false by {x['thesis']['by']}: {x['thesis']['call']}", [x["decisions"][0]])
+             f"Its call (by {x['thesis']['by']}, confidence {x['thesis']['confidence']}) came false.",
+             [x["decisions"][0]])
             for x in scoreboard.call_scores(store, cutoff, ds) if x["outcome"] is False]
     weeks: dict[str, list[dict]] = {}
     for a in scoreboard.alternatives(store, cutoff, ds, rules):
@@ -90,15 +91,14 @@ def automatic(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar
                   for week, xs in weeks.items() for a in [min(xs, key=lambda a: bytes_hash(a["decision"].encode()))]]
 
 
-def review_ifs(store: Any, state: RunState, rules: Rules) -> list[Trigger]:
+def review_ifs(store: Any, state: RunState) -> list[Trigger]:
     """Each decision's final-view review_if true now, while its by lasts (the hourly check)."""
-    today, out = karachi_date(state.cutoff.as_of), []
+    today, out = karachi_date(state.cutoff.as_of).isoformat(), []
     for d in ledger.decisions(store, state.cutoff):
-        v = d.body.get("view_ref") and karachi_date(d.as_of) >= today - timedelta(days=rules.review_if_days) \
-            and store.record(d.body["view_ref"])
-        out += [(f"review_if:{v.record_id}:{i}", d, "review_if", f"Its review_if came true: {x['why']}", [d.record_id])
-                for i, x in enumerate(v.body["extensions"][SIGNALS].get("review_if", ()) if v else ())
-                if today.isoformat() <= x["by"] and rp.tripped(store, state, x["test"])]
+        v = d.body.get("view_ref") and store.record(d.body["view_ref"])
+        out += [(f"review_if:{v.record_id}:{i}", d, "review_if", f"Its view's review_if {i + 1} came true.",
+                 [v.record_id]) for i, x in enumerate(v.body["extensions"][SIGNALS].get("review_if", ()) if v else ())
+                if today <= x["by"] and rp.tripped(store, state, x["test"])]
     return out
 
 

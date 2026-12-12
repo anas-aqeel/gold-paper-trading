@@ -350,7 +350,8 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
         ToolSpec("read_news", "read", d["read_news"], obj("item_id", item_id={"type": "string",
                                                                              "pattern": "^nws_" + _ID})),
         ToolSpec("get_report", "read", d["get_report"] + " Returns {report}, {reasoning} or {report_id, section, "
-                 "<section>}.", obj("report_id", report_id={"type": "string", "pattern": "^(?:rpt|rsn)_" + _ID},
+                 "<section>}.", obj("report_id", report_id={"type": "string", "pattern": (
+                     "^(?:rpt|rsn|rev)_" if role == "reviewer" else "^(?:rpt|rsn)_") + _ID},
                                     section={"type": ["string", "null"], "enum": [*REPORT_SECTIONS, None]})),
         ToolSpec("get_finding", "read", d["get_finding"] + " Returns {report_id, finding, evidence, metrics}.",
                  obj("finding_id", finding_id={"type": "string", "pattern": "^fnd_" + _ID})),
@@ -393,7 +394,8 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
                  "URL it or the reasoning cites; blocking only for C1, C2, C8, C10 and C12, always with a target. "
                  "A failed check has an objection, and an objection fails its check.",
                  _sized(critique_input_schema())),
-        *(ToolSpec(n, "write", d[n] + " " + CITES.format("review") + ONLY, _sized(review_input_schema(n)))
+        *(ToolSpec(n, "write", d[n] + " Evidence: an id your brief or a tool answer showed you in this review; never "
+                   "invented. " + ONLY, _sized(review_input_schema(n)))
           for n in ("write_judgement", "write_review")),
         ToolSpec("write_decision", "write", d["write_decision"] + " Exactly one per run, after your final view. "
                  "You write only judgement: code fills in every id, time and price.", decision_input_schema()),

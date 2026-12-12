@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 from goldpaper.agent.budget import _utc_from_unix
 from goldpaper.agent.gateway import WEB_TOOLS, Gateway, gold_tool_ids, role_of
 from goldpaper.agent.specialists import BUILTIN_AGENTS, SUB_AGENT_TOOLS, skill_text
-from goldpaper.config import (AGENT_TOKEN_ENV, DEFAULT_EFFORT, ROLES, RULES, SECRET_ENV, Settings,
+from goldpaper.config import (AGENT_TOKEN_ENV, DEFAULT_EFFORT, ROLES, RULES, RUN_ROLES, SECRET_ENV, Settings,
                               forbidden_agent_env, is_forbidden_agent_env, read_secret, rules_hash)
 from goldpaper.contracts import bytes_hash
 from goldpaper.types import Problem, SessionResult, to_dict
@@ -133,7 +133,7 @@ class ModelBackend(Protocol):
 
 
 def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | None = None,
-              roles: Sequence[str] = ("predictor", "critic")) -> list[Problem]:
+              roles: Sequence[str] = RUN_ROLES) -> list[Problem]:
     """Every reason not to start a session of `roles` (a run's; a review's: the reviewer), in plain English (never a
     secret's value)."""
     out = [_p(P_ENV_FORBIDDEN, f"{name} is set in the agent's environment. The agent runs only on your Max plan login "
@@ -221,8 +221,9 @@ def agent_env(environ: Mapping[str, str], *, config_dir: Path) -> dict[str, str]
 def tool_allowed(tool_name: str, tool_input: Mapping[str, Any], spec: SessionSpec) -> tuple[bool, str]:
     if tool_name in spec.allowed_tools:
         return True, ""
-    return False, (f"{tool_name[:80]} is not one of your tools. Use only the tools of this session, WebSearch and "
-                   "WebFetch; shell, files, skills and every other tool are off.")
+    web = " and ".join(t for t in WEB_TOOLS if t in spec.allowed_tools)   # a reviewer has none
+    return False, (f"{tool_name[:80]} is not one of your tools. Use only the tools of this session{', ' * bool(web)}"
+                   f"{web}; shell, files, skills and every other tool are off.")
 
 
 def _deny(why: str, stop: str | None = None) -> dict:

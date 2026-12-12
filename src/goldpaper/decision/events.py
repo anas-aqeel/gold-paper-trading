@@ -264,7 +264,7 @@ def run_check(*, store: Any, writer: Any, notifier: Any, governor: Any, calendar
             found.append(item("story", f"A breaking story at {log[-1]['outlets']} outlets within "
                                        f"{rules.story_check_hours} h; the quick check says it matters for gold: "
                                        f"{answer['matters']}. Read the items.", [i.item_id for i in group]))
-    reviews.queue(store, writer, reviews.review_ifs(store, state, rules), now)   # Stage 17: reviewed at night
+    reviews.queue(store, writer, reviews.review_ifs(store, state), now)   # Stage 17: reviewed at night
     sell = rp.readable_latest(store, state, rp.TT_SERIES, "sell", usable=True)   # a spent budget runs nothing
     short = sell is not None and (ledger.book(store, state.cutoff, rules).cash
                                   < dec(sell.value) + rules.packing_per_tola_pkr)

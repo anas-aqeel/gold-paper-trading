@@ -30,7 +30,8 @@ SECRET_ENV = {   # secret name (systemd credential file) → the one environment
     "backup_age_recipient": "GOLDPAPER_BACKUP_RECIPIENT",   # an age PUBLIC key; the VPS never holds the private one
     "gold_api_key": "GOLDPAPER_GOLD_API_KEY",               # optional: daily world gold history (cli backfill)
 }
-ROLES = ("predictor", "critic", "reviewer")   # each its own home, gateway, sessions, model and effort ([agent.<role>])
+RUN_ROLES = ("predictor", "critic")   # a run's sessions
+ROLES = (*RUN_ROLES, "reviewer")   # each its own home, gateway, sessions, model and effort ([agent.<role>])
 RULES_VERSION = "p2.0"
 
 

@@ -7,6 +7,10 @@
   "additionalProperties": false,
   "required": ["contract", "schema_version", "review_id", "pass", "run", "as_of", "stored_at", "reviewed", "trigger",
                "model"],
+  "allOf": [
+    { "if": { "properties": { "pass": { "const": "A" } } }, "then": { "required": ["judgement", "would_have", "why"] } },
+    { "if": { "properties": { "pass": { "const": "B" } } }, "then": { "required": ["a_ref", "conclusion", "what_changed"] } }
+  ],
   "properties": {
     "contract": { "const": "review" },
     "schema_version": { "const": "1.0", "description": "Exactly the version of this file. Readers accept any 1.x." },
@@ -73,8 +77,8 @@
     "run_id": { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" },
     "review_id": { "type": "string", "pattern": "^rev_[0-9A-HJKMNP-TV-Z]{26}$" },
     "handle": {
-      "type": "string", "maxLength": 2000, "pattern": "^(?:[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}|https?://\\S+)$",
-      "description": "An id this review was shown or a URL; never invented."
+      "type": "string", "pattern": "^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "An id this review was shown (a reviewer has no web); never invented."
     },
     "pointed": {
       "type": "object", "additionalProperties": false, "required": ["id", "why"],

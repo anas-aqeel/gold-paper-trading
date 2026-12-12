@@ -626,7 +626,7 @@ def cmd_review(args: argparse.Namespace, settings: Settings) -> int:
     if args.action == "next":
         try:
             with job_lock("run", settings.locks_dir):
-                done, note = review.Reviews(
+                done, note, failed = review.Reviews(
                     settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store,
                     writer=writer, registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
                     governor=_governor(settings, store, writer, clock)).next()
@@ -634,10 +634,10 @@ def cmd_review(args: argparse.Namespace, settings: Settings) -> int:
             say("A run is under way: tonight's reviews wait for the next night.")
             return SKIPPED
         say(note)
-        return OK
+        return FAILED if failed else OK
     if args.action == "compare":
-        if not (args.cases and args.models):   # never a default: it costs 2 × cases sessions
-            say("compare runs only with --cases N and --models FIRST SECOND given.")
+        if not (args.models and 1 <= (args.cases or 0) <= 8):   # never a default: it costs 2 × cases sessions
+            say("compare runs only with --cases N (1 to 8) and --models FIRST SECOND given.")
             return NOT_BUILT
         say(review.estimate(store, settings.rules, args.cases))
         writer.append_state(reviews.KIND, f"compare:{new_id('req', clock.now())}", {
@@ -757,7 +757,7 @@ def build_parser() -> argparse.ArgumentParser:
                                        "reviewer models' comparison")
     rv.add_argument("action", choices=["run", "dates", "next", "compare"])
     rv.add_argument("values", nargs="*", metavar="RUN_ID | FROM TO")
-    rv.add_argument("--cases", type=int, help="compare: how many past cases (required)")
+    rv.add_argument("--cases", type=int, help="compare: how many past cases, 1 to 8 (required)")
     rv.add_argument("--models", nargs=2, metavar=("FIRST", "SECOND"), help="compare: the two models (required)")
     return p
 

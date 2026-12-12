@@ -173,7 +173,8 @@ def test_each_run_collects_first_retries_once_30_minutes_after_a_failure_then_ba
     assert str(cli.RETRY) not in prevented + success
     assert "goldpaper-collect.service" not in {one(t, "Unit", "Timer") for t in TIMERS.values()}
     # an encrypted backup follows each run that ends well; no timer of its own
-    assert one(run, "OnSuccess", "Unit") == "goldpaper-backup.service"
+    assert one(run, "OnSuccess", "Unit") == one(SERVICES["goldpaper-review.service"], "OnSuccess", "Unit") == \
+        "goldpaper-backup.service"
     assert "goldpaper-backup.service" not in {one(t, "Unit", "Timer") or n.replace(".timer", ".service")
                                               for n, t in TIMERS.items()}
 

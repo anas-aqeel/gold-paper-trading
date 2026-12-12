@@ -410,16 +410,20 @@ def test_lock_file_of_another_user_is_opened_read_only(settings, monkeypatch):
 
 
 def test_review_queues_the_owners_and_the_comparison_needs_its_cases_and_tells_its_cost(env, capsys):
-    """Stage 17: `review run RUN_ID` and `review dates FROM TO` queue his; `review compare` refuses without --cases
-    and prints its cost before it is queued (it runs at night, in test mode)."""
+    """Stage 17: `review run RUN_ID` and `review dates FROM TO` queue his; `review compare` refuses without --models
+    or 1 to 8 --cases and prints its cost before it is queued (it runs at night, in test mode); `review next` fails
+    (OnFailure alerts) when its preflight does."""
     from goldpaper.decision import reviews
     from kfixtures import full_run
     rig = full_run(env.k, env.settings)
     assert cli.main(["review", "run", rig.state.cutoff.run_id]) == 0 and cli.main(["review", "dates", "2026-10-27",
                                                                                    "2026-10-27"]) == 2
     assert "Nothing queued: no decision there, or its review is queued already." in capsys.readouterr().err
-    assert cli.main(["review", "compare", "--models", "a", "b"]) == 2
-    assert "compare runs only with --cases N and --models FIRST SECOND given." in capsys.readouterr().err
+    for bad in (["--models", "a", "b"], ["--cases", "0", "--models", "a", "b"], ["--cases", "9", "--models", "a", "b"],
+                ["--cases", "8"]):
+        assert cli.main(["review", "compare", *bad]) == 2
+        assert "compare runs only with --cases N (1 to 8) and --models FIRST SECOND given." in capsys.readouterr().err
+    assert cli.main(["review", "next"]) == 1 and "No review: " in capsys.readouterr().err
     assert cli.main(["review", "compare", "--cases", "8", "--models", "a", "b"]) == 0
     assert "pass A of 8 past cases with each of the two models: 16 sessions of at most 15 minutes" in \
         capsys.readouterr().err

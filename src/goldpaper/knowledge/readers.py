@@ -130,14 +130,15 @@ class Readers:
 
     # --- get_report and get_finding
     def get_report(self, report_id: str, section: str | None = None) -> dict:
-        """A Report (a section of it), or a reasoning record, as of the cutoff."""
+        """A Report (a section of it), or a reasoning record, as of the cutoff; to a reviewer, a review too."""
         self.last_reads = []
         stored = self.store.record(report_id)
-        if stored is None or stored.record_type not in ("report", "reasoning") or self._hidden(stored):
+        kinds = ("report", "reasoning", "review") if self.state.role == "reviewer" else ("report", "reasoning")
+        if stored is None or stored.record_type not in kinds or self._hidden(stored):
             return self._absent("get_report", "report")
         report = stored.record_type == "report"
         read = self._report_read(stored, "get_report") if report else {
-            "tool": "get_report", "record_type": "reasoning", "gate": record_gate(stored)}
+            "tool": "get_report", "record_type": stored.record_type, "gate": record_gate(stored)}
         if self.state.role == "predictor" and not self.state.reasoning_id and (
                 not report or stored.body["producer"]["name"] == "predictor") and not gateway(
                 read, self.state.gate_run()):   # a fresh view first (Stage 17); no gate read is logged
@@ -149,7 +150,7 @@ class Readers:
         if section in (None, "findings"):   # read in full: a summary or one finding is not the Report
             self.state.opened.add(stored.record_id)
         if not report:
-            return {"reasoning": dict(stored.body)}
+            return {stored.record_type: dict(stored.body)}
         if section is None:   # a specialist never sees the question a follow-up asked (it may name the position)
             return {"report": dict(stored.body) | ({"request": dict(stored.body["request"], question=None)}
                                                     if self.scope and self.scope.own else {})}
@@ -189,7 +190,7 @@ class Readers:
                           o.observation_id] for d, o in last],
                 "note": "Stored since collection began; world gold (World Bank monthly averages, or gold-api daily) "
                         "and the interbank dollar (APP's archive) also before it, backfilled and marked by their "
-                        "source. Use WebSearch for older history."}
+                        "source." + " Use WebSearch for older history." * (self.state.role != "reviewer")}
 
     def news_history(self, days: int, query: str | None = None) -> dict:
         """Stored, tagged items first stored in the last `days`, newest first, at most NEWS_HISTORY_MAX."""

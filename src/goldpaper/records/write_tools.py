@@ -57,7 +57,8 @@ MAX_CRITIQUES = 2
 AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
 WRITER = {"write_reasoning": "predictor", "write_view": "predictor", "write_decision": "predictor",
           "write_critique": "critic", "write_judgement": "reviewer", "write_review": "reviewer"}
-FORCED = ("deadline_buy", "paced_wait", "cash_short", "no_edge_step", "board_closed")   # tags a code rule decided
+FORCED = ("deadline_buy", "cash_short", "no_edge_step", "board_closed")   # tags only a code rule sets (a paced wait
+# may also be a HOLD with an edge)
 NEXT_TEXT = {
     "reasoning": "Write your reasoning first (write_reasoning): competing scenarios argued for and against, then a "
                  "pre-mortem.",
@@ -522,11 +523,13 @@ class WriteTools:
                         refs=refs)
 
     def _store_receipt(self, receipt: Receipt) -> Receipt:
-        c = self.state.cutoff
+        """Under the run's cutoff; a review's under its own run and time, never the reviewed run's."""
+        c, rv = self.state.cutoff, self.state.review
+        run, at = (RunRef(**rv["run"]), to_utc_str(self.clock.now())) if rv else (c.ref(), c.as_of)
         body = {"receipt": receipt.contract(), "receipt_id": receipt.receipt_id, "record_id": receipt.record_id,
                 "action": receipt.action, "status": receipt.status}
         self.writer.append_records([PendingRecord(record_type="receipt", record_id=receipt.receipt_id, body=body,
-                                                  run=c.ref(), as_of=c.as_of)])
+                                                  run=run, as_of=at)])
         return receipt
 
     def _refuse(self, tool: str, record_type: str, errors: Sequence[Problem]) -> Receipt:
@@ -1215,7 +1218,7 @@ class WriteTools:
                "rushed": action != "BUY" and "only a BUY is rushed",
                "too_patient": action != "HOLD" and "only a HOLD is too patient"}.get(c)
         errors = self._review_errors("write_review", d) + [_fe(f"{c}: {why}.", "conclusion")] * bool(why) + [
-            _fe(f"Evidence {h[:200]} was not shown to you.", "evidence") for h in d.get("evidence", ())
+            _fe(f"Evidence {h} was not shown to you.", "evidence") for h in d.get("evidence", ())
             if h not in seen]
         return self._review("write_review", d, errors)
 
@@ -1228,7 +1231,7 @@ class WriteTools:
         return [_fe(f"Missed {i + 1}: {x['id']} {why}.", f"missed/{i}") for i, x in enumerate(d.get("missed", ()))
                 if (why := "was not shown to you" if x["id"] not in seen else
                     "was read by the run under review" if x["id"] in rv["read"] else
-                    "was stored after its cutoff" if not self._stored_by(x["id"], rv["gate"]) else None)]
+                    "was not stored by its cutoff" if not self._stored_by(x["id"], rv["gate"]) else None)]
 
     def _stored_by(self, h: str, gate: Mapping[str, Any]) -> bool:
         """A news item, a reading or a record readable at `gate`."""
