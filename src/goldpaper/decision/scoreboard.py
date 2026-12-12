@@ -229,7 +229,7 @@ def scorecard(store: Any, cutoff: Cutoff, rules: Rules, s: Mapping[str, Any]) ->
             "benchmarks": s.get("net_worth") is not None and {
                 "ours": {"entry": s["book"].average_cost(), "worth": s["net_worth"]},
                 "weekly": {"entry": s["weekly"][2], "worth": s["weekly"][1]},
-                "first_day": s["hold"] and {"entry": s["first"] + rules.packing_per_tola_pkr, "worth": s["hold"][1]}},
+                "first_day": s["hold"] and {"entry": s["hold"][2], "worth": s["hold"][1]}},
             "periods": ledger.periods(store, rules, cutoff), "headline": s.get("headline")}
 
 

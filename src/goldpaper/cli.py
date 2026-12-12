@@ -564,20 +564,35 @@ def cmd_source(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def cmd_period(args: argparse.Namespace, settings: Settings) -> int:
-    """A new test period (Stage 17): its label, start, release and cash; the book counts from it, the headline keeps
-    every period's result. Confirmed by email."""
+    """start: a new test period (Stage 17), its label, start, release and cash; the book counts from it, the headline
+    keeps every period's result. add-cash: cash added to the current period (the owner, 12 Dec), never profit: the
+    benchmarks invest it from its first decision on. Confirmed by email."""
     try:
-        cash = Decimal(args.cash) if args.cash else settings.rules.start_cash_pkr
+        cash = Decimal(args.cash) if args.cash else None if args.action == "add-cash" else settings.rules.start_cash_pkr
     except InvalidOperation:
         cash = None
     if cash is None or not cash.is_finite() or cash <= 0:
         say(f"Not an amount above 0: --cash {args.cash!r}.")
         return NOT_BUILT
-    clock = _clock()
-    if args.label in _store(settings).states("period") or args.label == "1":
+    clock, store = _clock(), _store(settings)
+    now = to_utc_str(clock.now())
+    rows = store.states("period").values()
+    current = max(rows, key=lambda p: p["start"])["label"] if rows else "1"
+    if args.action == "add-cash":
+        if args.label != current:
+            say(f"Test period {args.label} is not the current one ({current}): cash is added to the current period.")
+            return NOT_BUILT
+        _writer(settings).append_state("deposit", now, {"period": current, "at": now, "amount": str(cash),
+                                                        "release": RELEASE_TAG})
+        text = (f"Done: {rp.fmt_rs(cash)} cash added to test period {current} at {fmt_pkt(now)} (release "
+                f"{RELEASE_TAG}). It is cash put in, never profit: the P&L counts against it, and buy-and-hold and "
+                f"weekly buying invest it from the next decision.")
+        _outbox(settings, clock).send(compose.control_message(text, clock=clock))
+        say(text)
+        return OK
+    if args.label in store.states("period") or args.label == "1":
         say(f"Test period {args.label} already exists.")
         return NOT_BUILT
-    now = to_utc_str(clock.now())
     _writer(settings).append_state("period", args.label, {"label": args.label, "start": now, "release": RELEASE_TAG,
                                                           "cash": str(cash)})
     text = (f"Done: test period {args.label} starts {fmt_pkt(now)} with {rp.fmt_rs(cash)} cash (release "
@@ -683,10 +698,11 @@ def build_parser() -> argparse.ArgumentParser:
     so = sub.add_parser("source", help="resume a paused source")
     so.add_argument("action", choices=["resume"])
     so.add_argument("source_id")
-    pe = sub.add_parser("period", help="start a test period: the book counts from it; the headline sums them all")
-    pe.add_argument("action", choices=["start"])
-    pe.add_argument("label")
-    pe.add_argument("--cash", help="its paper cash (default: the rules' starting cash)")
+    pe = sub.add_parser("period", help="start a test period (the book counts from it; the headline sums them all) or "
+                                       "add cash to the current one")
+    pe.add_argument("action", choices=["start", "add-cash"])
+    pe.add_argument("label", help="the period's label (add-cash: the current period's)")
+    pe.add_argument("--cash", help="start: its paper cash (default: the rules' starting cash); add-cash: the amount")
     sub.add_parser("gate-report", help="Gate G's report by email: each condition met or not")
     bu = sub.add_parser("budget", help="show or clear the agent's stop-all")
     bu.add_argument("action", choices=["show", "clear-stop"])

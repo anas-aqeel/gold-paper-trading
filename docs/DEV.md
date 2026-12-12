@@ -191,7 +191,7 @@ Test folders: data → `tests/data`; knowledge → `tests/knowledge`, `tests/rec
 `WriterServer`; `run daily|event` → `Cycle(..., backend=SdkBackend())` (exit 75: the unit retries a daily run in 30 min);
 `check` → `events.run_check`; `due`; `backfill`
 (once) → `data.backfill` collectors;
-`notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender; `health`, `backup`, `restore-test`, `verify-chain`, `prune-articles` (after each collection); admin: `token`, `period start` (a test period, confirmed by email), `source resume`, `budget`, `gate-report` → `scoreboard.gate_g`, then the outbox.
+`notify retry|list|unit-failed|skip` and `notify-test` → the outbox and sender; `health`, `backup`, `restore-test`, `verify-chain`, `prune-articles` (after each collection); admin: `token`, `period start` (a test period) and `period add-cash` (cash put in, never profit), each confirmed by email, `source resume`, `budget`, `gate-report` → `scoreboard.gate_g`, then the outbox.
 
 **Read-only store access.** Every job but the writer opens the store with `db.connect_ro` as a user that cannot write
 its folder; this needs the writer's `-wal`/`-shm` files, so every reading unit has `Wants=`/`After=` the writer.

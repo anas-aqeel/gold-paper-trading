@@ -257,6 +257,19 @@ def test_a_test_period_starts_once_and_is_confirmed_by_email(env, capsys):
     assert "3" not in env.store.states("period")
 
 
+def test_cash_is_added_only_to_the_current_period_and_confirmed_by_email(env, capsys):
+    """The owner, 12 Dec: `goldpaper period add-cash <current label> --cash N` writes a deposit row (period, time,
+    amount, release) and an email confirms it; another period's label or no amount is refused."""
+    assert cli.main(["period", "add-cash", "2", "--cash", "1000000"]) != 0
+    assert "Test period 2 is not the current one (1)" in capsys.readouterr().err
+    assert cli.main(["period", "add-cash", "1"]) != 0 and "Not an amount above 0: --cash None." in \
+        capsys.readouterr().err
+    assert cli.main(["period", "add-cash", "1", "--cash", "1000000"]) == 0
+    assert list(env.store.states("deposit").values()) == [{"period": "1", "at": "2026-10-27T13:00:00Z",
+                                                           "amount": "1000000", "release": RELEASE_TAG}]
+    assert "Done: Rs 1,000,000 cash added to test period 1 at 27 Oct 2026, 18:00 PKT" in _queued(env.settings)[-1]
+
+
 def test_token_budget_and_articles(env, capsys):
     assert cli.main(["token", "expires-on", "2027-10-30"]) == 0
     assert cli.main(["token", "expires-on", "2026-10-27"]) == 2 and cli.main(["token", "expires-on", "30/10/2027"]) == 2

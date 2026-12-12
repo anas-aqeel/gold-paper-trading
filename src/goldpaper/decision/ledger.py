@@ -2,8 +2,8 @@
 and 1-tola bars. BUY n pays n × (TT-bar sell + packing); SELL n is paid n × TT-bar buy and takes n / held of the cost
 held (to the paisa, half-even; selling all that is held takes the rest), so net worth = start + realised + unrealised
 exactly. Buy-and-hold buys as many tolas as the cash allows at the first decision's TT-bar sell and keeps them.
-Test periods (Stage 17): the book counts from the current period's start with its cash; the headline sums every
-period's result, so a fresh start never improves it."""
+Test periods (Stage 17): the book counts from the current period's start with its cash and any cash added to it; the
+headline sums every period's result, so a fresh start never improves it and added cash is never profit."""
 
 from __future__ import annotations
 
@@ -80,10 +80,36 @@ def book_of(records: Sequence[StoredRecord], rules: Rules) -> Book:
     return book
 
 
-def anchor(records: Sequence[StoredRecord]) -> Decimal | None:
-    """The TT-bar sell the first decision saw (its market conditions: a HOLD has no fill)."""
-    return next((Decimal(m["value"]) for r in records[:1] for m in r.body["market_conditions"]
+def _sell(r: StoredRecord) -> Decimal | None:
+    """The TT-bar sell a decision saw (its market conditions: a HOLD has no fill)."""
+    return next((Decimal(m["value"]) for m in r.body["market_conditions"]
                  if (m["name"], m["side"]) == (rp.TT_SERIES, "sell")), None)
+
+
+def anchor(records: Sequence[StoredRecord]) -> Decimal | None:
+    """The TT-bar sell the first decision saw."""
+    return _sell(records[0]) if records else None
+
+
+def cash_in(p: Mapping[str, Any], by: str | None = None) -> Decimal:
+    """A period's cash put in by `by` (all of it with None): its start's and each `goldpaper period add-cash`."""
+    return Decimal(p["cash"]) + sum((Decimal(a["amount"]) for a in p["added"] if by is None or a["at"] <= by),
+                                    Decimal(0))
+
+
+def hold(p: Mapping[str, Any], records: Sequence[StoredRecord], sell_now: Decimal | None, tt_buy: Decimal,
+         rules: Rules, by: str | None = None) -> tuple[int, Decimal, Decimal] | None:
+    """Buy-and-hold ('everything on the first day'): the period's cash all in at its first decision's TT-bar sell
+    (sell_now before one), each cash added by `by` at the first decision's on or after it (cash until then), kept;
+    (tolas, worth at tt_buy, average cost a tola, packing in); None without a first price or a tola."""
+    lots = [(Decimal(p["cash"]), anchor(records) or sell_now)] + [
+        (Decimal(a["amount"]), next((_sell(r) for r in records if r.as_of >= a["at"]), None))
+        for a in p["added"] if by is None or a["at"] <= by]
+    if lots[0][1] is None:
+        return None
+    got = [benchmark(s, tt_buy, replace(rules, start_cash_pkr=c)) if s else (0, c) for c, s in lots]
+    n, worth = sum(g[0] for g in got), sum(g[1] for g in got)
+    return (n, worth, (sum(c for c, _ in lots) - worth + n * tt_buy) / n) if n else None
 
 
 def timing(store: Any, cutoff: Cutoff, rules: Rules) -> str:
@@ -106,21 +132,23 @@ def timing(store: Any, cutoff: Cutoff, rules: Rules) -> str:
 def periods(store: Any, rules: Rules, cutoff: Cutoff) -> list[dict]:
     """The test periods begun by the cutoff, oldest first: period 1 implicit from its first decision (None before
     one) with the starting cash (its book holds every decision before period 2), then each `goldpaper period start`
-    row."""
+    row; each with `added`, the cash added to it by the cutoff (`goldpaper period add-cash`), oldest first."""
     rows = sorted((p for p in store.states("period").values() if p["start"] <= cutoff.as_of), key=lambda p: p["start"])
     first = next((d.as_of for d in decisions(store, cutoff) if not rows or d.as_of < rows[0]["start"]), None)
-    return [{"label": "1", "start": first, "cash": str(rules.start_cash_pkr), "release": None}] + rows
+    adds = sorted((a for a in store.states("deposit").values() if a["at"] <= cutoff.as_of), key=lambda a: a["at"])
+    return [p | {"added": [a for a in adds if a["period"] == p["label"]]}
+            for p in [{"label": "1", "start": first, "cash": str(rules.start_cash_pkr), "release": None}] + rows]
 
 
 def _span(store: Any, cutoff: Cutoff, rules: Rules, ps: Sequence[dict], i: int) -> tuple[Rules, list[StoredRecord]]:
-    """Period i's rules (its cash as the start) and decisions, before the next period's start."""
+    """Period i's rules (the cash put in as the start) and decisions, before the next period's start."""
     end = ps[i + 1]["start"] if i + 1 < len(ps) else None
-    return replace(rules, start_cash_pkr=Decimal(ps[i]["cash"])), [
+    return replace(rules, start_cash_pkr=cash_in(ps[i])), [
         d for d in decisions(store, cutoff) if (not i or d.as_of >= ps[i]["start"]) and (end is None or d.as_of < end)]
 
 
 def period(store: Any, cutoff: Cutoff, rules: Rules) -> tuple[dict, Rules, list[StoredRecord]]:
-    """The current test period, its rules (its cash as the start) and its decisions."""
+    """The current test period, its rules (the cash put in as the start) and its decisions."""
     ps = periods(store, rules, cutoff)
     return ps[-1], *_span(store, cutoff, rules, ps, len(ps) - 1)
 
@@ -145,32 +173,33 @@ def headline(store: Any, cutoff: Cutoff, rules: Rules) -> Decimal | None:
 
 
 def period_words(p: Mapping[str, Any], total: Decimal | None) -> str | None:
-    """'Test period 2 (from 1 Dec 2026); every period together: -Rs 3,200'; None without the headline."""
-    since = f"from {fmt_day(karachi_date(p['start']))}" if p["start"] else "no decision yet"
+    """'Test period 2 (from 1 Dec 2026; Rs 1,000,000 added 12 Dec 2026); every period together: -Rs 3,200'; None
+    without the headline."""
+    since = "; ".join([f"from {fmt_day(karachi_date(p['start']))}" if p["start"] else "no decision yet"] + [
+        f"{rp.fmt_rs(a['amount'])} added {fmt_day(karachi_date(a['at']))}" for a in p["added"]])
     return None if total is None else (f"Test period {p['label']} ({since}); every period together: "
                                        f"{rp.fmt_rs(total, signed=True)}")
 
 
-def weekly(records: Sequence[StoredRecord], tt_buy: Decimal, rules: Rules) -> tuple[int, Decimal, Decimal | None]:
+def weekly(p: Mapping[str, Any], records: Sequence[StoredRecord], tt_buy: Decimal, rules: Rules
+           ) -> tuple[int, Decimal, Decimal | None]:
     """Steady weekly buying from the period's start: 1 tola at each Karachi week's first scheduled run's TT-bar sell
-    plus packing while the cash buys one; (tolas, worth at tt_buy, average entry a tola)."""
-    cash, paid, n, weeks = rules.start_cash_pkr, Decimal(0), 0, set()
+    plus packing while the cash put in by then buys one; (tolas, worth at tt_buy, average entry a tola)."""
+    paid, n, weeks = Decimal(0), 0, set()
     for r in records:
-        week = karachi_date(r.as_of).isocalendar()[:2]
-        sell = next((Decimal(m["value"]) for m in r.body["market_conditions"]
-                     if (m["name"], m["side"]) == (rp.TT_SERIES, "sell")), None)
+        week, sell = karachi_date(r.as_of).isocalendar()[:2], _sell(r)
         if r.body.get("slot") != "event" and week not in weeks and sell is not None:
             weeks.add(week)
-            if cash >= (each := sell + rules.packing_per_tola_pkr):
-                cash, paid, n = cash - each, paid + each, n + 1
-    return n, cash + n * tt_buy, paid / n if n else None
+            if cash_in(p, r.as_of) - paid >= (each := sell + rules.packing_per_tola_pkr):
+                paid, n = paid + each, n + 1
+    return n, cash_in(p) - paid + n * tt_buy, paid / n if n else None
 
 
 def summary(state: RunState, store: Any, rules: Rules) -> dict:
     """The ledger at the run's cutoff, of the current test period: its book and tt_buy (None when the TT-bar buy is
-    missing, suspect or not read by this run); with a tt_buy, also net_worth, pnl (against the period's cash), first
-    (buy-and-hold's TT-bar sell), hold (buy-and-hold's tolas and value; None without a first), weekly (steady weekly
-    buying's tolas, worth and average entry) and the period with the headline."""
+    missing, suspect or not read by this run); with a tt_buy, also net_worth, pnl (against the cash put in), hold
+    (buy-and-hold's tolas, worth and average cost), weekly (steady weekly buying's tolas, worth and average entry) and
+    the period with the headline."""
     base = rules
     current, rules, records = period(store, state.cutoff, base)
     book = book_of(records, rules)
@@ -178,11 +207,10 @@ def summary(state: RunState, store: Any, rules: Rules) -> dict:
                  for o in (rp.readable_latest(store, state, rp.TT_SERIES, s) for s in ("sell", "buy")))
     if buy is None:
         return {"book": book, "tt_buy": None}
-    tt_buy, first = Decimal(buy.value), anchor(records) or (Decimal(sell.value) if sell else None)
-    worth = book.net_worth(tt_buy)
-    return {"book": book, "tt_buy": tt_buy, "net_worth": worth, "pnl": worth - rules.start_cash_pkr, "first": first,
-            "hold": None if first is None else benchmark(first, tt_buy, rules),
-            "weekly": weekly(records, tt_buy, rules),
+    tt_buy, worth = Decimal(buy.value), book.net_worth(Decimal(buy.value))
+    return {"book": book, "tt_buy": tt_buy, "net_worth": worth, "pnl": worth - rules.start_cash_pkr,
+            "hold": hold(current, records, sell and Decimal(sell.value), tt_buy, base),
+            "weekly": weekly(current, records, tt_buy, rules),
             "period": current, "headline": headline(store, state.cutoff, base)}
 
 
@@ -202,9 +230,9 @@ def lines(state: RunState, store: Any, rules: Rules) -> list[str]:
         x for x in [period_words(s["period"], s["headline"])] if x]
     if s["hold"] is None:
         return out
-    n, value = s["hold"]
+    n, value, entry = s["hold"]
     pct = ((worth - value) / value * 100).quantize(PAISA, ROUND_HALF_EVEN)
-    return out + [f"Buy-and-hold: {rp.fmt_rs(value)} ({n} tola{'s' * (n != 1)} bought at the TT-bar sell "
-                  f"{rp.fmt_rs(s['first'])} plus packing)",
+    return out + [f"Buy-and-hold: {rp.fmt_rs(value)} ({n} tola{'s' * (n != 1)} bought at "
+                  f"{rp.fmt_rs(entry.quantize(Decimal(1)))} a tola, packing in)",
                   f"Net worth vs buy-and-hold: {rp.fmt_rs(worth - value, signed=True)} "
                   f"({'+' if pct > 0 else ''}{pct}%)"]

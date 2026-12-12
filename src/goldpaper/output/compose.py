@@ -173,7 +173,7 @@ def _account(a: Mapping[str, Any]) -> list[str]:
             ("Net worth", "not available (the TT-bar buy at the cutoff is missing, failed or suspect)"
              if a["tt_buy"] is None else f"{_rs(a['net_worth'])}   (P&L {_rs(a['pnl'], signed=True)})")]
     if a.get("hold"):
-        n, value = a["hold"]
+        n, value = a["hold"][:2]
         ahead = a["net_worth"] - value
         rows.append(("vs holding", f"{_rs(ahead, signed=True)} {'ahead of' if ahead >= 0 else 'behind'} simply "
                                    f"holding {_tolas(n)}"))

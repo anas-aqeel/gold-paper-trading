@@ -132,6 +132,18 @@ def test_every_view_builds_from_the_store(decided):
     assert len(sch["next"]) == 4 and sch["paused"] is None and sch["controls"] == []
 
 
+def test_added_cash_counts_as_put_in_from_its_day_and_buy_and_hold_keeps_it_as_cash_until_a_decision(decided, kstore):
+    """The owner, 12 Dec: Rs 500,000 added after the 27 Oct BUY 1 is cash put in (P&L unchanged), in the day's series
+    for both lines, and named beside the period."""
+    d, _ = decided
+    at = shift(RUN_AT, minutes=30)
+    kstore.writer.append_state("deposit", at, {"period": "1", "at": at, "amount": "500000", "release": "x"})
+    a = plain(dashboard.account(d))
+    assert [Decimal(a[k]) for k in ("start", "cash", "net_worth", "pnl")] == [1500000, 1075844, 1496800, -3200]
+    assert [Decimal(a["series"][-1][k]) for k in ("net_worth", "hold")] == [1496800, 151688 + 500000 + 2 * 420956]
+    assert a["scorecard"]["periods"][0]["added"] == [{"period": "1", "at": at, "amount": "500000", "release": "x"}]
+
+
 def test_a_levels_trail_shows_its_first_price_moves_reaches_and_reasons(kstore, settings):
     """Stage 15: yesterday's Rs 415,000 level, reached this morning; today's run buys a tola and moves it down to
     Rs 405,000 (it keeps its first price and date); tomorrow's waits and lowers it to Rs 400,000 on new evidence, which

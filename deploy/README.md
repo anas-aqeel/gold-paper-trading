@@ -56,7 +56,8 @@ and health alerts you; fix it, then `sudo goldpaper notify-test`. One refused me
 
 ## Commands
 `sudo goldpaper notify list | notify-test | verify-chain | budget show | budget clear-stop --note "..." |
-source resume SOURCE_ID | period start LABEL [--cash N] | gate-report` (Gate G's conditions by email). Backups are
+source resume SOURCE_ID | period start LABEL [--cash N] | period add-cash CURRENT_LABEL --cash N |
+gate-report` (Gate G's conditions by email). Backups are
 restored daily by your private backup repo with `restore-test.sh`. It pulls `backups/latest.tar.gz.age` after the
 runs (about 14:30 and 20:30 PKT Mon–Sat) as its own SSH user (here `backup-pull`), never root or a member of group
 goldpaper (that group reads the admin config and can block runs); give it the backups only (package `acl`):

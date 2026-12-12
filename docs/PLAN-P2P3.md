@@ -541,7 +541,8 @@ News and voices come first: you asked above all for news, geopolitics and what t
     refuses the predictor's own past views and reasoning until then. The view then says what changed and why.
   - Test periods: `goldpaper period start <label>` opens one with its start date, release, cash and benchmarks; the
     book counts from it. The headline is continuous: every period's result summed, so a fresh start can never improve
-    it.
+    it. `goldpaper period add-cash <current label> --cash N` adds cash put in (owner, 12 Dec): never profit; the
+    benchmarks invest it from the first decision on or after it.
 - **Step 2, reviews:** started by code (a 5% move within 10 run days either way, one review per move naming its local
   quote; a call scored false; a sample of good waits and buys), by the system's own `review_if` (up to 3 a run, at
   most 30 days) or by the owner (a run's Review button, Review these dates, `goldpaper review`); at most 1 automatic
