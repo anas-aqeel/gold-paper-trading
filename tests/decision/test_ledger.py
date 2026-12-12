@@ -131,38 +131,58 @@ def test_a_test_period_keeps_its_own_book_and_the_headline_keeps_every_period(ks
         "Bought 1 tola at average Rs 424,156"), "this period's buy only, not period 1's two"
 
 
+def _rec(at, sell=None, slot=None):
+    """A decision as the ledger reads it: its time, the TT-bar sell it saw (None: not in its conditions), its slot."""
+    return SimpleNamespace(as_of=at, body={"market_conditions": [{"name": TT, "side": "sell", "value": sell}] * bool(
+        sell)} | ({"slot": slot} if slot else {}))
+
+
 def test_steady_weekly_buying_takes_one_tola_at_each_weeks_first_scheduled_run():
-    """Stage 17: while the cash buys one; an event run never counts; (tolas, worth, average entry)."""
-    def rec(at, sell, slot=None):
-        return SimpleNamespace(as_of=at, body={"market_conditions": [{"name": TT, "side": "sell", "value": sell}]}
-                               | ({"slot": slot} if slot else {}))
-    days = [rec("2026-11-23T07:00:00Z", "400000", "event"), rec("2026-11-23T13:00:00Z", "410000"),
-            rec("2026-11-24T07:00:00Z", "300000"), rec("2026-11-30T07:00:00Z", "420000"),
-            rec("2026-12-07T07:00:00Z", "430000")]
+    """Stage 17: while the cash put in by then buys one; an event run never counts; (tolas, worth, average entry)."""
+    days = [_rec("2026-11-23T07:00:00Z", "400000", "event"), _rec("2026-11-23T13:00:00Z", "410000"),
+            _rec("2026-11-24T07:00:00Z", "300000"), _rec("2026-11-30T07:00:00Z", "420000"),
+            _rec("2026-12-07T07:00:00Z", "430000")]
     p = {"cash": "900000", "added": []}
     assert lg.weekly(p, days, D(420000), RULES) == (2, D(900000) - D(412000) - D(422000) + 2 * D(420000), D(417000))
-    p["added"] = [{"at": "2026-12-01T00:00:00Z", "amount": "400000"}]   # week 50's tola: added after week 49's run
-    assert lg.weekly(p, days, D(420000), RULES) == (3, D(1300000) - D(1266000) + 3 * D(420000), D(422000))
+    p = {"cash": "500000", "added": [{"at": "2026-12-01T00:00:00Z", "amount": "800000"}]}   # after week 49's run
+    assert lg.weekly(p, days, D(420000), RULES) == (2, D(1300000) - D(844000) + 2 * D(420000), D(422000))
+
+
+def test_buy_and_hold_pools_the_cash_left_with_each_added_cash_at_the_next_sell():
+    """Added before the first decision: all of it at that sell (3 tolas, never 1 + 1 + 0); added later: with the cash
+    left, at the first decision on or after it that saw a TT-bar sell; none: kept as cash; a period's cash that buys
+    no tola: (0, cash, None)."""
+    p = {"cash": "500000", "start": "2026-11-01T00:00:00Z", "added": [
+        {"at": "2026-11-01T01:00:00Z", "amount": "500000"}, {"at": "2026-11-01T02:00:00Z", "amount": "300000"}]}
+    assert lg.hold(p, [_rec("2026-11-02T07:00:00Z", "422156")], None, D(420956), RULES) == (
+        3, D(1300000) - 3 * D(424156) + 3 * D(420956), D(424156))
+    recs = [_rec("2026-11-02T07:00:00Z", "422156"), _rec("2026-11-03T07:00:00Z"), _rec("2026-11-04T07:00:00Z", "398000")]
+    p = {"cash": "1000000", "start": "2026-11-02T07:00:00Z", "added": [{"at": "2026-11-02T08:00:00Z",
+                                                                         "amount": "700000"}]}
+    assert lg.hold(p, recs, None, D(400000), RULES) == (4, D(1700000) - 2 * D(424156) - 2 * D(400000) + 4 * D(400000),
+                                                        (2 * D(424156) + 2 * D(400000)) / 4), "151,688 + 700,000 left"
+    assert lg.hold(p, recs[:2], None, D(400000), RULES) == (2, D(851688) + 2 * D(400000), D(424156))
+    assert lg.hold({"cash": "300000", "start": None, "added": []}, recs, None, D(400000), RULES) == (0, D(300000), None)
 
 
 def test_added_cash_is_put_in_never_profit_and_the_benchmarks_invest_it_from_its_next_decision(kstore, settings):
     """The owner, 12 Dec: `goldpaper period add-cash` adds to the current period. Book and P&L count it as cash put
     in; buy-and-hold keeps it as cash until the first decision on or after it, then buys at that decision's TT-bar
-    sell; the dashboard's day series counts it from its day."""
+    sell with the cash left."""
     full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z", decision=decide("BUY", 2))
     kstore.writer.append_state("deposit", "2026-10-27T00:00:00Z", {"period": "1", "at": "2026-10-27T00:00:00Z",
                                                                    "amount": "500000", "release": "x"})
     before = make_state(run_id=NEXT_RUN_ID, as_of="2026-10-26T23:00:00Z").cutoff
     assert lg.periods(kstore.reader, RULES, before)[0]["added"] == [], "not yet added at that cutoff"
-    rig = full_run(kstore, settings, decision=decide("BUY", 1))   # sell 422,156 on 27 Oct
+    rig = full_run(kstore, settings, decision=decide("BUY", 1), overrides={(TT, "buy"): "430000", (TT, "sell"): "431200"})
     c, s = rig.state.cutoff, lg.summary(rig.state, kstore.reader, RULES)
     records = lg.decisions(kstore.reader, c)
-    assert lg.book(kstore.reader, c, RULES) == lg.Book(D("227532.00"), 3, D("1272468.00"))
-    assert s["pnl"] == 3 * D(420956) + D(227532) - D(1500000) == s["headline"] == D(-9600), "never profit"
-    assert s["hold"] == (3, D(151688) + D(75844) + 3 * D(420956), D(424156)), "a tola from the added cash on 27 Oct"
-    assert lg.hold(s["period"], records[:1], None, D(420956), RULES) == (
-        2, D(151688) + D(500000) + 2 * D(420956), D(424156)), "no decision since it was added: kept as cash"
-    assert lg.hold(s["period"], records, None, D(420956), RULES, by="2026-10-26T23:59:59Z") == (
-        2, D(151688) + 2 * D(420956), D(424156)), "added after `by`: left out"
+    assert lg.book(kstore.reader, c, RULES) == lg.Book(D("218488.00"), 3, D("1281512.00"))
+    assert s["pnl"] == 3 * D(430000) + D(218488) - D(1500000) == s["headline"] == D(8488), "never profit"
+    assert s["hold"] == (3, D(218488) + 3 * D(430000), D(1281512) / 3), "a tola at 27 Oct's 431,200 + packing"
+    assert lg.hold(s["period"], records[:1], None, D(430000), RULES) == (
+        2, D(151688) + D(500000) + 2 * D(430000), D(424156)), "no decision since it was added: kept as cash"
+    assert lg.hold(s["period"], records, None, D(430000), RULES, by="2026-10-26T23:59:59Z") == (
+        2, D(151688) + 2 * D(430000), D(424156)), "added after `by`: left out"
     assert lg.lines(rig.state, kstore.reader, RULES)[5] == (
-        "Test period 1 (from 26 Oct 2026; Rs 500,000 added 27 Oct 2026); every period together: -Rs 9,600")
+        "Test period 1 (from 26 Oct 2026; Rs 500,000 added 27 Oct 2026); every period together: +Rs 8,488")

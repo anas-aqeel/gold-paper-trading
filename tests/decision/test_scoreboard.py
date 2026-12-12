@@ -65,7 +65,8 @@ def test_a_view_is_scored_once_its_horizon_ends_and_contested_ones_stand_apart(k
     assert ("Levels: 1 of 1 final views with levels had one hit before the next one; last: buy 1 tola if the case "
             "holds on 30 Oct 2026, 15:00 PKT.") in lines
     # buy-and-hold: 2 tolas at 422,156 + 2,000 packing, the cash left plus 2 × 425,000; the rules held no state yet
-    assert lines[-1] == ("Rule benchmarks from the first decision (parity rules, our TT-bar fills and costs): "
+    assert lines[-1] == ("Rule benchmarks from the first decision with Rs 1,000,000, cash added left out (parity "
+                         "rules, our TT-bar fills and costs): "
                          f"S1 ({strategy.RULES['S1']}): Rs 1,000,000, 0 trades; S4 ({strategy.RULES['S4']}): "
                          f"Rs 1,000,000, 0 trades; DJ ({strategy.RULES['DJ']}): Rs 1,000,000, 0 trades; "
                          "buy-and-hold: Rs 1,001,688 (2 tolas).")

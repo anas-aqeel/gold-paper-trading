@@ -268,6 +268,9 @@ def test_cash_is_added_only_to_the_current_period_and_confirmed_by_email(env, ca
     assert list(env.store.states("deposit").values()) == [{"period": "1", "at": "2026-10-27T13:00:00Z",
                                                            "amount": "1000000", "release": RELEASE_TAG}]
     assert "Done: Rs 1,000,000 cash added to test period 1 at 27 Oct 2026, 18:00 PKT" in _queued(env.settings)[-1]
+    assert cli.main(["period", "add-cash", "1", "--cash", "5"]) != 0, "the same second: it would replace the first"
+    assert "Cash was added this second already" in capsys.readouterr().err
+    assert [d["amount"] for d in env.store.states("deposit").values()] == ["1000000"]
 
 
 def test_token_budget_and_articles(env, capsys):

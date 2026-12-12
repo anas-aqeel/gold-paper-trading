@@ -582,11 +582,14 @@ def cmd_period(args: argparse.Namespace, settings: Settings) -> int:
         if args.label != current:
             say(f"Test period {args.label} is not the current one ({current}): cash is added to the current period.")
             return NOT_BUILT
+        if now in store.states("deposit"):   # one row a second: a second add would replace it
+            say("Cash was added this second already; add the next amount a second later.")
+            return NOT_BUILT
         _writer(settings).append_state("deposit", now, {"period": current, "at": now, "amount": str(cash),
                                                         "release": RELEASE_TAG})
         text = (f"Done: {rp.fmt_rs(cash)} cash added to test period {current} at {fmt_pkt(now)} (release "
-                f"{RELEASE_TAG}). It is cash put in, never profit: the P&L counts against it, and buy-and-hold and "
-                f"weekly buying invest it from the next decision.")
+                f"{RELEASE_TAG}). It is cash put in, never profit: the P&L counts against it, buy-and-hold invests it "
+                f"at the next decision and weekly buying counts it from the next week's first run.")
         _outbox(settings, clock).send(compose.control_message(text, clock=clock))
         say(text)
         return OK

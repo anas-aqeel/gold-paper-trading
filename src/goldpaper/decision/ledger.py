@@ -98,18 +98,23 @@ def cash_in(p: Mapping[str, Any], by: str | None = None) -> Decimal:
 
 
 def hold(p: Mapping[str, Any], records: Sequence[StoredRecord], sell_now: Decimal | None, tt_buy: Decimal,
-         rules: Rules, by: str | None = None) -> tuple[int, Decimal, Decimal] | None:
+         rules: Rules, by: str | None = None) -> tuple[int, Decimal, Decimal | None] | None:
     """Buy-and-hold ('everything on the first day'): the period's cash all in at its first decision's TT-bar sell
-    (sell_now before one), each cash added by `by` at the first decision's on or after it (cash until then), kept;
-    (tolas, worth at tt_buy, average cost a tola, packing in); None without a first price or a tola."""
+    (sell_now before one); each cash added by `by`, with the cash left, all in at the first TT-bar sell on or after it
+    (cash until then); kept. (tolas, worth at tt_buy, average cost a tola with packing, None without a tola); None
+    without a first price."""
     lots = [(Decimal(p["cash"]), anchor(records) or sell_now)] + [
-        (Decimal(a["amount"]), next((_sell(r) for r in records if r.as_of >= a["at"]), None))
+        (Decimal(a["amount"]), next((s for r in records if r.as_of >= a["at"] and (s := _sell(r)) is not None), None))
         for a in p["added"] if by is None or a["at"] <= by]
     if lots[0][1] is None:
         return None
-    got = [benchmark(s, tt_buy, replace(rules, start_cash_pkr=c)) if s else (0, c) for c, s in lots]
-    n, worth = sum(g[0] for g in got), sum(g[1] for g in got)
-    return (n, worth, (sum(c for c, _ in lots) - worth + n * tt_buy) / n) if n else None
+    cash, n, paid = Decimal(0), 0, Decimal(0)
+    for c, s in lots:
+        cash += c
+        if s is not None:
+            k = int(cash // (each := s + rules.packing_per_tola_pkr))
+            cash, n, paid = cash - k * each, n + k, paid + k * each
+    return n, cash + n * tt_buy, paid / n if n else None
 
 
 def timing(store: Any, cutoff: Cutoff, rules: Rules) -> str:
@@ -232,7 +237,8 @@ def lines(state: RunState, store: Any, rules: Rules) -> list[str]:
         return out
     n, value, entry = s["hold"]
     pct = ((worth - value) / value * 100).quantize(PAISA, ROUND_HALF_EVEN)
-    return out + [f"Buy-and-hold: {rp.fmt_rs(value)} ({n} tola{'s' * (n != 1)} bought at "
-                  f"{rp.fmt_rs(entry.quantize(Decimal(1)))} a tola, packing in)",
+    return out + [f"Buy-and-hold: {rp.fmt_rs(value)} ({n} tola{'s' * (n != 1)} " + (
+                      f"bought at {rp.fmt_rs(entry.quantize(Decimal(1)))} a tola, packing in)" if n else
+                      "bought: the cash buys none)"),
                   f"Net worth vs buy-and-hold: {rp.fmt_rs(worth - value, signed=True)} "
                   f"({'+' if pct > 0 else ''}{pct}%)"]

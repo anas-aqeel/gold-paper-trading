@@ -28,8 +28,8 @@ from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import FrozenClock
 from goldpaper.types import Run
 
-from kfixtures import (RUN_AT, THESIS, WEB_URL, as_critic, board, critique, decide, fetched, full_run, goal_rig,
-                       level, ok, shift, view, waited)
+from kfixtures import (PREV_RUN_ID, RUN_AT, THESIS, WEB_URL, as_critic, board, critique, decide, fetched, full_run,
+                       goal_rig, level, ok, shift, view, waited)
 
 NEW = "https://example.org/illustrative/new"
 
@@ -132,15 +132,21 @@ def test_every_view_builds_from_the_store(decided):
     assert len(sch["next"]) == 4 and sch["paused"] is None and sch["controls"] == []
 
 
-def test_added_cash_counts_as_put_in_from_its_day_and_buy_and_hold_keeps_it_as_cash_until_a_decision(decided, kstore):
-    """The owner, 12 Dec: Rs 500,000 added after the 27 Oct BUY 1 is cash put in (P&L unchanged), in the day's series
-    for both lines, and named beside the period."""
-    d, _ = decided
-    at = shift(RUN_AT, minutes=30)
+def test_added_cash_counts_as_put_in_from_its_day_in_both_lines_of_the_series(kstore, settings):
+    """The owner, 12 Dec: Rs 500,000 added on 27 Oct, after 26 Oct's BUY 2 and before 27 Oct's BUY 1: cash put in
+    (P&L against Rs 1,500,000), in neither line on 26 Oct, in both on 27 Oct, and named beside the period."""
+    full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z", decision=decide("BUY", 2))
+    at = "2026-10-27T00:00:00Z"
     kstore.writer.append_state("deposit", at, {"period": "1", "at": at, "amount": "500000", "release": "x"})
-    a = plain(dashboard.account(d))
-    assert [Decimal(a[k]) for k in ("start", "cash", "net_worth", "pnl")] == [1500000, 1075844, 1496800, -3200]
-    assert [Decimal(a["series"][-1][k]) for k in ("net_worth", "hold")] == [1496800, 151688 + 500000 + 2 * 420956]
+    c = full_run(kstore, settings, decision=decide("BUY", 1)).state.cutoff   # both days: sell 422,156, buy 420,956
+    kstore.writer.append_run(Run(run_id=c.run_id, root_run_id=c.root_run_id, mode="live", kind="daily",
+                                 scheduled_for=c.slot, as_of=RUN_AT, started_at=RUN_AT, finished_at=RUN_AT,
+                                 status="decided"))   # prices as that run saw them
+    a = plain(dashboard.account(desk(kstore, settings)))
+    assert [Decimal(a[k]) for k in ("start", "cash", "pnl", "pnl_pct")] == [1500000, 227532, -9600, Decimal("-0.64")]
+    assert [(x["day"], Decimal(x["net_worth"]), Decimal(x["hold"])) for x in a["series"]] == [
+        ("2026-10-26", 151688 + 2 * 420956, 151688 + 2 * 420956),
+        ("2026-10-27", 227532 + 3 * 420956, 227532 + 3 * 420956)]
     assert a["scorecard"]["periods"][0]["added"] == [{"period": "1", "at": at, "amount": "500000", "release": "x"}]
 
 

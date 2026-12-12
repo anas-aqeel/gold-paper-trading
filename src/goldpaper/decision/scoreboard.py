@@ -351,7 +351,8 @@ def compute(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar) 
     lines += [ledger.timing(store, cutoff, rules)] * bool(decisions)
     buy = rp.readable_latest(store, RunState(cutoff=cutoff), rp.TT_SERIES, "buy")
     if decisions and buy is not None:
-        lines.append("Rule benchmarks from the first decision (parity rules, our TT-bar fills and costs): "
+        lines.append(f"Rule benchmarks from the first decision with {rp.fmt_rs(rules.start_cash_pkr)}, cash added "
+                     "left out (parity rules, our TT-bar fills and costs): "
                      + "; ".join(_benchmark(store, cutoff, decisions, dec(buy.value), rules)) + ".")
     week = [x for x in scored if (x["horizon"], x["stage"], x["contested"]) == ("days", "final", False)]
     phase3 = _phase3(store)
