@@ -419,6 +419,8 @@ def test_review_queues_the_owners_and_the_comparison_needs_its_cases_and_tells_i
     assert cli.main(["review", "run", rig.state.cutoff.run_id]) == 0 and cli.main(["review", "dates", "2026-10-27",
                                                                                    "2026-10-27"]) == 2
     assert "Nothing queued: no decision there, or its review is queued already." in capsys.readouterr().err
+    assert cli.main(["review", "dates", "2026-10-28", "2026-10-27"]) == 2
+    assert "review dates: FROM (2026-10-28) is after TO (2026-10-27)." in capsys.readouterr().err
     for bad in (["--models", "a", "b"], ["--cases", "0", "--models", "a", "b"], ["--cases", "9", "--models", "a", "b"],
                 ["--cases", "8"]):
         assert cli.main(["review", "compare", *bad]) == 2

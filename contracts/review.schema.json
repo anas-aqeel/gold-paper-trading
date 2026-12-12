@@ -8,8 +8,17 @@
   "required": ["contract", "schema_version", "review_id", "pass", "run", "as_of", "stored_at", "reviewed", "trigger",
                "model"],
   "allOf": [
-    { "if": { "properties": { "pass": { "const": "A" } } }, "then": { "required": ["judgement", "would_have", "why"] } },
-    { "if": { "properties": { "pass": { "const": "B" } } }, "then": { "required": ["a_ref", "conclusion", "what_changed"] } }
+    { "if": { "properties": { "pass": { "const": "A" } } }, "then": {
+      "required": ["judgement", "would_have", "why"],
+      "properties": {
+        "a_ref": false, "conclusion": false, "what_changed": false, "evidence": false,
+        "would_have": { "if": { "properties": { "action": { "const": "BUY" } } }, "then": { "properties": { "tolas": { "type": "integer" } } }, "else": { "properties": { "tolas": { "type": "null" } } } }
+      }
+    } },
+    { "if": { "properties": { "pass": { "const": "B" } } }, "then": {
+      "required": ["a_ref", "conclusion", "what_changed"],
+      "properties": { "judgement": false, "would_have": false, "why": false, "misread": false }
+    } }
   ],
   "properties": {
     "contract": { "const": "review" },

@@ -331,7 +331,7 @@ CITES = ("Evidence: an id the brief or a tool answer showed you in this {0}, but
 ONLY = "Only the fields listed: no *_note or other extra fields."
 
 
-def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSpec]:
+def _specs(reg: Registries, session: str, voices: bool = False) -> dict[str, ToolSpec]:
     d = {n: _tool(reg, n)["description"] for n in TOOL_NAMES if n != "ask"}
     unit, ccy = {"type": "string", "enum": list(GRAMS)}, {"type": "string", "enum": ["USD", "PKR"]}
     series = {"type": "string", "enum": [n for n in reg.watchable()    # odds and forecasts: ask voices
@@ -339,8 +339,9 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
     days = {"type": "integer", "minimum": 1, "maximum": 365}
     daily = {"type": "string", "enum": list(an.SERIES), "description": "; ".join(f"{k}: {v}" for k, v in
                                                                                an.LABELS.items())}
+    rev = session == "reviewer_b"   # a review's pass B reads its pass A
     specs = [
-        _ask_spec(reg, role),
+        _ask_spec(reg, session.split("_")[0]),
         ToolSpec("price_history", "read", d["price_history"] + " Returns {series, label, unit, columns, rows, note}.",
                  obj("series", "days", series=series, days=days)),
         ToolSpec("news_history", "read", d["news_history"] + " Returns {items, count}; each item's text is "
@@ -349,10 +350,11 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
                      query={"type": "string", "maxLength": 100, "description": "Optional search words."})),
         ToolSpec("read_news", "read", d["read_news"], obj("item_id", item_id={"type": "string",
                                                                              "pattern": "^nws_" + _ID})),
-        ToolSpec("get_report", "read", d["get_report"] + " Returns {report}, {reasoning} or {report_id, section, "
-                 "<section>}.", obj("report_id", report_id={"type": "string", "pattern": (
-                     "^(?:rpt|rsn|rev)_" if role == "reviewer" else "^(?:rpt|rsn)_") + _ID},
-                                    section={"type": ["string", "null"], "enum": [*REPORT_SECTIONS, None]})),
+        ToolSpec("get_report", "read", d["get_report"] + " Returns {report}, {reasoning}" + ", {review}" * rev
+                 + " or {report_id, section, <section>}.",
+                 obj("report_id", report_id={"type": "string", "pattern": (
+                     "^(?:rpt|rsn|rev)_" if rev else "^(?:rpt|rsn)_") + _ID},
+                     section={"type": ["string", "null"], "enum": [*REPORT_SECTIONS, None]})),
         ToolSpec("get_finding", "read", d["get_finding"] + " Returns {report_id, finding, evidence, metrics}.",
                  obj("finding_id", finding_id={"type": "string", "pattern": "^fnd_" + _ID})),
         ToolSpec("move_odds", "read", d["move_odds"], obj(
@@ -411,5 +413,5 @@ def session_tools(reg: Registries, session: str, names: Sequence[str] | None = N
                   ) -> list[ToolSpec]:
     """The specs of one session's tools ('predictor_1', 'predictor_2' or 'critic'; or `names`), in list order; voices:
     write_view takes the voices table (specialists on)."""
-    specs = _specs(reg, session.split("_")[0], voices)
+    specs = _specs(reg, session, voices)
     return [specs[n] for n in names or SESSION_TOOLS[session]]

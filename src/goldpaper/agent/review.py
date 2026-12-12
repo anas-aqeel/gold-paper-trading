@@ -25,7 +25,7 @@ from goldpaper.data import db
 from goldpaper.data.writer import LocalWriter
 from goldpaper.decision import ledger, reviews, scoreboard
 from goldpaper.ids import new_id
-from goldpaper.knowledge import analysis as an, context, reports as rp
+from goldpaper.knowledge import analysis as an, cases, context, reports as rp
 from goldpaper.knowledge.readers import Readers
 from goldpaper.knowledge.registries import session_tools
 from goldpaper.output import compose
@@ -54,59 +54,64 @@ class Reviews:
         self.settings, self.rules, self.clock, self.backend = settings, settings.rules, clock, backend
         self.environ, self.store, self.writer, self.registries = dict(environ), store, writer, registries
         self.calendar, self.notifier, self.governor, self.euid = calendar, notifier, governor, euid
+        self.ended: str | None = None   # the last session's error class
 
-    def next(self) -> tuple[list[str], str, bool]:
-        """Code's triggers queued and old ones expired; then the night's reviews or the comparison: the keys run, a
-        note, and whether the night failed (preflight, or runs stopped other than by the owner: OnFailure alerts)."""
+    def next(self) -> tuple[list[str], str, str]:
+        """Code's triggers queued and old ones expired; then the night's comparison or reviews: the keys run, a note
+        and how the night ended: failed (preflight, or a due review wrote nothing: OnFailure alerts), skipped (the
+        budget stopped it) or ok."""
         now = to_utc_str(self.clock.now())
         reviews.queue(self.store, self.writer, reviews.automatic(self.store, reviews.at(now), self.rules,
                                                                  self.calendar), now)
         reviews.expire(self.store, self.writer, now, self.rules)
         if problems := preflight(self.settings, self.environ, euid=self.euid, roles=("reviewer",)):
-            return [], "No review: " + " ".join(p.message for p in problems), True
-        done, note = self._night(now)
-        return done, note, (self.governor.stop_all_in_force() or {}).get("error_class") not in (None, "owner")
-
-    def _night(self, now: str) -> tuple[list[str], str]:
+            return [], "No review: " + " ".join(p.message for p in problems), "failed"
         rows = self.store.states(reviews.KIND)
-        if compare := next(((k, dict(r)) for k, r in rows.items() if r["status"] == "queued"
-                            and r["kind"] == "compare"), None):
-            return self.compare(*compare)
+        compare = next(((k, dict(r)) for k, r in rows.items() if r["status"] == "queued" and r["kind"] == "compare"),
+                       None)
+        if compare and (ran := self.compare(*compare))[0]:   # it takes the night; one that waits blocks no review
+            return ran
         if not self.settings.roles.get("reviewer", {}).get("model"):
-            return [], "No review runs before [agent.reviewer] model is set (after `review compare`)."
-        done = []
+            return [], "No review runs before [agent.reviewer] model is set (after `review compare`).", "ok"
+        done, failed = [], False
         for k, row in reviews.due(self.store, now, self.rules):   # the budget before each review: a stop ends the night
             if not (budget := self.governor.allow()).allowed:
-                return done, f"{len(done)} reviews ran; then: {budget.reason}"
-            if (row["kind"] == "owner" or not budget.degrade) and self.review(k, row)[1]:   # degrade: the owner's only
-                done.append(k)
-        return done, f"{len(done)} reviews ran."
+                return done, f"{len(done)} reviews ran; then: {budget.reason}", "failed" if failed else "skipped"
+            if row["kind"] == "owner" or not budget.degrade:   # at the degrade level: the owner's only
+                b = self.review(k, row)[1]
+                done += [k] * bool(b)
+                failed |= not b and self.governor.allow().allowed   # it wrote nothing, and not for the budget
+        return done, f"{len(done)} reviews ran." + " One wrote nothing." * failed, "failed" if failed else "ok"
 
     def review(self, key: str, row: dict) -> tuple[dict | None, dict | None]:
-        """Both passes of one request, its state row marked; one email. b: the request was run."""
-        d = self.store.record(row["decision_id"])
-        model = str(self.settings.model_for("reviewer"))
-        a, b = self._run(d, row, model, self.writer, "live", ("reviewer_a", "reviewer_b"))
-        now = to_utc_str(self.clock.now())
-        tries = row.get("tries", 0) + 1
+        """Both passes of one request (pass B alone once its pass A is stored: never a second A), its state row
+        marked; one email."""
+        d, a = self.store.record(row["decision_id"]), row.get("a_ref") and self.store.record(row["a_ref"]).body
+        a, b, stopped = self._run(d, row, str(self.settings.model_for("reviewer")), self.writer, "live",
+                                  ("reviewer_a", "reviewer_b"), a)
+        now, row = to_utc_str(self.clock.now()), row | ({"a_ref": a["review_id"]} if a else {})
         if b:
             reviews.mark(self.writer, key, row, "done", now, reviews=[a["review_id"], b["review_id"]])
             self.notifier.send(compose.review_message(d.body, a, b, clock=self.clock))
+        elif stopped:   # not a try: its pass B runs the next night
+            reviews.mark(self.writer, key, row, "queued", now, why="the budget stopped it before pass B")
         else:   # the owner's stays queued; an automatic one gets one more try the next night, then is skipped (kept)
+            tries = row.get("tries", 0) + 1
             reviews.mark(self.writer, key, row | {"tries": tries}, "queued" if tries < 2 or row["kind"] == "owner"
-                         else "skipped", now, why="a pass wrote nothing")
+                         else "skipped", now, why=f"pass {'B' if a else 'A'} wrote nothing")
         return a, b
 
-    def compare(self, key: str, row: dict) -> tuple[list[str], str]:
+    def compare(self, key: str, row: dict) -> tuple[list[str], str, str]:
         """Pass A of `cases` past cases (code's triggers first, then the latest) with each model, into a test-mode
-        store; the table by email. Not at the degrade level; marked running first, so it never runs twice."""
-        if not (budget := self.governor.allow()).allowed or budget.degrade:
-            return [], f"The reviewer comparison waits: {budget.reason}"
+        store; the table by email. Never at the degrade level (checked before each pass); marked running first, so it
+        never runs twice."""
+        if why := _halt(self.governor.allow()):
+            return [], f"The reviewer comparison waits: {why}", "skipped"
         reviews.mark(self.writer, key, row, "running", to_utc_str(self.clock.now()))
         cut = reviews.at(to_utc_str(self.clock.now()))
         picked = [t[1] for t in reviews.automatic(self.store, cut, self.rules, self.calendar)][::-1] + \
             ledger.decisions(self.store, cut)[::-1]
-        cases = list({d.record_id: d for d in picked}.values())[:row["cases"]]
+        chosen = list({d.record_id: d for d in picked}.values())[:row["cases"]]
         path = Path(self.settings.data_dir) / "agent" / "compare.sqlite3"
         conn = db.connect_rw(path)
         db.migrate(conn)
@@ -115,24 +120,26 @@ class Reviews:
         alts = {a["decision"]: a["opp"] for a in scoreboard.alternatives(self.store, cut, ledger.decisions(
             self.store, cut), self.rules)}
         got: dict[str, list] = {}
-        for d, m in product(cases, row["models"]):   # the budget before each pass: a stop ends the comparison
-            if not (budget := self.governor.allow()).allowed:
+        for d, m in product(chosen, row["models"]):
+            if why := _halt(self.governor.allow()):
                 break
-            got.setdefault(d.record_id, []).append((m, self._run(d, {"kind": "compare", "text": "Opus or Sonnet: the "
-                                                                     "same case, outcome hidden.", "ids": []}, m, test,
-                                                                    "test", ("reviewer_a",))[0]))
+            a = self._run(d, {"kind": "compare", "text": "Opus or Sonnet: the same case, outcome hidden.", "ids": []},
+                          m, test, "test", ("reviewer_a",))[0]
+            got.setdefault(d.record_id, []).append((m, a, self.ended))
         conn.close()
         lines = [f"- {context.decision_line(d.body)}; its alternative: {_opp(alts.get(d.record_id))}. " + " | ".join(
             f"{m}: " + (f"{a['judgement']}, would {_would(a)}, {len(a.get('missed', ()))} missed" if a else
-                        "wrote nothing") for m, a in got[d.record_id]) for d in cases if d.record_id in got]
-        stop = "" if budget.allowed else f" It stopped: {budget.reason}"
+                        f"wrote nothing ({err or 'no judgement'})") for m, a, err in got[d.record_id])
+                 for d in chosen if d.record_id in got]
+        stop = f" It stopped: {why}" if why else ""
         reviews.mark(self.writer, key, row, "done", to_utc_str(self.clock.now()), cases=len(got))
         self.notifier.send(compose.review_compare_message(lines + [stop.strip()] * bool(stop), clock=self.clock))
-        return [key], "The reviewer comparison ran; its table is emailed." + stop
+        return [key], "The reviewer comparison ran; its table is emailed." + stop, "skipped" if why else "ok"
 
     def _run(self, d: StoredRecord, row: Mapping[str, Any], model: str, writer: Any, mode: str,
-             sessions: tuple[str, ...]) -> tuple[dict | None, dict | None]:
-        """One review run of `sessions` (pass A, then B while A wrote); each pass's stored body, else None."""
+             sessions: tuple[str, ...], a: dict | None = None) -> tuple[dict | None, dict | None, bool]:
+        """One review run of `sessions`: pass A (unless `a`, its stored one), then B while A wrote and the budget
+        allows; each pass's stored body, else None, and whether the budget stopped it before B."""
         now, rid = to_utc_str(self.clock.now()), new_id("run", self.clock.now())
         run = Run(run_id=rid, root_run_id=rid, mode=mode, kind="review", scheduled_for=now, as_of=now, started_at=now,
                   registry_stamp=self.registries.stamp())
@@ -143,28 +150,38 @@ class Reviews:
         brief = pack.read_text(encoding="utf-8") if pack.is_file() else None
         mine = [r for t in ("reasoning", "report", "decision", "snapshot")
                 for r in self.store.records(t, root_run_id=d.run.root_run_id)]
+        opened = [r["read"] for e in self.store.run_events(d.run.run_id) if e.type == "tool_call"   # its specialists'
+                  for r in e.data.get("reads", ()) if r["answer"] == "ok"]
         rv = {"run": {"run_id": run.run_id, "root_run_id": run.run_id, "mode": mode}, "tag": d.body.get("tag"),
               "reviewed": {"decision_id": d.record_id, "root_run_id": d.run.root_run_id, "as_of": d.as_of,
                            "action": d.body["action"], "tolas": d.body["tolas"] or 0},
               "trigger": {"kind": row["kind"], "text": row["text"], "ids": list(row["ids"])},
               "gate": {"run_id": d.run.run_id, "root_run_id": d.run.root_run_id, "mode": "live", "as_of": d.as_of},
-              "read": sorted(ids_in([r.body for r in mine]) | ids_in(brief or ""))}
+              "read": sorted(ids_in([r.body for r in mine]) | ids_in(brief or "") | ids_in(opened))}
         head = f"The decision under review: {context.decision_line(d.body)}; its tag: {rv['tag'] or 'none'}."   # enums
         records = "Its run's records (read them with get_report):\n" + "\n".join(
             f"- {r.record_id}: {r.body['producer']['name']}'s {r.body.get('opinion_stage') or 'Report'}"
             if r.record_type == "report" else f"- {r.record_id}: its reasoning" for r in mine
             if r.record_type in ("report", "reasoning"))
-        a = self._pass("reviewer_a", rv, run, log, model, writer, head + " Code or the owner chose it for a review.",
-                       records, ("What its session 1 was given (its brief as stored, without its rules and tools: "
-                                 "yours differ):\n---\n" + "\n\n".join(brief.split("\n\n")[2:-1]) + "\n---" if brief
-                                 else "Its session 1 brief is no longer stored: read its records."))
-        b = a and "reviewer_b" in sessions and self.governor.allow().allowed and self._pass(   # the budget before B
+        a = a or self._pass("reviewer_a", rv, run, log, model, writer, head, records, self._given(brief, d))
+        stopped = bool(a) and "reviewer_b" in sessions and not self.governor.allow().allowed   # the budget before B
+        b = a and "reviewer_b" in sessions and not stopped and self._pass(
             "reviewer_b", rv | {"a": a}, run, log, model, writer, f"{head} Why it is reviewed: {row['text']}",
-            records, _a_words(a), self._outcome(d))
+            records, _a_words(a), self._outcome(d)) or None
         done = replace(run, status="reviewed" if (b or a and len(sessions) == 1) else "failed",
                        finished_at=to_utc_str(self.clock.now()))
         writer.append_run(done)
-        return a, b or None
+        return a, b, stopped
+
+    def _given(self, brief: str | None, d: StoredRecord) -> str:
+        """Pass A's copy of session 1's brief, by its markers: after its rules (they end with the limits line), before
+        its tools; its open cases rebuilt at its cutoff with ids, not titles (a title is the specialist's text)."""
+        parts = (brief or "").partition(context.LIMITS)[2].partition("\n\n" + context.TOOLS_HEAD)[0].strip()
+        ids = cases.block(self.store, RunState(cutoff=reviews.at(d.as_of)), self.rules.packing_per_tola_pkr, False)
+        given = "\n\n".join(filter(None, (ids if p.startswith(cases.HEAD) else p for p in parts.split("\n\n"))))
+        return (f"What its session 1 was given (its brief as stored, without its rules and tools: yours differ; its "
+                f"open cases by id):\n---\n{given}\n---" if given else "Its session 1 brief is not available: read its "
+                "records.")
 
     def _pass(self, session: str, rv: dict, run: Run, log: RunLog, model: str, writer: Any, *parts: str
               ) -> dict | None:
@@ -215,7 +232,9 @@ class Reviews:
             log.log("error", "runner", data={"where": "archive", "session": session, "error": type(exc).__name__})
         shutil.rmtree(Path(s.data_dir) / "agent" / run.run_id, ignore_errors=True)
         self.governor.record_use(result, run_id=run.run_id, session=session, model=model)
-        verdict = self.governor.record_result(result)   # a stop_all or usage limit: allow() refuses the next pass
+        self.ended = result.error_class   # a comparison's model or startup error is that model's: never a stop of runs
+        verdict = self.governor.record_result(result) if rv["run"]["mode"] != "test" or self.ended in (
+            "auth", "billing", "rate_limit") else "ok"   # a stop_all or usage limit: allow() refuses the next pass
         log.log("session_end", "runner", data={"session": session, "ok": result.ok, "error_class": result.error_class,
                                                "verdict": verdict, "minutes": minutes,
                                                "total_cost_usd_estimate": result.total_cost_usd})
@@ -239,6 +258,12 @@ class Reviews:
         words = {True: "came true", False: "came false", None: "unresolved", "open": "still open"}
         return (f"What happened (code, to {fmt_pkt(now)}):\n- The TT-bar buy since the decision: {path}.\n"
                 f"- Its call: {words.get(call, 'none')}.\n- Its frozen alternative: {_opp(alt)}.")
+
+
+def _halt(budget: Any) -> str | None:
+    """Why a comparison runs no pass now: the budget refuses it, or weekly use is at the degrade level."""
+    return budget.reason if not budget.allowed else (
+        f"weekly use is at {budget.weekly_utilization_pct:.0f}%, the degrade level." if budget.degrade else None)
 
 
 def _opp(opp: Any) -> str:

@@ -26,7 +26,7 @@ from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis, cases, reports as rp
 from goldpaper.knowledge.gate import news_gate, observation_gate, readable, record_gate
 from goldpaper.records.runlog import RunLog
-from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, pkt_at, slot_at, to_utc_str
+from goldpaper.timeutil import Clock, FrozenClock, fmt_pkt, karachi_date, parse_utc, pkt_at, slot_at, to_utc_str
 from goldpaper.types import (Cutoff, NewsItem, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef,
                              RunState, StoredRecord, to_dict)
 
@@ -532,8 +532,12 @@ class WriteTools:
                                                   run=run, as_of=at)])
         return receipt
 
+    def _shown_clock(self) -> Clock:
+        """A receipt's clock: a review's pass A sees its cutoff, never now (nothing after it exists for that pass)."""
+        return FrozenClock(self.state.cutoff.as_of) if (self.state.review or {}).get("pass") == "A" else self.clock
+
     def _refuse(self, tool: str, record_type: str, errors: Sequence[Problem]) -> Receipt:
-        r = receipt(tool, record_type, run_id=self.state.cutoff.run_id, clock=self.clock, errors=errors)
+        r = receipt(tool, record_type, run_id=self.state.cutoff.run_id, clock=self._shown_clock(), errors=errors)
         self._log("refusal", {"tool": tool, "receipt_id": r.receipt_id, "errors": [p.contract() for p in r.errors]},
                   [r.receipt_id])
         return self._store_receipt(r)
@@ -542,8 +546,8 @@ class WriteTools:
                 **write: Any) -> Receipt:
         """Store one record, its receipt and the write's place in the run's order."""
         (stored,) = self.writer.append_records([pending])
-        r = self._store_receipt(receipt(tool, stored.record_type, run_id=self.state.cutoff.run_id, clock=self.clock,
-                                        stored=stored, warnings=warnings))
+        r = self._store_receipt(receipt(tool, stored.record_type, run_id=self.state.cutoff.run_id,
+                                        clock=self._shown_clock(), stored=stored, warnings=warnings))
         entry = {"tool": tool, "record_id": stored.record_id, **write}
         self.state.writes.append(entry)
         self._log(log_type, entry | {"receipt_id": r.receipt_id, "hash": stored.hash}, [stored.record_id, r.receipt_id])
@@ -1223,18 +1227,26 @@ class WriteTools:
         return self._review("write_review", d, errors)
 
     def _review_errors(self, tool: str, d: Mapping[str, Any]) -> list[Problem]:
-        """This session's one write; each missed id shown to it, stored by the reviewed cutoff, unread by that run."""
+        """This session's one write; each missed id shown to it, stored by the reviewed cutoff, unread by that run;
+        each number its texts claim shown in this pass (ARCHITECTURE §4)."""
         rv, seen = self.state.review, self._seen()
         if self.state.role != WRITER[tool] or not rv or tool != rv["tool"] or any(w["tool"] == tool
                                                                                for w in self.state.writes):
             return [_fe(f"{tool} is not this session's write, or it is stored already.", None)]
+        texts = [d[k] for k in ("why", "what_changed") if k in d] + [x["why"] for k in ("missed", "misread")
+                                                                     for x in d.get(k, ())]
         return [_fe(f"Missed {i + 1}: {x['id']} {why}.", f"missed/{i}") for i, x in enumerate(d.get("missed", ()))
                 if (why := "was not shown to you" if x["id"] not in seen else
                     "was read by the run under review" if x["id"] in rv["read"] else
-                    "was not stored by its cutoff" if not self._stored_by(x["id"], rv["gate"]) else None)]
+                    "was not stored by its cutoff" if not self._stored_by(x["id"], rv["gate"]) else None)
+                ] + self._refused(texts, sorted(Decimal(n) for n in self.state.numbers))
 
     def _stored_by(self, h: str, gate: Mapping[str, Any]) -> bool:
-        """A news item, a reading or a record readable at `gate`."""
+        """A news item, a reading or a record readable at `gate`; a finding, evidence or metric by the Report this pass
+        read it in."""
+        if h[:4] in ("fnd_", "evd_", "met_"):
+            return any(readable(record_gate(r), gate) for i in dict.fromkeys(self.state.read_ids)
+                       if i.startswith("rpt_") and h in ids_in((r := self.store.record(i)).body))
         if h.startswith("nws_"):
             return any(readable(news_gate(i), gate) for i in self.store.select(NewsItem, "news_item", [
                 ("item_id = ?", h)], "version"))

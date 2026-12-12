@@ -22,6 +22,7 @@ from goldpaper.knowledge import analysis as an, reports as rp, strategy
 from goldpaper.knowledge.digest import BUILD_DIGEST_VERSION, build_digest
 from goldpaper.knowledge.gate import NOT_AVAILABLE, gateway, news_gate, record_gate
 from goldpaper.knowledge.reports import Scope, scoped
+from goldpaper.records.write_tools import SIGNALS
 from goldpaper.timeutil import Clock, MarketCalendar, fmt_pkt, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import NewsItem, Observation, RunState, StoredRecord
 
@@ -130,10 +131,12 @@ class Readers:
 
     # --- get_report and get_finding
     def get_report(self, report_id: str, section: str | None = None) -> dict:
-        """A Report (a section of it), or a reasoning record, as of the cutoff; to a reviewer, a review too."""
+        """A Report (a section of it), or a reasoning record, as of the cutoff; to a review's pass B, a review too
+        (its pass A's words); to its pass A, a view without its review_if (a review it set off would tell the
+        outcome)."""
         self.last_reads = []
-        stored = self.store.record(report_id)
-        kinds = ("report", "reasoning", "review") if self.state.role == "reviewer" else ("report", "reasoning")
+        stored, rv = self.store.record(report_id), self.state.review or {}
+        kinds = ("report", "reasoning", "review") if rv.get("pass") == "B" else ("report", "reasoning")
         if stored is None or stored.record_type not in kinds or self._hidden(stored):
             return self._absent("get_report", "report")
         report = stored.record_type == "report"
@@ -152,8 +155,8 @@ class Readers:
         if not report:
             return {stored.record_type: dict(stored.body)}
         if section is None:   # a specialist never sees the question a follow-up asked (it may name the position)
-            return {"report": dict(stored.body) | ({"request": dict(stored.body["request"], question=None)}
-                                                    if self.scope and self.scope.own else {})}
+            return {"report": _for_pass_a(stored.body) if rv.get("pass") == "A" else dict(stored.body) | (
+                {"request": dict(stored.body["request"], question=None)} if self.scope and self.scope.own else {})}
         return {"report_id": stored.record_id, "section": section, section: stored.body[section]}
 
     def get_finding(self, finding_id: str) -> dict:
@@ -380,3 +383,10 @@ class Readers:
                     "status": rp.price_quote(o, st.cutoff.slot).status}
         return {"result": answer_number(out), "currency": d["to"], "mid_rate": answer_number(mid), "buy": rate(buy),
                 "sell": rate(sell), "source": rp.source_name(self.registries, buy.source_id)}
+
+
+def _for_pass_a(body: Mapping[str, Any]) -> dict:
+    """A Report as a review's pass A reads it: a view without its review_if."""
+    x = body.get("extensions", {}).get(SIGNALS) or {}
+    kept = {k: v for k, v in x.items() if k != "review_if"}
+    return dict(body) | ({"extensions": body["extensions"] | {SIGNALS: kept}} if kept != x else {})

@@ -626,7 +626,7 @@ def cmd_review(args: argparse.Namespace, settings: Settings) -> int:
     if args.action == "next":
         try:
             with job_lock("run", settings.locks_dir):
-                done, note, failed = review.Reviews(
+                done, note, end = review.Reviews(
                     settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store,
                     writer=writer, registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
                     governor=_governor(settings, store, writer, clock)).next()
@@ -634,7 +634,7 @@ def cmd_review(args: argparse.Namespace, settings: Settings) -> int:
             say("A run is under way: tonight's reviews wait for the next night.")
             return SKIPPED
         say(note)
-        return FAILED if failed else OK
+        return {"failed": FAILED, "skipped": SKIPPED}.get(end, OK)
     if args.action == "compare":
         if not (args.models and 1 <= (args.cases or 0) <= 8):   # never a default: it costs 2 × cases sessions
             say("compare runs only with --cases N (1 to 8) and --models FIRST SECOND given.")
@@ -649,6 +649,9 @@ def cmd_review(args: argparse.Namespace, settings: Settings) -> int:
         days = ()
     if len(v) != (2 if args.action == "dates" else 1) or (args.action == "dates" and not days):
         say("review run RUN_ID, or review dates FROM TO (YYYY-MM-DD, Karachi days).")
+        return NOT_BUILT
+    if days and days[0] > days[1]:
+        say(f"review dates: FROM ({days[0]}) is after TO ({days[1]}).")
         return NOT_BUILT
     keys = reviews.requested(store, writer, now, run_id=None if days else v[0], days=days or None)
     say(f"{len(keys)} review{'s' * (len(keys) != 1)} queued: up to 3 run each night at 22:30 PKT, yours first."

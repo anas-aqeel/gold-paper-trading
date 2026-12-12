@@ -152,17 +152,19 @@ def facts(r: Mapping[str, Any]) -> str:
             f"{_pc(r['world_pct'])} · remaining {_pc(r['remaining_pct'])}, {_pc(r['net_pct'])} after the round trip")
 
 
-def line(r: Mapping[str, Any]) -> str:
-    return f"{r['label']} · {r['owner']} · {r['title']} · {facts(r)}"
+def line(r: Mapping[str, Any], title: bool = True) -> str:
+    return f"{r['label']} · {r['owner']} · {r['title'] if title else 'finding ' + r['finding_id']} · {facts(r)}"
 
 
-def block(store: Any, state: RunState, packing: Decimal) -> str:
+HEAD = "Open cases (the specialists' files on big stories; code's facts at the cutoff, their Reports by id):"
+
+
+def block(store: Any, state: RunState, packing: Decimal, titles: bool = True) -> str:
     """The briefs' open-cases block: facts, at most ROWS cases; their Reports join the read ids. None open:
-    nothing."""
+    nothing. titles=False: each by its finding's id (a review's pass A: a title is the specialist's text)."""
     found = rows(store, state, packing)
     state.read_ids.extend(i for r in found[:ROWS] for i in r["reports"] + r["ids"])
-    return ("Open cases (the specialists' files on big stories; code's facts at the cutoff, their Reports by id):\n"
-            + "\n".join(f"- {line(r)} · Report {r['report_id']}." for r in found[:ROWS])
+    return (HEAD + "\n" + "\n".join(f"- {line(r, titles)} · Report {r['report_id']}." for r in found[:ROWS])
             + f"\n- and {len(found) - ROWS} more." * (len(found) > ROWS)) if found else ""
 
 

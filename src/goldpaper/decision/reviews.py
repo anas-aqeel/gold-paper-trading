@@ -91,11 +91,13 @@ def automatic(store: Any, cutoff: Cutoff, rules: Rules, calendar: MarketCalendar
                   for week, xs in weeks.items() for a in [min(xs, key=lambda a: bytes_hash(a["decision"].encode()))]]
 
 
-def review_ifs(store: Any, state: RunState) -> list[Trigger]:
-    """Each decision's final-view review_if true now, while its by lasts (the hourly check)."""
+def review_ifs(store: Any, state: RunState, rules: Rules) -> list[Trigger]:
+    """Each decision's final-view review_if true now, while its by lasts (the hourly check); a by is at most
+    review_if_days on, so only decisions of the last review_if_days + 1 are opened."""
     today, out = karachi_date(state.cutoff.as_of).isoformat(), []
+    since = to_utc_str(parse_utc(state.cutoff.as_of) - timedelta(days=rules.review_if_days + 1))
     for d in ledger.decisions(store, state.cutoff):
-        v = d.body.get("view_ref") and store.record(d.body["view_ref"])
+        v = d.as_of >= since and d.body.get("view_ref") and store.record(d.body["view_ref"])
         out += [(f"review_if:{v.record_id}:{i}", d, "review_if", f"Its view's review_if {i + 1} came true.",
                  [v.record_id]) for i, x in enumerate(v.body["extensions"][SIGNALS].get("review_if", ()) if v else ())
                 if today <= x["by"] and rp.tripped(store, state, x["test"])]
