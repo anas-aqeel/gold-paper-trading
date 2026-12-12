@@ -153,7 +153,8 @@ def test_a_bad_or_foreign_request_is_refused_recorded_and_removed(rig):
     control.spool(spool, {"action": "run_now"}, parse_utc(NOW))
     assert apply(fail="start") == 0
     results = {c["result"] for c in store.states("control").values() if not c["ok"]}
-    assert results == {"The action must be one of run_now, pause, resume, skip_next, set_times.",
+    assert results == {"The action must be one of run_now, pause, resume, skip_next, set_times, review_run, "
+                       "review_dates.",
                        "The request is not valid JSON.", "The request could not be read.",
                        "The request was not written by the dashboard.", "The request has no valid time it was sent.",
                        "run_now takes action only.", "The system could not carry it out, so nothing changed."}
@@ -207,3 +208,30 @@ def test_each_day_runs_at_its_own_times_after_a_change(rig, kstore, calendar, re
     gov = BudgetGovernor(store=store, writer=None, rules=settings.rules, clock=FrozenClock(at))
     assert events.gate(store, gov, calendar, registries, control.scheduled(settings, parse_utc(at)).rules, at,
                        False) == "a scheduled run started at 28 Oct 2026, 14:00 PKT"
+
+
+@pytest.mark.parametrize("request_, words", [
+    ({"action": "review_run", "run_id": "../etc"}, "A review names a run by its run id."),
+    ({"action": "review_dates", "from": "2026-10-28", "to": "2026-10-27"}, "Review dates run forward"),
+    ({"action": "review_dates", "from": "2026-09-01", "to": "2026-10-27"}, "at most 31 days"),
+    ({"action": "review_dates", "from": "27 Oct", "to": "2026-10-27"}, "Review dates are YYYY-MM-DD."),
+    ({"action": "review_run", "run_id": "run_01M5Z80K90E4M2JBPP4EF0ZKYE", "note": "x"}, "takes action, run_id only")])
+def test_a_review_request_is_checked(request_, words):
+    with pytest.raises(ValueError, match=words):
+        control.check(request_)
+
+
+def test_the_run_pages_review_button_and_review_these_dates_queue_the_owners(rig, kstore, settings):
+    """Stage 17: each spooled request queues the decisions it names for tonight's reviews, his first."""
+    from goldpaper.decision import reviews
+    from kfixtures import PREV_RUN_ID, full_run
+    spool, apply, *_ = rig
+    full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z")
+    for req in ({"action": "review_run", "run_id": PREV_RUN_ID}, {"action": "review_dates", "from": "2026-10-26",
+                                                              "to": "2026-10-28"}):
+        control.spool(spool, req, parse_utc(NOW))
+    assert apply() == 1, "the second finds the decision queued already: refused, recorded"
+    assert [r["kind"] for r in kstore.reader.states(reviews.KIND).values()] == ["owner"]
+    assert {c["result"] for c in kstore.reader.states("control").values()} == {
+        "1 review queued: up to 3 run each night at 22:30, yours first.",
+        "No decision there to review, or its review is queued already."}

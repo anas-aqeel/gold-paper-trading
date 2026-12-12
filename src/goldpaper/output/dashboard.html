@@ -167,7 +167,7 @@ const HZ = { days: "Few days", weeks: "Few weeks", months: "Few months" };
 const CHECKS = "every hour from 11 AM to 9 PM";   // goldpaper-check.timer's hours (a test holds them together)
 const NAMES = { news: "News", voices: "Market voices", macro: "Macro (Fed, dollar)", local: "Local (rupee, demand)", technicals: "Chart reader" };
 const ICONS = { now: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>', account: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/>', prices: '<path d="M3 17l5-6 4 3 6-8 3 3"/>', specialists: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19c1-3 3-4 5-4s4 1 5 4M11 19c1-3 3-4 5-4s4 1 5 4"/>', runs: '<path d="M4 6h16M4 12h16M4 18h10"/>', health: '<path d="M3 12h4l2-5 4 10 2-5h6"/>', schedule: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>' };
-const KIND = { event: "extra run", check: "hourly check" }, ST = { done: "ok", "no decision": "bad", stopped: "bad" };
+const KIND = { event: "extra run", check: "hourly check", review: "review" }, ST = { done: "ok", "no decision": "bad", stopped: "bad" };
 const SESSION = { predictor_1: "Research and draft call", critic: "Critic checked it", predictor_2: "Final call and decision" };
 const LABEL = { now: "Now", account: "Account", prices: "Prices", specialists: "Specialists", runs: "Runs", health: "Health", schedule: "Schedule" };
 const icon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
@@ -339,9 +339,11 @@ async function vSpecialists() {
     card("s6", "The critic checked the call", "", `<div class="row2"><span class="ic u">✓</span><div class="t"><b>${esc(nw.critic?.line || "No critique yet.")}</b><span>${esc(nw.view?.changed || "")}</span></div></div>`),
     card("s6", "Open cases", "the specialists' files on big stories", (nw.cases || []).map(c => `<div class="row2"><div class="t"><b>${esc(c.label)} · ${esc(NAMES[c.owner] || c.owner)} · ${esc(c.title)}</b><span>${esc(c.status)} · ${esc(c.facts)}</span></div></div>`).join("") || `<p class="empty">None open.</p>`),
     card("s6", "In their own words", "latest Reports", nw.specialists.map(x => `<div class="row2"><div class="t"><b>${esc(NAMES[x.name] || x.name)}</b><span>${esc(x.summary)}</span><span>${esc(x.pass)} pass · ${esc(when(x.as_of))}</span></div></div>`).join("") || `<p class="empty">No Report yet.</p>`),
-    card("s6", "Forecast accuracy and keep-or-drop", s.scored ? `${s.scored} scored` : "first scores after 7 days", (s.weekly.concat(s.lines)).map(l => `<span class="cap">${esc(l)}</span>`).join(""))].join("");
+    card("s6", "Forecast accuracy and keep-or-drop", s.scored ? `${s.scored} scored` : "first scores after 7 days", (s.weekly.concat(s.lines, Object.keys(s.reviews).length ? ["Reviews: " + Object.entries(s.reviews).map(([k, n]) => `${k} ${n}`).join(", ") + "."] : [])).map(l => `<span class="cap">${esc(l)}</span>`).join(""))].join("");
 }
-async function vRuns() { return runsCard(await get("runs"), "", 40); }
+async function vRuns() {
+  return runsCard(await get("runs"), "", 40) + card("s6", "Review these dates", "each decision on them, from 22:30 tonight, up to 3 a night", `<div class="times"><label>From<input id="r-from" type="date"></label><label>To<input id="r-to" type="date"></label><button class="btn" type="button" data-act="review_dates">Review them</button></div>`);
+}
 async function vRun(id) {
   const r = await get("runs/" + encodeURIComponent(id));
   let n = 0; const step = (ok, title, sub, rest) => `<div class="step"><span class="pt ${ok ? "" : "bad"}">${++n}</span><b>${esc(title)}</b><em>${esc(sub || "")}</em><span>${esc(rest || "")}</span></div>`;
@@ -354,7 +356,8 @@ async function vRun(id) {
   return [card("s7", `Inside the ${when(r.scheduled_for)} run`, `${r.status}${r.cost_usd == null ? "" : " · $" + N(r.cost_usd).toFixed(2)}`, steps.join("") || `<p class="empty">${esc(r.reason || "No steps recorded.")}</p>`),
     card("s5", "The decision", r.decision ? r.decision.said : "none", `<span class="cap">${esc(r.decision?.reason || r.reason || "")}</span><a class="btn" href="#report/${esc(id)}">Full report</a>`),
     card("s6", "The critique and the answers", plural(r.objections.length, "objection"), objections(r)),
-    card("s6", "Problems caught in this run", problems.length ? "refused before anything was stored" : "none", problems.map(([k, v]) => `<div class="row2"><div class="t"><b>${esc(k.charAt(0).toUpperCase() + k.slice(1))}</b></div><span class="v">${v}</span></div>`).join("") || `<p class="empty">Nothing was refused.</p>`)].join("");
+    card("s6", "Problems caught in this run", problems.length ? "refused before anything was stored" : "none", problems.map(([k, v]) => `<div class="row2"><div class="t"><b>${esc(k.charAt(0).toUpperCase() + k.slice(1))}</b></div><span class="v">${v}</span></div>`).join("") || `<p class="empty">Nothing was refused.</p>`),
+    card("s6", "Reviews", "a review learns from a decision, never undoes it", (r.reviews.map(v => `<div class="row2"><div class="t"><b>${v.pass === "A" ? "Before the outcome: " + esc(v.judgement) : "After the outcome: " + esc((v.conclusion || "").replaceAll("_", " "))}</b><span>${esc(v.why || v.what_changed || "")}</span>${v.missed.length ? `<span class="cap">Missed: ${v.missed.map(esc).join(", ")}</span>` : ""}</div><span class="v">${esc(when(v.as_of))}</span></div>`).join("") || `<p class="empty">Not reviewed yet.</p>`) + (r.decision ? `<button class="btn" type="button" data-act="review_run" data-run="${esc(id)}">Review this decision<small>From 22:30 tonight, yours first.</small></button>` : ""))].join("");
 }
 const objections = r => r.objections.map(o => `<div class="row2"><span class="ic ${o.answer === "accept" ? "u" : "d"}">${o.answer === "accept" ? "✓" : "✗"}</span><div class="t"><b>${esc(o.title)}</b><span>${esc(o.statement)}</span><span>${o.answer ? (o.answer === "accept" ? "Accepted: " : "Rejected: ") + esc(o.answer_reason) : "not answered"}</span></div><span class="st">${esc(o.severity)}</span></div>`).join("") || `<p class="empty">${r.sessions.some(s => s.session === "critic") ? "No objections." : "No critique in this run."}</p>`;
 async function vReport(id) {   // the run's full report: what it stored, model text escaped
@@ -416,7 +419,7 @@ async function vSchedule() {
 
 /* ---------- shell ---------- */
 const VIEWS = { now: vNow, account: vAccount, prices: vPrices, specialists: vSpecialists, runs: vRuns, health: vHealth, schedule: vSchedule };
-const ASK = { run_now: "Start a full review now?", pause: "Pause all runs?", resume: "Resume runs?", skip_next: "Skip the next run?", set_times: "Save the new run times?" };
+const ASK = { run_now: "Start a full review now?", pause: "Pause all runs?", resume: "Resume runs?", skip_next: "Skip the next run?", set_times: "Save the new run times?", review_run: "Review this decision tonight?", review_dates: "Review each decision on these dates?" };
 function toast(t) { const d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 6000); }
 async function send(body) {
   try {
@@ -443,7 +446,8 @@ async function render() {
   document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => { const t = $("#" + b.dataset.jump); t.open = true; t.scrollIntoView(); }));
 }
 function ask(ev) {
-    const act = ev.currentTarget.dataset.act, body = act === "set_times" ? { action: act, review: $("#t-review").value, evening: $("#t-evening").value } : { action: act };
+    const act = ev.currentTarget.dataset.act, body = act === "set_times" ? { action: act, review: $("#t-review").value, evening: $("#t-evening").value }
+      : act === "review_run" ? { action: act, run_id: ev.currentTarget.dataset.run } : act === "review_dates" ? { action: act, from: $("#r-from").value, to: $("#r-to").value } : { action: act };
     const box = $("#confirm");
     box.innerHTML = `<div class="confirm" role="alertdialog"><b>${esc(ASK[act])}</b>${act === "set_times" ? `<span class="cap">Review at ${esc(body.review)}, evening run at ${esc(body.evening)}, from the next day.</span>` : ""}<div class="times"><button class="btn p" type="button" id="c-go">Yes, do it</button><button class="btn" type="button" id="c-no">Cancel</button></div></div>`;
     $("#c-no").addEventListener("click", () => { box.innerHTML = ""; });

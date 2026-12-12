@@ -28,6 +28,7 @@ from goldpaper.data.checks import SILVER_LOCAL, SILVER_WORLD
 from goldpaper.decision import events, ledger, scoreboard
 from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis as an, cases, reports as rp
+from goldpaper.knowledge.gate import readable, record_gate
 from goldpaper.ops import control, health
 from goldpaper.output import compose
 from goldpaper.records.write_tools import (DIGEST, DRIVER, FINDING, LEVELS, OBJECTION, SIGNALS, cited, plan_words,
@@ -40,7 +41,8 @@ TIMERS = {"goldpaper-run-daily.timer": "Next run", "goldpaper-check.timer": "Nex
           "goldpaper-health.timer": "Next health check", "goldpaper-verify-chain.timer": "Next records check"}
 DAYS, RUNS_SHOWN = 90, 40
 STATUS = {"decided": "done", "failed": "stopped", "aborted": "stopped", "skipped_owner": "skipped by you",
-          "skipped_holiday": "not a run day", "started": "running", "checked": "checked"}   # else: no decision
+          "skipped_holiday": "not a run day", "started": "running", "checked": "checked",
+          "reviewed": "reviewed"}   # else: no decision
 CHECKS = {"preflight": "Ready to start", "chain": "Records intact", "data": "Prices and news",
           "budget": "Claude use", "specialists": "Specialists chosen"}
 PROBLEMS = (   # each group's words in the refusals, earlier wordings too
@@ -375,7 +377,16 @@ def run(d: Desk, run_id: str) -> dict | None:
                            for b in mine if b["producer"]["name"] == "critic" for f in b["findings"]
                            if OBJECTION in f["extensions"]],
             "decision": decision and {"said": _said(d).get(r.root_run_id), "reason": decision["reason"],
-                                      "fill": decision["fill"]}}
+                                      "fill": decision["fill"]},
+            "reviews": [{k: b.get(k) for k in ("pass", "as_of", "judgement", "why", "conclusion", "what_changed")}
+                        | {"missed": [x["id"] for x in b.get("missed", ())]} for b in _reviews(d)
+                        if b["reviewed"]["root_run_id"] == r.root_run_id]}
+
+
+def _reviews(d: Desk) -> list[dict]:
+    """Every review pass readable now (Stage 17), oldest first."""
+    run = d.state().cutoff.gate_run()
+    return [x.body for x in d.store.records("review") if readable(record_gate(x), run)]
 
 
 def _prices_at(d: Desk, st: RunState) -> dict:
@@ -480,7 +491,8 @@ def scores(d: Desk) -> dict:
     """The scoreboard's lines and the keep-or-drop progress."""
     s = scoreboard.compute(d.store, d.state().cutoff, d.settings.rules, d.calendar)
     return {k: s[k] for k in ("as_of", "scored", "open", "unresolved", "score", "critic", "weekly", "lines",
-                              "first_view")} | {"keep_after": d.settings.rules.keep_min_pairs}
+                              "first_view")} | {"keep_after": d.settings.rules.keep_min_pairs, "reviews": dict(
+        Counter(b["conclusion"].replace("_", " ") for b in _reviews(d) if b["pass"] == "B"))}
 
 
 def health_view(d: Desk) -> dict:

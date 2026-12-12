@@ -24,7 +24,7 @@ from goldpaper.data.writer import StoreWriter
 from goldpaper.decision import ledger
 from goldpaper.ids import new_id
 from goldpaper.knowledge import analysis, cases, reports as rp
-from goldpaper.knowledge.gate import readable, record_gate
+from goldpaper.knowledge.gate import news_gate, observation_gate, readable, record_gate
 from goldpaper.records.runlog import RunLog
 from goldpaper.timeutil import Clock, fmt_pkt, karachi_date, parse_utc, pkt_at, slot_at, to_utc_str
 from goldpaper.types import (Cutoff, NewsItem, Observation, PendingRecord, Problem, Receipt, RecordId, RunRef,
@@ -56,7 +56,8 @@ WAKE = {"time": ("at",), "price": ("test",), "news": ("categories", "words"), "v
 MAX_CRITIQUES = 2
 AFTER = {"reasoning": "draft", "draft": "critique", "critique": "final", "final": "decision"}
 WRITER = {"write_reasoning": "predictor", "write_view": "predictor", "write_decision": "predictor",
-          "write_critique": "critic"}
+          "write_critique": "critic", "write_judgement": "reviewer", "write_review": "reviewer"}
+FORCED = ("deadline_buy", "paced_wait", "cash_short", "no_edge_step", "board_closed")   # tags a code rule decided
 NEXT_TEXT = {
     "reasoning": "Write your reasoning first (write_reasoning): competing scenarios argued for and against, then a "
                  "pre-mortem.",
@@ -766,6 +767,7 @@ class WriteTools:
                    "changed": d["changed"], **({"playbook": plays} if "playbook" in d else {}),
                    **{k: d[k] for k in ("no_level", "lowered_because", "fallback_skipped", "why_before", "why_lines",
                                         "biggest_risk") if d.get(k)},
+                   **({"review_if": [dict(x) for x in d["review_if"]]} if d.get("review_if") else {}),
                    "wake_ups": wakes, "reached_since_last": [{k: x[k] for k in (
                        "price", "tolas", "set_on", "first_price", "sell", "at")} for x in reached],
                    "proposed": dict(d["proposed"]) | ({"waiting_cost": {"horizon": costed["horizon"], "rs_per_tola":
@@ -1129,6 +1131,13 @@ class WriteTools:
                        f"{self.registries.watchable_words()}.", "thesis/test")] * (not self._stored(t["test"]))
         errors += [_fe(f"The call's by is a real Karachi date after today, by {today + timedelta(days=CALL_DAYS)} "
                        "at the latest.", "thesis/by")] * (not (by and today < by <= today + timedelta(days=CALL_DAYS)))
+        last = today + timedelta(days=self.rules.review_if_days)
+        for i, x in enumerate(d.get("review_if", ())):   # Stage 17, optional: a test still to come, within 30 days
+            why = ("its test needs a stored series and one of its sides" if not self._stored(x["test"]) else
+                   "its test is already true at the cutoff" if rp.tripped(self.store, self.state, x["test"]) else
+                   None if (end := _date(x["by"])) and today < end <= last else
+                   f"its by is a real Karachi date after today, by {last} at the latest")
+            errors += [_fe(f"review_if {i + 1}: {why}.", f"review_if/{i}")] * bool(why)
         if d["stage"] == "draft" and s["answers"]:
             errors.append(_fe("A draft has no answers: they come in the final view, after the critique.", "answers"))
         # with specialists on, the voices table answers each one at 0.6 or above against a call, citing its Report
@@ -1183,6 +1192,66 @@ class WriteTools:
         return {"urls_cited": len(urls), "urls_opened": sum(u in opened for u in urls)}
 
     # --- write_critique
+    # --- a review (Stage 17 step 2): pass A's judgement, pass B's conclusion
+    def write_judgement(self, d: Mapping[str, Any]) -> Receipt:
+        """Pass A, at the reviewed run's cutoff: misread ids were read by that run; would_have's tolas for a BUY."""
+        rv, w = self.state.review or {}, d["would_have"]
+        errors = self._review_errors("write_judgement", d) + [
+            _fe(f"Misread {i + 1}: {x['id']} was not read by the run under review.", f"misread/{i}")
+            for i, x in enumerate(d.get("misread", ())) if x["id"] not in rv.get("read", ())]
+        errors += [_fe("would_have: whole tolas for a BUY, null for a HOLD.", "would_have/tolas")] * (
+            (w["action"] == "BUY") != (w["tolas"] is not None))
+        return self._review("write_judgement", d, errors)
+
+    def write_review(self, d: Mapping[str, Any]) -> Receipt:
+        """Pass B, after the outcome: the conclusion must fit the decision and the evidence (missed: named; misread:
+        read by its run; rule-forced: a code rule's tag; rushed: a BUY; too patient: a HOLD)."""
+        rv, c = self.state.review or {}, d["conclusion"]
+        a, action, seen = rv.get("a") or {}, (rv.get("reviewed") or {}).get("action"), self._seen()
+        why = {"missed_evidence": not (d.get("missed") or a.get("missed")) and "name the evidence it missed in missed",
+               "misread": not (a.get("misread") or set(rv.get("read", ())) & set(d.get("evidence", ())))
+               and "cite in evidence what its run read and misjudged",
+               "rule_forced": rv.get("tag") not in FORCED and f"its tag ({rv.get('tag')}) is no code rule's",
+               "rushed": action != "BUY" and "only a BUY is rushed",
+               "too_patient": action != "HOLD" and "only a HOLD is too patient"}.get(c)
+        errors = self._review_errors("write_review", d) + [_fe(f"{c}: {why}.", "conclusion")] * bool(why) + [
+            _fe(f"Evidence {h[:200]} was not shown to you.", "evidence") for h in d.get("evidence", ())
+            if h not in seen]
+        return self._review("write_review", d, errors)
+
+    def _review_errors(self, tool: str, d: Mapping[str, Any]) -> list[Problem]:
+        """This session's one write; each missed id shown to it, stored by the reviewed cutoff, unread by that run."""
+        rv, seen = self.state.review, self._seen()
+        if self.state.role != WRITER[tool] or not rv or tool != rv["tool"] or any(w["tool"] == tool
+                                                                               for w in self.state.writes):
+            return [_fe(f"{tool} is not this session's write, or it is stored already.", None)]
+        return [_fe(f"Missed {i + 1}: {x['id']} {why}.", f"missed/{i}") for i, x in enumerate(d.get("missed", ()))
+                if (why := "was not shown to you" if x["id"] not in seen else
+                    "was read by the run under review" if x["id"] in rv["read"] else
+                    "was stored after its cutoff" if not self._stored_by(x["id"], rv["gate"]) else None)]
+
+    def _stored_by(self, h: str, gate: Mapping[str, Any]) -> bool:
+        """A news item, a reading or a record readable at `gate`."""
+        if h.startswith("nws_"):
+            return any(readable(news_gate(i), gate) for i in self.store.select(NewsItem, "news_item", [
+                ("item_id = ?", h)], "version"))
+        if h.startswith("obs_"):
+            return any(readable(observation_gate(o), gate) for o in self.store.select(Observation, "observation", [
+                ("observation_id = ?", h)], "observed_at"))
+        return bool(r := self.store.record(h)) and readable(record_gate(r), gate)
+
+    def _review(self, tool: str, d: Mapping[str, Any], errors: list[Problem]) -> Receipt:
+        """The pass's record: its own run and time (never the reviewed run's, so no later pass A reads it)."""
+        if errors:
+            return self._refuse(tool, "review", errors)
+        rv, now = self.state.review, self.clock.now()
+        rid, at = new_id("rev", now), to_utc_str(now)
+        body = {"contract": "review", "schema_version": "1.0", "review_id": rid, "pass": rv["pass"], "run": rv["run"],
+                "as_of": at, "stored_at": at, "reviewed": rv["reviewed"], "trigger": rv["trigger"],
+                "model": self.provenance["model"], **({"a_ref": rv["a"]["review_id"]} if rv.get("a") else {}), **d}
+        return self._accept(tool, PendingRecord(record_type="review", record_id=rid, body=body,
+                                                run=RunRef(**rv["run"]), as_of=at), "review")
+
     def write_critique(self, d: Mapping[str, Any]) -> Receipt:
         """The critic's objections to the latest view and its checklist (pass, fail or n_a per check)."""
         tool = "write_critique"

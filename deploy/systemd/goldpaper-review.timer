@@ -1,0 +1,11 @@
+[Unit]
+Description=goldpaper timer: the night's reviews, 22:30 PKT daily (after the last hourly check)
+PartOf=goldpaper.target
+
+[Timer]
+OnCalendar=*-*-* 22:30:00 Asia/Karachi
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=goldpaper.target

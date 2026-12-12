@@ -323,7 +323,7 @@ def test_each_service_user_writes_only_what_it_needs(serve, make_obs, settings, 
     for row in refused:
         with pytest.raises(PermissionError):
             client.append_state(*row)
-    may_write = {"agent": {"report", "reasoning", "decision", "snapshot", "receipt"}, "collector": set(),
+    may_write = {"agent": {"report", "reasoning", "decision", "snapshot", "receipt", "review"}, "collector": set(),
                  "sender": set()}
     for rt in ("decision", "report", "reasoning", "snapshot", "receipt"):
         if rt not in may_write[role]:

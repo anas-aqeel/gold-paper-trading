@@ -19,8 +19,8 @@ from goldpaper.decision import events, ledger
 from goldpaper.knowledge import analysis, cases, reports as rp
 from goldpaper.knowledge.reports import Scope, scoped
 from goldpaper.knowledge.registries import ASKABLE, ORCHESTRATOR_TOOLS, SESSION_TOOLS
-from goldpaper.records.write_tools import (OBJECTION, SIGNALS, fallback_words, level_act, levels_since, numbers_in,
-                                           short_day, trade, write_stage)
+from goldpaper.records.write_tools import (OBJECTION, SIGNALS, fallback_words, ids_in, level_act, levels_since,
+                                           numbers_in, short_day, trade, write_stage)
 from goldpaper.timeutil import fmt_pkt, parse_utc, to_utc_str
 from goldpaper.types import Brief, DataGate, NewsItem, RunState, StoredRecord
 
@@ -49,6 +49,10 @@ SESSION_RULES = {
   stop there.""",
     "critic": "- Check the view against C1 to C14 and write one critique (write_critique); you write no view or "
               "decision.",
+    "reviewer_a": "- Judge the past decision below with only what its run could see, then write one judgement "
+                  "(write_judgement). You never see what happened after it.",
+    "reviewer_b": "- The outcome is below: conclude why the decision turned out as it did and write one review "
+                  "(write_review).",
 }
 ASK_TEXT = {
     "prices": "prices (the latest stored readings and the TT-bar's premium over parity)",
@@ -85,6 +89,8 @@ TOOL_TEXT = {
     "write_view": "your view: the draft in session 1, the final answering the critique in session 2.",
     "write_critique": "your one critique: the objections and the checklist.",
     "write_decision": "the one decision, as your final view proposes.",
+    "write_judgement": "your one judgement of the decision (pass A).",
+    "write_review": "your one review: the conclusion and what changed (pass B).",
     "disagreement_map": "code's map of the specialists' views.",
     "Agent": "ask a specialist below (subagent_type as named); code gives it its fixed question.",
     "WebSearch": "trends, history and news we do not store: weeks to months of gold, why it moved, war, the Fed, the "
@@ -177,8 +183,8 @@ def _brief(state: RunState, session: str, who: str, minutes: int, rules: Rules, 
     c = state.cutoff
     ask = "a reader's Report, with ids to cite: " + "; ".join(
         ASK_TEXT[p] for p in readers or ASKABLE[session.split("_")[0]]) + "."
-    tools = "\n".join(f"- {n}: {ask if n == 'ask' else TOOL_TEXT[n]}"
-                      for n in (*(tools or SESSION_TOOLS[session]), "WebSearch", "WebFetch"))
+    tools = "\n".join(f"- {n}: {ask if n == 'ask' else TOOL_TEXT[n]}" for n in (*(tools or SESSION_TOOLS[session]), *(
+        ("WebSearch", "WebFetch") * (not session.startswith("reviewer")))))
     text = "\n\n".join([
         f"Brief for run {c.run_id}, {who}.\nCutoff: {c.as_of} ({fmt_pkt(c.as_of)}). Nothing stored after it exists "
         f"for you.", f"{RULES}\n{SESSION_RULES[session]}\n- At most {rules.max_turns} turns and {minutes} minutes in "
@@ -298,6 +304,13 @@ def build_brief(state: RunState, store: SqliteStoreReader, *, registries: Regist
                        cats := registries.card(p, "tool")["categories"]) or scoped(registries, cats, scope))}
                   if scope else {}))
     state.brief_hash = b.pack_hash
+    return b
+
+
+def review_brief(state: RunState, session: str, minutes: int, rules: Rules, *parts: str) -> Brief:
+    """A review pass's brief (Stage 17): code's parts; every id in it citable."""
+    b = _brief(state, session, f"review pass {session[-1].upper()}", minutes, rules, *parts)
+    state.shown_ids |= ids_in(b.text)
     return b
 
 

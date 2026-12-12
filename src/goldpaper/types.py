@@ -25,11 +25,11 @@ OBS_FLAGS = (
 )
 FetchOutcome = Literal["ok", "not_modified", "http_error", "network_error", "bad_content", "source_inactive",
                        "source_paused", "rate_limited"]
-RunKind = Literal["daily", "event", "check", "replay", "test"]
+RunKind = Literal["daily", "event", "check", "replay", "test", "review"]
 RunStatus = Literal["started", "decided", "no_decision_data", "no_decision_agent", "no_decision_budget",
-                    "skipped_holiday", "skipped_owner", "aborted", "failed", "checked", "not_due"]
+                    "skipped_holiday", "skipped_owner", "aborted", "failed", "checked", "not_due", "reviewed"]
 RunEventType = Literal["trigger", "context", "tool_call", "message", "report", "reasoning", "decision", "error",
-                       "web", "precheck", "refusal", "session_start", "session_end", "archive"]
+                       "web", "precheck", "refusal", "session_start", "session_end", "archive", "review"]
 NotificationKind = Literal["run", "no_decision", "alert", "alert_cleared", "event", "test", "report"]
 
 T = TypeVar("T")
@@ -316,6 +316,7 @@ class RunState:
     rejected_writes: dict[str, int] = field(default_factory=dict)
     blocked_tools: int = 0
     trigger: dict | None = None                        # an event run's trigger, code-built (brief and snapshot)
+    review: dict | None = None                         # a review pass: its run, the decision, what that run read
     picks: dict[str, dict] = field(default_factory=dict)   # specialist → {pass, reason, last}; empty: Phase 2
     passes: list[dict] = field(default_factory=list)   # each specialist pass this run, as it started and ended
     failed_tools: list[str] = field(default_factory=list)   # tools whose call failed inside (a pass's Report: partial)

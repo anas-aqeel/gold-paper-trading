@@ -26,7 +26,7 @@ from goldpaper.config import (AGENT_TOKEN_ENV, DEFAULT_EFFORT, ROLES, RULES, SEC
 from goldpaper.contracts import bytes_hash
 from goldpaper.types import Problem, SessionResult, to_dict
 
-SKILLS = {"predictor": ("research", "view", "decide-trade"), "critic": ()}   # each role's skills: its system prompt
+SKILLS = {"predictor": ("research", "view", "decide-trade"), "critic": (), "reviewer": ()}   # in its system prompt
 ORCHESTRATOR_FILE = "ORCHESTRATOR.md"   # predictor session 1's system prompt with specialists on: CLAUDE.md, then it
 DISALLOWED_TOOLS = (   # every built-in of the pinned CLI but the web tools; the hook denies anything else
     "Skill",   # skills are in the system prompt
@@ -78,9 +78,10 @@ def home_files(role: str) -> list[str]:
 
 def allowed_tools(session: str, served: Sequence[str] = (), sub_agents: bool = False) -> tuple[str, ...]:
     """A session's tools: its gold tools (mcp__<role>__...; `served` when a frame serves more), the sub-agent tool
-    when specialists are picked, web search and fetch. Its skills are in its system prompt: no Skill tool."""
+    when specialists are picked, web search and fetch (never a reviewer's: today's web knows the outcome). Its skills
+    are in its system prompt: no Skill tool."""
     return (tuple(f"mcp__{role_of(session)}__{n}" for n in served) or gold_tool_ids(session)) + (
-        ("Agent",) * sub_agents + WEB_TOOLS)
+        ("Agent",) * sub_agents + WEB_TOOLS * (role_of(session) != "reviewer"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,8 +132,10 @@ class ModelBackend(Protocol):
         ...
 
 
-def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | None = None) -> list[Problem]:
-    """Every reason not to start a session, in plain English (never a secret's value)."""
+def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | None = None,
+              roles: Sequence[str] = ("predictor", "critic")) -> list[Problem]:
+    """Every reason not to start a session of `roles` (a run's; a review's: the reviewer), in plain English (never a
+    secret's value)."""
     out = [_p(P_ENV_FORBIDDEN, f"{name} is set in the agent's environment. The agent runs only on your Max plan login "
               f"(CLAUDE_CODE_OAUTH_TOKEN), never on an API key or another provider: remove {name} from "
               "goldpaper-run@.service.", name) for name in forbidden_agent_env(environ)]
@@ -147,7 +150,7 @@ def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | Non
     elif token.startswith("sk-ant-" + "api"):
         out.append(_p(P_TOKEN_IS_API_KEY, "The stored Claude login token looks like an API key. Use the token from "
                                           "`claude setup-token` (your Max plan login) instead.", AGENT_TOKEN_ENV))
-    if missing := [r for r in ROLES if not settings.model_for(r)]:
+    if missing := [r for r in roles if not settings.model_for(r)]:
         out.append(_p(P_MODEL_MISSING, f"No model is configured for the {' and the '.join(missing)}. Set [agent] model "
                                        "(or [agent.<role>] model) in the admin config on the VPS, or GOLDPAPER_MODEL; "
                                        "the model name is never kept in the repo.", "model"))
@@ -155,7 +158,7 @@ def preflight(settings: Settings, environ: Mapping[str, str], *, euid: int | Non
         out.append(_p(P_MODEL_MISSING, "Specialists are on but no model is configured for their surface passes. "
                                        "Set [agent] surface_model or fast_model in the admin config on the VPS.",
                       "fast_model"))
-    if bad := [f"{settings.effort_for(r)!r} ({r})" for r in ROLES if settings.effort_for(r) not in EFFORT_LEVELS]:
+    if bad := [f"{settings.effort_for(r)!r} ({r})" for r in roles if settings.effort_for(r) not in EFFORT_LEVELS]:
         out.append(_p(P_EFFORT, f"The reasoning effort {', '.join(bad)} is not one of {', '.join(EFFORT_LEVELS)}. "
                                 "Fix [agent] effort in the admin config (or GOLDPAPER_EFFORT).", "effort"))
     uid = os.geteuid() if euid is None else euid

@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contracts/review.schema.json",
+  "title": "Review",
+  "description": "Stage 17 step 2 (plan §3.18): one pass of a review of one past decision. Pass A judges the decision with only what its run could see (its cutoff); pass B sees the outcome and concludes. Each pass is its own record in the chain, written once; B points to A. judgement, would_have, why, missed and misread are write_judgement's input; conclusion, what_changed, missed and evidence write_review's.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "schema_version", "review_id", "pass", "run", "as_of", "stored_at", "reviewed", "trigger",
+               "model"],
+  "properties": {
+    "contract": { "const": "review" },
+    "schema_version": { "const": "1.0", "description": "Exactly the version of this file. Readers accept any 1.x." },
+    "review_id": { "$ref": "#/definitions/review_id" },
+    "pass": { "enum": ["A", "B"] },
+    "run": {
+      "type": "object", "additionalProperties": false, "required": ["run_id", "root_run_id", "mode"],
+      "description": "The review's own run: never the reviewed run's, so no later pass A ever reads it.",
+      "properties": {
+        "run_id": { "$ref": "#/definitions/run_id" },
+        "root_run_id": { "$ref": "#/definitions/run_id" },
+        "mode": { "enum": ["live", "test"] }
+      }
+    },
+    "as_of": { "$ref": "#/definitions/utc", "description": "When the review was written (never the reviewed cutoff)." },
+    "stored_at": { "$ref": "#/definitions/utc" },
+    "reviewed": {
+      "type": "object", "additionalProperties": false, "required": ["decision_id", "root_run_id", "as_of", "action", "tolas"],
+      "properties": {
+        "decision_id": { "type": "string", "pattern": "^dcn_[0-9A-HJKMNP-TV-Z]{26}$" },
+        "root_run_id": { "$ref": "#/definitions/run_id" },
+        "as_of": { "$ref": "#/definitions/utc", "description": "The reviewed run's cutoff: pass A's." },
+        "action": { "enum": ["BUY", "SELL", "HOLD"] },
+        "tolas": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "trigger": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "text", "ids"],
+      "properties": {
+        "kind": { "enum": ["owner", "review_if", "call_false", "move", "sample", "compare"] },
+        "text": { "type": "string", "maxLength": 300 },
+        "ids": { "type": "array", "maxItems": 6, "items": { "type": "string", "maxLength": 40 } }
+      }
+    },
+    "model": { "type": "string", "maxLength": 120, "description": "The session's model, as the runtime reported it." },
+    "judgement": { "enum": ["sound", "unsound", "uncertain"], "description": "Pass A: the decision, judged on what its run could see." },
+    "would_have": {
+      "type": "object", "additionalProperties": false, "required": ["action", "tolas"],
+      "description": "Pass A: what it would have done then (whole tolas for a BUY; null for a HOLD).",
+      "properties": {
+        "action": { "enum": ["BUY", "HOLD"] },
+        "tolas": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
+    "why": { "type": "string", "minLength": 1, "maxLength": 600, "description": "Pass A: why, in plain words." },
+    "missed": {
+      "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/pointed" },
+      "description": "Evidence stored before the reviewed cutoff and absent from what its run read (code checks both)."
+    },
+    "misread": {
+      "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/pointed" },
+      "description": "Pass A: evidence the run did read and misjudged (code checks it was read)."
+    },
+    "a_ref": { "$ref": "#/definitions/review_id", "description": "Pass B: its pass A." },
+    "conclusion": {
+      "enum": ["sound_unlucky", "missed_evidence", "misread", "rule_forced", "rushed", "too_patient", "cause_uncertain"],
+      "description": "Pass B: sound and unlucky (no lesson); missed evidence; misread; forced by a code rule; rushed (a BUY); too patient (a HOLD); cause uncertain."
+    },
+    "what_changed": { "type": "string", "minLength": 1, "maxLength": 600, "description": "Pass B: what the outcome changed, in plain words." },
+    "evidence": { "type": "array", "maxItems": 6, "items": { "$ref": "#/definitions/handle" } }
+  },
+  "definitions": {
+    "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "run_id": { "type": "string", "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "review_id": { "type": "string", "pattern": "^rev_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "handle": {
+      "type": "string", "maxLength": 2000, "pattern": "^(?:[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}|https?://\\S+)$",
+      "description": "An id this review was shown or a URL; never invented."
+    },
+    "pointed": {
+      "type": "object", "additionalProperties": false, "required": ["id", "why"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$", "description": "A stored id: a news item, a reading or a Report." },
+        "why": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    }
+  }
+}

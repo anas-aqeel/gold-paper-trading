@@ -35,7 +35,7 @@ STATE_KIND = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 CLOCK_OFFSET_MAX_AGE = timedelta(hours=1)   # an older clock measurement no longer flags new rows
 MAX_LINE_BYTES = 32 * 1024 * 1024
 RECORD_ID_FIELDS = {"decision": "decision_id", "report": "report_id", "snapshot": "snapshot_id",
-                    "receipt": "receipt_id", "reasoning": "reasoning_id"}
+                    "receipt": "receipt_id", "reasoning": "reasoning_id", "review": "review_id"}
 _STORED_FIELDS = frozenset(f.name for f in dataclasses.fields(StoredRecord)) - {"body"}
 UTC_ONLY = "must be UTC 'YYYY-MM-DDTHH:MM:SSZ'"
 
@@ -357,14 +357,14 @@ WRITER_ROLES: dict[str, WriterRole] = {
                             lambda k, _key, d: "a collector may pause a source, never resume one (you resume it with "
                             "`goldpaper source resume`)" if k == "source" and not d.get("paused") else None),
     "agent": WriterRole("agent", frozenset({"append_records", "append_run", "append_run_event", "append_state"}),
-                        frozenset({"report", "reasoning", "decision", "snapshot", "receipt"}),
-                        frozenset({"budget", "event"}),
+                        frozenset({"report", "reasoning", "decision", "snapshot", "receipt", "review"}),
+                        frozenset({"budget", "event", "review"}),
                         lambda k, key, d: "the agent may stop all runs, never lift a stop (you clear it with "
                         "`goldpaper budget clear-stop`)" if (k, key) == ("budget", "stop_all") and not d.get("active")
                         else None),
     "sender": WriterRole("sender", frozenset({"append_state"}), frozenset(), frozenset({"alert"})),
     "control": WriterRole("control", frozenset({"append_state"}), frozenset(), frozenset({"control", "budget",
-                                                                                          "schedule"}),
+                                                                                          "schedule", "review"}),
                           lambda k, key, _d: "the dashboard's controls touch the budget's stop-all only"
                           if k == "budget" and key != "stop_all" else None),
     "admin": WriterRole("admin", frozenset(_OPS)),

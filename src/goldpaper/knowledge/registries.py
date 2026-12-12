@@ -1,4 +1,5 @@
-"""The tool specs of each session (the predictor's sessions 1 and 2, the critic) from producers.json, with the readers
+"""The tool specs of each session (the predictor's sessions 1 and 2, the critic, a review's passes A and B) from
+producers.json, with the readers
 each role may ask, and the specialists' cards (kind agent: owned categories, tools); the build fails if a live tool or
 askable producer is on no list, or a card is off its rules."""
 
@@ -20,6 +21,9 @@ SESSION_TOOLS = {   # the critic writes no view or decision; session 1 no decisi
     "predictor_1": (*_PREDICTOR, "write_reasoning", "write_view"),
     "predictor_2": (*_PREDICTOR, "write_view", "write_decision"),
     "critic": ("ask", *READS, "write_critique"),
+    # a review (Stage 17): what was stored, never ask (it would store) and never the web (it knows the outcome)
+    "reviewer_a": ("get_report", "get_finding", "read_news", "news_history", "price_history", "write_judgement"),
+    "reviewer_b": ("get_report", "get_finding", "read_news", "news_history", "price_history", "write_review"),
 }
 ORCHESTRATOR_TOOLS = (*SESSION_TOOLS["predictor_1"], "disagreement_map")   # session 1 with specialists on
 CARD_TOOLS = ("ask", *READS, "convert_units", "convert_currency", "forecasters", "write_report", "WebSearch",
@@ -27,7 +31,7 @@ CARD_TOOLS = ("ask", *READS, "convert_units", "convert_currency", "forecasters",
 TOOL_NAMES = tuple(dict.fromkeys([n for names in SESSION_TOOLS.values() for n in names] + [
     "disagreement_map", "forecasters", "write_report"]))
 ASKABLE = {"predictor": ("prices", "news", "macro", "technicals", "voices"),
-           "critic": ("macro", "technicals", "voices")}
+           "critic": ("macro", "technicals", "voices"), "reviewer": ()}
 REPORT_SECTIONS = ("summary", "findings", "metrics", "evidence", "children")
 _ID = "[0-9A-HJKMNP-TV-Z]{26}$"
 
@@ -202,6 +206,8 @@ def view_input_schema(voices: bool = False) -> dict:
                                "level on the TT-bar sell, a SELL level on the TT-bar buy). None is fine: say why in "
                                "no_level."},
         no_level=s["no_level"], changed=s["changed"], wake_ups=s["wake_ups"] | {"items": wake},
+        review_if=s["review_if"] | {"items": d["review_if"] | {"properties": d["review_if"]["properties"] | {
+            "test": test}}},
         proposed=obj("action", "tolas", "asymmetry", **_part("proposed", "action", "tolas", "asymmetry")),
         thesis=d["thesis"] | {"properties": d["thesis"]["properties"] | {"test": test | {
             "description": d["thesis"]["properties"]["test"]["description"]}}},
@@ -223,6 +229,14 @@ def critique_input_schema() -> dict:
                     **_part("finding", "title", "statement"), **d["objection"]["properties"])
     return _inline(obj("objections", "checks", objections={"type": "array", "maxItems": 12, "items": objection},
                        checks=d["checklist"]["properties"]["checks"]), d)
+
+
+def review_input_schema(tool: str) -> dict:
+    """write_judgement's input (pass A) or write_review's (pass B): the review record's model-written fields."""
+    s, a = load_schema("review"), tool == "write_judgement"
+    need, more = (("judgement", "would_have", "why"), ("misread",)) if a else (("conclusion", "what_changed"),
+                                                                              ("evidence",))
+    return _inline(obj(*need, **{k: s["properties"][k] for k in (*need, "missed", *more)}), s["definitions"])
 
 
 def decision_input_schema() -> dict:
@@ -379,6 +393,8 @@ def _specs(reg: Registries, role: str, voices: bool = False) -> dict[str, ToolSp
                  "URL it or the reasoning cites; blocking only for C1, C2, C8, C10 and C12, always with a target. "
                  "A failed check has an objection, and an objection fails its check.",
                  _sized(critique_input_schema())),
+        *(ToolSpec(n, "write", d[n] + " " + CITES.format("review") + ONLY, _sized(review_input_schema(n)))
+          for n in ("write_judgement", "write_review")),
         ToolSpec("write_decision", "write", d["write_decision"] + " Exactly one per run, after your final view. "
                  "You write only judgement: code fills in every id, time and price.", decision_input_schema()),
         ToolSpec("disagreement_map", "read", d["disagreement_map"], obj()),

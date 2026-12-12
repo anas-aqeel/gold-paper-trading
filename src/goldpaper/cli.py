@@ -26,14 +26,14 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
 from goldpaper import RELEASE_TAG
-from goldpaper.agent import cycle, runner
+from goldpaper.agent import cycle, review, runner
 from goldpaper.agent.budget import BudgetGovernor
 from goldpaper.config import Settings, load_settings, read_secret
 from goldpaper.contracts import Registries
 from goldpaper.data import backfill, db, writer as wr
 from goldpaper.data.collectors import base, macro, news, prices, voices
 from goldpaper.data.http import HostThrottle, urllib_transport
-from goldpaper.decision import events, scoreboard
+from goldpaper.decision import events, reviews, scoreboard
 from goldpaper.ids import new_id
 from goldpaper.knowledge import reports as rp
 from goldpaper.ops import backup, control, health
@@ -618,6 +618,44 @@ def cmd_gate_report(args: argparse.Namespace, settings: Settings) -> int:
     return OK
 
 
+def cmd_review(args: argparse.Namespace, settings: Settings) -> int:
+    """Reviews (Stage 17): `run RUN_ID` or `dates FROM TO` queue yours (first at 22:30, up to 3 a night; the rest
+    wait); `next` is the nightly job; `compare --cases N --models A B` prints its cost and queues it (test mode)."""
+    clock, store, writer = _clock(), _store(settings), _writer(settings)
+    now, v = to_utc_str(clock.now()), args.values
+    if args.action == "next":
+        try:
+            with job_lock("run", settings.locks_dir):
+                done, note = review.Reviews(
+                    settings=settings, clock=clock, backend=runner.SdkBackend(), environ=os.environ, store=store,
+                    writer=writer, registries=Registries(), calendar=_calendar(), notifier=_outbox(settings, clock),
+                    governor=_governor(settings, store, writer, clock)).next()
+        except JobBusy:
+            say("A run is under way: tonight's reviews wait for the next night.")
+            return SKIPPED
+        say(note)
+        return OK
+    if args.action == "compare":
+        if not (args.cases and args.models):   # never a default: it costs 2 × cases sessions
+            say("compare runs only with --cases N and --models FIRST SECOND given.")
+            return NOT_BUILT
+        say(review.estimate(store, settings.rules, args.cases))
+        writer.append_state(reviews.KIND, f"compare:{new_id('req', clock.now())}", {
+            "status": "queued", "kind": "compare", "cases": args.cases, "models": args.models, "queued_at": now})
+        return OK
+    try:
+        days = tuple(date.fromisoformat(x) for x in v) if args.action == "dates" else ()
+    except ValueError:
+        days = ()
+    if len(v) != (2 if args.action == "dates" else 1) or (args.action == "dates" and not days):
+        say("review run RUN_ID, or review dates FROM TO (YYYY-MM-DD, Karachi days).")
+        return NOT_BUILT
+    keys = reviews.requested(store, writer, now, run_id=None if days else v[0], days=days or None)
+    say(f"{len(keys)} review{'s' * (len(keys) != 1)} queued: up to 3 run each night at 22:30 PKT, yours first."
+        if keys else "Nothing queued: no decision there, or its review is queued already.")
+    return OK if keys else NOT_BUILT
+
+
 def cmd_budget(args: argparse.Namespace, settings: Settings) -> int:
     gov = _governor(settings, _store(settings), _writer(settings) if args.action == "clear-stop" else None, _clock())
     stop = gov.stop_all_in_force()
@@ -665,6 +703,7 @@ COMMANDS: dict[str, Command] = {
     "verify-chain": cmd_verify_chain, "prune-articles": cmd_prune_articles, "token": cmd_token, "source": cmd_source,
     "budget": cmd_budget, "backfill": cmd_backfill, "gate-report": cmd_gate_report, "dashboard": cmd_dashboard,
     "control": cmd_control, "period": cmd_period,
+    "review": cmd_review,
 }
 
 
@@ -714,6 +753,12 @@ def build_parser() -> argparse.ArgumentParser:
         "action", choices=["serve"])
     sub.add_parser("control", help="root: carry out the controls the dashboard spooled").add_argument(
         "action", choices=["apply"])
+    rv = sub.add_parser("review", help="reviews of past decisions: yours by run or dates, the nightly job, or the "
+                                       "reviewer models' comparison")
+    rv.add_argument("action", choices=["run", "dates", "next", "compare"])
+    rv.add_argument("values", nargs="*", metavar="RUN_ID | FROM TO")
+    rv.add_argument("--cases", type=int, help="compare: how many past cases (required)")
+    rv.add_argument("--models", nargs=2, metavar=("FIRST", "SECOND"), help="compare: the two models (required)")
     return p
 
 

@@ -407,3 +407,20 @@ def test_lock_file_of_another_user_is_opened_read_only(settings, monkeypatch):
             with job_lock("backup", settings.locks_dir):
                 pass
     assert (settings.locks_dir / "backup.lock").read_text() == "123\n"
+
+
+def test_review_queues_the_owners_and_the_comparison_needs_its_cases_and_tells_its_cost(env, capsys):
+    """Stage 17: `review run RUN_ID` and `review dates FROM TO` queue his; `review compare` refuses without --cases
+    and prints its cost before it is queued (it runs at night, in test mode)."""
+    from goldpaper.decision import reviews
+    from kfixtures import full_run
+    rig = full_run(env.k, env.settings)
+    assert cli.main(["review", "run", rig.state.cutoff.run_id]) == 0 and cli.main(["review", "dates", "2026-10-27",
+                                                                                   "2026-10-27"]) == 2
+    assert "Nothing queued: no decision there, or its review is queued already." in capsys.readouterr().err
+    assert cli.main(["review", "compare", "--models", "a", "b"]) == 2
+    assert "compare runs only with --cases N and --models FIRST SECOND given." in capsys.readouterr().err
+    assert cli.main(["review", "compare", "--cases", "8", "--models", "a", "b"]) == 0
+    assert "pass A of 8 past cases with each of the two models: 16 sessions of at most 15 minutes" in \
+        capsys.readouterr().err
+    assert sorted(r["kind"] for r in env.store.states(reviews.KIND).values()) == ["compare", "owner"]

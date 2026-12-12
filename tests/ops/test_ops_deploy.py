@@ -86,7 +86,7 @@ def test_systemd_analyze_verifies_the_units_with_their_drop_in(tmp_path):
 
 
 def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
-    assert len(SERVICES) == 13 and len(TIMERS) == 6
+    assert len(SERVICES) == 14 and len(TIMERS) == 7
     for name, u in SERVICES.items():
         root = name == "goldpaper-control.service"   # systemctl only; the sandbox below still applies
         assert (one(u, "User") in USERS or root and one(u, "User") is None) and one(u, "Group") == "goldpaper", name
@@ -101,7 +101,8 @@ def test_every_service_runs_as_its_role_hardened_with_minimal_writable_paths():
             assert fams == ["AF_UNIX"] and one(u, "IPAddressDeny") == "any"
         if one(u, "Type") == "oneshot":
             assert one(u, "TimeoutStartSec") and one(u, "SuccessExitStatus") == "3", f"{name}: 'skipped' is ok"
-        agent = name in ("goldpaper-run@.service", "goldpaper-check.service")   # Claude Code's runtime compiles code
+        # Claude Code's runtime compiles code
+        agent = name in ("goldpaper-run@.service", "goldpaper-check.service", "goldpaper-review.service")
         assert (one(u, "MemoryDenyWriteExecute") == "yes") is not agent, name
         if name != "goldpaper-alert@.service":
             assert one(u, "OnFailure", "Unit") == "goldpaper-alert@%n.service", f"{name}: alerts on failure"
@@ -188,7 +189,8 @@ def test_each_service_loads_only_its_own_secret_and_only_the_sender_delivers():
         assert "GOLDPAPER_CONFIG=/etc/goldpaper/config.toml" in env
         assert ("GOLDPAPER_NOTIFIER=outbox" in env) is (n not in ("goldpaper-notify.service",
                                                                   "goldpaper-writer.service"))
-    assert holders == {"claude_oauth_token": {"goldpaper-run@.service", "goldpaper-check.service"},
+    assert holders == {"claude_oauth_token": {"goldpaper-run@.service", "goldpaper-check.service",
+                                              "goldpaper-review.service"},
                        "healthchecks_ping_url": {"goldpaper-health.service"},
                        "backup_age_recipient": {"goldpaper-backup.service"},
                        "gmail_app_password": {"goldpaper-notify.service"},
@@ -205,7 +207,8 @@ def test_each_service_loads_only_its_own_secret_and_only_the_sender_delivers():
 
 def test_sudo_goldpaper_runs_each_command_as_a_user_whose_role_may_write_its_state():
     (case,) = re.findall(r"^\s*([\w|-]+)\) user=goldpaper-writer ;;$", (DEPLOY / "goldpaper-admin.sh").read_text(), re.M)
-    writes = {"verify-chain": "chain", "token": "token", "source": "source", "budget": "budget", "period": "period"}
+    writes = {"verify-chain": "chain", "token": "token", "source": "source", "budget": "budget", "period": "period",
+              "review": "review"}
     for command, kind in writes.items():
         user = "goldpaper-writer" if command in case.split("|") else "goldpaper-sender"
         wr.check_role(wr.WRITER_ROLES[cli.WRITER_USER_ROLES[user]], "append_state", (kind, "k", {"active": True}))
@@ -240,6 +243,8 @@ def test_schedules_match_phase1():
     assert _next(cal["goldpaper-collect-early.timer"][0], "2026-11-12 00:00:00 UTC", 2) == ["2026-11-12 23:50:00",
                                                                                            "2026-11-13 23:50:00"]
     assert _next(cal["goldpaper-verify-chain.timer"][0], "2026-10-27 00:00:00 UTC", 1) == ["2026-10-27 06:30:00"]
+    assert _next(cal["goldpaper-review.timer"][0], "2026-10-31 18:00:00 UTC", 2) == [   # 22:30 PKT, Sundays too
+        "2026-11-01 17:30:00", "2026-11-02 17:30:00"]
     assert _next(cal["goldpaper-health.timer"][0], "2026-10-27 13:00:00 UTC", 2) == ["2026-10-27 13:02:00",
                                                                                       "2026-10-27 13:17:00"]
 

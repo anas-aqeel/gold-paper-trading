@@ -1,0 +1,25 @@
+[Unit]
+Description=goldpaper: the night's reviews (up to 3 of yours and 1 automatic), or the reviewer models' comparison
+Wants=goldpaper-writer.service network-online.target
+After=goldpaper-writer.service network-online.target
+OnFailure=goldpaper-alert@%n.service
+# Runs as goldpaper-agent, never root; auth only CLAUDE_CODE_OAUTH_TOKEN, loaded here and nowhere else.
+
+[Service]
+Type=oneshot
+User=goldpaper-agent
+Environment=GOLDPAPER_NOTIFIER=outbox
+LoadCredential=claude_oauth_token:/etc/goldpaper/credentials/claude_oauth_token
+# each session is killed with its whole process group when it times out
+KillMode=control-group
+MemoryMax=1200M
+ExecStart=/opt/goldpaper/current/.venv/bin/python -I -m goldpaper.cli review next
+# a comparison of 8 cases: 16 sessions of at most 15 minutes (Rules.review_minutes), plus margin
+TimeoutStartSec=300min
+SuccessExitStatus=3
+ReadWritePaths=/var/lib/goldpaper/packs /var/lib/goldpaper/runs /var/lib/goldpaper/agent /var/lib/goldpaper/outbox/queue /var/lib/goldpaper/outbox/alerts /var/lib/goldpaper/outbox/keys /var/lib/goldpaper/locks
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Anthropic only: a reviewer has no web; never this host, the tailnet, private or metadata ranges; the DNS stub stays
+# reachable
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+IPAddressAllow=127.0.0.53

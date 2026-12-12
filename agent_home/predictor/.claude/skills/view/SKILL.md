@@ -87,6 +87,8 @@ one line for the owner.
   Only the latest final view's wake-ups are watched: a new final view replaces them, so set again any you still
   want. Once the day has had an extra run, each also needs why_another: what is still unstable, what that run found,
   and why the next routine run is too late; without it, it wakes no second extra run that day.
+- review_if (optional, 0 to 3): a test that would call this decision into question, with its by (at most 30 days)
+  and why; the first time code finds it true, the decision is reviewed later. None is fine.
 - playbook (0 to 4): the dated events of the next 21 days that can move gold: a calendar event by its brief name,
   or one from the news as {name, at} (a time with its zone) citing the item or page you opened that dates it (never
   a remembered date). Each has two branches: when (plain words, like "Hotter than expected"), which way gold likely

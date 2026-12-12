@@ -191,6 +191,8 @@ class Gateway:
             "disagreement_map": r.disagreement_map,
             "forecasters": r.forecasters,
             "write_report": lambda: w.write_report(d),
+            "write_judgement": lambda: w.write_judgement(d),
+            "write_review": lambda: w.write_review(d),
         }[name]()
         if isinstance(answer, Receipt):
             self.receipts.append(answer := answer.contract())

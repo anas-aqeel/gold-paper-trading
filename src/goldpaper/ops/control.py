@@ -18,11 +18,13 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from goldpaper.config import Settings
+from goldpaper.decision import reviews
 from goldpaper.ids import new_id
 from goldpaper.output import compose
 from goldpaper.timeutil import fmt_day, fmt_pkt, is_utc_str, karachi_date, parse_hhmm, to_utc_str
 
-ACTIONS = ("run_now", "pause", "resume", "skip_next", "set_times")
+ACTIONS = ("run_now", "pause", "resume", "skip_next", "set_times", "review_run", "review_dates")
+KEYS = {"set_times": {"review", "evening"}, "review_run": {"run_id"}, "review_dates": {"from", "to"}}
 EARLIEST, LATEST, APART_MINUTES = "10:00", "21:00", 180
 REQUEST = re.compile(r"^req_[0-9A-HJKMNP-TV-Z]{26}$")
 MAX_BYTES = 4096
@@ -32,13 +34,26 @@ TIMER_DROPIN = Path("/etc/systemd/system") / f"{RUN_TIMER}.d" / "times.conf"
 
 def check(request: Any) -> dict:
     """The request as the whitelist allows it, or ValueError in plain words: an action, and for set_times the review
-    and evening times (HH:MM, 10:00 to 21:00, the review first and at least 3 hours before the evening run)."""
+    and evening times (HH:MM, 10:00 to 21:00, the review first and at least 3 hours before the evening run); a
+    review of a run (its run id) or of dates (from ≤ to, at most 31 days)."""
     if not isinstance(request, Mapping) or not isinstance(request.get("action"), str) or \
             request["action"] not in ACTIONS:
         raise ValueError(f"The action must be one of {', '.join(ACTIONS)}.")
-    keys = {"action", "review", "evening"} if request["action"] == "set_times" else {"action"}
+    keys = {"action", *KEYS.get(request["action"], ())}
     if set(request) != keys:
         raise ValueError(f"{request['action']} takes {', '.join(sorted(keys))} only.")
+    if request["action"] == "review_run":
+        if not (isinstance(request["run_id"], str) and re.fullmatch(r"run_[0-9A-HJKMNP-TV-Z]{26}", request["run_id"])):
+            raise ValueError("A review names a run by its run id.")
+        return dict(request)
+    if request["action"] == "review_dates":
+        try:
+            a, b = (date.fromisoformat(request[k]) for k in ("from", "to"))
+        except (TypeError, ValueError):
+            raise ValueError("Review dates are YYYY-MM-DD.") from None
+        if not timedelta(0) <= b - a <= timedelta(days=31):
+            raise ValueError("Review dates run forward, at most 31 days.")
+        return dict(request)
     if request["action"] != "set_times":
         return {"action": request["action"]}
     times = [request["review"], request["evening"]]
@@ -180,6 +195,12 @@ def _carry_out(req: Mapping[str, str], settings: Settings, store: Any, writer: A
         writer.append_state("budget", "stop_all", {"active": False, "cleared_at": at,
                                                    "note": "resumed by you from the dashboard"})
         return "runs are resumed."
+    if a in ("review_run", "review_dates"):   # Stage 17: queued for the nightly reviews, yours first
+        days = None if "run_id" in req else tuple(date.fromisoformat(req[k]) for k in ("from", "to"))
+        keys = reviews.requested(store, writer, at, run_id=req.get("run_id"), days=days)
+        if not keys:
+            raise ValueError("No decision there to review, or its review is queued already.")
+        return f"{len(keys)} review{'s' * (len(keys) != 1)} queued: up to 3 run each night at 22:30, yours first."
     if a == "skip_next":
         slot = next_run()
         writer.append_state("schedule", "skip", {"slot": slot, "at": at})

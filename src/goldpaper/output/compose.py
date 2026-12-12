@@ -358,6 +358,28 @@ def event_alert(items: Sequence[Mapping[str, Any]], why_not: str | None, *, cloc
                          dedupe_key=key, priority="high")
 
 
+def review_message(decision: Mapping[str, Any], a: Mapping[str, Any], b: Mapping[str, Any], *, clock: Clock
+                   ) -> Notification:
+    """One finished review (Stage 17): the decision, pass B's conclusion and what changed, pass A's judgement."""
+    w = a["would_have"]
+    return _notification("report", [
+        f"Review of the {fmt_pkt(decision['as_of'])} decision, {headline(decision)[0].capitalize()}: "
+        f"{b['conclusion'].replace('_', ' ')}.", f"What changed: {_one_line(b['what_changed'], 600)}",
+        f"Before the outcome (pass A): {a['judgement']}; it would have done {w['action'].lower()}"
+        f"{' ' + str(w['tolas']) if w['tolas'] else ''}. {_one_line(a['why'], 600)}",
+        *[f"Missed: {x['id']}: {_one_line(x['why'], 200)}" for x in [*a.get("missed", ()), *b.get("missed", ())]],
+        "A review learns from a decision; it never undoes one.", DISCLAIMER], clock,
+        dedupe_key=f"review:{b['review_id']}")
+
+
+def review_compare_message(lines: Sequence[str], *, clock: Clock) -> Notification:
+    """The reviewer models side by side (Stage 17): pass A of the same past cases, outcomes hidden."""
+    return _notification("report", ["Reviewer comparison: pass A of the same past cases, outcomes hidden from both "
+                                    "models (stored in test mode only).", *lines,
+                                    "Set [agent.reviewer] model to the one you choose; reviews start then."], clock,
+                         dedupe_key=None)
+
+
 def alert_message(*, key: str, text: str, cleared: bool, clock: Clock) -> Notification:
     """An alert or its all-clear, sharing dedupe_key."""
     body = _one_line(text, 600) or "No details were recorded."

@@ -33,7 +33,8 @@ def test_each_session_has_its_own_closed_tool_list(registries):
     assert {session: {s.name for s in kr.session_tools(registries, session) if s.kind == "write"}
             for session in kr.SESSION_TOOLS} == {"predictor_1": {"write_reasoning", "write_view"},
                                                  "predictor_2": {"write_view", "write_decision"},
-                                                 "critic": {"write_critique"}}
+                                                 "critic": {"write_critique"}, "reviewer_a": {"write_judgement"},
+                                                 "reviewer_b": {"write_review"}}
     assert set(kr.SESSION_TOOLS["critic"]) == {"ask", *kr.READS, "write_critique"}, "no conversions"
     for session, readers in (("predictor_1", ["prices", "news", "macro", "technicals", "voices"]),
                              ("critic", ["macro", "technicals", "voices"])):

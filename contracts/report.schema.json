@@ -165,6 +165,14 @@
         "test": { "$ref": "#/definitions/watch_test" }
       }
     },
+    "review_if": {
+      "type": "object", "additionalProperties": false, "required": ["test", "by", "why"],
+      "properties": {
+        "test": { "$ref": "#/definitions/watch_test" },
+        "by": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "The last Karachi day it is checked, at most 30 days after the cutoff." },
+        "why": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Why that would call this decision into question." }
+      }
+    },
     "watch_test": {
       "type": "object",
       "additionalProperties": false,
@@ -733,6 +741,7 @@
         "levels": { "type": "array", "minItems": 0, "maxItems": 4, "items": { "$ref": "#/definitions/level" } },
         "no_level": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Why a side has no level (no sell level while you hold, no buy level in cash): what the evidence favours instead." },
         "changed": { "type": "string", "minLength": 1, "maxLength": 300, "description": "What changed in the evidence since the last run's final view, as it moved the chances, levels or wake-ups; 'Nothing material' when nothing did." },
+        "review_if": { "type": "array", "maxItems": 3, "items": { "$ref": "#/definitions/review_if" }, "description": "Model (Stage 17, optional): when code should review this decision later: a test code checks hourly until its date, at most 30 days on; the first time it is true, a review is queued." },
         "wake_ups": { "type": "array", "maxItems": 5, "items": { "$ref": "#/definitions/wake_up" }, "description": "Conditions code watches between runs, set only when the analyst senses instability or a scheduled event (most days none); a fired one starts an event run once. Not an allowance to use up." },
         "proposed": { "$ref": "#/definitions/proposed" },
         "thesis": { "$ref": "#/definitions/thesis", "description": "Required by code on every view since Stage 14." },

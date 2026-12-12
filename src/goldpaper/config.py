@@ -30,7 +30,7 @@ SECRET_ENV = {   # secret name (systemd credential file) → the one environment
     "backup_age_recipient": "GOLDPAPER_BACKUP_RECIPIENT",   # an age PUBLIC key; the VPS never holds the private one
     "gold_api_key": "GOLDPAPER_GOLD_API_KEY",               # optional: daily world gold history (cli backfill)
 }
-ROLES = ("predictor", "critic")   # each its own home, gateway, sessions, model and effort ([agent.<role>])
+ROLES = ("predictor", "critic", "reviewer")   # each its own home, gateway, sessions, model and effort ([agent.<role>])
 RULES_VERSION = "p2.0"
 
 
@@ -46,6 +46,13 @@ class Rules:
     step_gap_days: int = 3   # after a buy, a wait needs no edge this long: steps are paced, never rushed (owner)
     event_quiet_hours: int = 24   # before a playbook event a wait needs no edge, a BUY its why_before (Stage 16)
     playbook_days: int = 21   # the playbook's events fall within this many days (Stage 16)
+    # Reviews (Stage 17 step 2, plan §3.18)
+    review_move_pct: Decimal = Decimal("5")   # the TT-bar buy this far from a decision's...
+    review_move_days: int = 10                # ...within this many run days: one review per move
+    review_if_days: int = 30                  # a view's review_if lasts at most this many days
+    review_minutes: tuple[int, int] = (15, 10)   # pass A (the decision's cutoff), pass B (the outcome)
+    reviews_a_day: tuple[int, int] = (3, 1)      # the owner's, then automatic ones; the owner's wait, never dropped
+    review_expiry_days: int = 30              # an automatic request not run by then expires (kept, marked)
     # Data checks
     parity_wide_pct: Decimal = Decimal("10")                # > 10% from parity (world × dollar mid) → suspect
     silver_parity_wide_pct: Decimal = Decimal("40")         # silver's: its local premium runs 12-16% (30 Nov 2026)
