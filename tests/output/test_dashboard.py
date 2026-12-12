@@ -99,7 +99,7 @@ def test_every_view_builds_from_the_store(decided):
     assert now["critic"]["objections"] == 0
     a = plain(dashboard.account(d))   # bought at the TT-bar sell 422,156 + 2,000; worth at the buy 420,956
     assert [Decimal(a[k]) for k in ("cash", "net_worth", "pnl", "pnl_pct")] == [575844, 996800, -3200, Decimal("-0.32")]
-    assert a["tolas"] == 1 and a["trades"][0]["trade"] == "BUY 1" and Decimal(a["series"][-1]["net_worth"]) == 996800
+    assert a["tolas"] == 1 and a["trades"][0]["trade"] == "BUY 1" and Decimal(a["series"][-1]["gain"]) == -3200
     p = plain(dashboard.prices(d))
     assert p["tt_buy"][-1] == {"day": "2026-10-27", "value": "420956"} and p["world"]
     tt = next(q for q in p["now"] if q["name"].endswith("tt_bar.tola_24k") and q["side"] == "buy")
@@ -134,7 +134,7 @@ def test_every_view_builds_from_the_store(decided):
 
 def test_added_cash_counts_as_put_in_from_its_day_in_both_lines_of_the_series(kstore, settings):
     """The owner, 12 Dec: Rs 500,000 added on 27 Oct, after 26 Oct's BUY 2 and before 27 Oct's BUY 1: cash put in
-    (P&L against Rs 1,500,000), in neither line on 26 Oct, in both on 27 Oct, and named beside the period."""
+    (P&L against Rs 1,500,000), never a gain in the day series (ours or buy-and-hold's), named beside the period."""
     full_run(kstore, settings, run_id=PREV_RUN_ID, as_of="2026-10-26T13:00:00Z", decision=decide("BUY", 2))
     at = "2026-10-27T00:00:00Z"
     kstore.writer.append_state("deposit", at, {"period": "1", "at": at, "amount": "500000", "release": "x"})
@@ -144,9 +144,8 @@ def test_added_cash_counts_as_put_in_from_its_day_in_both_lines_of_the_series(ks
                                  status="decided"))   # prices as that run saw them
     a = plain(dashboard.account(desk(kstore, settings)))
     assert [Decimal(a[k]) for k in ("start", "cash", "pnl", "pnl_pct")] == [1500000, 227532, -9600, Decimal("-0.64")]
-    assert [(x["day"], Decimal(x["net_worth"]), Decimal(x["hold"])) for x in a["series"]] == [
-        ("2026-10-26", 151688 + 2 * 420956, 151688 + 2 * 420956),
-        ("2026-10-27", 227532 + 3 * 420956, 227532 + 3 * 420956)]
+    assert [(x["day"], Decimal(x["gain"]), Decimal(x["hold"])) for x in a["series"]] == [
+        ("2026-10-26", -6400, -6400), ("2026-10-27", -9600, -9600)]   # 2 then 3 tolas each 3,200 under cost
     assert a["scorecard"]["periods"][0]["added"] == [{"period": "1", "at": at, "amount": "500000", "release": "x"}]
 
 

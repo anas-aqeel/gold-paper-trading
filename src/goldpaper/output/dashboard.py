@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,7 +32,7 @@ from goldpaper.ops import control, health
 from goldpaper.output import compose
 from goldpaper.records.write_tools import (DIGEST, DRIVER, FINDING, LEVELS, OBJECTION, SIGNALS, cited, plan_words,
                                            premium_words, short_day, trade, trail)
-from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, pkt_at, to_utc_str
+from goldpaper.timeutil import Clock, MarketCalendar, karachi_date, parse_utc, to_utc_str
 from goldpaper.types import Cutoff, RunState
 
 PAGE = Path(__file__).with_name("dashboard.html")
@@ -230,8 +230,8 @@ def _plain(d: Desk, st: RunState, rec: Any, view: dict | None) -> dict:
 
 
 def account(d: Desk) -> dict:
-    """Cash, tolas, average cost, net worth, P&L, buy-and-hold, the timing score, the trades and a daily net-worth
-    series."""
+    """Cash, tolas, average cost, net worth, P&L, buy-and-hold, the timing score, the trades and a daily series of
+    gains, ours and buy-and-hold's (cash put in is never one)."""
     st = d.state()
     s = ledger.summary(st, d.store, d.settings.rules)
     cur, rules, decisions = ledger.period(d.store, st.cutoff, d.settings.rules)   # the current test period's
@@ -239,12 +239,11 @@ def account(d: Desk) -> dict:
     first = decisions and karachi_date(decisions[0].as_of)
     series = []
     for p in an.points(d.store, st.cutoff, "tt_bar_buy") if first else ():
-        if p.day >= first:   # each day with the decisions and the cash put in by its end
-            mine, end = [r for r in decisions if karachi_date(r.as_of) <= p.day], to_utc_str(pkt_at(
-                p.day + timedelta(days=1), "00:00"))
-            b = ledger.book_of(mine, replace(rules, start_cash_pkr=ledger.cash_in(cur, end)))
-            h = ledger.hold(cur, mine, None, p.value, rules, by=end)
-            series.append({"day": p.day.isoformat(), "net_worth": b.net_worth(p.value), "hold": h and h[1]})
+        if p.day >= first:   # cash added later is cash in both and put in: no gain
+            mine = [r for r in decisions if karachi_date(r.as_of) <= p.day]
+            b, h = ledger.book_of(mine, rules), ledger.hold(cur, mine, None, p.value, rules)
+            series.append({"day": p.day.isoformat(), "gain": b.realised + b.unrealised(p.value),
+                           "hold": h and h[1] - rules.start_cash_pkr})
     return {"start": rules.start_cash_pkr, "cash": book.cash, "tolas": book.tolas, "average_cost": book.average_cost(),
             "realised": book.realised, "tt_buy": s["tt_buy"], "net_worth": worth, "pnl": s.get("pnl"),
             "pnl_pct": (s["pnl"] / rules.start_cash_pkr * 100).quantize(Decimal("0.01")) if worth is not None else None,

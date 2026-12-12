@@ -182,7 +182,5 @@ def test_added_cash_is_put_in_never_profit_and_the_benchmarks_invest_it_from_its
     assert s["hold"] == (3, D(218488) + 3 * D(430000), D(1281512) / 3), "a tola at 27 Oct's 431,200 + packing"
     assert lg.hold(s["period"], records[:1], None, D(430000), RULES) == (
         2, D(151688) + D(500000) + 2 * D(430000), D(424156)), "no decision since it was added: kept as cash"
-    assert lg.hold(s["period"], records, None, D(430000), RULES, by="2026-10-26T23:59:59Z") == (
-        2, D(151688) + 2 * D(430000), D(424156)), "added after `by`: left out"
     assert lg.lines(rig.state, kstore.reader, RULES)[5] == (
         "Test period 1 (from 26 Oct 2026; Rs 500,000 added 27 Oct 2026); every period together: +Rs 8,488")

@@ -98,14 +98,14 @@ def cash_in(p: Mapping[str, Any], by: str | None = None) -> Decimal:
 
 
 def hold(p: Mapping[str, Any], records: Sequence[StoredRecord], sell_now: Decimal | None, tt_buy: Decimal,
-         rules: Rules, by: str | None = None) -> tuple[int, Decimal, Decimal | None] | None:
+         rules: Rules) -> tuple[int, Decimal, Decimal | None] | None:
     """Buy-and-hold ('everything on the first day'): the period's cash all in at its first decision's TT-bar sell
-    (sell_now before one); each cash added by `by`, with the cash left, all in at the first TT-bar sell on or after it
+    (sell_now before one); each cash added, with the cash left, all in at the first TT-bar sell on or after it
     (cash until then); kept. (tolas, worth at tt_buy, average cost a tola with packing, None without a tola); None
     without a first price."""
     lots = [(Decimal(p["cash"]), anchor(records) or sell_now)] + [
         (Decimal(a["amount"]), next((s for r in records if r.as_of >= a["at"] and (s := _sell(r)) is not None), None))
-        for a in p["added"] if by is None or a["at"] <= by]
+        for a in p["added"]]
     if lots[0][1] is None:
         return None
     cash, n, paid = Decimal(0), 0, Decimal(0)

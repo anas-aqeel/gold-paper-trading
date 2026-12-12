@@ -184,7 +184,7 @@ function line(pts, o = {}) {   // pts: [{label, value}]; o: w, h, fmt, lines [{v
   const narrow = innerWidth < 700, w = narrow ? 380 : o.w || 760, h = narrow ? 230 : o.h || 250, L = 52, R = narrow ? 96 : o.R ?? 130, Tp = 24, B = 30, n = pts.length;
   if (n < 2) return `<p class="empty">Not enough stored days yet.</p>`;
   const vals = pts.map(p => N(p.value)).concat((o.lines || []).map(x => N(x.value)), (o.second || []).map(x => N(x.value)));
-  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * .12 || hi * .01; lo -= pad; hi += pad;
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * .12 || Math.abs(hi) * .01 || 1;   // flat at 0: no gain yet lo -= pad; hi += pad;
   const x = i => L + i * (w - L - R) / (n - 1), y = v => Tp + (hi - N(v)) * (h - Tp - B) / (hi - lo), f = o.fmt || kk;
   let g = [0, 1, 2, 3].map(i => lo + (hi - lo) * (i + .5) / 4).map(v => `<line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="${C.line}"/>` + T(L - 8, y(v) + 4, f(v), { a: "end" })).join("");
   const p = pts.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(q.value).toFixed(1)}`).join(" ");
@@ -320,10 +320,10 @@ function scoreCard(c) {   // Stage 17: the calls, each decision against what it 
 }
 async function vAccount() {
   const [a, p] = await Promise.all([get("account"), get("prices")]);
-  const worth = a.series.map(s => ({ label: day(s.day), value: s.net_worth }));
+  const gain = a.series.map(s => ({ label: day(s.day), value: s.gain }));
   return [accountCard(a), scoreCard(a.scorecard), card("s4", "Better than just holding gold?", "Rs", a.hold ? bars([{ label: "This account", value: a.net_worth, text: rs(a.net_worth) }, { label: `Holding ${a.hold.tolas} tolas`, value: a.hold.value, color: C.even, text: rs(a.hold.value) }], { lw: 106 }) + `<span class="cap">Net worth ${rs(a.net_worth)}: ${srs(a.pnl)} (${N(a.pnl_pct) > 0 ? "+" : ""}${a.pnl_pct}%) on the ${rs(a.start)} put in.</span>` : `<p class="empty">The comparison starts with the first decision.</p>`),
     card("s5", "Cash and gold", "now", `<div class="row2"><div class="t"><b>Cash</b></div><span class="v">${rs(a.cash)}</span></div><div class="row2"><div class="t"><b>Gold</b><span>${a.average_cost ? "average cost " + rs(a.average_cost) + " a tola" : ""}</span></div><span class="v">${plural(a.tolas, "tola")}</span></div><div class="row2"><div class="t"><b>Realised gain or loss</b></div><span class="v">${srs(a.realised)}</span></div>`),
-    card("s7", "Net worth by day", "Rs, against holding gold (dashed)", line(worth, { w: 640, h: 220, R: 110, second: a.series.filter(s => s.hold).map(s => ({ value: s.hold })), aria: "Net worth by day" })),
+    card("s7", "Gain or loss by day", "Rs on the cash put in, against holding gold (dashed)", line(gain, { w: 640, h: 220, R: 110, fmt: srs, second: a.series.filter(s => s.hold != null).map(s => ({ value: s.hold })), aria: "Gain or loss by day" })),
     card("s5", "Trades", `${a.trades.length}`, a.trades.length ? `<table><tbody>${a.trades.map(t => `<tr><td>${esc(when(t.as_of))}</td><td>${esc(t.trade)}</td><td class="r">${rs(t.amount)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">No trades yet.</p>`),
     `<div class="phone">${nowPricesCard(p)}${worldCard(p)}</div>`].join("");
 }
