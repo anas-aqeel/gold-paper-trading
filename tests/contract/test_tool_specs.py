@@ -299,8 +299,12 @@ def test_the_write_tools_state_the_checks_they_get_refused_by(registries):
     for name in ("write_reasoning", "write_view"):
         assert "a news item only after read_news" in specs[name].description and "one step" in specs[name].description
     view = specs["write_view"].input_schema["properties"]
-    assert view["changed"]["description"].endswith("At most 300 characters.")
-    assert view["levels"]["items"]["properties"]["reason"]["description"].endswith("At most 300 characters.")
+    assert view["changed"]["description"].endswith("At most 300 characters: aim for 225.")   # a target (18 Dec)
+    assert view["levels"]["items"]["properties"]["reason"]["description"].endswith("At most 300 characters: aim "
+                                                                                   "for 225.")
+    (report,) = kr.session_tools(registries, "predictor_1", names=["write_report"])
+    assert report.input_schema["properties"]["summary"]["description"].endswith("At most 2000 characters: aim for "
+                                                                                "1500.")
 
 
 def test_silver_stays_out_of_every_agents_tools(registries):

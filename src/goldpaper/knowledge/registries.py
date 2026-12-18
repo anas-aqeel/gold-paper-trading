@@ -151,14 +151,16 @@ def _part(name: str, *keys: str) -> dict:
 
 
 def _sized(node: Any) -> Any:
-    """Each long text field also says its limit in words: models overrun a bare maxLength (refusal census, 23 Nov)."""
+    """Each long text field also says its limit in words, and a target under it: models overrun a bare maxLength
+    (refusal census, 23 Nov) and a stated one by a few percent (census, 18 Dec)."""
     if isinstance(node, list):
         return [_sized(v) for v in node]
     if not isinstance(node, dict):
         return node
     out = {k: _sized(v) for k, v in node.items()}
     if out.get("type") == "string" and out.get("maxLength", 0) >= 100:
-        out["description"] = f"{out.get('description', '')} At most {out['maxLength']} characters.".strip()
+        n = out["maxLength"]
+        out["description"] = f"{out.get('description', '')} At most {n} characters: aim for {n * 3 // 4}.".strip()
     return out
 
 
