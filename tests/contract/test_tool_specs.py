@@ -136,7 +136,7 @@ def test_a_carried_watch_item_is_its_id_alone():
     """Live 9 Dec: four passes sent {"carry": id} only; code keeps the item's text and test."""
     watch = kr.report_input_schema()["properties"]["watch"]["items"]
     assert not list(Draft7Validator(watch).iter_errors({"carry": "wch_01M5Z80K90M4Y44N9C69NTYZYP"}))
-    assert kr.report_input_schema()["properties"]["summary"]["maxLength"] == 2000
+    assert kr.report_input_schema()["properties"]["summary"]["maxLength"] == 2500
 
 
 def test_the_read_tools_take_known_series_ids_and_bounded_days(registries):
@@ -303,8 +303,8 @@ def test_the_write_tools_state_the_checks_they_get_refused_by(registries):
     assert view["levels"]["items"]["properties"]["reason"]["description"].endswith("At most 300 characters: aim "
                                                                                    "for 225.")
     (report,) = kr.session_tools(registries, "predictor_1", names=["write_report"])
-    assert report.input_schema["properties"]["summary"]["description"].endswith("At most 2000 characters: aim for "
-                                                                                "1500.")
+    assert report.input_schema["properties"]["summary"]["description"].endswith("At most 2500 characters: aim for "
+                                                                                "1875.")
 
 
 def test_silver_stays_out_of_every_agents_tools(registries):

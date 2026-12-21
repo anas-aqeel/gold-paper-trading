@@ -294,7 +294,7 @@ def report_input_schema() -> dict:
                category=d["code"])
     return _inline(obj(
         "summary", "views", "findings", "watch", "view_status",
-        summary={"type": "string", "minLength": 1, "maxLength": 2000,
+        summary={"type": "string", "minLength": 1, "maxLength": 2500,   # live overruns 2,005-2,188 (census, 21 Dec)
                  "description": "What you found, in plain words; the chances go in views."},
         views={"type": "array", "minItems": 3, "maxItems": 3, "items": horizon,
                "description": "One each for days, weeks and months."},
