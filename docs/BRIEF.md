@@ -40,7 +40,7 @@ Read with CLAUDE.md (binding rules), docs/PLAN-P2P3.md (approved plan), docs/EVA
   services until he has seen repo, licence and cost; never evade a block (401/403/429: stop and report); Max plan
   only (OAuth token, never an API key); no secrets, emails or model ids in the repo; minimal code; Decimal money; UTC;
   /ponytail-review before each commit; commit trailers as in the session instructions.
-- The GitHub account `cedarmark` exists only for Claude (full access is fine there).
+- The GitHub account `truthandcause` (renamed from `cedarmark`, 23 Dec) exists only for Claude (full access is fine there).
 
 ## 4. Where the system is (main)
 - **Phase 1** (built, never run live): collectors (pakgold TT-bar, Rawa, open-market USD; gold-api world spot;
